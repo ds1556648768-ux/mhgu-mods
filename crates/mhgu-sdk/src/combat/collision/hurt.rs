@@ -419,6 +419,133 @@ impl Target {
 #[derive(Debug)]
 pub struct LostTarget;
 
+/// A point on a resolved GU body volume. Unlike a joint attachment, a
+/// two-joint capsule can bend and stretch between collision passes.
+#[derive(Clone, Copy)]
+pub struct VolumeAnchor {
+    spawn: MonsterSpawn,
+    actor: u32,
+    area: u8,
+    slot: u8,
+    row: u8,
+    part: u16,
+    joints_and_kind: [u16; 3],
+    along: f32,
+    offset: [f32; 3],
+}
+
+impl VolumeAnchor {
+    /// Capture GU 16C0C0's hurt row and return the point on its current volume.
+    ///
+    /// # Safety
+    /// Call from a live hunter's resolved monster contact callback with
+    /// that callback's hunter, contact and monster, on the game thread.
+    pub unsafe fn from_hit(owner: u32, hit: u32, target: u32) -> Option<(Self, [f32; 3])> {
+        let scene = HurtScene(unsafe { Object::at(owner) }?);
+        let hit = unsafe { Object::at(hit) }?;
+        let actor = unsafe { Object::at(target) }?;
+        let status = unsafe { Object::at(actor.get(Field::at(5160))) }?;
+        let slot = status.get(Field::at(437));
+        let monster = scene.monster_at(slot)?;
+        if monster.actor.addr() != target {
+            return None;
+        }
+        let address = hit.get::<u32>(Field::at(172));
+        let (index, row) = rows(actor).find(|(_, row)| row.addr() == address)?;
+        let point = hit.get::<[f32; 3]>(Field::at(32));
+        if !point.into_iter().all(f32::is_finite) {
+            return None;
+        }
+        let (kind, shape) = Self::volume(actor, row)?;
+        let axis = shape.axis();
+        let delta = core::array::from_fn(|i| point[i] - shape.start[i]);
+        // Keep the fraction along the segment separately. Transforming the
+        // whole impact through the first joint loses the second joint's motion.
+        let length_sq = dot(axis, axis);
+        let along = if kind != 1 && length_sq > 0. {
+            (dot(delta, axis) / length_sq).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let radial = core::array::from_fn(|i| delta[i] - along * axis[i]);
+        let joints_and_kind: [u16; 3] = row.get(Field::at(0));
+        let basis = joint_matrix(actor, joints_and_kind[0]);
+        let anchor = Self {
+            spawn: monster.spawn(),
+            actor: target,
+            area: scene.area(),
+            slot,
+            row: index,
+            part: row.get(Field::at(12)),
+            joints_and_kind,
+            along,
+            offset: local_vector(&basis, radial),
+        };
+        let position = anchor.point(basis, kind, &shape)?;
+        Some((anchor, position))
+    }
+
+    fn volume(actor: Object<'_>, row: Object<'_>) -> Option<(u32, Capsule)> {
+        let flags = row.get::<u16>(Field::at(10));
+        if flags & 0x8152 != 0 || part_disabled(actor, row.get(Field::at(12))) {
+            return None;
+        }
+        let (kind, shape) = expand_shape(actor, row, flags);
+        (matches!(kind, 1..=3) && shape.radius.is_finite() && shape.radius >= 0.)
+            .then_some((kind, shape))
+    }
+
+    /// Restrict a prepared attack to this monster via GU 169188 / 169878.
+    /// Resolve the anchor again before enqueueing the attack each pass.
+    pub fn restrict_contact(&self, contact: super::Contact<'_>) {
+        let restrict: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x169188)) };
+        unsafe { restrict(contact.as_raw(), self.actor) };
+    }
+
+    /// Re-expand the same active row with the current pose and body scale.
+    ///
+    /// # Safety
+    /// The owner must be a live local or peer quest hunter on the game thread.
+    pub unsafe fn position_for(&self, owner: u32) -> Option<[f32; 3]> {
+        let scene = HurtScene(unsafe { Object::at(owner) }?);
+        let monster = scene.monster_at(self.slot)?;
+        let actor = monster.actor;
+        if scene.area() != self.area || actor.addr() != self.actor || monster.spawn() != self.spawn
+        {
+            return None;
+        }
+        let (_, row) = rows(actor).nth(usize::from(self.row))?;
+        if row.get::<[u16; 3]>(Field::at(0)) != self.joints_and_kind
+            || row.get::<u16>(Field::at(12)) != self.part
+        {
+            return None;
+        }
+        let (kind, shape) = Self::volume(actor, row)?;
+        self.point(joint_matrix(actor, self.joints_and_kind[0]), kind, &shape)
+    }
+
+    fn point(&self, mut basis: [f32; 16], kind: u32, shape: &Capsule) -> Option<[f32; 3]> {
+        basis[12..15].fill(0.);
+        let mut radial = transform_offset(&basis, self.offset);
+        let axis = shape.axis();
+        // Cylinders have flat ends. Keep the offset in the cross section.
+        if kind == 3 && dot(axis, axis) > 0. {
+            let axial = dot(radial, axis) / dot(axis, axis);
+            radial = core::array::from_fn(|i| radial[i] - axial * axis[i]);
+        }
+        let length_sq = dot(radial, radial);
+        let scale = if length_sq > shape.radius * shape.radius {
+            shape.radius / libm::sqrtf(length_sq)
+        } else {
+            1.
+        };
+        let point =
+            core::array::from_fn(|i| shape.start[i] + self.along * axis[i] + scale * radial[i]);
+        point.into_iter().all(f32::is_finite).then_some(point)
+    }
+}
+
 /// Borrowed during a registered style's local-hunter collision pass.
 #[repr(transparent)]
 pub struct HurtScene<'a>(Object<'a>);
@@ -429,6 +556,12 @@ struct Capsule {
     start: [f32; 4],
     end: [f32; 4],
     radius: f32,
+}
+
+impl Capsule {
+    fn axis(&self) -> [f32; 3] {
+        core::array::from_fn(|i| self.end[i] - self.start[i])
+    }
 }
 
 #[repr(C, align(16))]
@@ -455,6 +588,19 @@ fn xyz([x, y, z, _]: [f32; 4]) -> [f32; 3] {
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+fn local_vector(matrix: &[f32; 16], delta: [f32; 3]) -> [f32; 3] {
+    core::array::from_fn(|axis| {
+        let i = 4 * axis;
+        let basis = [matrix[i], matrix[i + 1], matrix[i + 2]];
+        let scale = dot(basis, basis);
+        if scale > 0. {
+            dot(basis, delta) / scale
+        } else {
+            0.
+        }
+    })
 }
 
 fn live_status(monster: Object<'_>, area: u8) -> Option<Object<'_>> {
@@ -706,16 +852,7 @@ impl<'a> HurtScene<'a> {
                 distance = along;
                 let matrix = joint_matrix(monster, bone);
                 let delta = core::array::from_fn(|i| point[i] - matrix[12 + i]);
-                let offset = core::array::from_fn(|axis| {
-                    let i = 4 * axis;
-                    let basis = [matrix[i], matrix[i + 1], matrix[i + 2]];
-                    let scale = dot(basis, basis);
-                    if scale > 0. {
-                        dot(basis, delta) / scale
-                    } else {
-                        0.
-                    }
-                });
+                let offset = local_vector(&matrix, delta);
                 nearest = Some(Target {
                     slot,
                     monster: monster.addr(),

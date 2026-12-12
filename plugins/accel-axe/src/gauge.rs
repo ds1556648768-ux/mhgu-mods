@@ -1,4 +1,4 @@
-//! Fuel Gauge (燃料槽: 0..100, Green bar) + Accel Gauge (爆速槽: 0..100, Orange bar) + Plan D MHXR HUD.
+//! Fuel Gauge (燃料槽: 0..100) + Accel Gauge (爆速槽: 0..100) + Plan D MHXR HUD.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
@@ -327,8 +327,8 @@ pub extern "C" fn on_hit(
 }
 
 /// Compose the 5-layer Plan D MHXR Hagyoku HUD (`GUI\xr_ax\gauge`, 8x16 cells of 160x64).
-/// - Top Green Bar (`sprites[0]`): Fuel Gauge `0..100`.
-/// - Bottom Orange Bar (`sprites[4]`): ALWAYS Accel Gauge `0..100` (NEVER overridden by charge progress!).
+/// - Upper arc (`sprites[0]`): Fuel Gauge `0..100`.
+/// - Lower bar (`sprites[4]`): Accel Gauge `0..100` throughout charging.
 fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     let mut sprites = [MeterSprite::default(); METER_SPRITES];
     let scale = [0.88, 0.88];
@@ -346,7 +346,7 @@ fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     let accel_ready = active && !full_accel && accel + 0.001 >= ACCEL_MAX;
     let pulse = ((g.anim_ticks as u32) / 14) & 1 == 0;
 
-    // 0: Main MHXR Curved 5-Segment Fluorescent Green Fuel Gauge (0..100 -> 0..25 steps)
+    // 0: Curved 5-segment Fuel Gauge (0..100 -> 0..25 steps)
     let fuel_step = ((fuel / FUEL_MAX) * 25.0 + 0.49).clamp(0.0, 25.0) as u16;
     let bar_frame = if full_accel {
         27 + fuel_step
@@ -379,7 +379,7 @@ fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
     };
     sprites[3] = sprite(orange_frame, 287.0, 6.0);
 
-    // 4: Bottom Orange Accel Gauge Bar (0..100 -> 20 steps; NEVER shows charge progress!)
+    // 4: Lower Accel Gauge (0..100 -> 20 steps)
     let accel_step = ((accel / ACCEL_MAX) * 20.0 + 0.49).clamp(0.0, 20.0) as u16;
     let sub_frame = if full_accel {
         85 + accel_step

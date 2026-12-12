@@ -64,6 +64,38 @@ class Machine:
         self.c.mem_write(addr, struct.pack("<I", value))
 
 
+def draw_inputs(states):
+    """Resolve w00's sheathed inputs through the Vita extreme-style callback."""
+    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    player = MEM + 0x20000
+    m.put(0x823D43DC, 0x823D43E0)
+    m.c.mem_write(player + 3394, b"\x03")
+    for address, value in (
+        (0x8182B03C, 1), (0x8182B4FE, 0), (0x817C45EC, 1),
+        (0x8172C3D4, 0), (0x817C5C40, 0),
+    ):
+        m.trap(address, lambda *_, value=value: value)
+    selected = []
+    m.trap(0x8182D1EE, lambda _, group, move, flags: selected.append((group, move, flags)))
+    draw = int.from_bytes(m.c.mem_read(0x8258FFC4 + 8, 4), "little") & ~1
+    assert draw == 0x811D88F2
+    for keys, command, move, clips in (
+        ({99}, 22, 38, [(1447, 0), (1406, 38)]),
+        ({99, 100}, 21, 28, [(1431, 0), (1401, 56)]),
+        ({99, 102}, 15, 47, [(1448, 0), (1437, 22)]),
+    ):
+        for entry in (0x8172B7D8, 0x8172B7E8):
+            m.trap(entry, lambda key, *_: int(key in keys))
+        assert m.call(0x811D4978, player, 0x608088, 0x608088) == command
+        selected.clear()
+        m.call(draw, player)
+        assert selected == [(1, move, 12)], (keys, selected)
+        count, offset = struct.unpack_from("<2I", states, 16 + 24 * move)
+        assert [struct.unpack_from("<2H", states, offset + 12 * i + 2)
+                for i in range(count)] == clips
+    print("FZ w00 draw: sweep, vertical charge and uppercut input priority and clips passed")
+
+
 def source(states):
     assert states[:8] == b"FGSA\x02\0\x4a\0"
     assert states[-84:-80] == b"FX08" and struct.unpack_from(
@@ -512,6 +544,7 @@ if __name__ == "__main__":
     parser.add_argument("assets", type=Path, nargs="?", default=ROOT / "target/assets")
     p = parser.parse_args().assets
     program = (p / "great_sword.fgsa").read_bytes()
+    draw_inputs(program)
     requests = source(program)
     guard_effects()
     radiance(program)

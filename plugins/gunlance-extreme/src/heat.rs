@@ -8,6 +8,7 @@ const HEAT_LEVEL: u32 = 13164;
 const HEAT_OVERRIDE: u32 = 13168;
 const CONDITIONS: u32 = 10336;
 const DRAGON_BREATH: u32 = 0x1000;
+const BREATH_DURATION_SCALE: f32 = 0.5;
 const COLOR_BLUE: u32 = 0x00f3_a84c;
 const COLOR_ORANGE: u32 = 0x000a_6ef5;
 static HUD: Shared<Option<Overlay>> = Shared::new(None);
@@ -91,11 +92,24 @@ unsafe fn dragon_breath(actor: u32, tier: u32) -> u32 {
                 // Re-sampling the effect frame cannot refresh an existing lock.
                 set_breath(actor, before);
             } else {
-                battle::dragon_breath(actor, duration * 0.5);
+                battle::dragon_breath(actor, duration * BREATH_DURATION_SCALE);
             }
         }
         result
     }
+}
+
+#[forge::hook(offset = 0x11b14b4)]
+unsafe fn art_duration(actor: u32, art: u32, remaining: *mut f32, maximum: *mut f32) -> u32 {
+    let result = original!(actor, art, remaining, maximum);
+    // GU 64CFC0 reads the scaled actor timer but gets the maximum from
+    // unscaled pl_w09 floats 5..7. Match the duration committed at frame 205.
+    unsafe {
+        if (125..=127).contains(&art) && crate::active(actor) {
+            *maximum *= BREATH_DURATION_SCALE;
+        }
+    }
+    result
 }
 
 #[forge::hook(offset = 0x11aa480)]
@@ -283,6 +297,7 @@ pub(super) fn install() {
     let base = forge::mem::text_addr();
     forge::install_hook!(base, add_heat);
     forge::install_hook!(base, dragon_breath);
+    forge::install_hook!(base, art_duration);
     forge::install_hook!(base, update_heat);
     forge::install_hook!(base, heat_hud);
     if !mhgu_sdk::weapon::style::guard::bind_sharpness(crate::STYLE_ID, sharpness_locked) {

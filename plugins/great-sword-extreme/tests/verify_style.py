@@ -1163,7 +1163,7 @@ def verify_battle(g, p, remote, resources):
     f(28, 2)
     g.stub(0x65F93C, lambda *_: 64)
     g.stub(0x65FA04, lambda *_: 0x800)
-    for off in (752, 756, 792, 796, 808, 812):
+    for off in (752, 756, 792, 796, 812):
         g.stub(g.get(0x1749A88 + off), lambda *_: 0)
     # Keep the two real detours. Replace only the common scene lifecycle,
     # independently exercised by verify_action_lifecycle.
@@ -1477,12 +1477,65 @@ def verify_battle(g, p, remote, resources):
         assert g.run(ENCODE, p, 28) & 255 == expected
     g.put(tables + 10 * 4, stock)
     h(5136, 0)
-    for key, expected in [(32, 31), (0x100, 47), (0x120, 48)]:
+    for key, expected in [(0x20, 47), (0x60, 31), (0x100, 47), (0x120, 48)]:
         action(1, 0)
         phase(1)
         g.cpu.mem_write(p + 10057, b"\x00")
         tick(0, held=key, pressed=key, draw=True)
         assert clip() == expected
+    # 27CA28 may confirm X after it was released. Feed the real command
+    # banks to both GU attack routes, including the swapped dash shoulder.
+    layout = g.get(0x1897F78) + 17518
+    saved_layout = bytes(g.cpu.mem_read(layout, 1))
+    g.cpu.hook_del(g.traps.pop(0x65F93C))
+    for swap, shoulder in enumerate((0x40, 0x800)):
+        g.cpu.mem_write(layout, bytes([swap]))
+        for running, tap in ((False, True), (False, False), (True, True), (True, False)):
+            action(2, int(running))
+            phase(1)
+            g.cpu.mem_write(p + 10057, b"\0")
+            g.cpu.mem_write(p + 5188, bytes(8))
+            h(5136, 100)
+            for sample in range(4):
+                h(5108, (shoulder if running else 0) | (0x20 if not tap or not sample else 0))
+                h(5110, 0x20 if tap and sample == 1 else 0)
+                h(5112, 0x20 if not sample else 0)
+                g.cpu.mem_write(p + 5140, bytes(32))
+                g.run(0x27CA28, p)
+                g.run(0x1160058, p)
+                if g.get(p + 5140) & (1 << 10 | 1 << 15):
+                    break
+            else:
+                raise AssertionError(("missing GU draw command", swap, running, tap))
+            draw_weapon(int(running))
+            g.run(g.hooks[DISPATCH], p)
+            if running:
+                assert clip() == (10 if tap else 31), (swap, tap, clip())
+                continue
+            assert clip() == 47 and g.half(p + 9482) == 0x8000 + 38
+            assert g.run(0x2A263C, p) == 1 and whiff()
+            end, = struct.unpack("<f", g.cpu.mem_read(p + 1284, 4))
+            if tap:
+                skills.update((91, 92))
+            tick(end, held=0 if tap else 0x20)
+            skills.clear()
+            assert clip() == 6 and value() == 46
+            assert struct.unpack("<f", g.cpu.mem_read(p + 1280, 4)) == (38.,)
+            hit = p + 12320
+            assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (14., 14.)
+            bonus = (g.half(hit + 144), g.cpu.mem_read(hit + 86, 1)[0])
+            assert bonus == ((100, 30) if tap else (0, 0)), (swap, tap, bonus)
+    g.cpu.mem_write(layout, saved_layout)
+    g.stub(0x65F93C, lambda *_: 64)
+    h(5110, 0)
+    h(5136, 0)
+    neutral()
+    skills.update((91, 92))
+    tick(0, held=0x100, pressed=0x100)
+    skills.clear()
+    assert clip() == 6 and value() == 46
+    assert (g.half(hit + 144), g.cpu.mem_read(hit + 86, 1)[0]) == (0, 0)
+    print("GU sheathed X: walking sweep, dash vertical, both shoulders and draw skills passed")
     h(9480, 16)
     for group in (1, 2):
         action(group, 0)
@@ -2333,10 +2386,60 @@ def verify_battle(g, p, remote, resources):
     print("GU Shining Sword: 17 x 27 through the last active window at 30/60 Hz; pause and interruption passed")
     f(28, 2.)
     g.put(0x188A0D4, 0)
+    # Let the success clip end. Reopen from drawn locomotion on the same
+    # update as a reversal, then guard again from idle with the stick centered.
+    packed = g.run(g.hooks[ENCODE], p, 5005)
+
+    def start_guard(actor, request, *_):
+        assert actor == p and request == 5005
+        h(1204, packed)
+        f(1280, 0.)
+
+    g.put(p + 4076, 0)
+    h(5136, 0)
+    assert guard(8, 1) == 1 and g.half(p + 9482) == 0x8000 + 66
+    g.stub(0x281998, start_guard)
+    g.cpu.hook_del(g.traps.pop(0x2C4EEC))
+    absorbed = g.alloc(4)
+    for facing, strength in ((0x8000, 100), (0, 0)):
+        # The sprint double-tap window consumes elapsed updates, not the
+        # playhead. Let the previous push expire during the recovery.
+        for elapsed in range(2, 28, 2):
+            tick(elapsed)
+        tick(240)
+        assert (g.half(p + 9478), g.half(p + 9482)) == (1, 0)
+        f(11072, 0)  # The guard-success clock has expired by now.
+        g.put(p + 9488, 0)
+        neutral()
+        if strength:
+            action(2, 30)
+            h(1204, g.run(g.hooks[ENCODE], p, 5004))
+            phase(1)
+        else:
+            g.put(p + 4076, facing)
+        h(5136, strength)
+        h(5132, 0xC000)  # Last stick angle is irrelevant after release.
+        tick(4, held=0x40, pressed=0x40, native_pad=True)
+        assert (g.half(p + 9478), g.half(p + 9482)) == (32, 0)
+        g.run(g.hooks[DISPATCH], p)
+        assert clip() == 73 and g.get(p + 9488) & 16
+        assert g.run(BLOCK, p, facing) == 1, (facing, g.get(p + 4076), g.get(p + 5280))
+        assert g.get(p + 4076) == g.get(p + 5280) == facing
+        assert g.run(BLOCK, p, facing ^ 0x8000) == 0
+        h(12824, facing)
+        h(12826, 123)
+        g.put(damage, 35)
+        assert g.run(SETTLE_GUARD, p, 0, damage, absorbed) == 1 and not g.get(damage)
+        h(5136, 0)
+        tick(2)
+        assert clip() == 74 and g.half(p + 9482) == 0x8000 + 66
+    g.cpu.hook_del(g.traps.pop(0x281998))
+    g.stub(0x2C4EEC, lambda *_: phase(1))
+    g.put(p + 4076, 0)
+    g.put(p + 5280, 0)
+    print("GU GS: guard after recovery, walk reversal and centered stick passed")
     # Special can be synthesized by GU with no physical 0x1000 edge. Reject
     # the native kick request before consuming command 8 from drawn idle.
-    for _ in range(3):
-        assert guard(8, 1) == 1
     neutral()
     g.run(GS_CHANGE_ACTION, p, 16, 800, 0)
     assert (g.half(p + 9478), g.half(p + 9482)) == (1, 0)

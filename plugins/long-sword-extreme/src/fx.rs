@@ -1,6 +1,5 @@
 //! Frontier effects played by GU's native particle manager.
 use crate::{
-    native,
     peer::{COUNT, Slot},
     read,
 };
@@ -58,6 +57,12 @@ const _: () = {
 };
 static STAB_UNITS: [TrackedUnits<{ STAB_PULSES * STAB_LAYERS }>; COUNT] =
     [const { TrackedUnits::new() }; COUNT];
+static MARK_UNITS: [TrackedUnits<{ route_layers(30) }>; COUNT] =
+    [const { TrackedUnits::new() }; COUNT];
+const _: () = {
+    assert!(route_layers(26) <= route_layers(30));
+    assert!(route_layers(28) <= route_layers(30));
+};
 
 fn sword_attachment(parent: u32, distance: f32) -> Anchor {
     Anchor::Joint {
@@ -265,6 +270,9 @@ extern "C" fn release_tracked(unit: u32) {
     for units in &STAB_UNITS {
         units.forget(unit);
     }
+    for units in &MARK_UNITS {
+        units.forget(unit);
+    }
 }
 
 pub(super) fn install() {
@@ -276,6 +284,9 @@ pub(super) fn install() {
         ready &= units.bind(crate::STYLE_ID, release_tracked);
     }
     for units in &STAB_UNITS {
+        ready &= units.bind(crate::STYLE_ID, release_tracked);
+    }
+    for units in &MARK_UNITS {
         ready &= units.bind(crate::STYLE_ID, release_tracked);
     }
     if !ready {
@@ -310,31 +321,28 @@ pub(super) unsafe fn world(actor: u32, pos: [f32; 3], route: usize) {
     }
 }
 
-pub(super) unsafe fn mark(
-    actor: u32,
-    monster: u32,
-    bone: u16,
-    offset: [f32; 3],
-    position: [f32; 3],
-    route: usize,
-) {
+pub(super) unsafe fn mark(slot: Slot, actor: u32, position: [f32; 3], route: usize) {
+    stop_mark(slot);
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
     unsafe {
-        // 6BE88 exposes the common actor's particle parent on hunter and monster vtables.
-        let parent = read::<u32>(read(monster, 0), 304);
-        if bone < 255 && parent == forge::mem::text_addr() + 0x6be88 {
-            let anchor = Anchor::Joint {
-                parent: native!(0x6be88, monster),
-                joint: bone as i16,
-                offset: Some(offset),
-            };
-            PARTICLES.emit(route, anchor);
-        } else {
-            world(actor, position, route);
-        }
+        MARK_UNITS[slot.0].emit_layers(
+            &PARTICLES,
+            route,
+            Anchor::World(position, read(actor, 4076)),
+            u32::MAX,
+            0,
+        );
     }
+}
+
+pub(super) fn move_mark(slot: Slot, position: [f32; 3]) {
+    unsafe { MARK_UNITS[slot.0].move_world(position) };
+}
+
+pub(super) fn stop_mark(slot: Slot) {
+    unsafe { MARK_UNITS[slot.0].stop() };
 }
 
 // FZ 81F967E0 type 7 uses the grounded hunter's floor height for the sparks.

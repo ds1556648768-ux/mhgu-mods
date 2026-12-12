@@ -676,8 +676,14 @@ impl Battle {
         } else {
             None
         };
+        let guard_facing = (matches!(id, 14 | 112)
+            && !combo
+            && movement::ground_idle(unsafe { action::current(actor) }))
+        .then(|| unsafe { mhfz_sdk::weapon::ground_facing(actor) });
         if unsafe { action::accept_custom_start(actor, id) } {
-            if combo && let Some(yaw) = unsafe { movement::attack_turn_yaw(actor) } {
+            if let Some(yaw) = guard_facing {
+                unsafe { movement::set_facing(actor, yaw) };
+            } else if combo && let Some(yaw) = unsafe { movement::attack_turn_yaw(actor) } {
                 unsafe { movement::turn(actor, program::combo_turn(id, yaw)) };
             }
             return unsafe { self.start(actor, id, aim) };

@@ -156,6 +156,18 @@ impl<const N: usize> TrackedUnits<N> {
         }
     }
 
+    /// Move all remaining layers without restarting their generators.
+    /// # Safety
+    /// Use on the game thread only with world anchors and a bound release callback.
+    pub unsafe fn move_world(&self, position: [f32; 3]) {
+        for slot in &self.units {
+            let unit = slot.load(Ordering::Acquire);
+            if unit != 0 {
+                unsafe { move_world_unit(unit, position) };
+            }
+        }
+    }
+
     /// # Safety
     /// Call on the particle system's game thread.
     pub unsafe fn stop(&self) {

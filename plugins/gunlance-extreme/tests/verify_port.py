@@ -19,6 +19,7 @@ from verify_style import (
 ADD_HEAT = 0x11AA480
 UPDATE_HEAT = 0x11AA34C
 DRAGON_BREATH = 0x11AF240
+ART_DURATION = 0x11B14B4
 HEAT_HUD = 0x6487CC
 NATIVE_HEAT_FLAGS = 0x11A9C98
 OVERHEAT_MATERIAL = 0x312728
@@ -77,9 +78,9 @@ def blade_point(tip, multiplier, accessory=False):
 def scene(selected=True):
     config = character_save({9: 15}) if selected else None
     g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
-    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, GUARD_ENTRY, AA_WYVERN, DRAGON_BREATH,
+    g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, GUARD_ENTRY, AA_WYVERN, DRAGON_BREATH, ART_DURATION,
                        0x2A063C, 0x312AB4, 0x3082A8}
-    g.grid_hooks = g.grid_hooks | {DRAGON_BREATH, 0x312AB4, 0x3082A8}
+    g.grid_hooks = g.grid_hooks | {DRAGON_BREATH, ART_DURATION, 0x312AB4, 0x3082A8}
     desc = load_registered_style(g, NX / "plugins/gunlance_extreme.nro")
     a, eq, remote = hunters(g)
     g.cpu.mem_write(eq + 1236, b"\x09")
@@ -195,6 +196,12 @@ def dragon_breath_motion(g):
     return breathe
 
 
+def art_duration(g, actor, tier):
+    pair = g.alloc(8)
+    g.run(ART_DURATION, actor, 125 + tier, pair, pair + 4)
+    return struct.unpack("<2f", g.cpu.mem_read(pair, 8))
+
+
 def verify_heat():
     g, a, eq, remote, _ = scene()
     native_add, timers = [], []
@@ -240,6 +247,8 @@ def verify_heat():
     breathe = dragon_breath_motion(stock)
     breathe(actor, 2, 204)
     assert memory_float(stock, actor + 13168) == memory_float(stock, actor + 13096) == 10800
+    stock.put(actor + 10336, 0x1000)
+    assert art_duration(stock, actor, 2) == (10800., 10800.)
     print("Extreme heat isolation, native cooldown and draw route passed")
 
 
@@ -626,6 +635,18 @@ def verify_ignition_hud():
 
     skills.clear()
     breathe = dragon_breath_motion(g)
+    # GU 64CFC0 uses the art duration query through virtual slot +412 in
+    # active mode. Stop after the actual HUD fields, before drawing the layout.
+    art = g.alloc(256)
+    g.stub(0x56E5A8, lambda *_: 0)
+
+    def check_timer(tier, remaining, total):
+        g.put(art + 136, tier)
+        g.cpu.mem_write(equipment + 576 + 2*tier, struct.pack("<H", 125 + tier))
+        g.run(0x64CFC0, art, until=0x64D114)
+        assert g.get(art + 188) == 4
+        values = struct.unpack("<3f", g.cpu.mem_read(art + 160, 12))
+        assert values == (remaining, total, total), (tier, values)
 
     def lock(frames):
         assert memory_float(g, a + 13168) == frames
@@ -635,6 +656,8 @@ def verify_ignition_hud():
     # Ordinary GU still writes the full duration to both timers on other hunters.
     breathe(peer, 2, 204)
     assert memory_float(g, peer + 13168) == memory_float(g, peer + 13096) == 10800
+    g.put(peer + 10336, 0x1000)
+    assert art_duration(g, peer, 2) == (10800., 10800.)
     g.put(a + 10336, 0x80)
     for tier, duration in enumerate((1800, 3600, 5400)):
         # Tier I bypasses a running ignition cooldown. Tier II refreshes an
@@ -653,6 +676,7 @@ def verify_ignition_hud():
         assert g.get(a + 10100) == (350 if tier == 1 else 240)
         breathe(a, tier, 204)
         lock(duration)
+        check_timer(tier, duration, duration)
         assert memory_float(g, a + 13096) == 80
         assert g.get(a + 10100) == 350
         draw(True, native_heat=True)
@@ -663,6 +687,7 @@ def verify_ignition_hud():
         breathe(a, tier, 204)  # A repeated sample must not refill the lock.
         set_action(1, 0)
         lock(duration - 2)
+        check_timer(tier, duration - 2, duration)
         assert memory_float(g, a + 13096) == 78
         g.put(a + 13096, 0)
         g.run(g.get(controls + 24), a)
@@ -670,13 +695,18 @@ def verify_ignition_hud():
         assert g.get(a + 10100) == 240
         assert g.run(g.get(controls + 28), a, 0, 0)
         lock(duration - 2)
-        g.put(a + 28, real(duration - 3))
+        g.put(a + 28, real(duration / 2 - 2))
+        tick()
+        check_timer(tier, duration / 2, duration)
+        g.put(a + 28, real(duration / 2 - 1))
         tick()
         lock(1)
+        check_timer(tier, 1, duration)
         draw(True)
         g.put(a + 28, real(3601))  # Only the excess drains the orange bar.
         tick()
         lock(0)
+        assert art_duration(g, a, tier) == (0., 0.)
         draw(True, progress=.5)
         assert g.get(a + 10100) == 350
         g.put(a + 28, real(3600))
@@ -687,7 +717,7 @@ def verify_ignition_hud():
     g.exit_controller(tick_style, a)
     lock(0)
     assert g.get(a + 10100) == 140
-    print("Dragon Breath I–III: activation, full gauge lock, independent cooldown, refresh and cleanup passed")
+    print("Dragon Breath I–III: full art timer, half, final frame, heat lock, cooldown and cleanup passed")
 
 
 def verify_reload_tracks():
@@ -1438,8 +1468,7 @@ def verify_actions():
     g.stub(0x13EFDC4, lambda p, n, *_: g.cpu.mem_write(p, bytes(n)))
     g.stub(0x887648, lambda *_: 0)
     g.stub(0x887660, lambda *_: 0)
-    g.stub(0x168960, lambda hit, _, actor, row: shell_hits.append(
-        (actor, g.half(row + 4), g.get(row + 20))) or 0)
+    g.stub(0x168960, lambda hit, *_: shell_hits.append(hit) or 0)
     matrix = g.alloc(64)
     floats(g, matrix, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
     g.put(a + 1172, matrix)
@@ -2514,6 +2543,7 @@ def verify_actions():
     start(31)
     tick(50)
     assert ammo() == 0 and shots() == 8
+    assert [g.half(hit + 156) for hit in shell_hits] == [40, 0, 20, 0, 20, 0, 20, 0]
     tick(50)
     assert shots() == 8 and sounds.count(shot_sound) == 2
 

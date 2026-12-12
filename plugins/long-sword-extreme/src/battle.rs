@@ -204,16 +204,6 @@ unsafe fn clear_blade_color(actor: u32) {
     }
 }
 
-unsafe fn aim(actor: u32) -> u16 {
-    unsafe {
-        if native!(0x27e608, actor, 0) != 0 {
-            native!(0x27f5d0, actor) as u16
-        } else {
-            read(actor, 4076)
-        }
-    }
-}
-
 fn dash_charge_limit(skill: action::ChargeSkill) -> f32 {
     // 811F8EEA adjusts the integer base before dividing into 30 Hz ticks.
     let base = program::CHARGE_TICKS;
@@ -454,7 +444,7 @@ impl Battle {
                 native!(0x283238, actor, 0, 0x1180, 0);
                 native!(0x2e9b7c, actor, 2000, 0);
                 native!(0x2a25a8, actor, 1);
-                movement::set_facing(actor, aim(actor));
+                movement::set_facing(actor, mhfz_sdk::weapon::ground_facing(actor));
                 self.sprint_buffer = 0.;
                 self.spirit_hold = None;
             }
@@ -1304,7 +1294,8 @@ impl Battle {
             if bits & (1 << CMD_PARRY) != 0
                 && (ground || (!drawn && movement::sheathed_movement(current)))
             {
-                return self.begin(actor, 78);
+                let facing = drawn.then(|| mhfz_sdk::weapon::ground_facing(actor));
+                return self.begin_facing(actor, 78, facing);
             }
             if !drawn || !ground {
                 return false;

@@ -433,6 +433,31 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     assert tick(20, weapon=1) == 77
     assert g.run(g.hooks[BLOCK], actor, 0) == 0
     g.put(actor + 12820, 0)
+    # Finish each success clip and turn from free movement. No direct
+    # parry-to-parry branch or controller reset between monster contacts.
+    begin(78)
+    half(actor + 12826, 123)
+    for i, facing in enumerate((0, 0x8000, 0, 0x8000)):
+        if i:
+            tick(240, strength=0)
+            assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
+            put_float(actor + 11072, 0.)
+            g.put(actor + 9488, 0)
+            if i == 3:
+                g.put(actor + 4076, facing)
+            else:
+                set_action(2, 30)
+            assert tick(4, -facing, auxiliary=1, strength=0 if i == 3 else 100) == 78
+        assert tick(8, strength=0) == 78 and g.run(0x2A680C, actor) == 0
+        assert g.run(BLOCK, actor, facing) == 1, (i, g.get(actor + 4076), g.get(actor + 5280))
+        assert g.get(actor + 4076) == g.get(actor + 5280) == facing
+        assert g.run(BLOCK, actor, facing ^ 0x8000) == 0
+        half(actor + 12824, facing)
+        g.put(damage, 35)
+        assert g.run(0x2F0670, actor, 0, damage, absorbed) == 1 and not g.get(damage)
+        assert tick(8, strength=0) == 80
+    assert not recoil
+    print("GU LS: parry after recovery, walk reversal and centered stick passed")
     for address in (0x27BCD0, g.originals[CHANGE_ACTION], 0x2C4EEC):
         g.cpu.hook_del(g.traps.pop(address))
     stub(0x2864C4, lambda *_: 0)
@@ -696,17 +721,32 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     # Mark a live monster part through the actual primary hit callback. At
     # collision-pass time a GU damage action must discard the mark. A voluntary
     # roll or sheath must reach the launcher exactly once.
-    part_vt, body, bone, getter, idx = [g.alloc(n) for n in (480, 460, 64, 4, 16)]
+    part_vt, body, bone, getter, idx = [g.alloc(n) for n in (1024, 24000, 64, 4, 68)]
     g.put(target, part_vt)
     g.put(target + 5160, body)
-    g.put(part_vt + 84, getter)
+    g.cpu.mem_write(target + 4180, bytes(g.cpu.mem_read(actor + 4180, 1)))
+    for addr in (target + 30290, target + 46585, body + 416):
+        g.cpu.mem_write(addr, b"\x01")
+    g.put(body + 880, 2000)
+    put_float(body + 428, 1.)
+    put_float(body + 432, 1.)
+    dti, get_type, zero = g.alloc(32), g.alloc(4), g.alloc(4)
+    g.put(dti + 4, g.get(0x1898674))
+    g.put(part_vt + 20, get_type)
+    g.stub(get_type, lambda *_: dti)
+    g.put(part_vt + 880, zero)
+    g.put(part_vt + 1012, zero)
+    g.stub(zero, lambda *_: 0)
     g.put(part_vt + 208, getter)
     g.cpu.mem_write(bone, struct.pack("<16f", *(float(i % 5 == 0) for i in range(16))))
     g.stub(getter, lambda *_: bone)
-    stub(g.get(g.get(actor) + 208), lambda *_: bone)
     g.put(0x1851FE0, idx)
-    stub(0x5CEB4, lambda *_: target)
+    g.put(idx + 28, target)
+    stub(0x710B0, lambda *_: part)
+    half(part + 44, 0xFFFF)
+    put_float(part + 16, 30.)
     g.put(hit + 172, part)
+    g.cpu.mem_write(hit + 32, struct.pack("<3f", 30., 0., 0.))
     launched = []
     hdp = g.alloc(56)
     stub(0x2A8A88, lambda *_: hdp)
@@ -714,6 +754,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
     g.put(row_group + 4, 1)
     g.put(row_group + 8, row_ptr)
     g.put(row_ptr, shape_row)
+    put_float(shape_row + 12, 10.)
     release_shape = g.alloc(112)
     g.put(release_shape, vt)
     g.put(release_shape + 80, 1)
@@ -752,6 +793,25 @@ def replay(g, actor, descriptor, set_action, allow_transition):
                 group_id,
                 launched,
             )
+
+    # A mark belongs to the same live spawn and enabled body row only.
+    for field, mask in (
+        (target + 4180, 1),  # Monster left the hunter's area.
+        (body + 23744, 1),   # Same address, new spawn revision.
+        (part + 10, 2),      # Row no longer accepts blade contacts.
+        (part, 1),           # The same row index now points to another joint.
+    ):
+        begin(84)
+        tick(12)
+        g.run(g.hooks[0x119F574], actor, hit, target, 1)
+        launched.clear()
+        old = g.cpu.mem_read(field, 1)[0]
+        g.cpu.mem_write(field, bytes([old ^ mask]))
+        g.run(g.hooks[0x16ABAC], manager)
+        g.cpu.mem_write(field, bytes([old]))
+        playhead(actor, 148)
+        g.run(g.hooks[0x16ABAC], manager)
+        assert not launched, (field, launched)
 
     from weapon_feedback import Feedback
     feedback = Feedback(g, actor)

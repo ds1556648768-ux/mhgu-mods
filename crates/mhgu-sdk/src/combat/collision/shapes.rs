@@ -32,6 +32,14 @@ impl HitShape {
         self.0.addr()
     }
 
+    /// Authored radius if the first HTS group contains exactly one sphere.
+    pub fn single_sphere_radius(&self) -> Option<f32> {
+        let rows = unsafe { Object::at(self.rows_in_first_group(1)?) }?;
+        let row = unsafe { Object::at(rows.get(Field::at(0))) }?;
+        let radius = row.get::<f32>(Field::at(12));
+        (row.get::<u16>(Field::at(4)) == 0 && radius.is_finite() && radius > 0.).then_some(radius)
+    }
+
     /// Return the first group’s native row pointers if its size matches.
     /// The caller can borrow this address while the resource is retained.
     pub fn rows_in_first_group(&self, count: u32) -> Option<u32> {

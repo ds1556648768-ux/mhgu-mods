@@ -3286,9 +3286,31 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
             assert g.get(damage + 4) == 0
             assert g.get(damage) == (0 if accepted else power & 0xffffffff)
 
+    def reverse_guard(expected):
+        # The new ZR press consumes the walk update. Use the real GU stick
+        # decoder, then test the new front and the exposed back.
+        for pc in (0x27E608, 0x27F5D0):
+            g.cpu.hook_del(g.traps.pop(pc))
+        g.cpu.mem_write(actor + 11990, b"\x01")
+        g.put(actor + 12016, 0)
+        g.put(actor + 4076, 0)
+        g.put(actor + 5280, 0)
+        g.cpu.mem_write(actor + 5132, struct.pack("<H2xh", 0xC000, 100))
+        set_action(2, 30)
+        g.cpu.mem_write(actor + 10057, b"\x01")
+        tick(ZR, native_pad=True)
+        assert state() == 0x8000 + expected
+        g.cpu.mem_write(actor + 12820, struct.pack("<HBxHHh", 0, 0, 0x8000, 123, 100))
+        assert g.run(BLOCK, actor, 0x8000) == 1 and g.run(BLOCK, actor, 0) == 0
+        assert g.get(actor + 4076) == g.get(actor + 5280) == 0x8000
+        g.cpu.mem_write(actor + 5136, bytes(2))
+        for pc in (0x27E608, 0x27F5D0):
+            g.stub(pc, lambda *_: 0)
+
     set_action(1, 0)
     g.cpu.mem_write(actor + 10057, b"\0")
     tick(native_pad=True)  # Reset to slash while sheathed.
+    reverse_guard(14)
     g.put(actor + 5088, 0)  # No stamina is needed for either window.
     g.put(actor + 10100, 100)
     hp, gauge = g.half(actor + 5078), meter()
@@ -3495,8 +3517,8 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
     tick(held=ZR)
     assert state() == 0  # Holding ZR across recovery does not start another guard.
     tick()
-    tick(ZR)
-    assert state() == 0x8000 + 112
+    reverse_guard(112)
+    print("GU Magnet Spike: drawn walk reversals in both guard modes passed")
     return (slash_counter, impact_assault, impact_guard), effects
 
 

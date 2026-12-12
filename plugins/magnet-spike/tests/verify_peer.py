@@ -135,6 +135,10 @@ def verify_peer(g, local, vtable, part, monster, status, collision, credit, set_
     landing = capture(0)
     set_action(16, 0x8000 + 68)
     repeated_flight = capture(1)
+    # The shock origins below are for a sender facing +Z. Start the
+    # step packets independently of the preceding local guard direction.
+    g.put(local + 4076, 0)
+    g.put(local + 5280, 0)
     set_action(16, 0x8000 + 161)
     step_follow_up = capture(1)
     set_action(16, 0x8000 + 162)

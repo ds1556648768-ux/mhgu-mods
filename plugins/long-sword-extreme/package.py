@@ -53,8 +53,8 @@ def package(dat, romfs):
         hit.parent.mkdir(parents=True, exist_ok=True)
         for selector in (0, 32, 33):
             shutil.copy2(assets / f"blade_{selector}.hts", hit.parent)
-        # One sphere on hunter joint 0. The delayed strike updates its local
-        # coordinates from the marked monster part before native expansion.
+        # The delayed strike reads this sphere's radius and submits its
+        # world center from the marked monster volume on each collision pass.
         hit.write_bytes(struct.pack("<4s5I4H10f", b"HTS\0", 0x20131015, 1, 0, 1, 24,
                                     0, 0, 0, 0, 0., 10., *([0.] * 8)))
         # GU retains the group sizes for collision traversal. The world-contact

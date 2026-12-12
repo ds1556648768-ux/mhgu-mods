@@ -2,7 +2,7 @@
 //! services with its own input, action graph, resources and lifecycle.
 use mhgu_sdk::weapon::{
     controller::{ControllerGroup, Exit, HunterController, Suspend, Update},
-    style::{Style, manual, preload, remote, rules},
+    style::{Style, manual, movement, preload, remote, rules},
 };
 
 /// Same identity and priority in every independently loaded weapon NRO.
@@ -13,6 +13,16 @@ pub const RULES: rules::Rules = rules::Rules {
     deflection: Some(crate::combat::deflection),
     ..rules::Rules::EMPTY
 };
+
+/// World heading for an opener that consumes the free-movement update.
+/// GU 2E5810 normally calls 27F678 before the next collision pass. Sample
+/// the same stick and camera without changing the actor until GU accepts.
+///
+/// # Safety
+/// The actor must be the local quest hunter on the game thread.
+pub unsafe fn ground_facing(actor: u32) -> u16 {
+    unsafe { movement::yaw(actor).wrapping_sub(movement::relative_stick_yaw(actor).unwrap_or(0)) }
+}
 
 pub extern "C" fn draw_sheathe(slot: u16, phase: u8, motion: u32) -> bool {
     matches!((slot, phase, motion), (1, 1, 5002) | (2, 1, 5003))

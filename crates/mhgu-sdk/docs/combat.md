@@ -24,6 +24,10 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 `Monster::hurt_part_joints` 遍历当前有效碰撞行的硬直部位与关节。`drop_material` 在指定世界坐标请求这只怪物的原版掉落物，由 GU 的 rHagi 表、剩余掉落次数和地面检测决定结果。
 
+本地或队员的怪物命中回调可以调用 [VolumeAnchor::from_hit](../src/combat/collision/hurt.rs)，取得命中点和可跨帧保存的受击行挂点。`position_for` 重新核对同区活体、出生身份和受击行，再按 GU 当前姿势展开形状。双关节胶囊按命中点在两端之间的比例跟随，径向偏移限制在当前半径内。挂点失效时返回 `None`。`restrict_contact` 通过 GU `169188` 将已构造的攻击限制到原怪物，部位相交和伤害仍由 GU 判定。
+
+提交世界坐标球体时，[HitShape::single_sphere_radius](../src/combat/collision/shapes.rs) 可读取首组唯一球体的有效半径。若要同步移动世界坐标特效，在绑定释放回调后用 [TrackedUnits::move_world](../src/weapon/style/particle.rs) 更新仍在跟踪的各层，保留发生器进度。
+
 ## 接触与停顿
 
 普通 `Strike::submit` 始终按实际几何执行 GU 碰撞，`MonsterReaction::Topple` 只决定命中后的反应。定向球形攻击可单独绑定目标回调并通过 `Strike::submit_targeted` 提交。[近战接口](../src/weapon/style/action/melee.rs)
@@ -71,6 +75,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 扩展武器可以在私有动作中使用 [`guard::Decision::InPlace`](../src/weapon/style/guard.rs)。风格提供格挡角度与窗口，GU 结算后通过 `GuardResult::on_block` 通知一次，当前动作继续播放，格挡免除伤害、耐力和斩味消耗。
 
 [guard::bind_sharpness](../src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。独立碰撞可用 [`Contact::prepare_fixed_damage`](../src/combat/collision/mod.rs) 提交已经计算的固定物理、属性类型和属性值，再由风格提供世界形状。GU 按当前目标的防御、肉质和猎人归属结算。
+
+独立判定初始化后可调用 [`Contact::set_art_gain`](../src/combat/collision/mod.rs) 设置基础狩技积累值。未设置时沿用构造器写入的值，固定伤害判定默认为 0。GU 在确认命中后计算倍率并检查猎人归属、狩技状态和槽位上限。
 
 `guard::bind_in_place` 让私有防御姿势在生效时提供格挡半角和确认格挡后的结算回调。回调收到相对正面的来袭角、GU 有效防御威力及命中伤害，可请求普通防御受击动作，并返回剩余的削血。攻击排除和防御强化资格由 GU 运行时检查。
 

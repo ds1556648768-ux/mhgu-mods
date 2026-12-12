@@ -353,6 +353,13 @@ def verify_battle(g, callbacks, arc):
         g.run(callbacks["WeaponMeter"], sample, actor)
         return g.half(sample), g.cpu.mem_read(sample + 8, 1)[0]
 
+    def hud_frames():
+        # GU ARM32 Meter.sprites: fuel, crystal, inner arc, outer arc, accel.
+        sprites = [sample + 60 + 24 * slot for slot in range(5)]
+        plate = g.get(sprites[0])
+        assert plate and all(g.get(at) == plate for at in sprites)
+        return tuple(g.half(at + 4) for at in sprites)
+
     def press(held, **kw):
         pad.poll(held, **kw)
         pad.dispatch()
@@ -371,6 +378,7 @@ def verify_battle(g, callbacks, arc):
     assert not changes
     attack(0x20, 0, 1401)
     assert meter() == (100, 0), meter()
+    assert hud_frames() in ((25, 53, 58, 60, 64), (26, 53, 58, 60, 64))
     for frame in (23., 24., 25., 26., 26.):
         g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 100.))
         g.run(WEAPON_DISPATCH, actor)
@@ -382,6 +390,7 @@ def verify_battle(g, callbacks, arc):
     for _ in range(3):
         g.run(callbacks["IndependentMelee"], actor, 21, 0x3F800000, 0)
     assert meter() == (95, 10), meter()
+    assert hud_frames() == (24, 53, 58, 60, 66)
     pause_and_resume(g, actor)
     assert meter() == (95, 10)
     press(0)
@@ -399,11 +408,16 @@ def verify_battle(g, callbacks, arc):
     for _ in range(27):
         g.run(contact, actor, 21, 0x3F800000, 0)
     assert meter()[1] == 100, meter()
+    assert hud_frames() in ((26, 53, 58, 61, 84), (26, 54, 58, 62, 84))
     attack(0x4000, 18, 1422)
+    assert meter() == (100, 100)
+    assert hud_frames() in ((52, 55, 58, 61, 105), (52, 56, 58, 62, 105))
     position = g.get(callbacks["StylePositionState"])
     assert g.run(position, actor) & 0x200
     attack(0x120, 19, 1452)
     assert meter()[1] == 0 and not g.run(position, actor) & 0x200
+    assert hud_frames()[-1] == 64
+    print("Plan D HUD: five layers, partial refill, ready, Full Accel and finisher passed")
     set_action(1, 0)
     g.put(actor + 5060, g.alloc(1500))
     press(0)

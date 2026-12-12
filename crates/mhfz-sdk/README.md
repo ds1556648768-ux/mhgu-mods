@@ -4,7 +4,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind` 在登记成功后绑定规则、预读、收刀、手册、联机回放与模型粒子。 |
+| [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind` 在登记成功后绑定规则、预读、收刀、手册、联机回放与模型粒子。`ground_facing` 供自由态起手读取 GU 行走方向，摇杆回中时保留当前朝向。 |
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。`branch_at_press_time` 可按已记录的按键帧检查接收窗口，再按当前帧检查执行门槛。调用方接管已到执行帧的派生后，可用 `consume_branch` 清除缓冲。 |
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 统一按原版写入语义（取较大值或直接覆盖）在切入成功动作后的下一次源武器更新交付入场保护，`apply_guard_hitstop` 在 GP 卡肉期间暂停无敌倒计时。 |
 | [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |

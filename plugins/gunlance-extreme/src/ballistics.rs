@@ -427,7 +427,8 @@ pub(super) unsafe fn fire(
                 hit.duration = p.duration;
                 hit.repeat = p.repeat;
                 hit.next_hit = 0.;
-                hit.contact.iter().next().unwrap().prepare_fixed_damage(
+                let contact = hit.contact.iter().next().unwrap();
+                contact.prepare_fixed_damage(
                     actor,
                     FixedDamage {
                         physical: p.physical,
@@ -438,6 +439,13 @@ pub(super) unsafe fn fire(
                     },
                     &shape,
                 );
+                // GU pl_w09_000 HDS +38, rows 0..14 by family and 15..19
+                // per Wyvern Fire hit. Count each grouped round once.
+                contact.set_art_gain(match shot.kind {
+                    Kind::Wyvern | Kind::Overload => 50,
+                    _ if direction == 3 => 0,
+                    _ => [20, 40, 30][family] * u16::from(shot.rounds),
+                });
             }
         });
     }

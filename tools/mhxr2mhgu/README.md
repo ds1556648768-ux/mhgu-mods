@@ -8,7 +8,8 @@ cargo run --release --manifest-path tools/mhxr2mhgu/Cargo.toml -- "$MHXR_DAT" "$
 
 - Android 资源根包含 `arc_cmn` 和 `arc_adrd`。工具只在临时目录展开所需的 ARCC v7，使用 FFmpeg 解码 FWSE。源表中 5 个武器音和 20 个共用音按文件名排序，开合音用同一采样的两种音高，最终音库分别为 5、21 个请求。
 - 也接受已展开的 `weapon/acaxe`、`player/mot/w15`、`effect` 和 `sound`，支持原工具的 `ios_v0316` 与 `android_v0282` 贴图补充目录，以及 CAFF 音频。
-- GU 1.4 RomFS 提供 `nativeNX/arc/enemy/em030_00.arc`、`em003_00.arc` 和 `nativeNX/arc/player/quest/w00.arc` 模板。类型图标采用作者随源码提供的 64×64 RGBA 图稿。可把 1280×1024 的 `hud_plan_d_atlas.rgba` 放在 MHXR 数据根，缺省由 [hud.rs](src/hud.rs) 生成 160×64 单元的双槽图集。
+- GU 1.4 RomFS 提供 `nativeNX/arc/enemy/em030_00.arc`、`em003_00.arc` 和 `nativeNX/arc/player/quest/w00.arc` 模板。
+- 转换器编译时嵌入 [64×64 类型图标](icon_64x64.rgba) 和 [Plan D 双槽图集](hud_plan_d_atlas.rgba)。如需自定义 HUD，可用 `$MHXR_DAT/hud_plan_d_atlas.rgba` 覆盖内置图集。格式为 1280×1024 的无头 RGBA8，按 8 列、16 行排列 160×64 的单元。
 
 ## 输出与特效
 

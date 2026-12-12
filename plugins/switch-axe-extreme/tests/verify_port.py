@@ -283,6 +283,40 @@ def main(*, distance_only=False):
                 g.cpu.mem_write(actor + 5136, b"\0\0")
                 frame(10)
                 assert state() == slash + offset, (owner, recovery, yaw, state())
+    # Walk freely between monster charges. The new direction can arrive on
+    # the guard update, before GU has run its walk handler for that input.
+    g.cpu.hook_del(g.traps.pop(0x27F5D0))
+    g.cpu.mem_write(actor + 11990, b"\x01")
+    g.put(actor + 12016, 0)
+    g.put(inputs + 16, 0)
+    for guard in (89, 91):
+        g.put(actor + 4076, 0)
+        g.put(actor + 5280, 0)
+        set_action(16, 0x8000 + guard)
+        frame(0)
+        for i, facing in enumerate((0, 0x8000, 0)):
+            if i:
+                frame(180)
+                assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
+                set_action(2, 30)
+                g.put(actor + 9488, 0)
+                g.put(actor + 11072, 0)
+                g.cpu.mem_write(actor + 5132, struct.pack("<H2xh", facing + 0x4000, 100))
+                g.put(inputs + 36, 1)
+                frame(4)
+                g.put(inputs + 36, 0)
+                g.cpu.mem_write(actor + 5136, bytes(2))
+            frame(8)
+            assert state() == guard and g.run(0x2A680C, actor) == 0
+            assert g.run(BLOCK, actor, facing) == 1, (guard, i, g.get(actor + 4076), g.get(actor + 5280))
+            assert g.get(actor + 4076) == g.get(actor + 5280) == facing
+            assert g.run(BLOCK, actor, facing ^ 0x8000) == 0
+            g.cpu.mem_write(actor + 12824, struct.pack("<H", facing))
+            assert impact(123) == 1 and g.get(damage) == 0
+            frame(8)
+            assert state() == guard + 1
+    g.stub(0x27F5D0, lambda *_: 0)
+    print("GU switch axe: absorption after recovery and walk reversal in both forms passed")
     g.stub(0x27E608, lambda *_: 0)
     g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
     print("GU absorption: stock w08 rejection, guard window, facing, axe and sword recoil follow-ups passed.")

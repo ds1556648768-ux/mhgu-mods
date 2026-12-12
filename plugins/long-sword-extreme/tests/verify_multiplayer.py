@@ -100,12 +100,17 @@ def replay(*, counter_only=False):
         groups[asset] = g.get(g.get(asset + 104))
         assets["player\\hit\\frontier_ls\\" + path.stem] = asset
     g.stub(getter, lambda asset, i, *_: groups[asset] if i == 0 else 0)
-    g.stub(
-        load,
-        lambda _, kind, name, __: (
-            assets.get(g.string(name), 0) if kind == 0x1857810 else 0
-        ),
-    )
+    pel = g.alloc(112)
+    lmt = g.alloc(176)
+
+    def load_resource(_, kind, name, __):
+        if kind == 0x1889FDC:
+            return pel
+        if kind == 0x2125210 and g.string(name) == r"player\mot\frontier_ls\4":
+            return lmt
+        return assets.get(g.string(name), 0) if kind == 0x1857810 else 0
+
+    g.stub(load, load_resource)
     model = g.alloc(100)
 
     def hunter(i):
@@ -465,21 +470,45 @@ def replay(*, counter_only=False):
         assert g.get(hit + 132) == assets[r"player\hit\frontier_ls\discharge"]
         assert g.cpu.mem_read(hit + 87, 1) == b"\0"
         assert g.cpu.mem_read(hit + 108, 1) == b"\0"
-    # Both hunters attach a release finisher to their own target. The shared
-    # HTS must be positioned for each contact during GU's expansion pass.
-    other, other_status, bone, enemy_mgr = (g.alloc(n) for n in (48000, 26000, 64, 64))
+    # Each peer owns a different target and world sphere, sharing one read-only HTS.
+    other, other_status, bone, enemy_mgr = (g.alloc(n) for n in (48000, 26000, 64, 68))
     g.put(other, monster_vt)
     g.put(other + 5160, other_status)
     byte(other_status + 437, 1)
     g.put(0x1851FE0, enemy_mgr)
     targets = (monster, other)
     g.cpu.hook_del(g.traps.pop(0x5CEB4))
-    g.stub(0x5CEB4, lambda _, index, *__: targets[index] if index < 2 else 0)
     g.cpu.mem_write(bone, struct.pack("<16f", *(float(i % 5 == 0) for i in range(16))))
-    get_bone = g.alloc(4)
+    get_type, dti, get_bone = g.alloc(4), g.alloc(32), g.alloc(4)
+    tip, other_bone = g.alloc(64), g.alloc(64)
+    g.put(monster_vt + 20, get_type)
+    g.put(dti + 4, g.get(0x1898674))
+    g.stub(get_type, lambda *_: dti)
     g.put(monster_vt + 208, get_bone)
-    g.stub(get_bone, lambda *_: bone)
+    def joint(who, index, *_):
+        if who == other:
+            return other_bone
+        return tip if index == 9 else bone
+
+    g.stub(get_bone, joint)
+    for matrix in (tip, other_bone):
+        g.cpu.mem_write(matrix, bytes(g.cpu.mem_read(bone, 64)))
+    number(other_bone + 48, 600.)
     g.stub(g.get(w07 + 208), lambda *_: bone)
+    for index, target in enumerate(targets):
+        g.put(enemy_mgr + 28 + 4 * index, target)
+        byte(target + 46585, 1)
+        byte(target + 30290, 1)
+        byte(target + 4180, 1)
+        body = g.get(target + 5160)
+        byte(body + 416, 1)
+        number(body + 428, 1.)
+        number(body + 432, 1.)
+        g.put(body + 880, 2000)
+    number(part + 16, 30.)
+    release = assets[r"player\hit\frontier_ls\release"]
+    hts_row = g.get(g.get(groups[release] + 8))
+    original_row = bytes(g.cpu.mem_read(hts_row, 48))
     for i, p in enumerate(peers):
         receive(p, 76)
         number(p + 1280, 0)
@@ -491,12 +520,14 @@ def replay(*, counter_only=False):
         g.cpu.mem_write(hit + 32, struct.pack("<3f", 30 + i * 600, 0, 0))
         g.run(g.hooks[0x119F574], p, hit, targets[i], 1)
         number(p + 1280, 148)
-    followups = [
-        h
-        for h in collect()
-        if g.get(h + 132) == assets[r"player\hit\frontier_ls\release"]
-    ]
+    # Only the second joint matrix rotates and doubles in scale. Its body
+    # sphere has no 0x1000 flag, so GU keeps the original 30-unit radius.
+    g.cpu.mem_write(other_bone, struct.pack(
+        "<16f", 0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 600, 0, 0, 1))
+    expected_centers = ((30., 0., 0.), (600., 0., -30.))
+    followups = [h for h in collect() if g.get(h + 132) == release]
     assert len(followups) == 2
+    assert g.cpu.mem_read(hts_row, 48) == original_row
     for h in followups:
         assert g.cpu.mem_read(h + 87, 1) == b"\0"
         assert g.cpu.mem_read(h + 108, 1) == b"\0"
@@ -506,16 +537,92 @@ def replay(*, counter_only=False):
             and g.run(0x169878, h, targets[1 - i]) == 0
         )
         offset = 8240 + 32 * g.get(h + 28)
-        assert struct.unpack("<B3x4f", g.cpu.mem_read(collision + offset, 20)) == (
-            1,
-            10.0,
-            30.0 + 600 * i,
-            0.0,
-            0.0,
-        )
+        shape = struct.unpack("<B3x4f", g.cpu.mem_read(collision + offset, 20))
+        assert shape == (1, 10., *expected_centers[i]), shape
     print(
         "Concurrent delayed release hits kept their separate target monster and impact position"
     )
+    # GU body kind 2 spans two independent joints. Hit near the moving
+    # end, then bend the limb without moving the first joint or the hunter.
+    p = peers[0]
+    # Playback above stubs 53A06C with raw clip IDs. Bind the actual bank
+    # for the collision pass, which distinguishes frame 148 from an early exit.
+    table = g.alloc(408)
+    g.put(lmt + 80, 1)
+    g.put(lmt + 100, table)
+    half(table + 6, 100)
+    g.put(table + 8 + 4 * 48, g.alloc(64))
+    g.stub(0x957400, lambda who, res, bank, _: g.put(who + 3844 + 4 * bank, res))
+    packed = g.run(g.get(descriptor + 8), p, 0x10000 | 1448)
+    assert packed == 0xF30
+    g.cpu.hook_del(g.traps.pop(0x53A06C))
+    g.stub(0x53A06C, lambda who, *_: half(who + 1204, packed) or 1)
+    receive(p, 84)
+    for frame in (0, 12):
+        number(p + 1280, frame)
+        g.run(0x282DA8, p)
+    blade = p + 12320
+    g.put(w07 + 148, g.hooks[0x119F574])
+    g.cpu.mem_write(part, struct.pack("<3H", 8, 9, 2))
+    g.cpu.mem_write(part + 16, struct.pack("<7f", 20, -150, 45, 150, 50, 45, 150))
+    half(g.get(p + 5060) + 800, 100)
+    g.put(status + 880, 2000)
+
+    def settle(contact):
+        before = g.get(status + 880)
+        g.run(0x16C0C0, collision, contact, monster)
+        g.run(0x97DDC, monster)
+        g.run(0x9D67C, monster)
+        return before - g.get(status + 880)
+
+    g.put(collision + 8224, blade)
+    g.put(blade + 44, 0)
+    g.run(g.hooks[COLLISION_PASS], collision)
+    # Observe deferred particle overrides and one live generator through GU 32A45C.
+    byte(session + 77, 1)
+    g.put(pel + 80, 1)
+    g.put(0x188A0D4, g.alloc(160))
+    g.put(0x2126F48, g.alloc(16))
+    handle = g.alloc(16)
+    units = []
+    g.stub(0x3268D8, lambda *_: handle)
+    g.stub(0x326C78, zero)
+    g.stub(0x3288C4, lambda size, alignment, *_: g.alloc(size, alignment))
+    g.stub(0x3267D0, lambda _, unit, *__: units.append(unit) or 1)
+
+    def xyz(address):
+        return struct.unpack("<3f", g.cpu.mem_read(address, 12))
+
+    assert settle(blade) == 5
+    assert g.get(blade + 172) == part
+    assert xyz(blade + 32) == (0., 25., 150.)
+    assert len(units) == 12 and all(xyz(unit + 304) == xyz(blade + 32) for unit in units)
+    retired, *mark = units
+    units.clear()
+    g.run(g.hooks[0x32A104], retired)
+    generator = g.alloc(96)
+    g.put(mark[0] + 336, generator)
+    number(tip + 52, 100)
+    number(p + 1280, 147)
+    assert all(g.get(h + 132) != release for h in collect())
+    assert not units and xyz(generator + 64) == (0., 100., 150.)
+    assert all(xyz(unit + 304) == xyz(generator + 64) for unit in mark)
+    assert xyz(retired + 304) == (0., 25., 150.)
+    g.put(mark[0] + 336, 0)
+    number(tip + 52, 200)
+    number(p + 1280, 148)
+    follow, = [h for h in collect() if g.get(h + 12) == p and g.get(h + 132) == release]
+    sphere = collision + 8240 + 32 * g.get(follow + 28)
+    center = xyz(sphere + 8)
+    damage = settle(follow)
+    assert damage == 180, (center, damage)
+    assert center == (0., 175., 150.), center
+    assert units and all(xyz(unit + 304) == center for unit in units)
+    assert all(g.cpu.mem_read(unit + 48, 1) == b"\x02" for unit in mark)
+    assert g.cpu.mem_read(retired + 48, 1) == b"\0"
+    assert follow not in collect()
+    assert credit[-1] == (0, roster.index(p), 180)
+    print("GU delayed release followed the bending limb through native damage and player credit")
     print(
         "Concurrent peer instant slashes, departure and weapon-switch cleanup, two discharge waves per peer passed"
     )

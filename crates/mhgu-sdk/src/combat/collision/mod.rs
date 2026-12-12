@@ -173,6 +173,13 @@ impl<'a> Contact<'a> {
         self.set_window(0., damage.duration);
     }
 
+    /// Override the base Hunter Art gain after contact initialization.
+    /// GU 168960 (HDP +48) and 168E98 (HDS +38) populate this signed
+    /// halfword. GU 1722C0 applies multipliers and credits confirmed hits.
+    pub fn set_art_gain(self, amount: u16) {
+        self.0.set(Field::at(156), amount.min(i16::MAX as u16));
+    }
+
     /// Supply native or imported hitstop after GU initializes the contact.
     pub fn set_attacker_hitstop(self, hitstop: u8) {
         let value = unsafe { crate::weapon::style::action::hitstop::contact_value(hitstop) };
