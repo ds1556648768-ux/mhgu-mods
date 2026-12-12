@@ -193,7 +193,7 @@ impl Replay {
                 if self.airborne {
                     action::start_airborne_weapon_state(actor);
                 } else {
-                    action::start_weapon_state(actor);
+                    crate::battle::start_ground(actor, state);
                 }
             }
             self.cursor = Some(program::cursor(state));

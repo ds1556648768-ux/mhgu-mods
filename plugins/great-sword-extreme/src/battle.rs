@@ -463,6 +463,9 @@ impl Battle {
                 u32::from(!matches!(state, DASH | DEFLECTION)),
                 0
             );
+            if state == BRAKE {
+                movement::keep_upright(p);
+            }
             native!(0x2a2560, p, 1);
             if matches!(state, 13 | 20 | 38 | 47) {
                 native!(0x2a264c, p, 1); // GU draw-attack bookkeeping/skills

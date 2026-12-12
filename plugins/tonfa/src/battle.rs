@@ -607,7 +607,12 @@ impl Battle {
         if self.airborne && !matches!(id, 11 | 12 | 23) {
             unsafe { start_airborne(actor) }
         } else {
-            unsafe { action::start_weapon_state(actor) }
+            unsafe {
+                action::start_weapon_state(actor);
+                if matches!(id, program::SPRINT | program::BRAKE) {
+                    movement::keep_upright(actor);
+                }
+            }
         }
         let mut cursor = program::cursor(id);
         if local && id == program::SPRINT {

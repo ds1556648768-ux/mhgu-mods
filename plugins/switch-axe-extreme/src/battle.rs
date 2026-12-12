@@ -419,6 +419,9 @@ impl Battle {
                 self.gauges.sword = true;
             }
             native!(0x282fd8, actor, 0, u32::from(sprint.is_none()), 0);
+            if matches!(id, AXE_BRAKE | SWORD_BRAKE) {
+                movement::keep_upright(actor);
+            }
             if let Some(form) = sprint {
                 self.sprint_form = form;
                 self.gauges.sword = form == SprintForm::Sword;

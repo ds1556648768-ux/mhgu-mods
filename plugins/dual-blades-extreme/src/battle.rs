@@ -380,6 +380,9 @@ impl Battle {
                 u32::from(!sprint),
                 0
             );
+            if state == BRAKE {
+                movement::keep_upright(actor);
+            }
             if was_sheathed
                 && matches!(
                     state,

@@ -766,11 +766,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             if matches!(state, ACT_DRAW_SLASH | ACT_DRAW_BURST | ACT_DRAW_JET_DASH) {
                 unsafe { action::set_weapon_drawn(actor, true) };
             }
-            if starts_airborne(state) {
-                unsafe { action::start_airborne_weapon_state(actor) };
-            } else {
-                unsafe { action::start_weapon_state(actor) };
-            }
+            unsafe { start_movement(actor, state) };
             let (clip, start, blend) = initial_clip_start_blend(state, combo3_left);
             let packed = unsafe { motion::play(actor, clip, start, blend) };
             match state {
@@ -1146,8 +1142,19 @@ unsafe fn set_hatch(actor: u32, new_slot: u8, b: &mut BattleState) {
     }
 }
 
-fn starts_airborne(id: u8) -> bool {
-    matches!(id, ACT_DASH_FALL | ACT_AIR_DASH_SLASH | ACT_BURST_FALL_LOOP)
+unsafe fn start_movement(actor: u32, id: u8) {
+    if matches!(id, ACT_DASH_FALL | ACT_AIR_DASH_SLASH | ACT_BURST_FALL_LOOP) {
+        unsafe { action::start_airborne_weapon_state(actor) };
+        return;
+    }
+    unsafe { action::start_weapon_state(actor) };
+    if matches!(
+        id,
+        ACT_JET_DASH_START | ACT_DRAW_JET_DASH | ACT_CHARGED_DASH_START
+            | ACT_JET_DASH_LOOP | ACT_DASH_PIVOT | ACT_JET_DASH_BRAKE
+    ) {
+        unsafe { movement::keep_upright(actor) };
+    }
 }
 
 /// Exact V5 per-hit `(fuel_recovery, accel_recovery)` profile for every action.
@@ -1602,13 +1609,8 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         unsafe { action::set_weapon_drawn(actor, true) };
     }
 
-    if starts_airborne(id) {
-        unsafe { action::start_airborne_weapon_state(actor) };
-        b.air_vel_y = 0.0;
-    } else {
-        unsafe { action::start_weapon_state(actor) };
-        b.air_vel_y = 0.0;
-    }
+    unsafe { start_movement(actor, id) };
+    b.air_vel_y = 0.0;
 
     // Startup facing rules:
     // - Burst Charge: ZERO turning! Post-charge release (`1420`/`1452`): ±60° (`0x2AAB`).

@@ -269,6 +269,9 @@ impl Battle {
             }
             write(a, 5, 1u8);
             native!(0x282fd8, a, 0, u32::from(state != program::SPRINT), 0);
+            if state == program::BRAKE {
+                movement::keep_upright(a);
+            }
             self.ignition_release = None;
             if state == program::HEAT_BLADE {
                 self.ignition_blade_started = false;

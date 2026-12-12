@@ -53,6 +53,15 @@ const RESERVED: u32 = (1 << REPEL)
     | (1 << BOOST)
     | (1 << GUARD);
 
+pub(super) unsafe fn start_ground(actor: u32, state: u8) {
+    unsafe {
+        action::start_weapon_state(actor);
+        if matches!(state, 40..=42 | 44..=46) {
+            movement::keep_upright(actor);
+        }
+    }
+}
+
 fn ground_step(state: u8) -> bool {
     matches!(
         state,
@@ -538,7 +547,7 @@ impl Battle {
                 flight.follow_up(id);
                 action::start_airborne_weapon_state(actor);
             } else {
-                action::start_weapon_state(actor);
+                start_ground(actor, id);
                 self.flight = None;
                 if let Some(range) = mark_range(id) {
                     let Some(aim) = aim else {

@@ -598,6 +598,17 @@ pub unsafe fn attack_turn_yaw(actor: u32) -> Option<u16> {
 
 pub const CLIMBS: &[u16] = &[137, 138, 139];
 
+/// Keep a ground motion upright like GU walking (2E5810) and idle (2CD7A4).
+/// 282FD8 enables slope alignment together with root motion. Clear only the
+/// alignment bit so 2E91FC eases pitch and roll back without losing travel.
+/// # Safety
+/// Call after configuring movement for a live quest hunter's current action.
+pub unsafe fn keep_upright(actor: u32) {
+    let clear: unsafe extern "C" fn(u32, u32, u32, u32) =
+        unsafe { core::mem::transmute(entry(0x28321c)) };
+    unsafe { clear(actor, 0, 0x0010_0000, 0) };
+}
+
 /// Bind GU's drawn terrain commands for a controller-owned ground run.
 /// # Safety
 /// Call on the local quest hunter after starting the weapon state.

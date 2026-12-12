@@ -26,6 +26,25 @@ def custom(state):
     return 16, 0x8000 | state
 
 
+def brake_motion(plugin, clip):
+    nx = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX"
+    bank, slot = divmod(clip - 1000, 100)
+    archives = {
+        "magnet-spike": ("frontier/magnet_spike", "frontier_ms"),
+        "tonfa": ("frontier/tonfa", "frontier_tf"),
+        "accel-axe": ("xr/accel_axe", "xr_ax"),
+    }
+    if plugin in archives:
+        path, namespace = archives[plugin]
+        arc = assets(nx / f"arc/{path}.arc")
+        lmt = arc[rf"player\mot\{namespace}\{bank}", 0x76820D81]
+    else:
+        lmt = next(nx.glob(f"player/mot/*/{bank}.lmt")).read_bytes()
+    offset, = struct.unpack_from("<I", lmt, 8 + 4 * slot)
+    assert offset, (plugin, clip)
+    return lmt, struct.unpack_from("<I", lmt, offset + 8)[0] - 1
+
+
 def replay(elf, plugin, weapon, vtable, case, elapsed):
     brake, clip, sprint, continuation = case
     g, actor, _, descriptor, _ = load_hunter(elf, plugin, weapon, vtable)
@@ -56,15 +75,7 @@ def replay(elf, plugin, weapon, vtable, case, elapsed):
     g.cpu.mem_write(actor + 28, struct.pack("<f", elapsed))
     g.put(actor + 10057, 1)
 
-    nx = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX"
-    bank, slot = divmod(clip - 1000, 100)
-    if plugin == "magnet-spike":
-        arc = assets(nx / "arc/frontier/magnet_spike.arc")
-        lmt = arc[rf"player\mot\frontier_ms\{bank}", 0x76820D81]
-    else:
-        lmt = next(nx.glob(f"player/mot/*/{bank}.lmt")).read_bytes()
-    offset, = struct.unpack_from("<I", lmt, 8 + 4 * slot)
-    last = struct.unpack_from("<I", lmt, offset + 8)[0] - 1
+    lmt, last = brake_motion(plugin, clip)
     if plugin == "great-sword-extreme":
         # The great sword encoder resolves this bank through the LMT cache.
         manager, table, load, resource, data = [g.alloc(n) for n in (16, 52, 4, 112, len(lmt))]
