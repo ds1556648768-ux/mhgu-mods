@@ -970,7 +970,7 @@ def replay():
         verify_evade(g, actor, callbacks[b"StyleAttackPassV1"], evasion, charge, evade_bonus,
                      serial=124, boosts=True, retire_first=True)
 
-    emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade)
+    emits, routes, sounds = verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, local_hit, evade, tick)
     # Standing draw (1002) extends both pistons at frame 10; guard (32:0) selects
     # guard length; standing sheathe (1003) retracts right at 38 and left at 66
     # without snapping to slot 1 when drawn clears.
@@ -1236,7 +1236,7 @@ def verify_contact_stop(g, rule):
             assert got == (2 if full else int(bool(slow)), 2. * (full + slow)), (ratio, ticks, got)
 
 
-def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, hit, evade):
+def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, archive, hit, evade, tick):
     from unicorn.arm_const import UC_ARM_REG_SP
 
     def stub(address, callback):
@@ -1457,6 +1457,50 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     # setup_controller shortcuts the table runner for earlier battle tests.
     g.cpu.hook_del(g.traps.pop(COMMAND_UPDATE))
     roll = native_ground_table(g)
+    transition_input = g.alloc(40)
+    for transition in ((1, 1), (1, 2), (1, 3), (32, 2), (32, 3), (32, 4), (32, 5), (32, 8)):
+        set_action(*transition)
+        g.put(actor + 10057, 1)
+        g.put(actor + 9384, 0)
+        pad.poll(0)
+        g.put(actor + 9384, roll)
+        g.cpu.mem_write(actor + 5, b"\x01")
+        g.cpu.mem_write(actor + 9392, b"\x01")
+        pad.poll(b)
+        assert not g.cpu.mem_read(actor + 9392, 1)[0], transition
+        g.run(0x285DE4, actor, 4)
+        g.run(COMMAND_UPDATE, actor)
+        for slot in (6, 7):
+            assert not g.run(CHANGE_ACTION, actor, 1, slot, 0), (transition, state())
+        assert state() == transition, (transition, state())
+        assert not g.half(actor + 5108) & b
+        g.run(tick, actor, transition_input)
+        assert state() == transition
+        set_action(1, 0)
+        buttons(0, 2)
+        assert state() == (16, 0x8000 | 202), (transition, state())
+    g.put(actor + 9384, 0)
+    for elapsed in (1., 2.):
+        for held, delay, expected in ((b | r, 2, (16, 0x8000 | 11)), (b, 6, (1, 0))):
+            set_action(32, 3)
+            g.put(actor + 10057, 1)
+            pad.poll(0, elapsed=elapsed)
+            for _ in range(int(delay / elapsed)):
+                pad.poll(held, elapsed=elapsed)
+                assert g.half(actor + 5108) & (r | b) == held & r
+                g.run(tick, actor, transition_input)
+                assert state() == (32, 3)
+            set_action(1, 0)
+            pad.poll(0, elapsed=elapsed)
+            pad.dispatch()
+            assert state() == expected, (elapsed, held, delay, state())
+    set_action(1, 0)
+    g.put(actor + 10057, 0)
+    pad.poll(b)
+    assert g.half(actor + 5108) & b
+    assert g.run(CHANGE_ACTION, actor, 1, 6, 0) and state() == (1, 6)
+    pad.poll(0)
+    print("Tonfa draw and guard transitions: late rolls blocked, B/R+B expiry and sheathed roll passed")
     for before_state, after_state in (((1, 0), (2, 30)), ((32, 0), (32, 1))):
         set_action(*before_state)
         g.put(actor + 10057, 1)

@@ -61,6 +61,10 @@ pub fn guard_stance(action: (u16, u16)) -> bool {
     matches!(action, (32, 0 | 1 | 6 | 9))
 }
 
+fn evade_transition(action: (u16, u16)) -> bool {
+    matches!(action, (1, 1..=3) | (32, 2..=5 | 8))
+}
+
 pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
     let current = unsafe { action::current(actor) };
     let drawn = unsafe { action::weapon_drawn(actor) };
@@ -74,7 +78,8 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
             | ((actor + 5124) as *const u16).read()
     };
     let item_selector = unsafe { input::item_selector_owns_buttons(actor, pad) };
-    let allowed = (free || private.is_some())
+    let transition = drawn && evade_transition(current);
+    let allowed = (free || private.is_some() || transition)
         && !item_selector
         && !(pad.held | pad.pressed | pad.released == 0 && raw != 0)
         && unsafe { *((actor + 9493) as *const u8) & 4 == 0 };
@@ -94,7 +99,9 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
             )
         };
         let same = q.drawn == drawn
-            && (ground(q.action) && ground(current) || sprint(q.action) && sprint(current));
+            && (ground(q.action) && ground(current)
+                || sprint(q.action) && sprint(current)
+                || drawn && evade_transition(q.action) && ground(current));
         if q.actor != actor || (q.action != current && !same) || !allowed {
             q.pending = EMPTY;
             q.ready = EMPTY;
@@ -109,7 +116,9 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
             return;
         }
         let special = unsafe { input::special_attack_mask() };
-        let faces = if drawn {
+        let faces = if transition {
+            B
+        } else if drawn {
             X | A | B | Y | SPECIAL | special
         } else {
             X | A
@@ -144,7 +153,11 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
             && (q.pending.held & (X | A) == X | A
                 || q.pending.keys & (B | Y | SPECIAL | special) != 0);
         let mut pass = 0;
-        if q.ready.keys == 0
+        if transition && q.left <= 0. {
+            q.pending = EMPTY;
+        }
+        if !transition
+            && q.ready.keys == 0
             && q.pending.keys != 0
             && (chord || q.left <= 0. || pad.held & q.pending.keys == 0)
         {
@@ -159,7 +172,8 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
             }
         }
         q.pass = (q.pass & !fresh & pad.held) | pass;
-        let hide = (faces & !q.pass) | if drawn && current.0 != 32 { R } else { 0 };
+        let hide_shoulder = drawn && !transition && current.0 != 32;
+        let hide = (faces & !q.pass) | if hide_shoulder { R } else { 0 };
         pad.held = (pad.held & !hide) | pass;
         pad.pressed = (pad.pressed & !hide) | pass;
         pad.previous_pressed &= !hide;
