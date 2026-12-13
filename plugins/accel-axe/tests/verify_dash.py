@@ -222,7 +222,67 @@ def verify_grip_handoff(g, actor, socket, clip, poses, pelvis):
     print(f"XR {clip} transfer and blade path passed on both rigs at 30/60 Hz and both speeds")
 
 
+def verify_gaits(arc):
+    lmt = arc[r"player\mot\xr_ax\0", KINDS[".lmt"]]
+    slot = 26
+    header, = struct.unpack_from("<I", lmt, 8 + 4 * slot)
+    table, count, frames, restart = struct.unpack_from("<4I", lmt, header)
+    assert (frames, restart) == (139, 115)
+    tracks = {}
+    for row in range(table, table + 36 * count, 36):
+        fmt, usage, _, bone, _, size, data = struct.unpack_from("<4BfII", lmt, row)
+        assert size == 8 * frames and fmt == (6 if usage == 0 else 4)
+        tracks[usage, bone] = data, struct.unpack_from("<I", lmt, row + 32)[0]
+
+    def position(usage, bone, frame):
+        data, ext = tracks[usage, bone]
+        values = struct.unpack_from("<3H", lmt, data + frame * 8)
+        scale = struct.unpack_from("<3f", lmt, ext)
+        base = struct.unpack_from("<3f", lmt, ext + 16)
+        return tuple(b + s * v / 65535 for b, s, v in zip(base, scale, values))
+
+    pelvis, lean, wrist, feet = [], [], [], {14: [], 17: []}
+    travel = 0.
+    metrics = []
+    for f in range(frames):
+        q = {j: rotations(lmt, addr, f) for (u, j), (addr, _) in tracks.items() if u == 0}
+        root = position(4, 255, f)
+        assert abs(root[2] - travel) < .05
+        t = min(1., max(0., (f + .5 - 20.) / 72.))
+        coast = min(1., max(0., (f + .5 - 70.) / 38.))
+        travel += 528.0172 * (1.1 - .3*t*t*(3-2*t) - .2*coast*coast*(3-2*coast)) / 23
+        hip = position(1, 0, f)
+        pelvis.append(hip[1])
+        lean.append(torso_tilt(q)[1])
+        edge, hand = edge_and_wrist(q, hip)
+        assert edge[1] > 15, (slot, f, edge)
+        wrist.append(hand[2])
+        for leg, side in ((14, 10), (17, -10)):
+            x, y, z = rotate(q[leg+1], (0, -36, 0))
+            x, y, z = rotate(q[leg], (x, y-40, z))
+            delta = rotate(q[0], (x + side, y-18.6, z))
+            feet[leg].append(tuple(a+b+c for a, b, c in zip(root, hip, delta)))
+        if f == restart:
+            first, first_hip = q, hip
+        if f % 23 == 22:
+            metrics.append((sum(pelvis[-23:])/23, sum(lean[-23:])/23,
+                            max(wrist[-23:])-min(wrist[-23:]), max(p[1] for p in feet[17][-23:])))
+    assert math.dist(first_hip, hip) < .01
+    for j in q:
+        assert abs(sum(a*b for a, b in zip(q[j], first[j]))) > .99999
+    for leg, center in ((14, 10), (17, 20)):
+        pts = feet[leg]
+        for c in range(center, frames, 23):
+            assert 9 < min(p[1] for p in pts[c-2:c+3]) < 11
+            assert max(math.dist(pts[c], pts[f]) for f in (c-1, c+1)) < 1.4
+    high, normal, low = metrics[0], metrics[2], metrics[-1]
+    assert high[0] < normal[0] < low[0]
+    assert all(high[i] > normal[i] > low[i] for i in (1, 2, 3)), metrics
+    print("XR gait loops: stride, foot contacts, lean, arm swing and blade clearance passed")
+
+
 def verify_recovery_poses(arc, g, actor, socket):
+    verify_gaits(arc)
     endpoints = {}
     for clip, expected in {**DRAWN_FRAMES, 1451: 77, 1454: 45}.items():
         bank, slot = divmod(clip - 1000, 100)

@@ -42,7 +42,7 @@ static STYLE: Style = Style {
     request: None,
     actions: battle::ACTIONS,
     guard: None,
-    commands: None,
+    commands: Some(battle::run_commands),
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]

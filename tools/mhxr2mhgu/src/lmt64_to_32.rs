@@ -13,6 +13,7 @@
 //!     `q_1_gu(f) = inv(q_13_xr(f)) * q_1_xr(f)`
 //!   which reproduces every single bone's 3D world position and orientation to <0.04 cm.
 mod burst_sweep;
+mod gait;
 mod ground_dash;
 mod recovery;
 
@@ -366,40 +367,6 @@ fn enforce_continuity(samples: &mut [Quat]) {
     }
 }
 
-/// Keep the native 528 cm stride of the 23-frame jet dash loop.
-const DASH_1026_STRIDE_SCALE: f32 = 1.0;
-
-fn resample_1026_quat(src: &[Quat], _smooth_legs: bool) -> Vec<Quat> {
-    let mut ring: Vec<Quat> = src.to_vec();
-    enforce_continuity(&mut ring);
-    let mut closing = ring[0];
-    if ring.last().unwrap().dot(closing) < 0.0 {
-        closing = closing.neg();
-    }
-    ring.push(closing);
-    ring
-}
-
-fn resample_1026_vec3(src: &[[f32; 3]], is_root: bool, src_end_pos: [f32; 3]) -> Vec<[f32; 3]> {
-    let n = src.len().max(1);
-    if is_root {
-        let scaled = [
-            src_end_pos[0] * DASH_1026_STRIDE_SCALE,
-            src_end_pos[1] * DASH_1026_STRIDE_SCALE,
-            src_end_pos[2] * DASH_1026_STRIDE_SCALE,
-        ];
-        let mut out = Vec::with_capacity(n + 1);
-        for k in 0..=n {
-            let t = k as f32 / n as f32;
-            out.push([scaled[0] * t, scaled[1] * t, scaled[2] * t]);
-        }
-        return out;
-    }
-    let mut ring: Vec<[f32; 3]> = src.to_vec();
-    ring.push(ring[0]);
-    ring
-}
-
 fn ease(frame: usize, from: usize, to: usize) -> f32 {
     let t = (frame.saturating_sub(from) as f32 / (to - from) as f32).min(1.);
     t * t * (3. - 2. * t)
@@ -409,6 +376,7 @@ enum Edit<'a> {
     Original,
     DrawnRecovery { clip: usize, idle: &'a Pose },
     GroundDash(&'a GroundDash),
+    Run,
     BurstSweep,
 }
 
@@ -836,27 +804,30 @@ impl BankBuilder {
         // Clip-specific conversion rules:
         // - `1410` (Air A 360° corkscrew dive, `nf == 13, loop == 0`): preserve EXACT 13f lossless spin
         //   WITHOUT flipping the wrap hemisphere (raw f12->f0 is already 13.3° in the SAME hemisphere!).
-        // - 1026: retain the native jet dash stride. Runtime sets the playback rate.
         let is_spin_dive_1410 = retarget_pelvis && loop_frame == 0 && frame_cnt == 13;
-        let is_jet_dash_1026 = retarget_pelvis && loop_frame == 0 && frame_cnt == 23;
-        let close_loop = retarget_pelvis
-            && loop_frame == 0
-            && frame_cnt >= 2
-            && !is_spin_dive_1410
-            && !is_jet_dash_1026;
+        let gait = if let Edit::Run = edit {
+            ensure!(retarget_pelvis && loop_frame == 0 && frame_cnt == 23);
+            Some(gait::run(src, src_end_pos[2])?)
+        } else {
+            None
+        };
+        let close_loop = retarget_pelvis && loop_frame == 0 && frame_cnt >= 2 && !is_spin_dive_1410;
 
         let bridge = matches!(edit, Edit::BurstSweep);
-        let out_frame_cnt = if bridge {
+        let out_frame_cnt = if gait.is_some() {
+            gait::FRAMES as u32
+        } else if bridge {
             burst_sweep::FRAMES as u32
         } else if ground_dash.is_some() {
             GroundDash::FRAMES as u32
-        } else if is_jet_dash_1026 {
-            frame_cnt + 1
         } else {
             frame_cnt + u32::from(close_loop)
         };
 
-        let process_rot = |mut samples: Vec<Quat>, bid: u8| -> Vec<Quat> {
+        let process_rot = |mut samples: Vec<Quat>| -> Vec<Quat> {
+            if gait.is_some() && samples.len() == 23 {
+                samples = samples.into_iter().cycle().take(gait::FRAMES).collect();
+            }
             // Do NOT force antipodal sign negation on `1410`'s 360° corkscrew spin (keeps wrap seamless!)
             if !is_spin_dive_1410 {
                 enforce_continuity(&mut samples);
@@ -864,11 +835,7 @@ impl BankBuilder {
             if ground_dash.is_some() {
                 return GroundDash::extend_recovery(&samples, Quat::slerp);
             }
-            if is_jet_dash_1026 {
-                let is_leg = (14..=19).contains(&bid);
-                return resample_1026_quat(&samples, is_leg);
-            }
-            if close_loop && !samples.is_empty() {
+            if close_loop && gait.is_none() && !samples.is_empty() {
                 let mut closing = samples[0];
                 if samples.last().unwrap().dot(closing) < 0.0 {
                     closing = closing.neg();
@@ -878,11 +845,20 @@ impl BankBuilder {
             samples
         };
 
-        let process_vec3 = |mut samples: Vec<[f32; 3]>, is_root: bool| -> Vec<[f32; 3]> {
-            if is_jet_dash_1026 {
-                return resample_1026_vec3(&samples, is_root, src_end_pos);
+        let process_vec3 = |mut samples: Vec<[f32; 3]>, is_root: bool, bone: u8| -> Vec<[f32; 3]> {
+            if let Some(poses) = &gait {
+                if is_root {
+                    return poses
+                        .iter()
+                        .map(|p| src_end_pos.map(|v| v * (p.root.z / src_end_pos[2])))
+                        .collect();
+                }
+                if bone == 0 {
+                    return poses.iter().map(|p| p.pelvis.to_array()).collect();
+                }
+                return samples.into_iter().cycle().take(gait::FRAMES).collect();
             }
-            if close_loop && !samples.is_empty() {
+            if close_loop && gait.is_none() && !samples.is_empty() {
                 let next = if is_root {
                     // Use exact Capcom clip end_pos for root translation loop wrap
                     src_end_pos
@@ -923,7 +899,7 @@ impl BankBuilder {
         };
         let rotations = |st: usize| -> Result<Vec<Quat>> {
             let bone = src[st + 3] as usize;
-            if let Some(poses) = &recovery
+            if let Some(poses) = recovery.as_ref().or(gait.as_ref())
                 && (1..20).contains(&bone)
             {
                 return Ok(poses.iter().map(|p| Quat(p.q[bone].to_array())).collect());
@@ -948,8 +924,8 @@ impl BankBuilder {
                 .zip(q1_raw.iter())
                 .map(|(&p, &u)| p.conj().mul(u).norm())
                 .collect();
-            let q13 = process_rot(q13_raw, 0);
-            let q1_gu = process_rot(q1_gu_raw, 1);
+            let q13 = process_rot(q13_raw);
+            let q1_gu = process_rot(q1_gu_raw);
             Some((q13, q1_gu))
         } else {
             None
@@ -986,7 +962,14 @@ impl BankBuilder {
         self.out.patch(dst_clip, u32::try_from(dst_tracks)?);
         self.out.patch(dst_clip + 4, u32::try_from(out_track_cnt)?);
         self.out.patch(dst_clip + 8, out_frame_cnt);
-        self.out.patch(dst_clip + 12, loop_frame);
+        self.out.patch(
+            dst_clip + 12,
+            if gait.is_some() {
+                gait::LOOP as u32
+            } else {
+                loop_frame
+            },
+        );
 
         // Copy exact 64-bit end_pos (+0x20..+0x2c) -> 32-bit (+0x10..+0x1c)
         self.out[dst_clip + 16..dst_clip + 28].copy_from_slice(&src[clip_ptr + 32..clip_ptr + 44]);
@@ -1026,7 +1009,7 @@ impl BankBuilder {
             let buf_off = u64_le(src, st + 16)?;
 
             if us == 0 && bt != 2 && buf_sz != 0 && buf_off != 0 {
-                let samples = process_rot(rotations(st)?, bid);
+                let samples = process_rot(rotations(st)?);
                 self.write_quat_track(dt, bid, &samples)?;
                 continue;
             }
@@ -1041,7 +1024,7 @@ impl BankBuilder {
                         .collect()
                 } else {
                     ensure!(!bridge, "unexpected translation in burst sweep");
-                    process_vec3(decode_vec3_track_64(src, st, nf)?, is_root)
+                    process_vec3(decode_vec3_track_64(src, st, nf)?, is_root, bid)
                 };
                 if let Some(dash) = ground_dash {
                     dash.positions(us, bid, &mut samples)?;
@@ -1049,7 +1032,7 @@ impl BankBuilder {
                         std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
                     });
                 }
-                if is_root && (bridge || close_loop || is_jet_dash_1026 || ground_dash.is_some()) {
+                if is_root && (bridge || close_loop || ground_dash.is_some()) {
                     if let Some(&last) = samples.last() {
                         for k in 0..3 {
                             self.out.patch(dst_clip + 16 + 4 * k, last[k].to_bits());
@@ -1099,6 +1082,7 @@ impl BankBuilder {
             // Final ground attacks, landing and brake only. Never fade out
             // an airborne transition, a charge or an intermediate draw.
             let edit = match clip {
+                1026 => Edit::Run,
                 1023 | 1027 | 1401..=1406 | 1411 | 1414 | 1420..=1422 | 1439 | 1452 => {
                     Edit::DrawnRecovery { clip, idle: &idle }
                 }

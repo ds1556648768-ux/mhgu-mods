@@ -99,13 +99,13 @@ def verify_assets():
                 assert any(n == path.decode() and i < order[key] for (n, _), i in order.items()), path
     pel_name = r"effect\xr_ax\particles"
     pel = arc[pel_name, KINDS[".pel"]]
-    assert struct.unpack_from("<4s3I", pel) == (b"PEL\0", 15, 0, 35)
+    assert struct.unpack_from("<4s3I", pel) == (b"PEL\0", 15, 0, 37)
     routes = (ROOT / "target/assets/routes.bin").read_bytes()
-    assert len(routes) == 35 * 4 and routes in nro
-    assert {n for n, k in arc if k == KINDS[".efl"]} == {rf"effect\xr_ax\e{i}" for i in range(28)}
+    assert len(routes) == 37 * 4 and routes in nro
+    assert {n for n, k in arc if k == KINDS[".efl"]} == {rf"effect\xr_ax\e{i}" for i in range(30)}
     at = 16
     effects = {}
-    for index, selector in enumerate([*range(7), *range(8, 36)]):
+    for index, selector in enumerate([*range(7), *range(8, 36), 46, 47]):
         assert struct.unpack_from("<HH", routes, 4 * index) == (selector, 1)
         name = pel[at + 1:at + 1 + pel[at]].decode()
         assert order[name, KINDS[".efl"]] < order[pel_name, KINDS[".pel"]]
@@ -116,7 +116,7 @@ def verify_assets():
         assert mask == (2 if selector in (1, 3, 12, 21, 29, 35) else 1)
         at += 160
     assert pel[at:] == bytes(4)
-    verify_routes(effects)
+    verify_routes(effects, arc)
     for bank, count in (("weapon", 5), ("common", 21)):
         path = rf"sound\se\pl\xr_ax\{bank}"
         srqr = arc[path, KINDS[".srqr"]]
@@ -156,7 +156,7 @@ def verify_assets():
         size, = struct.unpack_from("<I", tex, 8)
         assert tex[:4] == b"TEX\0" and (size >> 6 & 8191, size >> 19) == dims
         assert len(tex) == 24 + dims[0]*dims[1]*4 and any(tex[24:])
-    print(f"XR archive: {len(arc)} resources, six models, four motion banks, 16 HTS files, 35 routes, 26 cues and HUD")
+    print(f"XR archive: {len(arc)} resources, six models, four motion banks, 16 HTS files, 37 routes, 26 cues and HUD")
     return arc, effects
 
 
@@ -350,7 +350,7 @@ def preload(g, actor, arc):
     submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
     def observe_strike(cpu, *_):
         hits.append((cpu.reg_read(arm.UC_ARM_REG_R0), g.half(cpu.reg_read(arm.UC_ARM_REG_R1) + 8),
-                     cpu.reg_read(arm.UC_ARM_REG_R2)))
+                     cpu.reg_read(arm.UC_ARM_REG_R2), cpu.mem_read(cpu.reg_read(arm.UC_ARM_REG_R1) + 10, 1)[0]))
 
     g.cpu.hook_add(UC_HOOK_CODE, observe_strike, begin=submit, end=submit)
     serial = itertools.count(1)
@@ -361,13 +361,151 @@ def preload(g, actor, arc):
     for female in (0, 1):
         g.cpu.mem_write(g.get(actor + 5060) + 1240, bytes([female]))
         assert g.run(g.hooks[INIT_HUNTER], actor) == 7
-        for clip in (5002, 5003, 5009, 0x10000 | 1401, 0x10000 | 1452):
+        for clip in (5002, 5003, 5009, 0x10000 | 1026, 0x10000 | 1401, 0x10000 | 1452):
             packed = g.run(ENCODE, actor, clip)
             assert packed < 0xFFFF and g.run(DECODE, actor, packed) == clip
     expected = {name for name, k in arc if k in {KINDS[".hts"], KINDS[".pel"], KINDS[".srqr"]}
                 or name.startswith("player\\mot\\") or name == r"GUI\xr_ax\gauge"}
     assert paths[0] == CATALOG["archive"] and set(paths[1:]) == expected and len(paths) == 1 + len(expected), paths
     return hits, sounds, shapes
+
+
+def verify_dash_damage(g, actor, set_action, press, attack, contact, hits, full=False):
+    def refill():
+        attack(0x20, 0, 1401)
+        for _ in range(4):
+            g.run(contact, actor, 18, 0x3F800000, 0)
+
+    def tick(frame, keys=0):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 180.))
+        press(keys, strength=100, elapsed=step)
+
+    for step in (1, 2):
+        for age, lunge, dash, spin in (
+            (48, 28, [30, 20], [19, 15, 22, 19, 24, 37]),
+            (48 + step, 26, [28, 19], [18, 15, 21, 18, 23, 36]),
+            (84, 26, [28, 19], [18, 15, 21, 18, 23, 36]),
+            (84 + step, 25, [27, 18], [17, 14, 20, 17, 22, 34]),
+        ):
+            for keys, slot, powers in ((0x20, 9, [lunge]), (0x60, 27, dash),
+                                       (0x100, 10, spin), (0x160, 10, spin)):
+                refill()
+                set_action(16, 0x8007)
+                g.run(WEAPON_DISPATCH, actor)
+                for f in range(step, age + 1, step):
+                    tick(f % 23, keys if f >= age - (2 if keys == 0x60 else 0) else 0)
+                assert g.half(actor + 9482) == 0x8000 + slot, (age, keys, g.half(actor + 9482))
+                g.run(WEAPON_DISPATCH, actor)
+                before = len(hits)
+                for frame in (18, 24, 30, 38, 50, 68, 88):
+                    tick(frame)
+                actual = [(v, bonus) for _, v, _, bonus in hits[before:]]
+                assert actual == [(v, 15 if full else 0) for v in powers], (age, keys, actual)
+                if slot == 27:
+                    for f in range(90, 93, step):
+                        tick(f, 0x60)
+                    g.run(WEAPON_DISPATCH, actor)
+                    tick(24)
+                    assert [v for _, v, _, _ in hits[before:]] == dash + [27, 18], hits[before:]
+    refill()
+    set_action(1, 0)
+    press(0)
+    print("XR dash damage tier boundaries, six-hit lock and repeat reset passed, Full Accel:", full)
+
+
+def verify_boost(g, actor, set_action, press, meter, full=False):
+    loop, pivot, brake = (16, 0x8007), (16, 0x8019), (16, 0x8008)
+    saved = bytes(g.cpu.mem_read(actor + 5088, 8))
+    # Run GU's continuous drain instead of the generic replay stub.
+    g.cpu.hook_del(g.traps.pop(0x2A5CE4))
+
+    def value(offset):
+        return struct.unpack("<f", g.cpu.mem_read(actor + offset, 4))[0]
+
+    def stride(frame=None):
+        frame = value(1280) if frame is None else frame
+        t = min(1., max(0., (frame - 20.) / 72.))
+        coast = min(1., max(0., (frame - 70.) / 38.))
+        return 1.1 - .3*t*t*(3 - 2*t) - .2*coast*coast*(3 - 2*coast)
+
+    def rate(factor, frame=None):
+        expected = .85 * factor * (1.1 if full else 1.) / stride(frame)
+        for offset in (5296, 1292):
+            assert abs(value(offset) - expected) < .001, (step, offset, value(offset), expected)
+
+    def tick(keys=0, frame=4, end=23):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, end))
+        press(keys, strength=100, elapsed=step)
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    for step in (1, 2):
+        g.cpu.mem_write(actor + 1292, struct.pack("<f", 1.))
+        g.cpu.mem_write(actor + 5088, struct.pack("<ff", 900., 1000.))
+        g.put(actor + 10057, 1)
+        set_action(1, 0)
+        press(0)
+        set_action(16, 0x8006)
+        g.run(WEAPON_DISPATCH, actor)
+        assert tick(frame=55, end=55) == loop
+        g.run(WEAPON_DISPATCH, actor)
+        rate(1.15, 0.)
+        fuel = meter()[0]
+        milestones = {24: 1.15, 48: 1.05, 60: 1., 84: .90, 102: .70625, 120: .55}
+        previous = value(5296) * stride(0.)
+        frame = 0.
+        for f in range(step, 121, step):
+            frame += step * value(5296)
+            if frame >= 138:
+                frame -= 23
+            assert tick(frame=frame, end=138) == loop
+            assert g.half(actor + 1204) == 1026
+            travel = value(5296) * stride()
+            assert travel <= previous + 1e-6
+            previous = travel
+            if f in milestones:
+                rate(milestones[f])
+        assert meter()[0] == fuel and value(5088) == 900.
+        for _ in range(12 // step):
+            assert tick(frame=120, end=138) == loop
+        rate(.55)
+        assert abs(value(5296) - .85 * .55 / .60 * (1.1 if full else 1.)) < .001
+        remaining = value(5088)
+        assert 0 < remaining < 900., (step, remaining)
+        if step == 1:
+            reference = remaining
+        else:
+            assert abs(reference - remaining) < .01, (reference, remaining)
+        # A climb cannot be used to refresh speed.
+        set_action(2, 30)
+        g.cpu.mem_write(actor + 9480, struct.pack("<H2xH", 1, 137))
+        assert tick() == loop
+        g.run(WEAPON_DISPATCH, actor)
+        rate(.55, 120.)
+        for _ in range(32 // step):
+            assert tick(0x40) == loop
+        assert tick() == loop
+        rate(.55)
+        fuel = meter()[0]
+        assert tick(0x40) == loop
+        remaining = value(5088)
+        assert tick() == pivot
+        assert value(5088) == remaining and meter()[0] == fuel - (0 if full else 4)
+        g.put(actor + 11072, 0)
+        g.run(WEAPON_DISPATCH, actor)
+        assert value(11072) >= 18
+        assert tick(frame=60, end=60) == loop
+        g.run(WEAPON_DISPATCH, actor)
+        rate(1.15, 0.)
+        for _ in range(120 // step):
+            assert tick() == loop
+        assert value(5088) == remaining
+        g.cpu.mem_write(actor + 5088, struct.pack("<f", .01))
+        assert tick() == brake, (value(5088), g.half(actor + 9482))
+    g.cpu.mem_write(actor + 5088, saved)
+    g.stub(0x2A5CE4, lambda *_: 0)
+    set_action(1, 0)
+    press(0)
+    print("XR speed curve, GU stamina, brake, R tap, long hold, climb at 30/60 Hz passed, Full Accel:", full)
 
 
 def verify_jet_dash(g, actor, set_action, press, meter):
@@ -399,7 +537,7 @@ def verify_jet_dash(g, actor, set_action, press, meter):
             assert tick(55, held, end=55) == (16, 0x8007)
             clip(1026)
             rate, = struct.unpack("<f", g.cpu.mem_read(actor + 5296, 4))
-            assert abs(rate - .85) < .001, rate
+            assert abs(rate * 1.1 - .85 * 1.15) < .001, rate
             before = meter()
             for frame in range(0, 64, 2):
                 assert tick(frame % 23, held, end=23) == (16, 0x8007)
@@ -420,6 +558,115 @@ def verify_jet_dash(g, actor, set_action, press, meter):
     set_action(1, 0)
     press(0)
     print("XR double flick with and without R from idle, roll and X2, dash gauges, R pivot and X passed")
+
+
+def verify_dash_routes(g, actor, set_action, press, meter, changes, attack, contact):
+    from verify_climbing import command_rows, install_commands
+
+    def state():
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    def tick(f, keys=0, strength=0):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", f, 115.))
+        press(keys, strength=strength, elapsed=step)
+        return state()
+
+    def ready():
+        g.cpu.mem_write(actor + 9477, b"\0")
+        attack(0x20, 0, 1401)
+        for _ in range(4):
+            g.run(contact, actor, 18, 0x3F800000, 0)
+        set_action(1, 0)
+        press(0)
+        assert meter()[0] == 100
+
+    for step in (1, 2):
+        for slot, gate in ((27, 48), (26, 54)):
+            ready()
+            set_action(16, 0x8000 + slot)
+            g.run(WEAPON_DISPATCH, actor)
+            before = len(changes)
+            for f in range(step, gate, step):
+                tick(f, 0x60 if f == gate - 6 else 0)
+                assert len(changes) == before, (slot, f, changes[-1])
+            tick(gate)
+            assert changes[before:] == [(16, 0x8000 + slot)], (slot, step, changes[before:])
+            assert meter()[0] == 90, meter()
+            g.put(actor + 11072, 0)
+            g.run(WEAPON_DISPATCH, actor)
+            assert g.get(actor + 11072)
+            g.put(actor + 11072, 0)
+            for f in range(step, gate + 7, step):
+                tick(f, 0x60 if f >= gate - 6 else 0)
+            assert len(changes) == before + 1 and meter()[0] >= 90 and not g.get(actor + 11072)
+            tick(gate + 8)
+            assert tick(gate + 10, 0x100) == (16, 0x8010 if slot == 26 else 0x8005)
+    print("XR two dash slashes, early input, third blocked, follow-up A at 30/60 Hz passed")
+
+    ready()
+    table = 0x2E9B7C
+    g.cpu.hook_del(g.traps.pop(table))
+    old = g.get(actor + 9456)
+    install_commands(g, actor, 9456, 2000, command_rows("w08_m0.arc", ((2000, 0),)))
+    for source in (6, 22, 25, 7):
+        set_action(16, 0x8000 + source)
+        g.run(WEAPON_DISPATCH, actor)
+        bound = g.get(actor + 9384)
+        assert g.get(actor + 9388) == 2000 and bound, (source, bound, g.get(actor + 9388))
+        slots = set()
+        for i in range(g.get(bound + 8)):
+            entry = g.get(g.get(bound + 20) + i * 4)
+            row = g.get(entry + 8) + 100
+            slots.add((g.half(row), g.half(row + 2)))
+        assert slots == {(1, 137), (1, 138), (1, 139)}, slots
+    g.put(actor + 9456, old)
+    g.put(actor + 9384, 0)
+    g.stub(table, lambda *_: 0)
+    print("XR jet run binds only GU drawn climb commands 137-139")
+    loop = (16, 0x8007)
+    for slot in (137, 138, 139):
+        for strength in (0, 100):
+            set_action(*loop)
+            g.run(WEAPON_DISPATCH, actor)
+            fuel = meter()[0]
+            set_action(2, 30)
+            g.cpu.mem_write(actor + 9480, struct.pack("<H2xH", 1, slot))
+            result = tick(2, strength=strength)
+            assert (result == loop if strength else result[0] != 16), (slot, strength, result)
+            assert meter()[0] >= fuel
+    for keys, target, cost in ((0, 0, 0), (0x20, 15, 0), (0x100, 16, 30), (0x60, 26, 10)):
+        ready()
+        set_action(*loop)
+        g.run(WEAPON_DISPATCH, actor)
+        g.cpu.mem_write(actor + 9477, b"\2")
+        assert tick(4, strength=100) == (4, 14), state()
+        if keys:
+            assert tick(6, keys, 100) == (16, 0x8000 + target), (keys, state())
+            assert meter()[0] == 100 - cost
+            g.run(WEAPON_DISPATCH, actor)
+            assert g.half(actor + 1204) == {15: 1407, 16: 1409, 26: 1451}[target]
+        else:
+            g.cpu.mem_write(actor + 9477, b"\0")
+            set_action(4, 3)
+            tick(6, strength=100)
+            set_action(1, 0)
+            assert tick(8, strength=100) == loop
+    ready()
+    set_action(*loop)
+    g.run(WEAPON_DISPATCH, actor)
+    g.cpu.mem_write(actor + 9477, b"\2")
+    assert tick(4, strength=100) == (4, 14)
+    g.cpu.mem_write(actor + 9477, b"\0")
+    # The fixture has no scene for GU's stock damage animation.
+    g.stub(0x2B99D4, lambda *_: 0)
+    set_action(64, 6)
+    tick(6, strength=100)
+    g.cpu.hook_del(g.traps.pop(0x2B99D4))
+    set_action(1, 0)
+    g.cpu.mem_write(actor + 9480, struct.pack("<H2xH", 64, 6))
+    assert tick(8, strength=100) != loop
+    ready()
+    print("XR climb resume, release, interruption, drop and airborne X/A/R+X passed")
 
 
 def verify_dash_sheathe(g, actor, set_action, press, meter, socket):
@@ -604,6 +851,14 @@ def verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pa
     press(rxa)
     spin(True, 0)
     print("XR charge R cancel uses full travel without additional fuel, including at zero")
+    set_action(16, 0x8007)
+    g.run(WEAPON_DISPATCH, actor)
+    for f in range(2, 94, 2):
+        assert tick(f, 0x40 if f == 90 else 0) == (16, 0x8007)
+    assert meter()[0] < 4
+    assert g.half(actor + 1204) == 1026
+    assert struct.unpack("<f", g.cpu.mem_read(actor + 5296, 4))[0] * .8 < .85
+    print("XR insufficient fuel leaves the decaying dash active")
 
     # Replay the 1414 playhead at both frame rates and both action speeds.
     # Change the aim between samples, including repeated dispatches in hitstop.
@@ -612,6 +867,117 @@ def verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pa
     aim = None
     g.stub(0x27E608, lambda *_: int(aim is not None))
     g.stub(0x27F5D0, lambda *_: aim or 0)
+    def steer(frame, step, strength=100):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 310.))
+        press(0, elapsed=step, strength=strength)
+        return g.half(actor + 4076)
+
+    g.cpu.mem_write(actor + 5088, struct.pack("<f", 900.))
+    for step in (1, 2):
+        for sign in (1, -1):
+            for source in (6, 22, 7, 25):
+                aim = None
+                start(source)
+                g.put(actor + 4076, 0)
+                g.put(actor + 5280, 0)
+                if source != 25:
+                    aim = (sign * 910) & 0xffff  # just inside five degrees
+                    assert steer(1, step) == 0
+                    aim = (sign * 911) & 0xffff
+                    edge = (sign * min(911, 65536 * step // 240)) & 0xffff
+                    assert steer(2, step) == edge
+                    assert steer(3, step, 47) == edge
+                    expected = 0.
+                    for f in range(step, 181, step):
+                        aim = (g.half(actor + 4076) + sign * 0x4000) & 0xffff
+                        yaw = steer(f + 4, step)
+                        for j in range(step):
+                            age = f + 2 * step + j + .5 if source == 7 else 0
+                            turn = 90 + max(0, min(36, age - 24)) * 30 / 36
+                            expected += (turn + max(0, min(60, age - 60)) / 2) / 60
+                        error = (yaw - edge) * sign - expected * 65536 / 360
+                        assert abs((error + 32768) % 65536 - 32768) < 2, (source, step, f, yaw)
+                else:
+                    aim = (sign * 0x6000) & 0xffff
+                    for f in range(0, 23, step):
+                        t = min(1., f / 20.)
+                        expected = int(0x4000 * t * t * (3 - 2 * t))
+                        yaw = steer(f, step)
+                        assert abs(((sign * yaw) & 0xffff) - expected) <= 1, (step, f, yaw)
+                        assert steer(f, step) == yaw
+        aim = None
+        start(25)
+        g.put(actor + 4076, 0)
+        g.put(actor + 5280, 0)
+        assert steer(12, step) == 0
+        aim = 0x4000
+        assert 0 < steer(12 + step, step) < 0x600 * step
+    aim = None
+    print("XR dash steering: 90-150 deg/s, five-degree deadzone and smooth R pivot at 30/60 Hz passed")
+
+    # Deliberately oppose camera (+135) and Type 2 stick (-135).
+    for fixed in (0, 1):
+        for source, keys, target, cap in (
+            ("free", rxa, 10, 0x6000), ("roll", rxa, 10, 0x4000),
+            (7, 0x100, 10, 0x2aab), (7, rxa, 10, 0x2aab),
+            (1, rxa, 10, -0x2000), (11, 0x40, 10, -0x2000),
+            (23, 0x40, 10, -0x2000), ("free", 0x60, 27, 0x6000),
+            ("roll", 0x60, 27, 0x6000), (1, 0x60, 27, 0x6000),
+            ("air", 0, 26, 0x6000), ("draw", 0x60, 9, 0x6000),
+            (7, 0x20, 9, -0x2aab),
+        ):
+            aim = None
+            if isinstance(source, int):
+                start(source)
+                if keys == 0x60:
+                    tick(58, keys)
+                tick(60 if source == 1 else 2, keys)
+            else:
+                ready()
+                if source == "roll":
+                    set_action(1, 6)
+                    if keys == 0x60:
+                        tick(26, keys)
+                    tick(28, keys)
+                elif source == "air":
+                    set_action(16, 0x801a)
+                elif source == "draw":
+                    g.put(actor + 10057, 0)
+                    press(keys)
+                else:
+                    press(keys)
+                    if keys == 0x60:
+                        press(keys)
+            assert state() == (16, 0x8000 + target), (source, keys, state())
+            for offset in (4076, 5280, 1268):
+                g.put(actor + offset, 0)
+            g.put(actor + 9536, fixed)
+            g.cpu.mem_write(actor + 5132, struct.pack("<H", 0xe000))
+            aim = 0x6000
+            g.run(WEAPON_DISPATCH, actor)
+            aim = None
+            for f in range(2, 9, 2):
+                g.cpu.mem_write(actor + 1280, struct.pack("<ff", f, 182))
+                g.run(WEAPON_DISPATCH, actor)
+            yaw = g.half(actor + 4076)
+            assert yaw == ((cap if fixed else abs(cap)) & 0xffff), (source, keys, fixed, yaw, cap)
+            g.put(actor + 9536, 0)
+        # A sweep can reverse into a ground dash slash, or keep its facing on neutral.
+        for heading in (0x8000, 0xa000, None):
+            aim = None
+            start(1)
+            tick(58, 0x60)
+            assert tick(60, 0x60) == (16, 0x801b)
+            g.put(actor + 9536, fixed)
+            for offset in (4076, 5280):
+                g.put(actor + offset, 0x1000)
+            aim = None if heading is None else heading + 0x1000
+            g.run(WEAPON_DISPATCH, actor)
+            assert g.half(actor + 4076) == (aim if aim is not None else 0x1000)
+            g.put(actor + 9536, 0)
+        aim = None
+    print("XR Type 1/2 camera and attack headings for dash, lunge and spin passed")
+
     limit = 0xAAB
     for step in (1., 2., 1.1, 2.2):
         for half in (False, True):
@@ -625,30 +991,33 @@ def verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pa
             g.put(actor + 4076, 0)
             g.put(actor + 5280, 0)
             g.put(actor + 1268, 0)
+            opening = 0x2000 if half else 0x4000
             aim = 0x4000
             g.run(WEAPON_DISPATCH, actor)
             assert g.half(actor + 4076) == 0
             for i in range(1, int(72 / step) + 1):
                 f = i * step
-                if half:
+                if not half:
+                    aim = 0x7000
+                else:
                     aim = 0xC000 if f < 18 + step else None if 38 <= f < 38 + step else 0x4000
                 g.cpu.mem_write(actor + 1280, struct.pack("<ff", f, 182))
                 g.run(WEAPON_DISPATCH, actor)
                 yaw = g.half(actor + 4076)
                 if 0 < f < 6:
-                    assert 0 < yaw < limit
+                    assert 0 < yaw < opening
                 if 6 <= f <= 18:
-                    assert yaw == limit
+                    assert yaw == opening
                 if 24 <= f <= 38:
-                    assert yaw == (0 if half else 2 * limit)
+                    assert yaw == (opening - limit if half else opening + limit)
                 if f >= 44:
-                    assert yaw == (0 if half else 3 * limit), (step, half, f, yaw)
+                    assert yaw == (opening - limit if half else opening + 2 * limit), (step, half, f, yaw)
                 g.run(WEAPON_DISPATCH, actor)
                 assert g.half(actor + 4076) == yaw
     for pc in (0x27E608, 0x27F5D0):
         g.cpu.hook_del(g.traps.pop(pc))
         g.stub(pc, lambda *_: 0)
-    print("XR spin steering: three 15-degree samples, reversal, neutral, hitstop and 30/60 Hz passed")
+    print("XR spin steering: opening and two 15-degree samples, reversal, neutral, hitstop and 30/60 Hz passed")
 
     for keys in (0x100, rxa):
         start(7)
@@ -1236,7 +1605,7 @@ def verify_battle(g, callbacks, arc):
         g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 100.))
         g.run(WEAPON_DISPATCH, actor)
         assert len(hits) == int(frame >= 26.) and len(sounds) == int(frame >= 24.), (frame, hits, sounds)
-    assert hits == [(actor, 18, shapes[r"player\hit\xr_ax\melee_1"])]
+    assert hits == [(actor, 18, shapes[r"player\hit\xr_ax\melee_1"], 0)]
     assert sounds == [(r"sound\se\pl\xr_ax\weapon", 4096)]
     attack(0x100, 4, 1404)
     assert meter() == (90, 0), meter()
@@ -1281,6 +1650,8 @@ def verify_battle(g, callbacks, arc):
     assert hud_frames() in ((52, 55, 58, 61, 105), (52, 56, 58, 62, 105))
     position = g.get(callbacks["StylePositionState"])
     assert g.run(position, actor) & 0x200
+    verify_boost(g, actor, set_action, press, meter, full=True)
+    verify_dash_damage(g, actor, set_action, press, attack, contact, hits, full=True)
     check_sweep_rate(1.1)
     print("XR regular and dash follow-up sweeps retain normal and Full Accel rates through recovery")
     # X+A in the uppercut keeps Full Accel and uses the faster charge.
@@ -1328,7 +1699,10 @@ def verify_battle(g, callbacks, arc):
     attack(0x120, 21, 1441, drawn=False)
     verify_x_chain(g, actor, set_action, press, meter, contact)
     verify_new_presses(g, actor, set_action, press, attack, meter, contact)
+    verify_boost(g, actor, set_action, press, meter)
+    verify_dash_damage(g, actor, set_action, press, attack, contact, hits)
     verify_jet_dash(g, actor, set_action, press, meter)
+    verify_dash_routes(g, actor, set_action, press, meter, changes, attack, contact)
     verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pad)
     verify_protection(g, actor, set_action)
     verify_contacts(g, actor, callbacks, set_action, attack, press, WEAPON_DISPATCH)
@@ -1368,9 +1742,9 @@ def replay():
     g, api, _ = load(elf, (PLUGIN, PROVIDER), save)
     verify_manual(g)
     models = [name.encode() for name, kind in arc if kind == KINDS[".mod"] and name.startswith("effect\\xr_ax\\")]
-    assert len(models) == 14
+    assert len(models) == 15
     binding_stack(g, [(4, name) for name in models])
-    print("XR model particle state restored for all 14 model paths")
+    print("XR model particle state restored for all 15 model paths")
     verify_models(g, arc)
     verify_draw_timing(boot(elf, save, ()), arc, effects)
     g, api, callbacks = load(elf, (PROVIDER, PLUGIN), save)

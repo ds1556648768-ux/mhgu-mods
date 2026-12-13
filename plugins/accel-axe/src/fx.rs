@@ -6,7 +6,7 @@ use mhgu_sdk::weapon::style::particle::{self, Anchor, Bank, TrackedUnits};
 include!("../target/assets/routes.rs");
 const ROUTES: &[u8] = include_bytes!("../target/assets/routes.bin");
 static FX: Bank = Bank::new(cr"effect\xr_ax\particles", ROUTES);
-static LOOP_UNITS: TrackedUnits<8> = TrackedUnits::new();
+static LOOP_UNITS: TrackedUnits<20> = TrackedUnits::new();
 
 extern "C" fn on_unit_released(unit: u32) {
     LOOP_UNITS.forget(unit);
@@ -20,17 +20,14 @@ pub unsafe fn preload() {
     unsafe { FX.preload() };
 }
 
-/// Resolve GU's native `MtObject` particle attachment parent (`cModel` proxy) for `actor`.
-/// For weapon-nozzle burner VFX (`acaxe_000`), anchors to live weapon root `joint 0` (`actor + 9120`)
-/// so the 3 nozzle flames stay locked 1:1 to the open axe head in every frame.
+/// Charge uses the three dorsal vents on the weapon root.
 unsafe fn resolve_anchor(actor: u32, route: Route) -> Option<Anchor> {
-    let nozzle = matches!(route, Route::BurnerNormal | Route::BurnerFullAccel);
-    let (parent, resolved_joint) =
-        if nozzle && let Some(parent) = unsafe { particle::weapon_parent(actor) } {
-            (parent, 0)
-        } else {
-            (unsafe { particle::parent(actor)? }, -1)
-        };
+    let (parent, resolved_joint) = match route {
+        Route::BurnerNormal | Route::BurnerFullAccel => {
+            (unsafe { particle::weapon_parent(actor)? }, 0)
+        }
+        _ => (unsafe { particle::parent(actor)? }, -1),
+    };
     Some(Anchor::JointPose {
         parent,
         joint: resolved_joint,
@@ -67,6 +64,32 @@ pub unsafe fn emit_opener(actor: u32, route: Route, from_neutral: bool) {
     }
 }
 
+/// Inner to outer. Retain the age of each surviving generator on slowdown.
+/// Owner 0 is local, 1..=4 are remote hunters. Retry only failed emissions.
+pub unsafe fn wake(actor: u32, owner: usize, active: u8, wanted: u8) -> u8 {
+    if owner > 4 {
+        return 0;
+    }
+    let mut live = active;
+    for (layer, route) in [Route::JetCoast, Route::JetWake, Route::JetDashLoop]
+        .into_iter()
+        .enumerate()
+    {
+        let bit = 1 << layer;
+        let slot = 4 * owner + layer;
+        if (active ^ wanted) & bit == 0 {
+            continue;
+        }
+        if wanted & bit == 0 {
+            unsafe { LOOP_UNITS.stop_slots(slot..slot + 1) };
+            live &= !bit;
+        } else if unsafe { tracked(actor, route, slot) } {
+            live |= bit;
+        }
+    }
+    live
+}
+
 /// Local effects use slots 0..4. Peer slots begin at 4.
 pub unsafe fn start_loop(actor: u32, route: Route, slot: usize) -> bool {
     slot < 4 && unsafe { tracked(actor, route, slot) }
@@ -74,14 +97,14 @@ pub unsafe fn start_loop(actor: u32, route: Route, slot: usize) -> bool {
 
 pub unsafe fn start_peer_loop(actor: u32, route: Route, peer_index: usize) {
     if peer_index < 4 {
-        unsafe { tracked(actor, route, 4 + peer_index) };
+        unsafe { tracked(actor, route, 4 + 4 * peer_index) };
     }
 }
 
 pub unsafe fn stop_peer_loops(peer_index: usize) {
     if peer_index < 4 {
-        let slot = 4 + peer_index;
-        unsafe { LOOP_UNITS.stop_slots(slot..slot + 1) };
+        let slot = 4 + 4 * peer_index;
+        unsafe { LOOP_UNITS.stop_slots(slot..slot + 4) };
     }
 }
 
