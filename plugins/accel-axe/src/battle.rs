@@ -1476,6 +1476,12 @@ unsafe fn grant_entry_protection(actor: u32, id: u8) {
         _ => 0.0,
     };
     unsafe {
+        let step = movement::DrawnEvade::Step;
+        if matches!(id, ACT_AIR_DASH_SLASH | ACT_BURST_FALL_LOOP) {
+            movement::record_airborne_evade(actor, step);
+        } else {
+            movement::record_drawn_evade(actor, step);
+        }
         movement::grant_evade_invulnerability(actor, base + bonus);
         if push > 0.0 {
             movement::grant_body_push_ignore(actor, push);
@@ -3080,7 +3086,7 @@ unsafe fn tick_custom(
             }
 
             let fa_eligible = gauge::can_activate_full_accel() || gauge::is_full_accel(actor);
-            if fa_eligible && !b.charge_convert_spinning {
+            if fa_eligible && !pad.suppressed && !b.charge_convert_spinning {
                 if pad.held(Zr) {
                     b.charge_zr_hold_frames = (b.charge_zr_hold_frames + raw_dt).min(60.0);
                     if b.charge_zr_hold_frames >= 30.0 {
@@ -3202,7 +3208,7 @@ unsafe fn tick_custom(
                 }
             }
 
-            if !pad.held(X) && !pad.held(A) && b.charge_loop_timer >= 14.0 {
+            if !pad.suppressed && !pad.held(X) && !pad.held(A) && b.charge_loop_timer >= 14.0 {
                 gauge::set_charge_primed_spin(false);
                 if b.charge_convert_spinning && b.charge_full_ready {
                     if !gauge::is_full_accel(actor) {

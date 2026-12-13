@@ -1222,8 +1222,15 @@ def verify_new_presses(g, actor, set_action, press, attack, meter, contact):
     assert g.half(actor + 1204) == 1419
     for f in range(0, 32, 2):
         tick(f, 58, xa, 11)
-    tick(32, 58, x, 11)
-    tick(34, 58, 0, 12)
+    selector = g.run(0x65F8EC)
+    assert selector == 0x400
+    tick(32, 58, xa | selector, 11)
+    g.put(actor + 10096, 1)
+    tick(34, 58, selector, 11)
+    tick(36, 58, selector | x, 11)
+    g.put(actor + 10096, 0)
+    tick(38, 58, x, 11)
+    tick(40, 58, 0, 12)
     clip(1420)
 
     # Check both sides of the closing boundary, early release and fuel.
@@ -1304,8 +1311,9 @@ def verify_x_chain(g, actor, set_action, press, meter, contact):
     assert g.half(actor + 1204) == 1419
     for frame in range(0, 40, 2):
         assert tick(frame, 60, 0x120) == (16, 0x8017)
-    assert tick(40, 60, 0x20) == (16, 0x8017)
-    assert tick(42, 60) == (16, 0x800c)
+    assert tick(40, 60, 0x520) == (16, 0x8017)
+    assert tick(42, 60, 0x20) == (16, 0x8017)
+    assert tick(44, 60) == (16, 0x800c)
 
     set_action(1, 0)
     press(0)
@@ -1460,7 +1468,7 @@ def verify_protection(g, actor, set_action):
     # guard hooks and the live GU evade predicate, with no stock shield.
     skill = 0
     g.cpu.hook_del(g.traps.pop(0x2864C4))
-    g.stub(0x2864C4, lambda _, query, *_args: int(query == skill))
+    g.stub(0x2864C4, lambda _, query, *_args: int(query == skill or (skill == 95 and query == 167)))
     g.stub(g.originals[0x2F2BA0], lambda *_: 0)
     g.stub(0x2F4A2C, lambda *_: 30)
     damage, special = g.alloc(4), g.alloc(4)
@@ -1487,6 +1495,30 @@ def verify_protection(g, actor, set_action):
             expected = base + bonus if state in (25, 13, 14, 26, 27, 16, 10) else base
             assert timers() == (expected, push, armor), (state, skill, timers())
             assert g.run(0x2A680C, actor) == bool(expected)
+    skill = 95
+    g.put(actor + 10100, 50)
+    g.put(actor + 10104, 100)
+    g.put(actor + 10704, 0)
+    for state in (13, 14, 25, 26, 27, 16, 10, 18, 19, 17, 12):
+        g.put(actor + 10464, 1)
+        g.put(actor + 10472, 6)
+        g.put(actor + 10592, 1)
+        g.put(actor + 10600, 0)
+        g.put(actor + 10704, 0)
+        start(state)
+        evade = state in (13, 14, 25, 26, 27, 16, 10)
+        for _ in range(2):
+            assert g.get(actor + 10704) == (7 if evade else 0), (state, g.get(actor + 10704))
+            assert g.get(actor + 10472) == (5 if evade else 6), (state, g.get(actor + 10472))
+            assert g.get(actor + 10600) == (30 if evade else 0), (state, g.get(actor + 10600))
+            g.run(WEAPON_DISPATCH, actor)
+    for offset in (10464, 10472, 10592, 10600, 10704):
+        g.put(actor + offset, 0)
+    for state in (13, 14, 25, 26, 27):
+        start(state)
+    assert g.get(actor + 10704) == 0 and g.get(actor + 10100) == 55
+    print("XR seven evasive entries count once, GU Bladescale restores 5 sharpness, fire and blast recovery passed")
+    skill = 0
     start(10, 60, 100)
     assert timers()[:2] == (60, 100)
     g.cpu.mem_write(actor + 1280, struct.pack("<f", 38.))
