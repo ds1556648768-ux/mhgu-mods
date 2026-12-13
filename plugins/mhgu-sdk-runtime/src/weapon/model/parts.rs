@@ -56,6 +56,8 @@ unsafe fn supply(part: u32, mesh: u32) {
 
 #[forge::hook(offset = 0x2875c0)]
 unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
+    // A new native request supersedes a timed-out slot, even for the same ID.
+    LATE.with(|jobs| jobs.remove(&(actor, slot)));
     if !(7..=8).contains(&slot) || unsafe { read(actor + 5064) } != 2 {
         return original!(actor, slot, number);
     }
@@ -81,6 +83,81 @@ unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
 // if +4996 is null. Keep the existing request in preparation while it loads.
 static RETRIES: Shared<BTreeMap<(u32, u32), u8>> = Shared::new(BTreeMap::new());
 const MAX_PREPARE_RETRIES: u8 = 60;
+
+#[derive(Clone, Copy)]
+struct LatePart {
+    part: u32,
+    equipment: u32,
+    number: u32,
+    archive: u32,
+    key: u32,
+    ticks: u8,
+}
+
+static LATE: Shared<BTreeMap<(u32, u32), LatePart>> = Shared::new(BTreeMap::new());
+
+// Use the same model key as GU 288D10. Never retain a resource reference
+// while a missing part is idle, or wait on it in the equipment change queue.
+unsafe fn model_key(actor: u32, slot: u32, number: u32) -> u32 {
+    unsafe {
+        if slot >= 7 {
+            let weapon = profile::equipment_weapon(read(actor + 5060));
+            gu!(0x286ac0, actor, weapon, slot - 7, number)
+        } else {
+            let gender: unsafe extern "C" fn(u32) -> u32 =
+                core::mem::transmute(read(read(actor) + 356));
+            gu!(0x286658, actor, gender(actor), slot, number)
+        }
+    }
+}
+
+unsafe fn superseded(actor: u32, slot: u32) -> bool {
+    let dirty = unsafe { read(actor + 9344) };
+    match slot {
+        7 | 8 => dirty & 1 != 0,
+        0..=4 => (1..=5).any(|i| dirty & (1 << i) != 0 && unsafe { gu!(0xdae90, i) } == slot),
+        _ => false,
+    }
+}
+
+unsafe fn poll_late_models(actor: u32) {
+    let mut due = [None; 9];
+    LATE.with(|jobs| {
+        for (&(_, slot), job) in jobs.range_mut((actor, 0)..=(actor, 8)) {
+            job.ticks += 1;
+            if job.ticks == 30 {
+                job.ticks = 0;
+                due[slot as usize] = Some(*job);
+            }
+        }
+    });
+    // Only dereference the current hunter's live slots, outside the shared lock.
+    for (slot, job) in due.into_iter().enumerate() {
+        let Some(job) = job else { continue };
+        let slot = slot as u32;
+        unsafe {
+            let part = read(actor + 9092 + 4 * slot);
+            let arc = read(actor + 9796 + 4 * (16 + slot));
+            if part == job.part && arc == job.archive && read(actor + 5060) == job.equipment
+                && lobby_style(actor) && !superseded(actor, slot)
+                && read(part + 4984) == 1 && read(part + 4988) == job.number
+                && read(part + 4996) == 0 && read(arc + 80) & 0x51 == 1
+                && (slot >= 7 || read(actor + 9312) & (1 << slot) == 0)
+                && model_key(actor, slot, job.number) == job.key
+            {
+                let manager = read(forge::mem::text_addr() + 0x18571e8);
+                let mesh = gu!(0x152960, manager, job.key);
+                if mesh == 0 {
+                    continue;
+                }
+                gu!(0x887660, mesh);
+                // GU rechecks the request and binds all related parts itself.
+                gu!(0x306e98, part, 3);
+            }
+        }
+        LATE.with(|jobs| jobs.remove(&(actor, slot)));
+    }
+}
 
 unsafe fn lobby_style(actor: u32) -> bool {
     unsafe {
@@ -137,6 +214,14 @@ unsafe fn retry_missing_model(actor: u32, slot: u32, part: u32) {
             gu!(0x306e98, part, 2);
         } else if attempt <= MAX_PREPARE_RETRIES {
             gu!(0x306e98, part, 3);
+        } else {
+            let key = model_key(actor, slot, number);
+            if key != 0 {
+                let job = LatePart {
+                    part, equipment: read(actor + 5060), number, archive: arc, key, ticks: 0,
+                };
+                LATE.with(|jobs| jobs.insert((actor, slot), job));
+            }
         }
     }
 }
@@ -155,12 +240,7 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
         }
         result
     };
-    let dirty = unsafe { read(actor + 9344) };
-    let superseded = match slot {
-        7 | 8 => dirty & 1 != 0,
-        0..=4 => (1..=5).any(|i| dirty & (1 << i) != 0 && unsafe { gu!(0xdae90, i) } == slot),
-        _ => false,
-    };
+    let superseded = unsafe { superseded(actor, slot) };
     if superseded && unsafe { lobby_style(actor) } {
         RETRIES.with(|jobs| jobs.remove(&(actor, slot)));
         return unsafe { gu!(0x306e98, part, 6) };
@@ -250,6 +330,7 @@ pub(crate) unsafe fn refresh_weapon(actor: u32, record: u32) {
 pub(crate) fn forget_actor(actor: u32) {
     REFRESHES.with(|pending| pending.remove(&actor));
     RETRIES.with(|jobs| jobs.retain(|(owner, _), _| *owner != actor));
+    LATE.with(|jobs| jobs.retain(|(owner, _), _| *owner != actor));
 }
 
 unsafe fn busy(actor: u32, slot: u32) -> bool {
@@ -301,6 +382,7 @@ unsafe fn apply_changes(actor: u32) -> u32 {
 #[forge::hook(offset = 0x288954)]
 unsafe fn update_parts(actor: u32) -> u32 {
     let result = original!(actor);
+    unsafe { poll_late_models(actor) };
     unsafe { crate::weapon::style::archive::poll_pending() };
     result
 }

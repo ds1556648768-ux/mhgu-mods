@@ -80,9 +80,6 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
 
 impl GroundBolt {
     pub fn update(&mut self, ctx: &mut MonsterContext<'_>, frames: f32) -> bool {
-        if !ctx.locally_owned() {
-            self.contact = None;
-        }
         self.age += frames;
         let wide = self.row == ATTACK_SHELL_58.0;
         // Row 58 advances the shell's byte counter twice per update. At 201

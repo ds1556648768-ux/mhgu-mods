@@ -24,6 +24,7 @@ from verify_identity import (
 
 from monster_effect_routes import effect_routes
 from verify_resistances import AILMENT_HOOKS
+from monster_network import MonsterLink
 
 TAG = "em110_09"
 KIND = 2414
@@ -152,7 +153,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     ])
     game = Game((REPO / "mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
-        0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
+        0x1EB1E8, 0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }
     classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
     game.grid_hooks |= AILMENT_HOOKS
@@ -555,7 +556,9 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert action() == (3, 128) and not cpu.mem_read(status + 1285, 1)[0]
     assert game.run(0x9D6F8, actor, 0, 1, 0) == 1
     write(status + 1160, "H", 0)
-    tick()
+    with MonsterLink(game, actor) as link, link.snapshots():
+        tick()
+        assert [tuple(p[89:91]) for p in link.actions] == [(3, 195)]
     assert action() == (3, 195) and clips == [1], (action(), clips)
     assert cpu.mem_read(status + 1285, 1)[0] == 2
     assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 5400.
@@ -622,11 +625,35 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     assert cpu.mem_read(status + 1285, 1)[0] == 2
     assert math.isclose(rate(), baseline * 1.5 + 2., abs_tol=0.0001)
-    for _ in range(2):
-        assert game.run(0x9D6F8, actor, 0, 10, 0) > 0
-    assert math.isclose(rate(), baseline * 1.5 + 2. * 116 / 120, abs_tol=0.0001)
-    for _ in range(30):
+    with MonsterLink(game, actor) as link, link.snapshots():
+        write(actor + 46576, "H", 1)
+        link.pack(128, registered=False)
+        write(actor + 46576, "H", KIND)
+        initial = link.pack(133)
         tick()
+        for _ in range(2):
+            assert game.run(0x9D6F8, actor, 0, 10, 0) > 0
+        tick()
+        assert len(link.sent) == 2
+        suppressed = baseline * 1.5 + 2. * 116 / 120
+        assert math.isclose(rate(), suppressed, abs_tol=0.0001)
+        link.action(initial)
+        assert math.isclose(rate(), baseline * 1.5 + 2., abs_tol=0.0001)
+        stale = bytearray(link.sent[1])
+        stale[14] ^= 1
+        link.receive(bytes(stale))
+        link.receive(link.sent[1], source=2)
+        assert math.isclose(rate(), baseline * 1.5 + 2., abs_tol=0.0001)
+        link.receive(link.sent[1])
+        link.receive(link.sent[0])
+        link.receive(link.sent[1])
+        assert math.isclose(rate(), suppressed, abs_tol=0.0001)
+        link.owned(True)
+        for _ in range(28):
+            tick()
+        # The new controller publishes immediately and again on recovery.
+        assert [p[28] for p in link.sent] == [120, 116, 116, 117], [p[28] for p in link.sent]
+    print("GU action + unique packets: native fallback, charge suppression, stale source/revision, reorder and handoff verified")
     assert math.isclose(rate(), baseline * 1.5 + 2. * 117 / 120, abs_tol=0.0001)
     for source in (0, 0, 1):
         game.run(0x9DD40, actor, 0, source, 10, 0)
@@ -635,6 +662,22 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert struct.unpack("<f", cpu.mem_read(status + 920, 4))[0] == 1.
     print("GU quest, rewards, CommonLarge actor, 40% boundary, forced rage, rise contact and per-hit suppression verified")
     check_cart(game, actor, status, patch, tick, skin, rate, baseline)
+    # Compare against a replica which missed the entire 60-hit suppression.
+    with MonsterLink(game, actor) as link, link.snapshots():
+        old = link.pack(128)
+        queue = game.half(status + 1160)
+        for _ in range(60):
+            assert game.run(0x9D6F8, actor, 0, 1, 0) > 0
+        write(status + 1160, "H", queue)
+        tick()
+        assert len(link.sent) == 1 and link.sent[0][28] == 0
+        depleted = rate()
+        link.action(old)
+        assert rate() > depleted + 1.9
+        link.receive(link.sent[0])
+        assert rate() == depleted
+        print("GU 60 hits: owner and guest both at zero charge, matching attack rate", depleted)
+
     # Disable aura emissions for isolated motion and particle tests below.
     write(status + 1285, "B", 0)
 
@@ -693,6 +736,44 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         return sorted(game.half(hit + 56) for hit in found)
 
     drain()
+    # Different cosmetic RNG streams must not change any bolt or ball trajectory.
+    with MonsterLink(game, actor) as link:
+        for slot in (192, 133):
+            patch(0x27C8F8, lambda *_: 17)
+            wire = link.pack(slot)
+            for owned in (True, False):
+                if not owned:
+                    link.action(wire)
+                patch(0x27C8F8, lambda *_: 0 if owned else 255)
+                write(status + 84, "I", 0)
+                enter(slot)
+                if slot == 192:
+                    sample(289.)
+                    drain()
+                    points = []
+                    for stamp in range(290, 400, 2):
+                        sample(float(stamp))
+                        points.extend(positions(80, 300.))
+                        drain()
+                    assert len(points) == 37
+                else:
+                    tick(True)
+                    sample(70.)
+                    sample(71.)
+                    sample(72.)
+                    points = sorted(world_shapes(65, 150., 2).values())
+                    assert len(points) == 6
+                    floor_y = 1000.
+                    sample(73.)
+                    sample(74.)
+                    floor_y = 0.
+                    assert not contacts()
+                if owned:
+                    reference = points
+                else:
+                    assert points == reference, (slot, points, reference)
+        patch(0x27C8F8, lambda *_: 0)
+    print("GU shared action seeds: 37 fan positions and 6 ball sweeps identical with different peer RNG")
     # 38 and 67 select different direction indices for the same random word.
     for index in range(10):
         for double in (False, True):
@@ -804,6 +885,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     # The head ray has two dynamic endpoints and keeps a single hit serial.
     enter(170)
     for i in range(3):
+        write(actor + 29728, "B", int(i != 1))
         assert clips[-1] == 163
         emitted.clear()
         sample(70.)
@@ -831,6 +913,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert not contacts()
         tick(True)
     assert clips[-1] == 51
+    write(actor + 29728, "B", 0)
     enter(194)
     emitted.clear()
     sample(116.)
@@ -839,6 +922,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     enter(131)
     assert not contacts()
     assert layers("164_10")[0] in stopped and not layers("164_11")
+    write(actor + 29728, "B", 1)
     patch(0x49C68, lambda *_: 0)
     write(status + 84, "I", 0)
     enter(165)
@@ -982,18 +1066,32 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert not positions(65, 150.)
     floor_y = 0.
 
-    # The guest receives the same motion marker with no authority to create contacts.
+    # The guest runs the same attack markers without taking control of the AI.
     write(actor + 29728, "B", 0)
-    write(status + 417, "B", 0)
-    tick()
+    enter(150)
+    sample(70.)
+    primary = status + 2456
+    serial = game.half(primary + 52)
+    assert cpu.mem_read(primary + 5, 1)[0] and game.half(primary + 56) == 50
+    sample(156.)
+    assert game.half(primary + 52) == serial and game.half(primary + 56) == 35
+    tick(True)
+    assert not cpu.mem_read(primary + 5, 1)[0]
+    enter(193)
+    sample(108.)
+    sample(108.)
+    assert sorted(game.half(hit + 56) for hit in contacts()) == [35, 85]
+    enter(133)
+    assert not contacts()
     tick(True)
     emitted.clear()
     sample(70.)
     check_ball_launch()
-    assert not positions(65, 150.)
+    assert len(positions(65, 150.)) == 6
     floor_y = 1000.
     sample(71.)
     sample(72.)
+    assert not positions(65, 150.)
     assert sum(sel == shell(74) for sel, *_ in emitted) == 6
     assert sum(sel == shell(139) for sel, *_ in emitted) == 6
     floor_y = 0.
@@ -1002,7 +1100,8 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick()
     emitted.clear()
     sample(88.)
-    assert not positions(65, 330.)
+    bolts = world_shapes(65, 330., 1)
+    assert len(bolts) == 6
     assert [emitted_times(f"142_{n}") for n in (11, 12, 13)] == [7, 7, 6]
     for selector in (shell(2), shell("BOLT_CORE"), shell("BOLT_GLOW"), shell("BOLT_ARC_17", 2)):
         assert sum(sel == selector for sel, *_ in emitted) == 6, (selector, emitted)
@@ -1011,8 +1110,22 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert not emitted
     sample(90.)
     assert sum(sel in (shell("BOLT_ARC_17", 4), shell("BOLT_ARC_16", 4)) for sel, *_ in emitted) == 6
+    advanced = world_shapes(65, 330., 1)
+    assert advanced.keys() == bolts.keys()
+    assert all(math.isclose(math.dist(bolts[h][0], advanced[h][0]), 125., abs_tol=0.001) for h in bolts)
     write(actor + 29728, "B", 1)
-    print("GU rage joint effects, severed tail, guest ball, impact and ground-bolt presentation verified")
+    assert world_shapes(65, 330., 1) == advanced
+
+    def retire_bolts():
+        nonlocal floor_y
+        floor_y = 1000.
+        tick()
+        tick()
+        floor_y = 0.
+
+    retire_bolts()
+    assert not contacts()
+    print("GU guest channel, attached strikes, balls, impact, moving bolts and handoff verified")
 
     # Legacy macro 3:31 enters clip 136. Across two GU samples shell 58 moves 125 units.
     write(status + 417, "B", 0)
@@ -1031,11 +1144,8 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     # A height discontinuity retires the current bolts, including their head layers.
     # Exercise all three short zigzag pairs independently of the six straight bolts above.
+    retire_bolts()
     for slot, clip, marker in ((138, 113, 86), (139, 114, 86), (140, 115, 76)):
-        floor_y = 1000.
-        tick()
-        tick()
-        floor_y = 0.
         write(actor + 29728, "B", 0)
         write(actor + 29664, "2B", 3, slot)
         write(status + 417, "B", 0)
@@ -1050,6 +1160,10 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         for sel, _, _, unit in emitted:
             if sel == shell(2):
                 assert struct.unpack("<3f", cpu.mem_read(unit + 128 + 48, 12)) == (1.,) * 3
+        before = set(contacts())
+        retire_bolts()
+        assert len(before - set(contacts())) == 2
+    drain()  # Clip 115 also emitted two non-travelling contacts at 72.
     write(actor + 29728, "B", 1)
 
     write(status + 417, "B", 0)
@@ -1236,6 +1350,31 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[start:] == expected, (slot, clips[start:])
         assert action() == (0, 0), action()
     print("GU sleep, paralysis, KO and return to the interpreter verified")
+
+    # CC154 dispatches a received reaction with mode 4 and suspends the EMC.
+    # Let GU's member update (B161C) arrive on either side of clip 62 ending.
+    with MonsterLink(game, actor) as link, link.snapshots():
+        for slot in (31, 32):
+            for late in (False, True):
+                game.run(0xB161C, actor, 2)
+                game.run(0x76154, actor, 10, slot, 4, 0)
+                game.run(0x82524, actor, 0)
+                tick()
+                if slot == 32:
+                    tick(True)
+                write(status + 24076, "f", 0.)
+                tick()
+                if slot == 32:
+                    tick(True)
+                assert clips[-1] == 62 and action() == (10, slot)
+                if late:
+                    tick(True)
+                    assert not cpu.mem_read(actor + 29424, 1)[0] and action() == (10, slot)
+                game.run(0xB161C, actor, link.controller)
+                tick(not late)  # No second end pulse on a late takeover.
+                assert action() == (0, 0) and cpu.mem_read(actor + 29424, 1)[0] == 1
+                assert cpu.mem_read(status + 24072, 1)[0] & 20 == 0
+    print("GU paralysis and KO: ownership before and after recovery resumed EMC and cleared control")
 
     write(status + 23856, "h", -1)
     write(status + 23864, "i", -1)

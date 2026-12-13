@@ -18,6 +18,7 @@ from verify_identity import (
     ROOT,
     SDK_NRO,
     Game,
+    bind_atan2,
     boot,
     create,
     decode,
@@ -213,9 +214,10 @@ def vita(emd):
         )
 
 
-def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, resistances=False):
+def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, resistances=False, interrupt=False):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     g.grid_hooks = g.grid_hooks | {
+        0x7109C,
         0x6FB14,
         0x50B64,
         0x152960,
@@ -507,6 +509,47 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, re
         g.put(g.get(0x2126764) + 104, 0x40000000)  # one Vita tick per sample
         verify_resistances(g, actor, tick, animation)
         return
+    if interrupt:
+        # Start as a replica with the packaged script, then take over mid-combo.
+        bind_atan2(g)
+        resource = g.alloc(192)
+        g.put(actor + 30196, resource)
+        g.files["app:/nativeNX/enemy/em057_11/main.emc"] = (MOD / "enemy/em057_11/main.emc").read_bytes()
+        g.io_mount = True
+        put_byte(actor + 29728, 0)
+        tables = g.run(0x7109C, actor)
+        assert tables and tables != resource + 104, g.logs
+        g.io_mount = False
+        put_byte(actor + 29728, 1)
+        g.put(actor + 29428, tables)
+        macro = g.get(g.get(tables + 4) + 4)
+        g.put(actor + 29432, macro)
+        g.cpu.mem_write(actor + 29436, bytes((1, 1)))
+        put_byte(actor + 29516, 1)
+        g.cpu.mem_write(actor + 29520, bytes((0, 3)))
+        put_byte(actor + 29424, 1)
+        g.put(status + 84, 0)
+        g.cpu.mem_write(status + 464, struct.pack("<3f", 1000., 0., 0.))
+        put_byte(status + 564, 0)
+        empty = g.alloc(32)
+        stub(0x48CBA4, lambda *_: empty)
+        for pc in (0xC46C8, 0x496F0, 0x862CC):
+            stub(pc, lambda *_: 0)
+        g.run(0x82DDC, actor)
+        tick()
+        assert animation[-1] == (131, 0) and g.get(actor + 29432) == macro + 6
+        scale = struct.unpack("<f", g.cpu.mem_read(status + 904, 4))[0]
+        hit(0, int(g.half(status + 958) / scale) + 3)
+        tick()
+        assert action() == (10, 7) and animation[-1] == (101, 7)
+        tick(True)
+        assert byte(actor + 29424) and not byte(actor + 29516)
+        assert g.get(actor + 29432) == g.get(g.get(tables) + 4)
+        assert tuple(g.cpu.mem_read(actor + 29436, 2)) == (0, 1)
+        g.run(0x82DDC, actor)
+        assert action() != (3, 157)
+        print("GU flinch interrupted clip 131, discarded macro 1 and returned to target selection")
+        return
     # Apply a nonlethal hit, then enough damage to exhaust each selected part.
     hit(0, 1)
     assert action() == (0, 0) and not credits and g.half(QUEST + 242) == 1
@@ -611,6 +654,7 @@ if __name__ == "__main__":
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     args = parser.parse_args()
     vita(args.emd.read_bytes())
+    hunt(11000003, args.romfs, args.arc, args.plugin, args.sdk, part=0, interrupt=True)
     for quest, part in ((11000001, 0), (11000002, 3), (11000003, 4)):
         hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part, resistances=True)
         hunt(quest, args.romfs, args.arc, args.plugin, args.sdk, part=part)

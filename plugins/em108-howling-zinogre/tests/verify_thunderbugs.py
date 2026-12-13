@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member
 from monster_effect_routes import effect_routes
+from monster_network import MonsterLink
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
 
@@ -381,6 +382,8 @@ def check(plugin, arc, sdk, bindings):
         action(group, slot)
 
 
+    # Run the volley and GU's hunter HP checks on the non-AI console.
+    g.cpu.mem_write(actor + 29728, b"\0")
     volley(151, 72)
     launched = contacts()
     assert len(launched) == 8 and set(launched.values()) == {(100., 200., 300.)}
@@ -505,6 +508,39 @@ def check(plugin, arc, sdk, bindings):
     g.run(0x16BB38, manager, raw, hunter)
     assert g.half(hunter + 12828) == 0
 
+    # Scan the full volley with a fresh hunter history in player slot 1.
+    # Only the outer shot overlaps. Changing AI owner must not hit twice.
+    active = g.alloc(4)
+    g.stub(active, lambda *_: 1)
+    g.put(virtuals + 136, active)
+    g.put(virtuals + 176, g.get(0x174A354 + 176))
+    for pc in (0x258FFC, 0x5CEB4, 0x2A67F4):
+        g.stub(pc, lambda *_: 0)
+    g.stub(0x276748, lambda _, slot, *unused: hunter if slot == 1 else 0)
+    g.cpu.mem_write(hunter + 12776, bytes(2) + b"\xff" * 40)
+    outer = min(moved, key=lambda hit: moved[hit][0])
+    x, y, z = moved[outer]
+    capsule(x - 90., y, z)
+    shot_serial = g.half(outer + 52)
+    for owned, protection, expected in ((0, 1., 0), (0, 0., 28), (1, 0., 0)):
+        g.cpu.mem_write(actor + 29728, bytes([owned]))
+        g.put(hunter + 11072, bits(protection))
+        g.cpu.mem_write(hunter + 12768, b"\0")
+        g.cpu.mem_write(hunter + 12828, bytes(2))
+        assert contacts() == moved and g.half(outer + 52) == shot_serial
+        g.put(manager + 10288, 0)
+        for hit in moved:
+            assert g.run(g.hooks[0x1696FC], hit) == 1
+        g.run(0x16B15C, manager)
+        damage = g.half(hunter + 12828)
+        assert damage == expected, (owned, protection, damage)
+        assert g.run(0x16BA4C, manager, hunter + 12772, shot_serial) == int(not protection)
+        if damage:
+            hp = g.half(hunter + 5078)
+            g.run(0x2F0F04, hunter, damage, g.alloc(4))
+            assert g.half(hunter + 5078) == hp - expected
+    print("GU slot 1: guest invulnerability, 28 HP loss and no second hit after AI handoff verified")
+
     # The owner can leave the launching action without cancelling a live shell.
     g.cpu.mem_write(actor + 29664, bytes((1, 6)))
     tick(0.)
@@ -585,6 +621,41 @@ def check(plugin, arc, sdk, bindings):
     # Exercise both double-pass macros through em108's registered action hook.
     # They share 174 and 198, turning -180 degrees + homing on 198 before pass two.
     macros = ast.literal_eval("[" + re.search(r"SOURCE_MACROS: &\[u8\] = &\[(.*?)\];", binding)[1] + "]")
+    # The guest has no EMC PC. Feed only the decoded action metadata and
+    # no post-teleport position update. Both sides must submit identical contacts.
+    with MonsterLink(g, actor) as link:
+        bug_row = int(re.search(r"ATTACK_THUNDERBUG: .*?= \((\d+),", binding)[1])
+        bolt_row = int(re.search(r"ATTACK_THUNDERBUG_BOLT: .*?= \((\d+),", binding)[1])
+        for leaf, count_expected in ((52, 16), (58, 13)):
+            for owned in (True, False):
+                g.cpu.mem_write(actor + 4180, bytes([5 + int(owned)]))
+                g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))) if owned else bytes(2))
+                g.cpu.mem_write(status + 64, coords(0))
+                g.cpu.mem_write(status + 464, coords(3000))
+                g.put(status + 84, 0)
+                if owned:
+                    windup = link.pack(slots[174])
+                else:
+                    link.action(windup)
+                begin(174)
+                if owned:
+                    landing = link.pack(slots[182])
+                else:
+                    link.action(landing)
+                    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
+                before = len(emitted)
+                hits = []
+                hook = g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: hits.append(c.reg_read(arm.UC_ARM_REG_R3)),
+                                      begin=0x168BE8, end=0x168BE8)
+                begin(182)
+                for _ in range(107):
+                    tick(2.)
+                g.cpu.hook_del(hook)
+                points = {p for _, k, p in emitted[before:] if k in bugs}
+                assert points == {(0., 0., i * 300.) for i in range(count_expected)}, (leaf, owned, points)
+                for row in (bug_row, bolt_row):
+                    assert hits.count(rows + 16 + 32 * row) == count_expected
+    print("GU 174 to 182: peer without EMC matches all 16/13 planted points and delayed strikes")
     for leaf, final in [(52, 2000.), (58, 3500.)]:
         g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))
         g.cpu.mem_write(status + 64, coords(0))

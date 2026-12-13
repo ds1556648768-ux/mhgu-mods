@@ -18,6 +18,8 @@ pub mod direction;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod hit;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod network;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod species;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod world;

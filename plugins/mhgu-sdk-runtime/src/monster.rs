@@ -27,6 +27,7 @@ use mhgu_sdk::{
 };
 
 pub(crate) mod damage;
+pub(crate) mod network;
 
 struct HookEntry {
     selector: &'static MonsterSelector,
@@ -838,14 +839,17 @@ unsafe fn enemy_cmd_tables(actor: u32) -> u32 {
     let Some(ctx) = (unsafe { MonsterContext::from_raw(actor) }) else {
         return original;
     };
-    if !ctx.locally_owned() {
+    // Registered species can receive simulation ownership after 826B4.
+    // Bind their commands now. GU 82538 still gates execution on ownership.
+    let registered = crate::species::registered(ctx.kind());
+    if !ctx.locally_owned() && !registered {
         return original;
     }
     let state = unsafe { state_mut() };
     if let Some(tables) = state.native_actors.get(&actor) {
         return tables.as_ptr();
     }
-    let stem = if crate::species::registered(ctx.kind()) {
+    let stem = if registered {
         format!("em{:03}_{:02}", ctx.kind().base_id(), ctx.kind().sub_id())
     } else if let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) {
         stem.to_ascii_lowercase()
@@ -1249,6 +1253,7 @@ static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
 pub(super) fn install(base: u32) {
     crate::monster_ailments::publish();
     damage::publish();
+    network::install();
     let _ = unsafe { publish(&SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
     let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };

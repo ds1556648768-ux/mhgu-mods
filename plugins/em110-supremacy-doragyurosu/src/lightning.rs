@@ -162,7 +162,6 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
         || beam.age >= beam.life
         || ctx.health().0 == 0
         || !ctx.in_active_area()
-        || !ctx.locally_owned() && beam.contact.is_some()
     {
         beam.cancel(ctx);
         return;
@@ -185,7 +184,7 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     }
     let progress = (stamp - 290) as f32 / 110.;
     let spread = 30. + progress * 80.;
-    let roll = (unsafe { random_u32() } & 255) as f32 / 255.;
+    let roll = (crate::network::roll(ctx, stamp) & 255) as f32 / 255.;
     let yaw = Angle::from_units(ctx.yaw()).offset(((roll - 0.5) * spread * 65536. / 360.) as i32);
     let (sin, cos) = yaw.sin_cos();
     let [x, y, z] = ctx.simulation_position();

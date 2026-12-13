@@ -6,6 +6,7 @@ from pathlib import Path
 from unicorn import arm_const as arm
 
 from gu_replay import MANAGER, SDK_NRO, Game
+from monster_network import MonsterLink
 from verify_equipment_registry import find_service, install_fake_heap
 
 
@@ -39,6 +40,8 @@ def verify(elf):
     roster = g.alloc(64)
     g.put(0x1851FE0, roster)
     g.put(roster + 28, owner)
+    with MonsterLink(g, owner) as link:
+        assert link.pack(128, registered=False)[152:170] == bytes(18)
     hts, header, groups, group, shapes, shape, methods = (
         g.alloc(size) for size in (128, 16, 4, 12, 4, 48, 80)
     )
@@ -89,6 +92,8 @@ def verify(elf):
     cfg, capsule = g.alloc(64), g.alloc(40)
     write(cfg, "<56sIBBBx", bytes(row), hts, 0, 1, 2)
     write(capsule, "<8fHHI", -260., 0., 0., 260., 0., 0., 100., 100., 40, 30, 2)
+    # A guest must also submit its local hunter's collision, without running AI.
+    write(owner + 29728, "<B", 0)
     identity = g.run(spawn, owner, cfg)
     assert identity != 0 and 0x172BF0 not in g.hooks
     assert g.run(sweep, owner, identity, capsule) == 1
@@ -114,6 +119,7 @@ def verify(elf):
     assert (byte(target + 12822), g.half(target + 12828), g.half(target + 12830)) == (33, 20, 18)
     assert g.run(contact, owner, identity) == 2
     assert 0x172BF0 in g.hooks
+    write(owner + 29728, "<B", 1)
     scan()
     assert g.run(contact, owner, identity) == 0xFFFFFFFF
 
@@ -162,10 +168,14 @@ def verify(elf):
     g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
     assert g.run(simple, owner, 0) == 1
     g.run(cancel, owner, handle)
-    assert collect_head()
+    native = collect_head()
+    assert native
+    serial = g.half(native + 52)
     write(owner + 29728, "<B", 0)
+    assert collect_head() == native and g.half(native + 52) == serial
+    write(owner + 4180, "<B", 1)
     assert not collect_head()
-    print("SDK only: joint hit opt-in, owner-scoped cancellation, stale handle and MAA1 verified")
+    print("SDK only: guest sweep, joint hit opt-in, stale handle, AI handoff and area exit verified")
 
 
 if __name__ == "__main__":

@@ -95,10 +95,24 @@ def model_case(mode):
         g.put(ticket + 80, 1)
     else:
         assert g.get(part + 4984) == 3 and room.releases == [(ticket, actor)]
-    if mode == "missing":
+    if mode in ("missing", "timeout-replace", "departed"):
         room.update(actor, 80)
         assert g.get(part + 4984) == 1 and not room.mesh(part)
         assert room.releases == [(ticket, actor)]
+        room.update(actor, 90)
+        assert g.get(part + 4984) == 1 and not room.mesh(part)
+        if mode == "departed":
+            g.put(room.equipment + 1292, quest)
+        if mode == "timeout-replace":
+            g.cpu.mem_write(room.equipment + 30, struct.pack("<H", 2))
+            g.put(actor + 9344, 1)
+            room.native_models[room.cache_key(key + 1)] = room.phantom
+        room.native_models[mesh] = room.stock
+        room.update(actor, 120)
+        expected = {"departed": 0, "timeout-replace": room.phantom}.get(mode, room.stock)
+        assert room.mesh(part) == expected and g.get(part + 4984) == 1
+        assert [m for p, m in room.binds if p == part] == ([expected] if expected else [])
+        assert room.ticket_opens.count((34, 8, 1)) == 3
         return
     if mode == "replace":
         g.cpu.mem_write(room.equipment + 30, struct.pack("<H", 2))
@@ -119,14 +133,16 @@ def model_case(mode):
         room.update(actor, 8)
         assert g.get(actor + 4984) == 3 and (body_ticket, actor) in room.releases
         body = g.run(0x286658, actor, 0, 0, 9)
+        room.update(actor, 80)
+        assert g.get(actor + 4984) == 1 and not room.mesh(actor)
         room.native_models[room.cache_key(body)] = room.phantom
-        room.update(actor, 16)
+        room.update(actor, 60)
         assert room.mesh(actor) == room.phantom and room.mesh(part) == room.stock
         assert room.ticket_opens.count((42, 0, 9)) == 2
 
 
 if __name__ == "__main__":
     replay()
-    for case in ("sdk", "stock", "loading", "late", "replace", "missing"):
+    for case in ("sdk", "stock", "loading", "late", "replace", "missing", "timeout-replace", "departed"):
         model_case(case)
-    print("GU lobby w08 native mesh: SDK alone, stock, pending ARC, late model, replacement and timeout passed.")
+    print("GU lobby: SDK alone, stock, pending ARC, late weapon/body, replacement and departure passed.")

@@ -7,6 +7,7 @@ use mhgu_sdk::monster::{ActionId, TransitionMode, context::MonsterContext};
 pub struct Control {
     slot: u8,
     duration: f32,
+    recovered: bool,
 }
 
 pub fn handles(action: ActionId) -> bool {
@@ -36,6 +37,7 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             s.control = Control {
                 slot,
                 duration: ctx.ailment_frames(),
+                recovered: false,
             };
             s.requests = &[];
         }
@@ -74,8 +76,19 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
                 if slot == 31 { 62 } else { 71 }
             }
             (69, 37) | (32, 71) if ended => 62,
-            (_, 62) if ended => {
-                ctx.resume_emc();
+            (_, 62) => {
+                // A replica can finish the last clip before ownership changes.
+                // Remember even a single end signal while awaiting GU's next action.
+                let recovered = with_state(ctx, |s| {
+                    s.control.recovered |= ended;
+                    s.control.recovered
+                });
+                if recovered && ctx.locally_owned() {
+                    if matches!(slot, 31 | 32) {
+                        ctx.finish_timed_ailment();
+                    }
+                    ctx.resume_emc_at_state(0);
+                }
                 return true;
             }
             _ => return true,

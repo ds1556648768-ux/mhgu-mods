@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from monster_effect_routes import effect_routes
+from monster_network import MonsterLink
 from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
 
 HOWLING = (11 << 8) | 57
@@ -1554,7 +1555,14 @@ def verify_combat(g, actor, tables, *, selection_only=False):
     g.cpu.mem_write(actor + 29728, b"\0")
     begin(131)
     sample(72)
-    assert len(hits) == 3
+    sample(72)
+    assert hits[3:] == [(actor, 0, 0, 5)]
+    assert g.cpu.mem_read(contact + 5, 1)[0] and g.half(contact + 56) == 80
+    expire_channel(contact, 18)
+    previous = len(resumes)
+    g.cpu.mem_write(actor + 1206, b"\x04")
+    sample(202)
+    assert len(resumes) == previous
     g.cpu.mem_write(actor + 29728, b"\1")
     # Vita 1:0 locks its bearing at entry. Check all four rows, the quiet cone,
     # a target crossing the monster during the turn, and a repeated sample.
@@ -2108,10 +2116,25 @@ def verify_lightning(
     g.put(status + 880, 4000)
     assert not choose()
     g.put(status + 880, 3999)
-    g.cpu.mem_write(actor + 29728, bytes(1))
     phase_slot = g.cpu.mem_read(g.get(g.get(tables) + 12) + 2, 1)[0]
-    begin(phase_slot)
-    assert observed[-1] == (177, 0.)
+    with MonsterLink(g, actor) as link:
+        g.put(status + 84, 0x8000)
+        packet = link.pack(phase_slot)
+        # Target has already crossed the guest's quiet cone. Keep the turn
+        # picked by the controller, but never steer the replica's actor.
+        g.cpu.mem_write(status + 464, coords(-1000))
+        link.action(packet)
+        begin(phase_slot)
+        assert observed[-1] == (37, 0.)
+        sample(30)
+        assert g.get(status + 84) == 0x8000
+        g.cpu.mem_write(actor + 1206, bytes([4]))
+        sample(30)
+        g.cpu.mem_write(actor + 1206, bytes(1))
+        assert observed[-1] == (177, 0.)
+        g.cpu.mem_write(status + 464, coords(1000))
+        g.put(status + 84, 0)
+    g.cpu.mem_write(actor + 29728, bytes(1))
     sample(313)
     begin(128)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial

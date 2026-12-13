@@ -517,8 +517,19 @@ def check_timed_contacts(g, actor, begin, sample, observed, contacts, geometry, 
         contacts(True)
         g.cpu.mem_write(bones, original_bones)
 
-    # Retire before enqueue if the owner dies, changes area or loses simulation authority.
-    for field, gone in ((status + 880, bytes(4)), (actor + 4180, b"\xff"), (actor + 29728, b"\0"),
+    # A guest opens its own attached strike. Taking over AI does not re-arm it.
+    g.cpu.mem_write(actor + 29728, b"\0")
+    begin(slots[173])
+    sample(142)
+    hit, = owning_hits()
+    serial = g.half(hit + 52)
+    g.cpu.mem_write(actor + 29728, b"\1")
+    sample(142)
+    assert owning_hits() == [hit] and g.half(hit + 52) == serial
+    contacts(True)
+
+    # Death, area change, respawn or removal still retires the strike.
+    for field, gone in ((status + 880, bytes(4)), (actor + 4180, b"\xff"),
                         (status + 23744, bytes([g.cpu.mem_read(status + 23744, 1)[0] ^ 1])),
                         (g.get(0x1851FE0) + 28, bytes(4))):
         begin(slots[173])

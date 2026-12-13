@@ -1,5 +1,6 @@
 //! Monster contacts and controller snapshots carried by GU's netEmUniqueData.
 use super::{Entry, local_entry, local_hunter, peer_entry, registered_entry};
+use crate::monster::network::{self, local_member, send_context};
 use crate::weapon::{gu, read};
 use core::sync::atomic::Ordering;
 use mhgu_sdk::{
@@ -153,27 +154,6 @@ extern "C" fn bind_exchange(style: u32, receive: remote::ReceiveMonsterExchange)
         .monster_exchange
         .store(receive as *mut (), Ordering::Release);
     true
-}
-
-unsafe fn local_member() -> u8 {
-    let get: unsafe extern "C" fn() -> u32 =
-        unsafe { core::mem::transmute(forge::mem::text_addr() + 0x49694) };
-    unsafe { get() as u8 }
-}
-
-unsafe fn send_context() -> Option<(u32, u8)> {
-    unsafe {
-        let base = forge::mem::text_addr();
-        let network = read::<u32>(base, 0x18843f0);
-        if network == 0 {
-            return None;
-        }
-        let process = gu!(0x227b3c, network, 68);
-        if process == 0 || read::<u8>(process, 16) == 0 || read::<u32>(process, 36) == 0 {
-            return None;
-        }
-        Some((process, local_member()))
-    }
 }
 
 extern "C" fn send(style: u32, actor: u32, serial: u8, target: &Target) -> bool {
@@ -364,6 +344,7 @@ unsafe fn receive(packet: u32, source: u32) -> Option<()> {
         return None;
     }
     match data.magic {
+        network::SNAPSHOT => return unsafe { network::receive(packet + 8, source as u8) },
         STATE_MAGIC | EXCHANGE_MAGIC => return unsafe { receive_state(packet, source) },
         CONTACT_MAGIC => {}
         _ => return None,

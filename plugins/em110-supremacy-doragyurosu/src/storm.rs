@@ -75,12 +75,7 @@ impl Orb {
         let Some(orb) = with_state(ctx, |s| s.orb.take()) else {
             return;
         };
-        if !active
-            || ctx.entering_action()
-            || !ctx.in_active_area()
-            || ctx.health().0 == 0
-            || !ctx.locally_owned() && orb.contact.is_some()
-        {
+        if !active || ctx.entering_action() || !ctx.in_active_area() || ctx.health().0 == 0 {
             if let Some(id) = orb.contact {
                 ctx.cancel_world_attack(id);
             }

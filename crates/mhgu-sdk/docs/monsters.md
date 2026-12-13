@@ -59,18 +59,24 @@
 
 用 `play_clip` 切片。`set_motion_speed(speed)` 通过 GU `B0870` 同步更新 `status+920`、`actor+1292` 和 `actor+1612`。同一动作的多段 LMT 可交给 `tick_motion_sequence`。每段使用自己的采样帧，`transition` 指定切换帧，末段结束后续行。
 
-攻击通道仅在本地拥有模拟权时生效。每个通道维护独立的序号和绑骨形状。
+联机时，每台机器在 `on_action_tick` 中按同步动作的标记开关本机攻击通道。每个通道维护独立的命中序号和绑骨形状。GU `16B15C` 的猎人分支按同区、命中履历、无敌时间等条件决定是否进入 `16BB38`。不要用 `locally_owned()` 跳过客机的攻击标记。选招、目标切换和 EMC 续行仍由怪物控制端负责。
 
 | 接口 | 用途 |
 | --- | --- |
 | `open_attack` | 开启主通道 |
 | `open_attack_channel(AttackChannel, row, flags)` | 选择主或次通道，沿用 GU `7DC2C` 的 `a4 = 1` |
 | `open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` | 用 `a4 = 5` 按场景帧倒计时，扣除已过去的帧数，独立于动作倍速 |
-| `set_attack_channel_hit(channel, power, reaction)` | 修改本地控制的活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
+| `set_attack_channel_hit(channel, power, reaction)` | 修改本机活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
 | `extend_attack_channel(channel, frames)` | 为活动通道设置剩余时长下限，保留准备时间和命中编号。已关闭的通道保持关闭 |
 | `close_attack_channel`、`close_attacks` | 分别关闭指定通道或两个通道 |
 
 `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
+
+### 联机动作与物种状态
+
+使用 `CommonLarge` 的物种登记成功后可调用 [network::register](../src/monster/network.rs)，按完整物种号登记常驻 `Codec`。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
+
+`MonsterContext::network_controller()` 返回关联任务个体的控制成员。需要联机广播的动作使用 `TransitionMode::Normal` 或 `Interrupt`。GU 的 `Force` 不发送动作包。动作中变化的状态可由控制端调用 `network::send` 提交独立快照，接收端通过可选的 `snapshot` 回调消费。内容负责定义序号、校验数值、拒绝过期快照和定期补发。无匹配登记时保持原生处理。见[传输与过滤](../../../plugins/mhgu-sdk-runtime/docs/network.md#大型怪动作与状态)。
 
 ### 怒态与攻击倍率
 
@@ -81,6 +87,7 @@
 ### 目标和感知
 
 - `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
+- `resume_emc()` 只在控制端标记动作完成并恢复解释器。中断后需要放弃宏续行的物种可调用 `resume_emc_at_state(state)`，显式指定要重新进入的主表槽。入口清除宏栈深度与等待时间，缺表或缺槽时沿用原生续行。
 - `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
 
 [怪物行为工具](../../mhgu-monster-dsl/README.md)使用 EM 描述状态、函数、事件和原生动作请求，EMCASM 提供逐指令汇编，EMC 直接交给 GU 解释器。[导出器](../../../tools/mhgu-monster-extract/src/main.rs)的 `--all --emit-asm` 按 rEnemyCmd 资源类型遍历 RomFS 并验证两种文本的字节往返。
@@ -89,11 +96,13 @@
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。
 
+世界攻击、独立绑骨攻击和扫掠都由各端显式提交。只交接 AI 控制权时保留同一个体的活动判定和命中序号，换区、死亡、个体替换或移出名单时撤销。更新这套行为时须一并重建运行时和调用接口的物种插件。
+
 每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。换片回调可用只读上下文调用 `cancel_world_attack(id)` 撤销本个体的旧判定。
 
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
 
-需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2`、无模拟权或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
+需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。未加载 `MAA2` 或创建失败时返回 `None`。原有布尔接口 `MAA1` 保持独立。
 
 需要保留粒子句柄的物种可用 `particle::observe_release` 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 

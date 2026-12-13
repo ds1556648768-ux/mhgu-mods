@@ -187,6 +187,11 @@ impl<'a> MonsterContext<'a> {
         self.actor.get(OWNED) != 0
     }
 
+    /// GU network member controlling this spawn, when linked to a quest set.
+    pub fn network_controller(&self) -> Option<u8> {
+        self.spawn().controller(self.actor, self.status)
+    }
+
     /// GU tracks completed cut/break stages independently of stagger counts (97DDC).
     pub fn part_break_stage(&self, part: u8) -> Option<u8> {
         (part < 8).then(|| self.status.get(Field::at(957 + 12 * usize::from(part))))
@@ -576,7 +581,7 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
-    /// Open a primary HDE row on channel zero for this actor's simulation owner.
+    /// Open a primary HDE row on this console, including when following remote AI.
     pub fn open_attack(&mut self, row: u16) {
         self.open_attack_with_flags(row, 0);
     }
@@ -610,9 +615,8 @@ impl<'a> MonsterContext<'a> {
         a4: u32,
         elapsed: f32,
     ) {
-        if !self.locally_owned() {
-            return;
-        }
+        // GU checks hunter hits locally (16B15C). AI ownership only controls
+        // who chooses the action, not who plays its collision markers.
         let open: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
             unsafe { core::mem::transmute(entry(0x7dc2c)) };
         unsafe {
@@ -641,9 +645,6 @@ impl<'a> MonsterContext<'a> {
     }
 
     fn live_attack_channel(&self, channel: AttackChannel) -> Option<Object<'_>> {
-        if !self.locally_owned() {
-            return None;
-        }
         // AttackChannel only indexes GU's two embedded status contacts.
         let hit = unsafe { self.status.embedded(2456 + 184 * channel as usize) };
         (hit.get::<u8>(Field::at(5)) != 0).then_some(hit)
@@ -671,22 +672,16 @@ impl<'a> MonsterContext<'a> {
 
     /// GU 7E048 retires only this channel and clears its per-channel status word.
     pub fn close_attack_channel(&mut self, channel: AttackChannel) {
-        if self.locally_owned() {
-            let close: unsafe extern "C" fn(u32, u32) -> u32 =
-                unsafe { core::mem::transmute(entry(0x7e048)) };
-            unsafe { close(self.actor.addr(), channel as u32) };
-        }
+        let close: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x7e048)) };
+        unsafe { close(self.actor.addr(), channel as u32) };
     }
 
     /// Close the active attack channels using GU's action-switch cleanup.
     pub fn close_attacks(&mut self) {
-        if self.locally_owned() {
-            let close: unsafe extern "C" fn(u32) -> u32 =
-                unsafe { core::mem::transmute(entry(0x7e084)) };
-            unsafe {
-                close(self.actor.addr());
-            }
-        }
+        let close: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x7e084)) };
+        unsafe { close(self.actor.addr()) };
     }
 
     /// Run species code once per crossed marker in an ordered single-action track
@@ -858,14 +853,47 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    fn main_script(&self, state: u8) -> Option<u32> {
+        let tables = unsafe { Object::at(self.actor.get(Field::at(29428))) }?;
+        let main = unsafe { Object::at(tables.get(Field::at(0))) }?;
+        // GU script lists are null-terminated. Stop at the first missing row.
+        for i in 0..=state {
+            let pc = main.get::<u32>(Field::at(4 * usize::from(i)));
+            if pc == 0 {
+                return None;
+            }
+            if i == state {
+                return Some(pc);
+            }
+        }
+        None
+    }
+
+    /// Return to a main-table state after an interruption. Discard the macro
+    /// return stack and delay as GU 8282C does, without replaying spawn setup.
+    /// A missing state keeps the native continuation.
+    pub fn resume_emc_at_state(&mut self, state: u8) {
+        if !self.locally_owned() || self.status.get::<u8>(Field::at(417)) == 255 {
+            return;
+        }
+        if let Some(pc) = self.main_script(state) {
+            self.actor.set(Field::at(29432), pc);
+            self.actor.set(EMC_TABLE, 0);
+            self.actor.set(EMC_STATE, state);
+            self.actor.set(Field::at(29440), 0f32);
+            self.actor.set(Field::at(29444), 0u8);
+            self.actor.set(Field::at(29516), 0u8);
+        }
+        self.resume_emc();
+    }
+
     /// Complete a plugin-owned decision action without starting an animation.
     pub fn resume_emc(&mut self) {
         let phase = Field::<u8>::at(417);
-        if self.status.get(phase) != 255 {
+        // A replica may finish its recovery just before it becomes the owner.
+        // Only consume the phase when we can actually schedule GU's interpreter.
+        if self.locally_owned() && self.status.get(phase) != 255 {
             self.status.set(phase, 255);
-            if !self.locally_owned() {
-                return;
-            }
             let table = self.actor.get(Field::<*const usize>::at(0));
             let resume: unsafe extern "C" fn(u32) -> u32 =
                 unsafe { core::mem::transmute(*table.add(988 / 4)) };

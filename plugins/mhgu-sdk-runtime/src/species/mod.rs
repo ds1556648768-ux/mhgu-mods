@@ -44,6 +44,10 @@ pub(crate) fn install_resource_hook() {
     custom::install_resource_hook();
 }
 
+pub(crate) fn common_large(id: MonsterKind) -> bool {
+    DEFINITIONS.with(|defs| defs.get(&id).is_some_and(|d| d.data.base_template.is_none()))
+}
+
 pub(crate) fn registered(id: MonsterKind) -> bool {
     DEFINITIONS.with(|defs| defs.contains_key(&id))
 }

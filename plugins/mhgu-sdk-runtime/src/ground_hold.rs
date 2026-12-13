@@ -105,6 +105,9 @@ unsafe fn is_hold_action(data: u32) -> bool {
 #[forge::hook(offset = 0x1eb1e8)]
 unsafe fn pack_monster_action(packet: u32, data: u32) -> u32 {
     let result = original!(packet, data);
+    if on_game_thread() {
+        unsafe { crate::monster::network::pack_action(packet, data) };
+    }
     let actor = ENTERING.load(Relaxed);
     if actor == 0 || actor == INITIALIZED || !on_game_thread() {
         return result;
@@ -128,6 +131,9 @@ unsafe fn receive_monster_action(actor: u32, data: u32, member: u32) -> u32 {
     unsafe {
         if read::<u8>(actor, 29728) != 0 || !sync_action(actor, data) {
             return original!(actor, data, member);
+        }
+        if member == u32::from(read::<u8>(data, 1)) {
+            crate::monster::network::unpack_action(actor, data);
         }
         end_ground_hold_replica(actor);
         let frames = read::<u32>(data, 112) >> HOLD_SHIFT;

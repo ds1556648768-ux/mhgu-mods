@@ -12,7 +12,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
 | [战斗与格挡](docs/combat.md) | 碰撞、受制、伤害与接触时序 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 通过 `mhgu::HunterDamageV1` 逐击读取命中位置、会心、归属和伤害，见[实用插件](../mhgu-utilities/README.md) |
-| [联机与资源](docs/network.md) | 动作包、装备身份、预读、绘制回调 |
+| [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | 清单扫描、换装、工房、资料和持久化 |
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |
 | [物种、任务与地图](docs/monsters.md) | 独立物种、EMC、世界攻击、任务清单与地图 |
@@ -28,6 +28,6 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 按[改动范围选择回放](../../docs/validation.md#选择检查)。先验证 SDK 单独加载，再启用匹配的内容与依赖，分别验证两种加载顺序。回放通常使用内存文件、渲染和传输替身。
 
 - [装备与存档](../great-sword-extreme/tests/verify_menu.py)覆盖风格选择、角色隔离、保存失败、装备组合、个人与队友资料。异常见[装备箱排查](docs/equipment-troubleshooting.md)。
-- [集会所原生装备回放](../switch-axe-extreme/tests/verify_lobby.py)检查使用注册风格返回集会所时，斩斧和防具模型晚到、途中换装和加载失败的处理。未启用注册风格时保留 GU 的原生流程。见[装备与模型就绪](docs/network.md#装备与模型就绪)。
+- [集会所原生装备回放](../switch-axe-extreme/tests/verify_lobby.py)检查使用注册风格返回集会所时，斩斧和身体模型超时后补载、途中换装和队友离开时的处理。未启用注册风格时保留 GU 的原生流程。见[装备与模型就绪](docs/network.md#装备与模型就绪)。
 - [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败和强化等级重载。
 - [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。地形和物种战斗仍需各插件成品验证。

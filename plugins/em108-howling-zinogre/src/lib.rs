@@ -125,6 +125,9 @@ extern "C" fn rage_bonus(ctx: &MonsterContext<'_>) -> f32 {
 }
 
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    if ctx.entering_action() {
+        turn::enter(ctx, action);
+    }
     maintain_rage(ctx);
     // Retire old-area projectiles before refreshing the per-area state.
     lightning::thunderbugs::update(ctx);
@@ -160,15 +163,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if reaction::tick(ctx, action) {
         return;
     }
-    if action.group == 10
-        && (114..=117).contains(&action.slot)
-        && ctx.break_reaction_part() == port::TAIL_PART
-        && ctx.tail_detached()
-    {
-        // Vita 816A0CDA selects body motion 111 for the species 146 sever.
-        ctx.tick_motion_action(111, 0);
-        return;
-    }
     if hold {
         return;
     }
@@ -184,7 +178,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
                     resume(ctx);
                     return;
                 }
-                turn::begin_phase_turn(ctx);
             }
             let phase_turn = turn::active_phase_turn(ctx);
             if !ctx.entering_action()
@@ -214,6 +207,9 @@ extern "C" fn bind() {
     }
     match monster::register(&PORT) {
         Ok(()) => {
+            if !mhgu_sdk::monster::network::register(port::SPECIES, &turn::CODEC) {
+                forge::log::prelude::error!("em108 replication needs the SDK network service");
+            }
             if !hit::register_attack_rate_bonus(port::SPECIES, rage_bonus) {
                 forge::log::prelude::error!("em108 rage multiplier needs the SDK damage service");
             }
