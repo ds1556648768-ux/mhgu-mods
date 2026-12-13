@@ -151,6 +151,7 @@ pub type TextureBanks = fn(usize, usize) -> Result<Vec<(u8, usize)>>;
 #[derive(Default)]
 pub struct Plan {
     pub visibility: BTreeMap<Slot, Visibility>,
+    pub opacity: BTreeMap<Slot, &'static [(u32, f32)]>,
     pub textures: Option<TextureBanks>,
     pub bindings: String,
 }
@@ -160,6 +161,7 @@ pub(super) struct Layout {
     pub draws: BTreeMap<(usize, u32), u16>,
     pub layers: SkinLayers,
     pub blends: BTreeMap<u32, SkinBlend>,
+    pub opacity: BTreeMap<u32, &'static [(u32, f32)]>,
     pub inverse_images: BTreeSet<usize>,
     pub bindings: String,
 }
@@ -198,15 +200,15 @@ fn banks(draws: Vec<(u8, usize)>) -> Result<BTreeMap<usize, u8>> {
     Ok(masks)
 }
 
-fn material_rules(
+fn by_material<Rule>(
     source: usize,
     palette: &[u32],
     group: &MeshGroup,
-    visibility: &mut BTreeMap<Slot, Visibility>,
-) -> Result<(Visibility, BTreeMap<u32, Visibility>)> {
+    slots: &mut BTreeMap<Slot, Rule>,
+) -> Result<BTreeMap<u32, Rule>> {
     let mut rules = BTreeMap::new();
     for (slot, &id) in palette.iter().enumerate() {
-        if let Some(rule) = visibility.remove(&(source, slot)) {
+        if let Some(rule) = slots.remove(&(source, slot)) {
             ensure!(
                 group.strips.contains_key(&id)
                     && !palette[..slot].contains(&id)
@@ -216,7 +218,16 @@ fn material_rules(
             rules.insert(id, rule);
         }
     }
+    Ok(rules)
+}
 
+fn material_rules(
+    source: usize,
+    palette: &[u32],
+    group: &MeshGroup,
+    visibility: &mut BTreeMap<Slot, Visibility>,
+) -> Result<(Visibility, BTreeMap<u32, Visibility>)> {
+    let rules = by_material(source, palette, group, visibility)?;
     let first = rules.values().next().copied().unwrap_or_default();
     let whole = if rules.len() == group.strips.len() && rules.values().all(|&v| v == first) {
         first
@@ -239,6 +250,7 @@ pub(super) fn build(
     let native = plan.is_some();
     let Plan {
         mut visibility,
+        mut opacity,
         textures,
         bindings,
     } = plan.unwrap_or_default();
@@ -277,11 +289,13 @@ pub(super) fn build(
             layout.layers.colors.insert(body, colors);
         }
         let (whole, rules) = material_rules(source, palette, group, &mut visibility)?;
+        let tracks = by_material(source, palette, group, &mut opacity)?;
         if native && textures.is_none() {
             original.push((whole.condition(1)?, u16::try_from(body)?));
         }
         for (base_id, strip) in std::mem::take(&mut group.strips) {
             let rule = rules.get(&base_id).copied().unwrap_or_default();
+            let track = tracks.get(&base_id).copied();
             let base = materials
                 .get(base_id as usize)
                 .context("missing body material")?;
@@ -308,9 +322,18 @@ pub(super) fn build(
                     id
                 };
                 ensure!(
-                    states.insert(mat, mode).is_none_or(|old| old == mode),
-                    "material {mat} has conflicting blends"
+                    states
+                        .insert(mat, (mode, track))
+                        .is_none_or(|old| old == (mode, track)),
+                    "material {mat} has conflicting blends or opacity tracks"
                 );
+                if let Some(keys) = track {
+                    ensure!(
+                        matches!(mode, Some(SkinBlend::AddAlpha | SkinBlend::Alpha)),
+                        "invalid opacity target {source}/{mat}"
+                    );
+                    layout.opacity.insert(mat, keys);
+                }
                 group.strips.insert(mat, strip.clone());
                 if textures.is_some() || rule != whole {
                     let key = rule.condition(phases)?;
@@ -338,6 +361,11 @@ pub(super) fn build(
         visibility.keys().all(|(i, _)| detached.contains(i)),
         "missing visibility slots {:?}",
         visibility.keys()
+    );
+    ensure!(
+        opacity.is_empty(),
+        "missing opacity slots {:?}",
+        opacity.keys()
     );
     ensure!(
         regular_images.is_disjoint(&layout.inverse_images),
@@ -417,6 +445,20 @@ mod tests {
         assert!(!rules.contains_key(&5));
         one.insert((3, 0), rule);
         assert!(material_rules(3, &[12, 12], &group, &mut one).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn opacity_follows_the_local_slot_and_rejects_ambiguous_materials() -> Result<()> {
+        let group = MeshGroup {
+            vertices: vec![],
+            strips: BTreeMap::from([(5, vec![]), (12, vec![])]),
+        };
+        let curve = &[(0, 0.8), (20, 0.3)][..];
+        let mut slots = BTreeMap::from([((3, 0), curve), ((4, 0), curve)]);
+        let tracks = by_material(3, &[12, 5], &group, &mut slots)?;
+        assert_eq!(tracks, BTreeMap::from([(12, curve)]));
+        assert!(by_material(4, &[12, 12], &group, &mut slots).is_err());
         Ok(())
     }
 

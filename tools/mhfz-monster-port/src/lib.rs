@@ -342,7 +342,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
     let layout = appearance::build(plan, &f, detached, &mut groups, &mut materials, image_count)?;
     let mut assets = Vec::new();
     let mut paths = Vec::new();
-    let mut alpha = Vec::new();
+    let mut min_alpha = Vec::new();
     for i in 0..image_count {
         let mut img = image::decode(&pac::member(&textures, i)?)?;
         if layout.inverse_images.contains(&i) {
@@ -354,7 +354,8 @@ pub fn run(extensions: Extensions) -> Result<()> {
             }
         }
         let name = format!(r"{dir}\tex\{em_var}_{i:02}");
-        alpha.push(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 128));
+        let alpha = img.rgba.chunks_exact(4).map(|pixel| pixel[3]);
+        min_alpha.push(alpha.min().unwrap_or(255));
         paths.push(name.clone());
         assets.push(Asset {
             name,
@@ -370,8 +371,12 @@ pub fn run(extensions: Extensions) -> Result<()> {
         kind: arc::TEXTURE,
         data: tex::rgba8(4, 4, &[0, 0, 0, 255].repeat(16))?,
     });
-    for mat in &mut materials {
-        mat.cutout = alpha[mat.albedo];
+    for (index, mat) in materials.iter_mut().enumerate() {
+        let uses_alpha = layout
+            .blends
+            .get(&(index as u32))
+            .is_some_and(|mode| mode.uses_source_alpha());
+        mat.cutout = min_alpha[mat.albedo] < if uses_alpha { 255 } else { 128 };
     }
     // Extract the two GU static-albedo shader layouts. Paths, texture references
     // and material rows are rebuilt for each Frontier mesh.
@@ -388,7 +393,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
     let unlit = (!layout.inverse_images.is_empty())
         .then(|| template("stage/m02d/a00.arc", r"stage\m02d\m02a00d\m02a00d"))
         .transpose()?;
-    let material = mrl::encode_skin(
+    let mut material = mrl::encode_skin(
         &diffuse,
         &paths,
         &materials,
@@ -396,6 +401,9 @@ pub fn run(extensions: Extensions) -> Result<()> {
         &layout.blends,
         unlit.as_deref(),
     )?;
+    for (&index, &keys) in &layout.opacity {
+        mrl::animate_opacity(&mut material, index, keys)?;
+    }
     let names = materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     assets.push(Asset {
         name: name.clone(),

@@ -39,7 +39,8 @@ def package(dat, romfs):
         )
         for table in ("tonfa.ftfa", "frontier_tf_sound.flse", "dragon.bin"):
             shutil.copy2(stage / table, assets)
-        for table in ("routes.bin", "motion_fx.bin", "trail_spans.bin", "pierce_offsets.bin"):
+        for table in ("routes.bin", "motion_fx.bin", "trail_spans.bin", "pierce_offsets.bin",
+                      "4011.bank", "4012.bank"):
             shutil.copy2(stage / "effects" / table, assets)
         build_forge(ROOT)
 

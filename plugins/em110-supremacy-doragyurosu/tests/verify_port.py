@@ -41,7 +41,9 @@ def verify_thunder_draws(native, sdk):
     from verify_thunderbugs import quest_game
 
     game = quest_game()
-    game.inline_hooks.add(SUBMIT_MODEL)
+    from verify_style import BIRTH_MODEL, ADVANCE_MODEL
+    game.inline_hooks = game.inline_hooks | {SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL}
+    game.grid_hooks = game.grid_hooks | {BIRTH_MODEL, ADVANCE_MODEL}
     boot(game, native / "plugins/em110_supremacy_doragyurosu.nro", 0xA000000)
     boot(game, sdk, 0x9000000)
     game.originals = {SUBMIT_MODEL: game.trampolines[SUBMIT_MODEL]}

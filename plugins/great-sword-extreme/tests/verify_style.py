@@ -78,7 +78,7 @@ SHARPNESS = 0x2AD288
 HIT_EXPAND, MODEL_DEPTH = 0x1696FC, 0xA957CC
 HUNTER_COLLISION = 0x16BB38
 GUARD_REACTION, DRAW_MODEL = 0x2F4B20, 0xA956D8
-SUBMIT_MODEL = 0xC90380
+BIRTH_MODEL, ADVANCE_MODEL, SUBMIT_MODEL = 0xA9958C, 0xA9A280, 0xC90380
 
 
 def effect_routes():
@@ -276,7 +276,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         0xBA62A8,
         0xC06E4C,
         0x96AFCC,
-        SUBMIT_MODEL,
+        SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL,
         ENCODE,
         DISPATCH,
         WEAPON_DISPATCH,
@@ -285,7 +285,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         0x169548,
         0x17885C,
     } | PROFILE_HOOKS | SET_STYLE_HOOKS | WEAPON_HUD_HOOKS
-    g.grid_hooks.update((0x2861F0, 0x288954, 0x282624, 0x57EDAC))  # Copy both ARM prologue instructions.
+    g.grid_hooks.update((BIRTH_MODEL, ADVANCE_MODEL, 0x2861F0, 0x288954, 0x282624, 0x57EDAC))  # Copy both ARM prologue instructions.
     g.originals = {}
     install = g.hook
 
@@ -378,7 +378,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         else set()
     )
     if "registry" in order and "sword" in order:
-        expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL))
+        expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],

@@ -157,6 +157,7 @@ def gu(arc, plugin, sdk):
 
     replace(0x826130, lambda *_: 0)
     replace(0x13EFD7C, lambda dest, size, *_: g.cpu.mem_write(dest, bytes(size)))
+    replace(0x13EFDD0, lambda dest, src, size, _: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, size))))
     load_defense(g, actor, arc, "em057_11", HOWLING)
     roster = g.alloc(128)
     g.put(0x1851FE0, roster)
@@ -190,6 +191,50 @@ def gu(arc, plugin, sdk):
     return g, actor, status, hit
 
 
+def check_back_glow(game, vita, arc):
+    assert vita.palettes[15] == (36,)
+    mrl = member(arc, r"enemy\em057\em057_11\mod\em057_11", 0x2749C8A8)
+    row = word(mrl, 24) + 36 * 60
+    start, size = word(mrl, row + 56), word(mrl, row + 48)
+    track = mrl[start:start + size]
+    assert struct.unpack_from("<7I", track) == (1, 8, 122, 0x40007, 28, 0xF05CF980, 32)
+    assert word(track, 28) == word(track, 32) == 0x6C801214
+    source = game.alloc(size)
+    game.cpu.mem_write(source, track)
+    for field in (4, 16, 24):
+        game.put(source + field, source + word(track, field))
+    assert game.run(0xB0B5EC, 0, source) == size
+    clip = game.alloc(size)
+    assert game.run(0xB0B718, 0, clip, size, source) == clip
+    material, vtable, resource, submit = (game.alloc(length) for length in (160, 120, 40, 4))
+    game.put(material, vtable)
+    game.put(vtable + 84, submit)
+    game.put(material + 32, 0x3F800000)
+    game.put(material + 116, resource)
+    game.put(resource + 16, clip)
+    for slot in range(1, 4):
+        game.put(material + 80 + 8 * slot, 0xFFFF)
+    samples = []
+
+    def opacity(owner, buffer, target, _):
+        assert (owner, buffer, target) == (material, 0x6C801214, 0x85003001)
+        bits = game.cpu.reg_read(arm.UC_ARM_REG_S0)
+        samples.append(struct.unpack("<f", struct.pack("<I", bits))[0])
+        return 0
+
+    game.stub(submit, opacity)
+    for frame in range(0, 126, 2):
+        vita.put(vita.obj + 132, frame % 122)
+        assert vita.visibility(15) == [True]
+        expected, = struct.unpack("<f", vita.cpu.mem_read(vita.mat + 76 * 36 + 16, 4))
+        game.cpu.reg_write(arm.UC_ARM_REG_S0, 0x40000000)
+        game.run(0xB0EA4C, material)
+        assert len(samples) == 1 and abs(samples[0] - expected) < 1e-6, (frame, samples, expected)
+        samples.clear()
+    vita.put(vita.obj + 132, 0)
+    print("Vita 81B41DAA / GU B0EA4C: material 36 opacity and wrap verified")
+
+
 def check(args):
     emd = args.emd.read_bytes()
     row = word(emd, word(emd, 4) + 4 * 7) + 34 * 146
@@ -210,6 +255,8 @@ def check(args):
         assert palettes[obj][slot] == (packed >> 12) & 4095
         groups[key] = packed & 4095
     g, actor, status, hit = gu(args.arc, args.plugin, args.sdk)
+    assert groups[15, 0] == 14
+    check_back_glow(g, vita, args.arc)
     counts = [0] * 8
     def compare():
         rendered = {obj: vita.visibility(obj) for obj in range(len(palettes)) if obj != 1}

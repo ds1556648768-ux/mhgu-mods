@@ -186,6 +186,10 @@ def check_lights(g, actor, clock, begin, sample, effects, parent, routes, units,
         sample(stamp)
         sample(stamp)
         assert count("1231_9") == 4, slot
+        # The three independent tracks all start at zero, once per joint.
+        for child in ("1231_10", "1231_11", "1231_12"):
+            assert count(child) == 4, (slot, child)
+            assert {j for k, p, j, _ in effects[start:] if k in routes[child] and p == parent} == {8, 15, 37, 43}
         assert {j for k, p, j, _ in effects[start:] if k in routes["1231_9"] and p == parent} == {8, 15, 37, 43}
         if slot == 168:
             ids = {u for u in set(units) - before if units[u] in routes["1231_9"]}

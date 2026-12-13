@@ -8,6 +8,17 @@ use std::fmt::Write;
 const CLOSED: u16 = 1 << 8;
 const SEVERED: u16 = 1 << 9;
 
+const BACK_GLOW: &[(u32, f32)] = &[
+    (0, 0.8),
+    (20, 0.3),
+    (40, 0.9),
+    (60, 0.3),
+    (80, 1.0),
+    (100, 0.3),
+    (120, 0.8),
+    (122, 0.8),
+];
+
 pub(super) fn build(source: &Source<'_>) -> Result<Plan> {
     // 81B41DAA: start with table 0, eyelids open (3), and the charged body (1).
     // The other horn and back depend on actor+2908 bits 1 and 3, which the
@@ -17,6 +28,7 @@ pub(super) fn build(source: &Source<'_>) -> Result<Plan> {
     base.extend(table(3)?);
     base.extend(table(1)?);
     let mut plan = Plan::default();
+    plan.opacity.insert((15, 0), BACK_GLOW);
     for (index, mask) in [
         (4, CLOSED),
         (5, 1 << 0),

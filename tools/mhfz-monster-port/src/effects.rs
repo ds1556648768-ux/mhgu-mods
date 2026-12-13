@@ -229,12 +229,7 @@ pub(super) fn convert(
             i16::try_from(*joint)?
         )?;
     }
-    if banks
-        .iter()
-        .any(|bank| bank.emitters.values().any(|e| e.child.is_some()))
-    {
-        names.push_str("#[derive(Clone,Copy)] pub struct ChildEmitter { pub route: usize, pub delay: u32, pub interval: u32, pub life: u32 }\n");
-    }
+    let mut controllers = String::new();
     let mut route = 0;
     for ParticleBank {
         id: bank,
@@ -243,12 +238,29 @@ pub(super) fn convert(
     } in banks
     {
         for (selector, emitter) in emitters {
-            if let Some(child) = emitter.child {
+            if !emitter.children.is_empty() {
+                writeln!(
+                    controllers,
+                    "FX_{bank}_{selector} => CHILDREN_{bank}_{selector},"
+                )?;
                 writeln!(
                     names,
-                    "pub const CHILD_{bank}_{selector}: ChildEmitter = ChildEmitter {{ route: FX_{bank}_{}, delay: {}, interval: {}, life: {} }};",
-                    child.selector, child.delay, child.interval, child.life,
+                    "pub const CHILDREN_{bank}_{selector}: &[ChildEmitter] = &["
                 )?;
+                for child in &emitter.children {
+                    writeln!(
+                        names,
+                        "ChildEmitter {{ route: FX_{bank}_{}, delay: {}, interval: {}, life: {}, offset: {:?} }},",
+                        child.selector, child.delay, child.interval, child.life, child.offset,
+                    )?;
+                }
+                names.push_str("];\n");
+                if emitter.children.len() == 1 {
+                    writeln!(
+                        names,
+                        "pub const CHILD_{bank}_{selector}: ChildEmitter = CHILDREN_{bank}_{selector}[0];"
+                    )?;
+                }
             }
             compiler
                 .monster_emitter(&data, bank, selector, emitter)
@@ -256,6 +268,14 @@ pub(super) fn convert(
             writeln!(names, "pub const FX_{bank}_{selector}:usize={route};")?;
             route += 1;
         }
+    }
+    if !controllers.is_empty() {
+        names.push_str("pub use mhfz_sdk::effects::ChildEmitter;\n");
+        names.push_str(
+            "pub fn child_tracks(route:usize) -> &'static [ChildEmitter] { match route {\n",
+        );
+        names.push_str(&controllers);
+        names.push_str("_ => &[], }}\n");
     }
     names.push_str("}\npub use self::catalog::*;\n");
     if let Some(append) = extensions.particles {
@@ -275,7 +295,7 @@ pub(super) fn convert(
             local.as_ref().context("missing local effect model")?,
             &images,
             &mrl,
-            &compiler,
+            &mut compiler,
             &ns,
             false,
             &mut String::new(),
@@ -291,7 +311,7 @@ pub(super) fn convert(
             &Fmod::parse(&geometry)?,
             &images,
             &mrl,
-            &compiler,
+            &mut compiler,
             &ns,
             false,
             &mut String::new(),

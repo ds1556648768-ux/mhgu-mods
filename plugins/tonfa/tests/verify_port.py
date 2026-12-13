@@ -1362,7 +1362,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
         return 1
     stub(0x3268D8, lambda *_: handle)
     # Keep recorded units alive for assertions without consuming the hunter fixture heap.
-    particle_next, particle_end = 0x7C00000, 0x7E00000
+    # The full 900-frame bleed capture keeps every mesh window from every pulse.
+    particle_next, particle_end = 0x7C00000, 0x8000000
     g.cpu.mem_map(particle_next, particle_end - particle_next)
     def allocate_particle(size, *_):
         nonlocal particle_next

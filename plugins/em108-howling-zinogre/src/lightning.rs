@@ -484,6 +484,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         emit(ctx, row, p, 1., 0.);
         if late < 2. {
             fx(ctx, effect, p, 1.);
+            thunderbugs::stationary(ctx, port::child_tracks(effect), p, late);
         }
     }
     if clip == 177 && frame == 314 {
@@ -491,6 +492,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
         emit(ctx, port::ATTACK_PHASE_SHOCK, p, 1., 0.);
         if late < 2. {
             fx(ctx, port::FX_1231_26, p, 1.);
+            thunderbugs::stationary(ctx, port::CHILDREN_1231_26, p, late);
         }
     }
     if clip == 177 {

@@ -128,11 +128,14 @@ fn shell_effects(
         let core = emitters
             .get_mut(&selector)
             .with_context(|| format!("missing {name} emitter {bank}:{selector}"))?;
-        let child = core
-            .child
-            .with_context(|| format!("{name} requires one periodic child track"))?;
-        ensure!(child.delay == 0, "{name} controller starts late");
-        core.soft_particles = !single_pass;
+        let &[child] = core.children.as_slice() else {
+            anyhow::bail!("{name} requires one periodic child track");
+        };
+        ensure!(
+            child.delay == 0 && child.offset == [0.; 3],
+            "{name} controller starts late or off center"
+        );
+        core.single_pass_fallback = single_pass;
         let trail = emitters.get_mut(&child.selector).context("missing trail")?;
         ensure!(
             trail
@@ -141,7 +144,7 @@ fn shell_effects(
             "{name} trail has an incompatible parent loop"
         );
         trail.repeat_interval = Some(child.interval);
-        trail.soft_particles = !single_pass;
+        trail.single_pass_fallback = single_pass;
         writeln!(
             bindings,
             "pub const {name}: [usize; 2] = [FX_{bank}_{selector}, CHILD_{bank}_{selector}.route];"
@@ -149,7 +152,7 @@ fn shell_effects(
         Ok(())
     };
     // 81E18BA2 and 81E18C98 attach to shells 2 and 7. For the dense
-    // shell-7 volleys GU's depth test draws each layer only once.
+    // shell-7 volleys keep one draw even when scene depth is unavailable.
     moving("SCATTER_PARTICLES", shell(2, true)?, false)?;
     moving("FLYING_BUG_PARTICLES", shell(7, true)?, true)?;
     // 81E19116 calls 81EC5B3A directly for shell 30, outside the table.
@@ -164,7 +167,7 @@ fn shell_effects(
         )?;
         writeln!(
             bindings,
-            "pub use self::CHILD_{bank}_{selector} as {name}_CHILD;"
+            "pub use self::CHILDREN_{bank}_{selector} as {name}_CHILDREN;"
         )?;
     }
 

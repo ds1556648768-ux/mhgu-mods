@@ -72,7 +72,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, elapse
                     super::fx(ctx, port::RADIAL_COLUMN_CORE, position, 1.);
                     super::thunderbugs::stationary(
                         ctx,
-                        port::RADIAL_COLUMN_CHILD,
+                        port::RADIAL_COLUMN_CHILDREN,
                         position,
                         elapsed,
                     );

@@ -20,6 +20,19 @@ from gu_replay import SDK_NRO
 from verify_item_registry import verify_item_manifests
 from verify_style import MANAGER, boot
 
+def verify_particle_alpha(name, data):
+    count, = struct.unpack_from("<I", data, 8)
+    table, = struct.unpack_from("<I", data, 24)
+    for index in range(count):
+        row = table + 60 * index
+        commands, = struct.unpack_from("<I", data, row + 24)
+        block, = struct.unpack_from("<I", data, row + 52)
+        params = struct.iter_unpack("<3I", data[block:block + 12 * (commands & 0xfff)])
+        features = {key: value for kind, value, key in params if kind & 15 == 0}
+        assert features.get(0x1c76e57d) == 0xa826a57e, (name, index, "FAlbedoMap")
+        assert features.get(0x171dd572) == 0x8e54a573, (name, index, "FTransparencyAlpha")
+
+
 def assets(path):
     b = path.read_bytes()
     assert b[:6] == b"ARC\0\x11\0"
@@ -29,6 +42,8 @@ def assets(path):
         key = name.rstrip(b"\0").decode(), k
         v = zlib.decompress(b[p : p + cs])
         assert len(v) == ds & 0x1FFFFFFF and key not in result
+        if k == KINDS[".mrl"] and key[0].startswith(r"effect\frontier_"):
+            verify_particle_alpha(key[0], v)
         result[key] = v
     return result
 

@@ -1,6 +1,7 @@
 //! Flying thunderbugs, clip 178 scatter and world-space child emitters.
 use super::{ACTORS, OwnedEffect, fx, port, state};
 use alloc::vec::Vec;
+use mhfz_sdk::effects::{ChildClock, ChildEmitter};
 use mhgu_sdk::monster::world::WorldAttack;
 use mhgu_sdk::{
     geometry::Angle, monster::context::MonsterContext, weapon::style::particle::Anchor,
@@ -8,13 +9,6 @@ use mhgu_sdk::{
 
 const PAIR_INTERVAL: i16 = port::EMD[193].shorts[0];
 const _: () = assert!(PAIR_INTERVAL > 0);
-
-impl port::ChildEmitter {
-    pub(crate) fn pulse(self, age: f32) -> Option<u32> {
-        let elapsed = age - self.delay as f32;
-        (elapsed >= 0. && elapsed < self.life as f32).then(|| elapsed as u32 / self.interval)
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Swarm {
@@ -142,21 +136,43 @@ fn scatter(ctx: &MonsterContext<'_>, late: f32) {
     state(ctx, |s| s.bugs.scatter.append(&mut bugs));
 }
 
-struct Cloud {
-    child: port::ChildEmitter,
+pub(super) struct Cloud {
+    tracks: &'static [ChildEmitter],
     center: [f32; 3],
-    age: f32,
+    clock: ChildClock,
+    death: bool,
+}
+
+impl Cloud {
+    pub(super) fn new(center: [f32; 3], tracks: &'static [ChildEmitter], death: bool) -> Self {
+        Self {
+            tracks,
+            center,
+            clock: ChildClock::default(),
+            death,
+        }
+    }
+
+    pub(super) fn advance(&mut self, ctx: &MonsterContext<'_>, delta: f32) -> bool {
+        self.clock
+            .advance(delta, self.tracks, f32::INFINITY, |child| {
+                fx(ctx, child.route, child.world_position(self.center), 1.);
+            })
+    }
 }
 
 pub(super) fn stationary(
     ctx: &MonsterContext<'_>,
-    child: port::ChildEmitter,
+    tracks: &'static [ChildEmitter],
     center: [f32; 3],
     age: f32,
 ) {
-    if child.pulse(age).is_some() {
-        fx(ctx, child.route, center, 1.);
-        state(ctx, |s| s.bugs.clouds.push(Cloud { child, center, age }));
+    if tracks.is_empty() || !ctx.in_active_area() {
+        return;
+    }
+    let mut cloud = Cloud::new(center, tracks, ctx.health().0 == 0);
+    if cloud.advance(ctx, age) {
+        state(ctx, |s| s.bugs.clouds.push(cloud));
     }
 }
 
@@ -177,15 +193,25 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
     }
     // 81E1854A creates shells with mode 8. 81EC71DA only checks the
     // owner's action or clip on mode bits 2 and 4 respectively.
-    if ctx.health().0 == 0 || ctx.area() != area {
+    let delta = mhgu_sdk::combat::collision::scene_frames();
+    let dead = ctx.health().0 == 0;
+    if ctx.area() == area && ctx.in_active_area() {
+        bugs.clouds
+            .retain_mut(|cloud| cloud.death == dead && cloud.advance(ctx, delta));
+    } else {
+        bugs.clouds.clear();
+    }
+    if dead || ctx.area() != area {
         for shot in bugs.shots {
             if let Some(id) = shot.contact {
                 ctx.cancel_world_attack(id);
             }
         }
+        if !bugs.clouds.is_empty() {
+            state(ctx, |s| s.bugs.clouds = bugs.clouds);
+        }
         return;
     }
-    let delta = mhgu_sdk::combat::collision::scene_frames();
     bugs.shots.retain_mut(|shot| {
         let before = shot.ticks;
         if !shot.advance(ctx, delta) {
@@ -215,17 +241,6 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
         bug.particles.move_to(bug.position, None);
         true
     });
-    bugs.clouds.retain_mut(|cloud| {
-        let before = cloud.age;
-        cloud.age += delta;
-        if cloud.age >= (cloud.child.delay + cloud.child.life) as f32 {
-            return false;
-        }
-        if cloud.child.pulse(cloud.age) != cloud.child.pulse(before) {
-            fx(ctx, cloud.child.route, cloud.center, 1.);
-        }
-        true
-    });
     state(ctx, |s| s.bugs = bugs);
 }
 
@@ -245,7 +260,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         return;
     }
     if (clip, frame) == (177, 148) {
-        stationary(ctx, port::CHILD_1231_30, ctx.simulation_position(), late);
+        stationary(ctx, port::CHILDREN_1231_30, ctx.simulation_position(), late);
         return;
     }
     if (clip, frame) == (178, 168) {

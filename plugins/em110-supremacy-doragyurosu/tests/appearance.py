@@ -36,6 +36,10 @@ class BodyDraws:
                 streams.add((word(model, draw+16), struct.unpack_from("<H", model, draw+2)[0]))
             if 18 <= source <= 21:
                 assert (word(mrl, row+12), word(mrl, row+16)) == (0x23baf188, 0x7d2f61bb)
+                assert word(mrl, row+28) == 0x8f900000
+                features = {key: value for cmd, value, key in params if cmd & 15 == 0}
+                assert features[0x1c76e57d] == 0xa826a57e, (source, image, "FAlbedoMap")
+                assert features[0x171dd572] == 0x8e54a573, (source, image, "FTransparencyAlpha")
         (stream, count), = streams
         pos = word(model, 52) + stream + 28
         colors = {tuple(model[pos+i*32:pos+i*32+4]) for i in range(count)}

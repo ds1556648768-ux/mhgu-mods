@@ -60,6 +60,33 @@ pub fn effect(template: &[u8], name: &str, atlas: &str, wrap: bool) -> Result<Ve
     }
     Ok(out)
 }
+/// Set CBMaterial.fDiffuseColor for each draw in an effect MRL. Keep
+/// fTransparency, UV transforms and all shader permutations intact.
+pub fn set_effect_diffuse(mrl: &mut [u8], colors: &[[f32; 4]]) -> Result<()> {
+    ensure!(word(mrl, 8)? as usize == colors.len(), "effect material count mismatch");
+    let start = word(mrl, 24)? as usize;
+    for (i, color) in colors.iter().enumerate() {
+        ensure!(color.iter().all(|v| v.is_finite()), "nonfinite effect diffuse");
+        let row = start + 60 * i;
+        let block = word(mrl, row + 52)? as usize;
+        let mut found = false;
+        for j in 0..(word(mrl, row + 24)? & 0xfff) as usize {
+            let command = block + 12 * j;
+            if word(mrl, command)? & 15 == 1 && word(mrl, command + 8)? == CB_MATERIAL_HASH {
+                let offset = block + word(mrl, command + 4)? as usize;
+                let dest = mrl.get_mut(offset..offset + 16).context("short effect CBMaterial")?;
+                for (channel, value) in dest.as_chunks_mut::<4>().0.iter_mut().zip(color) {
+                    channel.copy_from_slice(&value.to_le_bytes());
+                }
+                found = true;
+                break;
+            }
+        }
+        ensure!(found, "effect material {i} has no CBMaterial");
+    }
+    Ok(())
+}
+
 /// Assemble the stock model-particle shader for every draw strip of one FX mesh.
 pub fn effect_set(
     template: &[u8],
@@ -188,6 +215,12 @@ pub enum SkinBlend {
     InverseSourceColor,
 }
 
+impl SkinBlend {
+    pub fn uses_source_alpha(self) -> bool {
+        matches!(self, Self::Alpha | Self::AddAlpha | Self::InverseComposite)
+    }
+}
+
 pub fn encode_skin(
     template: &[u8],
     paths: &[String],
@@ -228,8 +261,8 @@ pub fn encode_skin(
         let blend = blends.get(&(i as u32));
         let choice = match blend {
             Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
-            Some(_) => choices[0].as_ref(),
-            None => choices[m.cutout as usize].as_ref(),
+            Some(mode) if !mode.uses_source_alpha() => choices[0].as_ref(),
+            _ => choices[m.cutout as usize].as_ref(),
         };
         let t = choice.with_context(|| {
             format!(
@@ -265,6 +298,45 @@ pub fn encode_skin(
         }
     }
     Ok(out)
+}
+
+pub fn animate_opacity(mrl: &mut Vec<u8>, material: u32, keys: &[(u32, f32)]) -> Result<()> {
+    ensure!(material < word(mrl, 8)?, "unknown MRL material {material}");
+    let row = word(mrl, 24)? as usize + 60 * material as usize;
+    ensure!(
+        word(mrl, row + 48)? == 0,
+        "material {material} already animated"
+    );
+    ensure!(
+        (2..=255).contains(&keys.len())
+            && keys[0].0 == 0
+            && keys.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            && keys.iter().all(|(_, alpha)| (0.0..=1.0).contains(alpha)),
+        "invalid opacity curve for material {material}"
+    );
+    let block = word(mrl, row + 52)? as usize;
+    let commands = (word(mrl, row + 24)? & 0xfff) as usize;
+    let params = mrl
+        .get(block..block + 12 * commands)
+        .context("short MRL commands")?;
+    ensure!(
+        params
+            .chunks_exact(12)
+            .any(|cmd| cmd[0] & 15 == 1 && cmd[8..] == CB_MATERIAL_HASH.to_le_bytes()),
+        "material {material} has no CBMaterial"
+    );
+    mrl.align(16);
+    let start = mrl.len();
+    let duration = keys[keys.len() - 1].0;
+    let linear_scalar = (keys.len() as u32) << 8 | 0x10;
+    animation_header(mrl, duration, linear_scalar, ANIM_TARGET_DIFFUSE_ALPHA);
+    for &(frame, alpha) in keys {
+        mrl.u32(frame);
+        mrl.u32(alpha.to_bits());
+    }
+    mrl.patch(row + 48, u32::try_from(mrl.len() - start)?);
+    mrl.patch(row + 56, u32::try_from(start)?);
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -308,9 +380,28 @@ const MAT_STAGE_CONSTANT: u32 = 0x2382_3d1b; // nDraw::MaterialConstant (unlit, 
 const MAT_STAGE_CONSTANT_FOG: u32 = 0x3c89_94e1; // nDraw::MaterialConstantFog (unlit + fog fallback)
 
 const CB_MATERIAL_HASH: u32 = 0x6c80_1214; // CBMaterial constant buffer (floats 8..15 = UV0 matrix)
-const UV_ANIM_HEADER_BITS: u32 = 0x0004_0007; // 1 CB, 1 track, loop + auto-play (`rMaterial::load`)
-const UV_ANIM_NAME_HASH: u32 = 0xf05c_f980;
+const ANIM_HEADER_BITS: u32 = 0x0004_0007; // 1 CB, 1 track, loop + auto-play (`rMaterial::load`)
+const ANIM_NAME_HASH: u32 = 0xf05c_f980;
+const ANIM_TARGET_DIFFUSE_ALPHA: u32 = 0x8500_3001;
 const UV_ANIM_TARGET_UV0: u32 = 0x8500_8d01;
+
+fn animation_header(out: &mut Vec<u8>, duration: u32, keys: u32, target: u32) {
+    for value in [
+        1,
+        8,
+        duration,
+        ANIM_HEADER_BITS,
+        28,
+        ANIM_NAME_HASH,
+        32,
+        CB_MATERIAL_HASH,
+        CB_MATERIAL_HASH,
+        keys,
+        target,
+    ] {
+        out.u32(value);
+    }
+}
 
 const BS_SOLID: u32 = 0x62b2_d186; // BSSolid (opaque / alpha-cutout)
 const BS_BLEND_ALPHA: u32 = 0x23ba_f188; // BSBlendAlpha (SRC_ALPHA, INV_SRC_ALPHA)
@@ -343,21 +434,7 @@ fn encode_uv_anim_block(anim: StageUvAnim) -> Result<Option<Vec<u8>>> {
                 "invalid StageUvAnim::Scroll(duration={duration}, du={delta_u}, dv={delta_v})"
             );
             let mut out = Vec::with_capacity(44 + 2 * 24);
-            for w in [
-                1u32,
-                8u32,
-                duration,
-                UV_ANIM_HEADER_BITS,
-                28u32,
-                UV_ANIM_NAME_HASH,
-                32u32,
-                CB_MATERIAL_HASH,
-                CB_MATERIAL_HASH,
-                (2u32 << 8) | (1u32 << 4) | 6u32,
-                UV_ANIM_TARGET_UV0,
-            ] {
-                out.u32(w);
-            }
+            animation_header(&mut out, duration, (2 << 8) | 0x16, UV_ANIM_TARGET_UV0);
             out.u32(0);
             out.floats([0.0, 0.0, 1.0, 1.0, 0.0]);
             out.u32(duration);
@@ -378,21 +455,7 @@ fn encode_uv_anim_block(anim: StageUvAnim) -> Result<Option<Vec<u8>>> {
                 "invalid StageUvAnim::Flipbook(duration={duration}, grid={grid_cols}x{grid_rows})"
             );
             let mut out = Vec::with_capacity(44 + cells as usize * 24);
-            for w in [
-                1u32,
-                8u32,
-                duration,
-                UV_ANIM_HEADER_BITS,
-                28u32,
-                UV_ANIM_NAME_HASH,
-                32u32,
-                CB_MATERIAL_HASH,
-                CB_MATERIAL_HASH,
-                (cells << 8) | 6u32,
-                UV_ANIM_TARGET_UV0,
-            ] {
-                out.u32(w);
-            }
+            animation_header(&mut out, duration, (cells << 8) | 6, UV_ANIM_TARGET_UV0);
             let phase = u32::from(phase_cell) % cells;
             for i in 0..cells {
                 let frame =
@@ -699,6 +762,99 @@ mod tests {
     }
 
     #[test]
+    fn skin_samples_alpha_for_either_blend_factor() -> Result<()> {
+        let template = synthetic_template_mrl(&[
+            (MAT_STAGE_STD, 0x8c80_0000, &[], true),
+            (MAT_STAGE_STD, 0x8d90_8000, &[FEAT_TRANSPARENCY_ALPHA], true),
+        ]);
+        for (mode, samples_alpha) in [
+            (SkinBlend::Alpha, true),
+            (SkinBlend::AddAlpha, true),
+            (SkinBlend::InverseComposite, true),
+            (SkinBlend::Add, false),
+            (SkinBlend::ReverseSubtract, false),
+        ] {
+            let material = Material {
+                name: "masked".into(),
+                albedo: 0,
+                cutout: true,
+            };
+            let encoded = encode_skin(
+                &template,
+                &["mask".into()],
+                &[material],
+                0,
+                &BTreeMap::from([(0, mode)]),
+                None,
+            )?;
+            let row = word(&encoded, 24)? as usize;
+            let block = word(&encoded, row + 52)? as usize;
+            assert_eq!(word(&encoded, block + 4)? == FEAT_TRANSPARENCY_ALPHA, samples_alpha);
+            assert_eq!(word(&encoded, row + 16)?, DS_ZTEST);
+            assert_eq!(word(&encoded, row + 28)?, 0x8f90_0000);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn additive_skin_keeps_texture_alpha_and_plays_only_the_selected_curve() -> Result<()> {
+        let template = synthetic_template_mrl(&[
+            (MAT_STAGE_STD, 0x8c80_0000, &[], true),
+            (MAT_STAGE_STD, 0x8d90_8000, &[FEAT_TRANSPARENCY_ALPHA], true),
+        ]);
+        let materials = [false, true].map(|cutout| Material {
+            name: format!("layer_{cutout}"),
+            albedo: 0,
+            cutout,
+        });
+        let blends = BTreeMap::from([(0, SkinBlend::AddAlpha), (1, SkinBlend::AddAlpha)]);
+        let mut encoded = encode_skin(&template, &["glow".into()], &materials, 0, &blends, None)?;
+        let first = word(&encoded, 24)? as usize;
+        let second = first + 60;
+        let params = word(&encoded, second + 52)? as usize;
+        assert_eq!(word(&encoded, params + 4)?, FEAT_TRANSPARENCY_ALPHA);
+        assert_eq!(word(&encoded, second + 12)?, BS_ADD_ALPHA);
+        assert_eq!(word(&encoded, second + 16)?, DS_ZTEST);
+        assert_eq!(word(&encoded, second + 28)?, 0x8f90_0000);
+        let keys = [(0, 0.5), (8, 1.0), (16, 0.5)];
+        assert!(animate_opacity(&mut encoded, 2, &keys).is_err());
+        assert!(animate_opacity(&mut encoded, 1, &[(0, 0.), (0, 1.)]).is_err());
+        assert!(animate_opacity(&mut encoded, 1, &[(0, 0.), (1, f32::NAN)]).is_err());
+        animate_opacity(&mut encoded, 1, &keys)?;
+        assert!(animate_opacity(&mut encoded, 1, &keys).is_err());
+        assert_eq!(word(&encoded, first + 48)?, 0);
+        assert_eq!(word(&encoded, second + 48)?, 44 + 3 * 8);
+        let start = word(&encoded, second + 56)? as usize;
+        assert_eq!(start % 16, 0);
+        assert_eq!(word(&encoded, start + 8)?, 16);
+        assert_eq!(word(&encoded, start + 36)?, 0x310);
+        assert_eq!(word(&encoded, start + 40)?, 0x8500_3001);
+        Ok(())
+    }
+
+    #[test]
+    fn effect_diffuse_keeps_materials_separate_and_preserves_uv() {
+        let mut template = synthetic_template_mrl(&[(MAT_STAGE_STD, 0, &[], false)]);
+        let row = word(&template, 24).unwrap() as usize;
+        let base = word(&template, row + 52).unwrap() as usize;
+        template.resize(base + 0xa0 + 128, 0);
+        template.patch(row + 8, 0xa0u32 + 128);
+        let mut data = effect_set(&template, &["a".into(), "b".into()], &["ta".into(), "tb".into()], true).unwrap();
+        let mut expected = data.clone();
+        let colors = [[0.7, 0.7, 0.7, 1.], [0.8, 0.9, 0.8, 1.]];
+        set_effect_diffuse(&mut data, &colors).unwrap();
+        for (index, color) in colors.iter().enumerate() {
+            let row = word(&expected, 24).unwrap() as usize + index * 60;
+            let offset = word(&expected, row + 52).unwrap() as usize + 0xa0;
+            for (i, value) in color.iter().enumerate() {
+                expected.patch(offset + i * 4, value.to_bits());
+            }
+        }
+        assert_eq!(data, expected);
+        assert!(set_effect_diffuse(&mut data, &colors[..1]).is_err());
+    }
+
+    #[test]
     fn encodes_stage_blend_depth_raster_and_unlit_classes() {
         let tpl = synthetic_template_mrl(&[
             (MAT_STAGE_STD, 0x8c80_0000, &[FEAT_TRANSPARENCY_ALPHA], true),
@@ -880,9 +1036,9 @@ mod tests {
         assert_eq!(word(&encoded, s_off).unwrap(), 1);
         assert_eq!(word(&encoded, s_off + 4).unwrap(), 8);
         assert_eq!(word(&encoded, s_off + 8).unwrap(), 21250);
-        assert_eq!(word(&encoded, s_off + 12).unwrap(), UV_ANIM_HEADER_BITS);
+        assert_eq!(word(&encoded, s_off + 12).unwrap(), ANIM_HEADER_BITS);
         assert_eq!(word(&encoded, s_off + 16).unwrap(), 28);
-        assert_eq!(word(&encoded, s_off + 20).unwrap(), UV_ANIM_NAME_HASH);
+        assert_eq!(word(&encoded, s_off + 20).unwrap(), ANIM_NAME_HASH);
         assert_eq!(word(&encoded, s_off + 24).unwrap(), 32);
         assert_eq!(word(&encoded, s_off + 28).unwrap(), CB_MATERIAL_HASH);
         assert_eq!(word(&encoded, s_off + 32).unwrap(), CB_MATERIAL_HASH);

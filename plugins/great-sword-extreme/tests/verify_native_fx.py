@@ -113,6 +113,24 @@ class ModelDraw(NamedTuple):
     rgb: tuple[int, int, int]
     alpha: int
     flags: int
+    blend: int
+    volume: int
+    category: int
+
+
+def check_fade(original, near, far):
+    assert near.blend == far.blend == original.blend
+    assert near.alpha == original.alpha // 2
+    if original.blend != 1:
+        assert near.alpha + far.alpha == original.alpha
+        return
+    # Simulate the two source-over draws, including translucent texels.
+    def worst(second):
+        return max(abs(near.alpha * t + second * t * (1 - near.alpha * t / 255)
+                       - original.alpha * t) for t in (i / 255 for i in range(256)))
+    assert worst(far.alpha) <= min(19, worst(original.alpha - near.alpha) + .5)
+    if original.alpha >= 128:
+        assert worst(far.alpha) < worst(original.alpha - near.alpha) / 2
 
 
 def model_renderer(g, nx, depth_scene=False):
@@ -191,6 +209,9 @@ def model_renderer(g, nx, depth_scene=False):
             rgb=(red, green, blue),
             alpha=alpha,
             flags=g.get(g.get(sp + 8) + 4),
+            blend=g.half(g.get(sp + 8)) >> 5,
+            volume=g.get(sp + 12),
+            category=g.get(ctx + 356) & 31,
         ))
         return 0
 
@@ -222,6 +243,7 @@ def model_renderer(g, nx, depth_scene=False):
         g.run(0xA956D8, generator, context, 256)
         return tuple(submissions)
 
+    draw.context = context
     return load_efl, camera, draw
 
 
@@ -447,6 +469,10 @@ def soft_particles(g):
         full, = draw(gen)
         assert full.rgb == (original.rgb if selector == 6 else expected_rgb), (selector, full)
         assert full.alpha == original.alpha
+        g.cpu.mem_write(params + 136, signature)
+        near, far = draw(gen)
+        check_fade(full, near, far)
+        g.cpu.mem_write(params + 136, bytes(3))
     g.put(node + 24, particle_flags)
     g.cpu.mem_write(params + 136, signature)
     # FZ HD pixel shader 0x37 divides the normalized depth delta by c165.x.
@@ -454,7 +480,7 @@ def soft_particles(g):
         g.cpu.mem_write(params + 140, struct.pack("<f", threshold))
         near, far = draw(gen)
         assert near.rgb == far.rgb == expected_rgb
-        assert near.alpha + far.alpha == original.alpha
+        check_fade(original, near, far)
         assert not (near.flags | far.flags) & 0x18
         assert near.uv == far.uv == original.uv
         for sample, fraction in ((near, .25), (far, .75)):
@@ -464,6 +490,43 @@ def soft_particles(g):
             assert abs(math.hypot(*sample.basis_x) / math.hypot(*original.basis_x)
                        - (1000 - sample.position[2]) / (1000 - original.position[2])) < .00001
 
+    # A real scene depth map selects the native volume shader, once. Keep
+    # the original matrix, alpha and RGB, with or without scene fog.
+    ctx = draw.context
+    target, depth = g.alloc(672), g.alloc(48)
+    g.put(ctx + 480, target)
+    for threshold, width in ((.01, 50), (.03, 150), (.05, 250)):
+        for fog in (0, 32):
+            g.cpu.mem_write(params + 139, bytes([fog]) + struct.pack("<f", threshold))
+            g.put(target + 640, depth)
+            sample, = draw(gen)
+            assert sample.volume == width and sample.alpha == original.alpha
+            assert sample.rgb == expected_rgb and sample.position == original.position
+            assert sample.basis_x == original.basis_x
+            assert bool(sample.flags & 0x1000) == bool(fog)
+            assert sample.flags & 0x18 == 0
+            g.put(target + 640, 0)
+            a, b = draw(gen)
+            assert a.volume == b.volume == 0
+            check_fade(original, a, b)
+    # Full-alpha texels can be embedded in translucent atlases. No fog
+    # and no writes only affect the primary draw; a subsequent pass starts clean.
+    g.put(target + 640, depth)
+    g.cpu.mem_write(params + 139, b"\x60" + bytes(4))
+    saved_colors = bytes(g.cpu.mem_read(node + 240, 8))
+    g.cpu.mem_write(node + 240, bytes([255]) * 8)
+    g.put(ctx + 356, 0x12340)
+    primary, = draw(gen)
+    assert primary.alpha == 255 and primary.category == 17 and primary.flags & 0x1000
+    assert g.get(ctx + 356) == 0x12340
+    g.put(ctx + 360, 0x80000)
+    g.cpu.mem_write(params + 140, struct.pack("<f", .03))
+    other, = draw(gen)
+    assert not other.flags & 0x1000 and other.category == 0 and other.volume == 0
+    g.cpu.mem_write(node + 240, saved_colors)
+    g.put(ctx + 356, 0)
+    g.put(ctx + 360, 0)
+    g.put(ctx + 480, 0)
     # Changing the seeds exercises both mirror axes, even with fade off.
     g.cpu.mem_write(params + 139, b"\x03" + bytes(4))
     g.cpu.mem_write(node + 272, struct.pack("<2f", .25, .25))

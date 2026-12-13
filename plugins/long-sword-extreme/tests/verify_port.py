@@ -335,17 +335,20 @@ def release_mesh_frames(g):
                 tracks.append([])
             tracks[-1].append(mesh)
             delay = authored_delays[len(tracks) - 1]
-            start = delay if mesh == 403 else delay + 8 + 2 * (mesh - 404)
-            end = delay + (8 if mesh == 403 else min(42, 10 + 2 * (mesh - 404)))
+            joint = struct.unpack_from("<I", raw, 16)[0]
+            assert struct.unpack_from("<I", raw, joint + 100)[0] == delay
+            start = 0 if mesh == 403 else 8 + 2 * (mesh - 404)
+            end = 8 if mesh == 403 else min(42, 10 + 2 * (mesh - 404))
             assert struct.unpack_from("<I", raw, life + 4)[0] == end
             if mesh == 403:
                 continue
             base = g.alloc(len(raw))
             g.cpu.mem_write(base, raw)
             scale = base + model + g.half(base + model + 306)
-            g.run(0xAFB2BC, sample, scale, start - 1, random, 0)
-            assert struct.unpack("<3f", g.cpu.mem_read(sample, 12)) == (0., 0., 0.)
+            # The outgoing mesh still draws at its last GU age.
             g.run(0xAFB2BC, sample, scale, start, random, 0)
+            assert struct.unpack("<3f", g.cpu.mem_read(sample, 12)) == (0., 0., 0.)
+            g.run(0xAFB2BC, sample, scale, start + 1, random, 0)
             assert all(x > 0. for x in struct.unpack("<3f", g.cpu.mem_read(sample, 12)))
         assert tracks == [list(range(403, 421))] * len(authored_delays)
     print("GU release follow-up: all seven mesh tracks switch 403–420 at their authored ages")

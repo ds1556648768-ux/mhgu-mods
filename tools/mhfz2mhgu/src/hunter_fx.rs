@@ -181,11 +181,13 @@ fn convert_assets(
                 playback.blade_strip(mesh)?;
             }
             let fist = [9, 7, 2, 3, 4, 0];
-            playback.bank(&load_bank(4012)?, 4012, &fist)?;
+            let evade = load_bank(4012)?;
+            playback.bank(&evade, 4012, &fist)?;
             let release = [57, 0, 49, 50, 51, 58, 59, 60];
             playback.bank(&load_bank(4010)?, 4010, &release)?;
             let blood = [0, 3, 6];
-            playback.bank(&load_bank(4011)?, 4011, &blood)?;
+            let bleed = load_bank(4011)?;
+            playback.bank(&bleed, 4011, &blood)?;
             let extra = [31, 43];
             playback.bank(&load_bank(4010)?, 4010, &extra)?;
             let mut motion = motion_fx(&mhfdat, 11)?;
@@ -228,13 +230,15 @@ fn convert_assets(
             // 81ED0690 applies the three stages to both wrists; 81ECD974
             // uses the same paired effect callbacks for the evade bonus, and
             // 81ECD848 repeats 4012:31 on both wrists while the bonus lasts.
-            let evade = load_bank(4012)?;
             playback.bank(&evade, 4012, &[17, 18, 19])?;
             playback.delayed_bank(&evade, 4012, &[30])?;
             playback.bank(&evade, 4012, &[31])?;
             // 816B30E2 uses family 4011 for the periodic blood pulse.
-            playback.bank(&load_bank(4011)?, 4011, &[1])?;
+            playback.bank(&bleed, 4011, &[1])?;
             playback.bank(&evade, 4012, &[13, 14, 15, 16])?;
+            // Local Vita/GU replay inputs, never packaged in the ARC.
+            save(&out.join("4011.bank"), bleed)?;
+            save(&out.join("4012.bank"), evade)?;
             playback.bank(&load_bank(4010)?, 4010, &[0, 1, 2, 4, 5])?;
             playback.bank(&load_bank(4010)?, 4010, &[17, 21])?;
             // 81ED18A4 adds these five charge stages outside the MOT timeline.
@@ -444,7 +448,7 @@ fn convert_assets(
         &bytes,
         &images,
         &mrl,
-        &playback,
+        &mut playback,
         namespace,
         !matches!(weapon_effect, WeaponEffect::GreatSword),
         &mut bindings,

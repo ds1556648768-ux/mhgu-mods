@@ -24,12 +24,14 @@ def quest_game():
     return g
 
 
-def check_lightning_tiles(plugin, arc, sdk, core, children):
+def check_lightning_tiles(plugin, arc, sdk, core, children, dome):
     sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
     from verify_native_fx import SUBMIT_MODEL, emit_model_layer, model_renderer
 
     g = quest_game()
-    g.inline_hooks = g.inline_hooks | {SUBMIT_MODEL}
+    from verify_style import BIRTH_MODEL, ADVANCE_MODEL
+    g.inline_hooks = g.inline_hooks | {SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL}
+    g.grid_hooks = g.grid_hooks | {BIRTH_MODEL, ADVANCE_MODEL}
     for path, address in ((sdk, 0x9000000), (plugin, 0xA000000)):
         boot(g, ElfImage(path) if path.read_bytes().startswith(b"\x7fELF") else path, address)
     # The monster must install Frontier model draws even in a monster-only setup.
@@ -37,7 +39,8 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
     g.originals = {SUBMIT_MODEL: g.trampolines[SUBMIT_MODEL]}
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        for name in (f"tile{children.start}", "m13", "m32827", "m33052"):
+        for name in (f"tile{children.start}", "m13", "m32827", "m33052",
+                     "m25", "m29", "m34", "m35", "m36", "m37", "m32768"):
             mesh = root / f"effect/frontier_em057_11/{name}.mod"
             mesh.parent.mkdir(parents=True, exist_ok=True)
             mesh.write_bytes(member(arc, rf"effect\frontier_em057_11\{name}", 0x58A15856))
@@ -65,17 +68,26 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
         assert len(set(tiles)) == 4
         assert centers == [240, 192, 90, 193], centers
 
-        load, _, draw = model_renderer(g, root, depth_scene=True)
+        load, camera, draw = model_renderer(g, root, depth_scene=True)
         data = member(arc, rf"effect\frontier_em057_11\e{children.start}")
         expected = [(0., 0.), (.5, 0.), (.5, 0.), (0., .5),
                     (0., .5), (.5, .5), (.5, .5), (.5, .5)]
         for frame, uv in enumerate(expected, 1):
             packet, = draw(emit_model_layer(g, load, data, frame))
             assert math.dist(packet.uv, uv) < 1e-6, (frame, packet.uv, uv)
+        target = g.alloc(672)
+        depth = g.alloc(48)
+        g.put(draw.context + 480, target)
         for layer in (*core, *children):
             data = member(arc, rf"effect\frontier_em057_11\e{layer}")
-            packet, = draw(emit_model_layer(g, load, data, 6))
-            assert packet.flags & 0x18 == 0, (layer, packet.flags)
+            gen = emit_model_layer(g, load, data, 6)
+            g.put(target + 640, 0)
+            packet, = draw(gen)
+            assert packet.flags & 0x18 == 0 and packet.volume == 0, (layer, packet)
+            g.put(target + 640, depth)
+            soft, = draw(gen)
+            assert soft.volume == 250 and soft._replace(volume=0, category=packet.category) == packet
+        g.put(target + 640, 0)
 
         def moving_packets(layer, frames=18):
             data = member(arc, rf"effect\frontier_em057_11\e{layer}")
@@ -116,6 +128,40 @@ def check_lightning_tiles(plugin, arc, sdk, core, children):
             if frame <= 11 or frame >= 13:
                 assert len(packets) >= 1, (children.start + 3, frame, len(packets))
             assert all(abs(p.position[0] - x) < 25. for p in packets), (frame, packets, x)
+        # All 25 authored layers in 1233:0. Sample the same native unit
+        # at two camera distances. Keep alpha, blend, depth and fog separate.
+        g.put(target + 640, depth)
+        assert len(dome) == 25
+        seen, volumes, subtract = set(), 0, 0
+        for layer in dome:
+            data = member(arc, rf"effect\frontier_em057_11\e{layer}")
+            model = 48 + (struct.unpack_from("<I", data, 52)[0] >> 8)
+            mesh = int(data[model + 80:model + 116].split(b"\0")[0].split(b"\\m")[-1])
+            wait, = struct.unpack_from("<I", data, 48 + struct.unpack_from("<I", data, 64)[0] + 100)
+            gen = emit_model_layer(g, load, data, wait + 4)
+            frames = []
+            for distance in (500., 2400.):
+                g.cpu.mem_write(camera + 56, struct.pack("<f", distance))
+                g.cpu.mem_write(camera - 64 + 56, struct.pack("<f", -distance))
+                packets = draw(gen)
+                # The shared m0 is a transparent 6000-frame controller.
+                assert bool(packets) == (mesh != 32768), (layer, mesh, distance)
+                if mesh == 32768:
+                    assert g.get(g.get(gen + 176) + 260) >> 24 == 0
+                for packet in packets:
+                    assert not packet.flags & 0x18
+                    assert bool(packet.flags & 0x1000) == (mesh not in (29, 32768)), (mesh, packet)
+                    assert packet.volume == (250 if mesh in (25, 29) else 0)
+                    if packet.alpha == 255 and not packet.volume:
+                        assert packet.category == 17
+                frames.append([(p.rgb, p.alpha, p.blend, p.flags, p.volume) for p in packets])
+            assert frames[0] == frames[1], (layer, mesh, frames)
+            seen.add(mesh)
+            if packets:
+                volumes += bool(packets[0].volume)
+                subtract += packets[0].blend == 6
+        assert seen == {25, 29, 34, 35, 36, 37, 32768} and (volumes, subtract) == (8, 1)
+        print("GU 1233:0 dome: 25 layers at 500/2400, 8 volumes, 1 reverse subtract and per-mesh fog passed")
     print("GU ARM shell 7: four isolated mipmapped tiles, repeating attached children, and one draw per authored layer")
 
 
@@ -631,7 +677,7 @@ def check(plugin, arc, sdk, bindings):
         g.put(0x1896F5C, 0)
     print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
     print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, clip 151 radius-100 sweep with the same HDE serial, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
-    check_lightning_tiles(plugin, arc, sdk, core, children)
+    check_lightning_tiles(plugin, arc, sdk, core, children, selectors(1233, 0))
 
 
 if __name__ == "__main__":

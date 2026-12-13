@@ -1,7 +1,13 @@
 //! Frontier motion effect rows and their GU playback transforms.
 
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod birth;
+mod children;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod fade;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod model;
+pub use children::{ChildClock, ChildEmitter};
 
 use mhgu_sdk::weapon::style::action::MotionFrame;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

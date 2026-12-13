@@ -85,7 +85,7 @@ impl Fan {
 #[derive(Default)]
 pub(super) struct Storm {
     wall: Vec<u32>,
-    dome: Option<OwnedEffect>,
+    dome: Option<(OwnedEffect, super::thunderbugs::Cloud)>,
     center: [f32; 3],
     drops: Vec<FallingBolt>,
 }
@@ -143,15 +143,17 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             }
         }
         let dome = (late < 2. && ctx.in_active_area()).then(|| {
-            OwnedEffect::emit(
+            let (parent, _) = OwnedEffect::emit(
                 port::FX_1233_0,
                 Anchor::ScaledWorld {
                     position: center,
                     angles: [0; 3],
                     scale: 1.,
                 },
-            )
-            .0
+            );
+            let mut cloud = super::thunderbugs::Cloud::new(center, port::CHILDREN_1233_0, false);
+            cloud.advance(ctx, late);
+            (parent, cloud)
         });
         let previous = state(ctx, |s| {
             s.storm.dome = dome;
@@ -293,6 +295,8 @@ impl Storm {
         if keep_wall {
             if !ctx.in_active_area() {
                 self.dome = None;
+            } else if let Some((_, cloud)) = &mut self.dome {
+                cloud.advance(ctx, delta);
             }
             for &id in &self.wall {
                 ctx.sustain_world_attack(id, self.center);

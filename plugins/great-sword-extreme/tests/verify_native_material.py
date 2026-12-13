@@ -54,8 +54,10 @@ def rendering(g):
     for addr in (0x13EFE30, 0x13EFDD0):
         g.stub(addr, lambda dest, src, n, _: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, n))) or dest)
     g.stub(0x86A438, lambda *_: 16)
-    for addr in (0xBD3C2C, 0x8826FC, 0x893CA8, 0x882760, 0x87A0B8):
+    for addr in (0x8826FC, 0x893CA8, 0x882760, 0x87A0B8):
         g.stub(addr, lambda *_: 0)
+    fog_calls = []
+    g.stub(0xBD3C2C, lambda _, ctx, enabled, unused: fog_calls.append(enabled))
     ctx, descriptors, defs = (g.alloc(24000) for _ in range(3))
     uniforms, default, meta = g.alloc(65536), g.alloc(256), g.alloc(64)
     g.put(meta + 24, 64)
@@ -191,7 +193,28 @@ def rendering(g):
                 g.run(0xC90B50, effect, ctx, 0, matrix, color, 256, flags, 0, uv)
                 assert g.get(ctx + 284) == 443
                 assert g.get(ctx + 280) == blend_states[selector]
-    print("GU native draw: material tint, opacity and blend state passed")
+    # AppShaderPackage slots 830/2055/2056 and CBMaterial+28. Exercise
+    # C90380 itself to catch a wrong stack argument in the model adapter.
+    target, depth = g.alloc(672), g.alloc(48)
+    g.put(ctx + 480, target)
+    g.put(target + 640, depth)
+    g.put(ctx + 8 * 441 + 516, 441)
+    g.put(ctx + 8 * 443 + 516, 443)
+    g.put(color, 0xFFFFFFFF)
+    for category, volume, fog, expected in ((0, 0, True, 441), (17, 0, False, 443),
+                                             (0, 150, False, 443), (0, 250, True, 443),
+                                             (0, 0, True, 441)):
+        g.put(ctx + 356, category)
+        g.put(flags + 4, 0 if fog else 0x1000)
+        g.run(0xC90380, effect, ctx, 0, matrix, color, 256, flags, volume, uv, 0)
+        assert fog_calls[-1] == fog
+        assert g.get(ctx + 284) == expected
+        assert g.get(ctx + 7156) == (depth if volume else 0)
+        assert g.get(ctx + 16956) == (2056 if volume else 2055)
+        if volume:
+            actual, = struct.unpack("<f", g.cpu.mem_read(g.get(ctx + 4772) + 28, 4))
+            assert actual == volume, (actual, volume)
+    print("GU native draw: tint, fog, depth map, transparency volume, depth writes and blend passed")
     radiance_texels(directory, release + 2, 33, 3, 12, 0, (0, 0),
                     [(4, (255,150,72,255)), (6, (255,72,0,124)), (12, (255,0,0,0))])
     radiance_texels(directory, ready + 1, 234, 8, 64, 0, (-0.5/48, 0),

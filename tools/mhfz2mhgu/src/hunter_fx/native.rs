@@ -1,6 +1,10 @@
 //! Frontier curves compiled to GU EFL model particles. No playback code is
 //! embedded in the plugin: A9958C/A9A280 animate model particles, AFB2BC and
 //! AF938C evaluate their vector/colour keys, and AEDE08 owns their lifetime.
+#[path = "tracks.rs"]
+mod tracks;
+#[path = "wide.rs"]
+mod wide;
 use super::{
     CHARGE_AURA_MESH, half,
     sheet::{Sheet, TileSheet},
@@ -13,6 +17,10 @@ const EFL: u32 = 0x6d5ae854;
 const PEL: u32 = 0x5a525c16;
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
 const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
+const MESH_WINDOW: u8 = 1 << 4;
+const NO_FOG: u8 = 1 << 5;
+const NO_DEPTH_WRITE: u8 = 1 << 6;
+const SINGLE_FALLBACK: u8 = 1 << 7;
 type V3 = [f32; 3];
 type Keys = Vec<(u32, V3)>;
 
@@ -148,30 +156,6 @@ fn travel_steps(keys: &[(u32, V3)], delay: u32, end: u32, repeat: bool) -> Vec<(
     out
 }
 
-fn wide_curves(def: &[u8], life: u16, mut size: V3, velocity_curve: &[(u32, V3)]) -> (Keys, Keys) {
-    let mut position = [0.; 3];
-    let mut velocity = vec(def, 20);
-    let growth = vec(def, 68);
-    let gravity = f32::from_bits(word(def, 92));
-    let mut movement = vec![(0, position)];
-    let mut scale = vec![(0, size)];
-    // FZ HD 113D2190 and 113D2700 integrate once per two bank frames.
-    for frame in (0..u32::from(life)).step_by(2) {
-        let multiplier = sample(velocity_curve, frame);
-        for axis in 0..3 {
-            position[axis] += velocity[axis];
-            size[axis] = (size[axis] + growth[axis]).max(0.);
-        }
-        velocity[1] -= gravity;
-        for (speed, multiplier) in velocity.iter_mut().zip(multiplier) {
-            *speed *= multiplier;
-        }
-        movement.push((frame + 2, position));
-        scale.push((frame + 2, size));
-    }
-    (movement, scale)
-}
-
 // Keep scale and colour at zero until the delayed emission starts.
 fn delay_visible_keys<T: Default + Copy>(keys: &mut Vec<(u32, T)>, delay: u32) {
     if delay == 0 {
@@ -260,38 +244,69 @@ fn primary_uv(
     Ok(())
 }
 
-fn bank_tables(data: &[u8]) -> Result<[&[u8]; 6]> {
-    ensure!(half(data, 0)? >= 4, "unsupported Frontier effect bank");
-    let mut tail = data.get(28..).context("short effect bank")?;
-    let mut tables = [&[][..]; 6];
-    for (i, stride) in [112, 24, 16, 16, 56, 140].into_iter().enumerate() {
-        (tables[i], tail) = tail
-            .split_at_checked(usize::from(half(data, 2 + 2 * i)?) * stride)
-            .context("truncated effect table")?;
+// 81F46CE6 binds these six tables from the same directory. Keep integer
+// tracks distinct from colour keys even though both records are 16 bytes.
+struct BankTables<'a> {
+    emitters: &'a [[u8; 112]],
+    vectors: &'a [[u8; 24]],
+    colors: &'a [[u8; 16]],
+    integers: &'a [[u8; 16]],
+    short: &'a [[u8; 56]],
+    wide: &'a [[u8; 140]],
+}
+
+impl<'a> BankTables<'a> {
+    fn parse(data: &'a [u8]) -> Result<Self> {
+        fn take<'a, const N: usize>(tail: &mut &'a [u8], count: u16) -> Result<&'a [[u8; N]]> {
+            let (rows, rest) = tail
+                .split_at_checked(usize::from(count) * N)
+                .context("truncated effect table")?;
+            *tail = rest;
+            Ok(rows.as_chunks::<N>().0)
+        }
+        ensure!(half(data, 0)? >= 4, "unsupported Frontier effect bank");
+        let mut tail = data.get(28..).context("short effect bank")?;
+        Ok(Self {
+            emitters: take(&mut tail, half(data, 2)?)?,
+            vectors: take(&mut tail, half(data, 4)?)?,
+            colors: take(&mut tail, half(data, 6)?)?,
+            integers: take(&mut tail, half(data, 8)?)?,
+            short: take(&mut tail, half(data, 10)?)?,
+            wide: take(&mut tail, half(data, 12)?)?,
+        })
     }
-    Ok(tables)
+
+    fn definitions(&self, wide: bool) -> impl Iterator<Item = &'a [u8]> {
+        let short = if wide { &[] } else { self.short };
+        let long = if wide { self.wide } else { &[] };
+        short
+            .iter()
+            .map(|d| d.as_slice())
+            .chain(long.iter().map(|d| d.as_slice()))
+    }
 }
 
 /// A short definition whose child keys can be driven by one periodic clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChildLoop {
     pub selector: u16,
     pub delay: u32,
     pub interval: u32,
     pub life: u32,
+    pub offset: V3,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MonsterEmitter {
     pub repeat_interval: Option<u32>,
-    pub child: Option<ChildLoop>,
-    pub soft_particles: bool,
+    pub children: Vec<ChildLoop>,
+    pub single_pass_fallback: bool,
 }
 
 /// 81F482A4 groups rows by selector. FFFF restarts the parent after the last
 /// delay, including in mixed groups. A child track does not restart its parent.
 pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
-    let [emitters, _, _, keys, short, _] = bank_tables(data)?;
+    let bank = BankTables::parse(data)?;
     #[derive(Default)]
     struct Group<'a> {
         draw: bool,
@@ -300,7 +315,7 @@ pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
         controllers: Vec<(&'a [u8], &'a [u8])>,
     }
     let mut groups = BTreeMap::<u16, Group>::new();
-    for row in emitters.chunks_exact(112) {
+    for row in bank.emitters {
         let group = groups.entry(half(row, 80)?).or_default();
         group.last = group.last.max(u32::from(half(row, 78)?));
         let definition = half(row, 76)?;
@@ -311,7 +326,7 @@ pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
         group.draw = true;
         if word(row, 84) & 1 == 0 {
             // 81F46CE6 binds short +36 to the integer key table.
-            for def in short.chunks_exact(56) {
+            for def in bank.short {
                 if half(def, 4)? == definition && half(def, 36)? != 0 {
                     group.controllers.push((row, def));
                 }
@@ -323,21 +338,22 @@ pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
         if !group.draw {
             continue;
         }
-        // Multiple controllers, varying selectors and non-periodic bursts need
-        // independent clocks. Keep their drawable routes available separately.
-        let child = match group.controllers.as_slice() {
-            [(row, def)] => child_loop(row, def, keys)?,
-            _ => None,
-        };
-        // 81F4B76E passes the parent's bank to 81F482A4. Without a matching
-        // drawable row in that bank, the child emits nothing. Keep the parent.
-        let child = child.filter(|c| groups.get(&c.selector).is_some_and(|g| g.draw));
+        // 81F4B76E runs once per controller. Preserve row and definition
+        // order, including two controllers that target the same child.
+        let mut children = Vec::new();
+        for &(row, def) in &group.controllers {
+            if let Some(child) = child_loop(row, def, bank.integers)?
+                && groups.get(&child.selector).is_some_and(|g| g.draw)
+            {
+                children.push(child);
+            }
+        }
         result.insert(
             selector,
             MonsterEmitter {
                 repeat_interval: group.repeat.then_some((group.last + 2).next_multiple_of(2)),
-                child,
-                soft_particles: true,
+                children,
+                single_pass_fallback: false,
             },
         );
     }
@@ -347,14 +363,14 @@ pub fn monster_emitters(data: &[u8]) -> Result<BTreeMap<u16, MonsterEmitter>> {
 /// Read one non-looping short controller whose child selector varies over time.
 /// Keep the parent route in the catalogue, just like fixed-period controllers.
 pub fn monster_child_keys(data: &[u8], selector: u16) -> Result<Vec<(u32, u16)>> {
-    let [emitters, _, _, keys, short, _] = bank_tables(data)?;
+    let bank = BankTables::parse(data)?;
     let mut result = Vec::new();
-    for row in emitters.chunks_exact(112) {
+    for row in bank.emitters {
         if half(row, 80)? != selector || word(row, 84) & 1 != 0 {
             continue;
         }
         let definition = half(row, 76)?;
-        for def in short.chunks_exact(56) {
+        for def in bank.short {
             let track = half(def, 36)?;
             if half(def, 4)? != definition || track == 0 {
                 continue;
@@ -367,7 +383,7 @@ pub fn monster_child_keys(data: &[u8], selector: u16) -> Result<Vec<(u32, u16)>>
             let delay = u32::from(half(row, 78)?);
             let life = u32::from(half(def, 12)?);
             let mut last = None;
-            for k in keys.chunks_exact(16) {
+            for k in bank.integers {
                 if half(k, 6)? != track {
                     continue;
                 }
@@ -394,14 +410,18 @@ pub fn monster_child_keys(data: &[u8], selector: u16) -> Result<Vec<(u32, u16)>>
 
 // 81F4B76E tests key time against age modulo the last key's time. Only
 // collapse the track when a fixed interval reproduces every emission.
-fn child_loop(row: &[u8], def: &[u8], keys: &[u8]) -> Result<Option<ChildLoop>> {
+fn child_loop(row: &[u8], def: &[u8], keys: &[[u8; 16]]) -> Result<Option<ChildLoop>> {
     let track = half(def, 36)?;
     let rate = f32::from_bits(word(row, 92));
-    if half(row, 88)? != 1 || !(rate == 1. || rate < 0.01) {
+    if half(row, 88)? != 1
+        || !(rate == 1. || rate < 0.01)
+        || half(def, 14)? != 0
+        || vec(row, 12) != [0.; 3]
+    {
         return Ok(None);
     }
     let mut keys = keys
-        .chunks_exact(16)
+        .iter()
         .filter(|k| u16::from_le_bytes([k[6], k[7]]) == track);
     let first = keys
         .next()
@@ -427,7 +447,13 @@ fn child_loop(row: &[u8], def: &[u8], keys: &[u8]) -> Result<Option<ChildLoop>> 
     let Ok(selector) = u16::try_from(child & !0x8000) else {
         return Ok(None);
     };
+    let offset = vec(row, 0);
+    ensure!(
+        offset.iter().all(|x| x.is_finite()),
+        "nonfinite child offset"
+    );
     Ok(Some(ChildLoop {
+        offset,
         selector,
         delay: u32::from(half(row, 78)?),
         interval,
@@ -518,6 +544,9 @@ struct Layer {
     camera_depth: Keys,
     draw_flags: u8,
     soft_particle: f32,
+    shared_scale: bool,
+    wide_spread: Vec<[V3; 3]>,
+    window: Option<(u16, u16, u16)>,
 }
 
 impl Layer {
@@ -592,6 +621,9 @@ impl Layer {
             camera_depth: Vec::new(),
             draw_flags: 0,
             soft_particle: 0.,
+            shared_scale: false,
+            wide_spread: Vec::new(),
+            window: None,
         }
     }
 }
@@ -630,6 +662,7 @@ pub struct Compiler {
     count: u16,
     routes: Vec<u8>,
     assets: Vec<Asset>,
+    layer_meshes: Vec<u16>,
     pub meshes: BTreeSet<usize>,
     pub sheets: Vec<Sheet>,
     pub tile_sheets: Vec<TileSheet>,
@@ -686,6 +719,7 @@ impl Compiler {
             count: 0,
             routes: vec![],
             assets: vec![],
+            layer_meshes: vec![],
             meshes: BTreeSet::new(),
             sheets: Vec::new(),
             tile_sheets: Vec::new(),
@@ -710,7 +744,11 @@ impl Compiler {
         let mut common = self.common.clone();
         // One native emission, with no LOD thinning of required feedback.
         put(&mut common, 8, word(&self.common, 8) | 4);
-        if let Some(interval) = self.monster.and_then(|emitter| emitter.repeat_interval) {
+        if let Some(interval) = self
+            .monster
+            .as_ref()
+            .and_then(|emitter| emitter.repeat_interval)
+        {
             ensure!(interval >= 1, "repeat_interval must be >= 1");
             let max_live = (u32::from(layer.life).div_ceil(interval) + 1) * u32::from(layer.count);
             short(&mut common, 12, u16::try_from(max_live)?);
@@ -753,7 +791,23 @@ impl Compiler {
             Facing::CameraAlongZ => (Facing::World, layer.draw_flags | FACE_CAMERA_ALONG_Z),
             facing => (facing, layer.draw_flags),
         };
-        if draw_flags != 0 || layer.soft_particle > 0. {
+        if layer.shared_scale || layer.window.is_some() || !layer.wide_spread.is_empty() {
+            // Share birth samples between consecutive EFLs of a single
+            // source particle. The suffix stays inside the NUL-padded name.
+            ensure!(mesh.len() < 34, "FX path overlaps birth parameters");
+            model[116..119].copy_from_slice(b"FZR");
+            model[119] = u8::from(layer.shared_scale);
+            if let Some((first, index, count)) = layer.window {
+                let group = self
+                    .namespace
+                    .bytes()
+                    .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+                put(&mut model, 120, (group << 16) | u32::from(first));
+                short(&mut model, 124, index);
+                short(&mut model, 126, count);
+            }
+        }
+        if draw_flags != 0 || layer.soft_particle > 0. || !layer.wide_spread.is_empty() {
             // Private fields after the NUL-terminated model path and FZD1 data.
             ensure!(mesh.len() < 48, "model name overlaps Frontier draw fields");
             model[136..139].copy_from_slice(b"FZF");
@@ -768,7 +822,10 @@ impl Compiler {
         );
         // Delayed PAC layers must start all curves at birth. GU can
         // retire a zero-scale model before its visible envelope begins.
-        let native_delay = self.monster.is_some() || self.native_delay || layer.repeat_movement;
+        let native_delay = self.monster.is_some()
+            || self.native_delay
+            || layer.repeat_movement
+            || draw_flags & MESH_WINDOW != 0;
         let delay = if native_delay {
             0
         } else {
@@ -843,6 +900,12 @@ impl Compiler {
             &layer.uv_keys,
             layer.uv_sampling != UvSampling::Linear,
             delay,
+        )?;
+        wide::encode(
+            &mut model,
+            &layer.wide_spread,
+            delay,
+            layer.frames_per_second == 30.,
         )?;
         self.sheets.extend(sheet);
         particle_block(&mut data, 4, 5, &model);
@@ -947,6 +1010,7 @@ impl Compiler {
         short(&mut efl, 18, 1);
         put(&mut efl, 20, 0x100);
         efl.extend(data);
+        self.layer_meshes.push(layer.mesh);
         self.assets.push(Asset {
             name: path.clone(),
             kind: EFL,
@@ -965,47 +1029,32 @@ impl Compiler {
         self.rows.extend(proof);
         Ok(())
     }
-    fn mesh_track(&mut self, mut layer: Layer, keys: &[(u32, u16)], seed: u32) -> Result<()> {
+    fn mesh_track(&mut self, layer: Layer, keys: &[(u32, u16)]) -> Result<()> {
         ensure!(
             layer.count == 1,
             "animated mesh emitter has multiple particles"
         );
-        // Each EFL holds a single model. Bake one transform for the source
-        // emitter so successive models cannot jump between random positions.
-        let mut noise = seed;
-        let mut signed_sample = || {
-            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (noise >> 8) as f32 * (2. / 16_777_216.) - 1.
-        };
-        for index in 0..3 {
-            layer.position[index] += layer.spread[index] * signed_sample();
-            let rotation = layer.rotation_range[index] * signed_sample();
-            let scale = 1. + layer.scale_range[index] * signed_sample();
-            for (_, key) in &mut layer.rotation {
-                key[index] += rotation;
-            }
-            for (_, key) in &mut layer.scale {
-                key[index] *= scale;
-            }
-        }
-        layer.spread = [0.; 3];
-        layer.rotation_range = [0.; 3];
-        layer.scale_range = [0.; 3];
-
+        // Keep the authored ranges. A9958C samples them at birth using
+        // one seed for all model windows belonging to this particle.
+        let first_layer = self.count;
+        let count = u16::try_from(keys.len())?;
         let life = u32::from(layer.life);
         for (i, &(start, mesh)) in keys.iter().enumerate() {
             let end = keys.get(i + 1).map_or(life, |&(time, _)| time);
             let mut window = layer.clone();
             window.mesh = mesh;
+            window.draw_flags |= MESH_WINDOW;
+            window.window = Some((first_layer, i as u16, count));
+            // A94C10 first draws at age 1 and still draws at age == life.
+            // Convert FZ [start,end) to GU (start,end] without an overlap.
             window.life = end.try_into()?;
             if start != 0 {
-                let scale = sample(&window.scale, start);
-                window.scale.retain(|&(time, _)| time > start);
-                window.scale.insert(0, (start, scale));
-                if start > 1 {
-                    window.scale.insert(0, (start - 1, [0.; 3]));
-                }
-                window.scale.insert(0, (0, [0.; 3]));
+                let first = start + 1;
+                let scale = sample(&window.scale, first);
+                window.scale.retain(|&(time, _)| time > first);
+                window
+                    .scale
+                    .splice(..0, [(0, [0.; 3]), (start, [0.; 3]), (first, scale)]);
             }
             self.layer(window, None)?;
         }
@@ -1124,10 +1173,11 @@ impl Compiler {
         emissions: &[(u16, V3)],
         delays: core::ops::RangeInclusive<u16>,
     ) -> Result<()> {
-        let [emitters, vectors, colors, mesh_keys, short_defs, wide_defs] = bank_tables(data)?;
+        let tables = BankTables::parse(data)?;
+        let vectors = tables.vectors;
         let vector_curve = |id, initial, time_scale: f32| -> Keys {
             let mut keys: Keys = vectors
-                .chunks_exact(24)
+                .iter()
                 .skip_while(|k| u16::from(k[18]) != id)
                 .take_while(|k| u16::from(k[18]) == id)
                 .map(|k| ((word(k, 12) as f32 * time_scale) as u32, vec(k, 0)))
@@ -1139,7 +1189,7 @@ impl Compiler {
         };
         for &selector in selectors {
             let first = self.count;
-            for (emitter, row) in emitters.chunks_exact(112).enumerate() {
+            for row in tables.emitters {
                 let delay = half(row, 78)?;
                 if half(row, 80)? != selector || !delays.contains(&delay) {
                     continue;
@@ -1151,11 +1201,6 @@ impl Compiler {
                 }
                 let emitter_flags = word(row, 84);
                 let wide = emitter_flags & 1 != 0;
-                let (defs, stride) = if wide {
-                    (wide_defs, 140)
-                } else {
-                    (short_defs, 56)
-                };
                 let rotation_offset = vec(row, 24);
                 let base_scale = vec(row, 48);
                 let scale_spread = vec(row, 60);
@@ -1163,7 +1208,7 @@ impl Compiler {
                 // 113CDE18 use the same multiplier for key times and lifetime.
                 let rate = f32::from_bits(word(row, 92));
                 let time_scale = if rate >= 0.01 { rate } else { 1. };
-                for def in defs.chunks_exact(stride) {
+                for def in tables.definitions(wide) {
                     if half(def, 4)? != definition {
                         continue;
                     }
@@ -1189,7 +1234,7 @@ impl Compiler {
                     let mut rotation = if tick_rotation && local_rotation_id != 0 {
                         let keys = vector_curve(rotation_id, [0.; 3], 1.);
                         let looping = vectors
-                            .chunks_exact(24)
+                            .iter()
                             .find(|key| u16::from(key[18]) == rotation_id)
                             .is_some_and(|key| key[16] & 1 != 0);
                         short_vector_samples(&keys, time_scale, life, looping)
@@ -1199,7 +1244,7 @@ impl Compiler {
                     if bank == 4037
                         && local_rotation_id != 0
                         && vectors
-                            .chunks_exact(24)
+                            .iter()
                             .find(|key| u16::from(key[18]) == local_rotation_id)
                             .is_some_and(|key| key[16] & 1 != 0)
                     {
@@ -1229,8 +1274,9 @@ impl Compiler {
                         }
                     }
                     let ck = half(def, if wide { 110 } else { 32 })?;
-                    let mut color: Vec<_> = colors
-                        .chunks_exact(16)
+                    let mut color: Vec<_> = tables
+                        .colors
+                        .iter()
                         .skip_while(|k| u16::from(k[6]) != ck)
                         .take_while(|k| u16::from(k[6]) == ck)
                         // Source 113CCAF0 reads R,G,B,A at offsets 8..11.
@@ -1329,9 +1375,9 @@ impl Compiler {
                     let movement_id = half(def, 14)?;
                     // 81F4D5BC restores the emitter origin before adding
                     // the short definition's sampled local displacement.
-                    let absolute_motion = !wide && (bank == 4035 || self.monster.is_some());
+                    let absolute_motion = !wide;
                     // 81F4DD32 and 113D20E0 replace only RGB with the map dust colour.
-                    if (wide || absolute_motion || bank == 4006) && flags & 0x40 != 0 {
+                    if flags & 0x40 != 0 {
                         for (_, [r, g, b, _]) in &mut color {
                             [*r, *g, *b] = self.dust_color;
                         }
@@ -1341,7 +1387,7 @@ impl Compiler {
                         if !long_short || id == 0 {
                             return None;
                         }
-                        let mut keys = vectors.chunks_exact(24).filter(|k| u16::from(k[18]) == id);
+                        let mut keys = vectors.iter().filter(|k| u16::from(k[18]) == id);
                         let first = keys.next()?;
                         if first[16] & 1 == 0 {
                             return None;
@@ -1354,9 +1400,20 @@ impl Compiler {
                     let movement_period = repeat_period(movement_id);
                     let scale_id = if wide { 0 } else { half(def, 18)? };
                     let scale_period = repeat_period(scale_id);
+                    let mut wide_spread = Vec::new();
                     let (movement, scale) = if wide {
-                        let velocity = vector_curve(movement_id, [1.; 3], time_scale);
-                        wide_curves(def, life, base_scale, &velocity)
+                        let multipliers = [movement_id, rotation_id, half(def, 18)?]
+                            .map(|id| vector_curve(id, [1.; 3], time_scale));
+                        let curves = wide::integrate(
+                            def,
+                            life,
+                            base_scale,
+                            rotation_offset,
+                            multipliers.each_ref(),
+                        )?;
+                        rotation = curves.rotation;
+                        wide_spread = curves.spread;
+                        (curves.movement, curves.scale)
                     } else {
                         let scale = if let Some(period) = scale_period {
                             short_vector_samples(
@@ -1381,7 +1438,7 @@ impl Compiler {
                         } else if matches!(bank, 4016..=4019) && movement_id != 0 {
                             let keys = vector_curve(movement_id, [0.; 3], 1.);
                             let looping = vectors
-                                .chunks_exact(24)
+                                .iter()
                                 .find(|key| u16::from(key[18]) == movement_id)
                                 .is_some_and(|key| key[16] & 1 != 0);
                             short_vector_samples(&keys, time_scale, life, looping)
@@ -1404,10 +1461,7 @@ impl Compiler {
                         movement
                     };
                     let mut position = vec(row, 0);
-                    if absolute_motion
-                        || (!wide && matches!(bank, 4016..=4019))
-                        || (!wide && self.namespace == "frontier_ls" && matches!(bank, 4007 | 4036))
-                    {
+                    if absolute_motion {
                         // 113CF31B samples the absolute offset. GU travel
                         // integrates deltas, so seed the emitter at its first key.
                         for (origin, offset) in position.iter_mut().zip(movement[0].1) {
@@ -1419,11 +1473,10 @@ impl Compiler {
                     let sheet = (bank == 4022 && matches!(selector, 5 | 6 | 10 | 16 | 21))
                         .then(|| Sheet::new(self.count, mesh, life, &color, uv_speed));
                     let facing = match Facing::from_frontier(flags) {
-                        // The particle inherits actor yaw for travel while its
-                        // billboard separately faces the camera.
+                        // Only horizontal travel needs actor yaw. Pure vertical
+                        // travel retains the inverse view rotation (81F4E4C2).
                         Facing::Camera
-                            if (wide || absolute_motion)
-                                && movement.iter().any(|(_, p)| *p != [0.; 3]) =>
+                            if movement.iter().any(|(_, [x, _, z])| *x != 0. || *z != 0.) =>
                         {
                             Facing::CameraPosition
                         }
@@ -1480,54 +1533,33 @@ impl Compiler {
                                 | (4007, 8..=10)
                         ),
                         camera_depth,
-                        // FZ 81F482A4 samples independent X/Y mirror signs.
-                        draw_flags: (emitter_flags as u8 >> 2) & 3,
-                        // FZ HD 113CEC2B / 113D3354 select the soft-particle draw.
-                        soft_particle: if self.monster.is_some_and(|e| !e.soft_particles) {
-                            0.
-                        } else {
-                            f32::from_bits(word(def, if wide { 128 } else { 40 }))
-                        },
+                        // 81F482A4 bit 1 shares the scale variate across axes.
+                        // 81F4E4C2 / 81F4FF30 disable depth writes for flag 0x20.
+                        wide_spread,
+                        shared_scale: emitter_flags & 2 != 0 && scale_spread != [0.; 3],
+                        window: None,
+                        draw_flags: (emitter_flags as u8 >> 2) & 3
+                            | if flags & 0x20 != 0 { NO_DEPTH_WRITE } else { 0 }
+                            | if self
+                                .monster
+                                .as_ref()
+                                .is_some_and(|e| e.single_pass_fallback)
+                            {
+                                SINGLE_FALLBACK
+                            } else {
+                                0
+                            },
+                        // 113CEC2B / 113D3354. Preserve the threshold even for dense volleys.
+                        soft_particle: f32::from_bits(word(def, if wide { 128 } else { 40 })),
                     };
-                    let mesh_key = half(def, 10)?;
-                    let mut keys = vec![(0, mesh)];
-                    let mut previous_key = None;
-                    for key in mesh_keys.chunks_exact(16) {
-                        if half(key, 6)? != mesh_key {
-                            continue;
-                        }
-                        let id = word(key, 8) as i32;
-                        if self.monster.is_none() && bank != 4023 && (bank, selector) != (4010, 38)
-                        {
-                            if let Ok(id) = u16::try_from(id) {
-                                self.meshes
-                                    .insert(usize::from(self.mesh_id(source_bank, id)?));
-                            }
-                            continue;
-                        }
-                        let time = (word(key, 0) as f32 * time_scale) as u32;
-                        // 81F4ED5E uses the first key whose time >= age. The
-                        // next mesh appears on the following two-frame Vita tick.
-                        let frame = if self.monster.is_some() {
-                            previous_key
-                                .replace(time)
-                                .map_or(0, |past| 2 * (past / 2 + 1))
-                        } else {
-                            time
-                        };
-                        let Ok(id) = u16::try_from(id) else { continue };
-                        let id = self.mesh_id(source_bank, id)?;
-                        if frame >= u32::from(life) {
-                            continue;
-                        }
-                        let last = keys.last_mut().unwrap();
-                        if frame == last.0 {
-                            last.1 = id;
-                        } else if last.1 != id {
-                            ensure!(frame > last.0, "mesh keys out of order");
-                            keys.push((frame, id));
-                        }
-                    }
+                    let keys = tracks::mesh_windows(
+                        tables.integers,
+                        half(def, 10)?,
+                        mesh,
+                        time_scale,
+                        life,
+                        |id| self.mesh_id(source_bank, id),
+                    )?;
                     if !emissions.is_empty() {
                         ensure!(
                             sheet.is_none() && keys.len() == 1,
@@ -1546,17 +1578,13 @@ impl Compiler {
                         }
                     } else if keys.len() > 1 {
                         ensure!(sheet.is_none(), "animated mesh with an atlas");
-                        let seed = u32::from(bank) << 16 | emitter as u32;
-                        let count = layer.count;
-                        for particle in 0..count {
-                            let single = Layer {
-                                count: 1,
-                                ..layer.clone()
-                            };
+                        for _ in 0..layer.count {
                             self.mesh_track(
-                                single,
+                                Layer {
+                                    count: 1,
+                                    ..layer.clone()
+                                },
                                 &keys,
-                                seed.wrapping_add(u32::from(particle) * 65537),
                             )?;
                         }
                     } else {
@@ -1568,7 +1596,10 @@ impl Compiler {
                             && uv_mode == 0
                             && sheet.is_none()
                             && forward_per_tick == 0.
-                            && self.monster.is_some_and(|e| e.repeat_interval.is_none())
+                            && self
+                                .monster
+                                .as_ref()
+                                .is_some_and(|e| e.repeat_interval.is_none())
                         {
                             layer.fit_wide_travel();
                         }
@@ -2783,6 +2814,20 @@ impl Compiler {
         Ok(())
     }
 
+    // Resolve after the mesh banks are known, using the original object ID
+    // even when the layer now addresses a generated UV atlas or a tile sheet.
+    pub(super) fn apply_mesh_fog(&mut self, disabled: &BTreeSet<usize>) {
+        debug_assert_eq!(self.layer_meshes.len(), self.assets.len());
+        for (mesh, asset) in self.layer_meshes.iter().zip(&mut self.assets) {
+            if disabled.contains(&usize::from(*mesh)) {
+                let body = &mut asset.data[48..];
+                let model = (word(body, 4) >> 8) as usize;
+                body[model + 136..model + 139].copy_from_slice(b"FZF");
+                body[model + 139] |= NO_FOG;
+            }
+        }
+    }
+
     pub fn finish(mut self) -> (Vec<Asset>, Vec<u8>) {
         let mut pel = b"PEL\0".to_vec();
         for n in [15u32, 0, u32::from(self.count)] {
@@ -2854,13 +2899,14 @@ mod tests {
         assert_eq!(emitters[&70].repeat_interval, None);
         assert_eq!(emitters[&71].repeat_interval, Some(12));
         assert_eq!(
-            emitters[&70].child,
-            Some(ChildLoop {
+            emitters[&70].children,
+            [ChildLoop {
+                offset: [0.; 3],
                 selector: 71,
                 delay: 12,
                 interval: 8,
                 life: 200,
-            })
+            }]
         );
 
         // A missing row in this bank does not invalidate the parent.
@@ -2869,8 +2915,8 @@ mod tests {
             for i in 0..3 {
                 put(&mut other, keys + i * 16 + 8, selector);
             }
-            let parent = monster_emitters(&other)?[&70];
-            assert_eq!(parent.child.map(|c| c.selector), expected);
+            let parent = &monster_emitters(&other)?[&70];
+            assert_eq!(parent.children.first().map(|c| c.selector), expected);
         }
 
         // A changing selector, nonuniform spacing, a scaled clock, or two
@@ -2882,11 +2928,17 @@ mod tests {
         ] {
             let mut other = data.clone();
             put(&mut other, at, value);
-            assert!(monster_emitters(&other)?[&70].child.is_none());
+            assert!(monster_emitters(&other)?[&70].children.is_empty());
         }
         short(&mut data, 28 + 112 + 76, 1);
         short(&mut data, 28 + 112 + 80, 70);
-        assert!(monster_emitters(&data)?[&70].child.is_none());
+        short(&mut data, 28 + 2 * 112 + 76, 2); // keep selector 71 drawable
+        float(&mut data, 28 + 112 + 4, 20.);
+        let children = &monster_emitters(&data)?[&70].children;
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].delay, 12);
+        assert_eq!(children[1].delay, 6);
+        assert_eq!(children[1].offset, [0., 20., 0.]);
         Ok(())
     }
 
@@ -2911,7 +2963,8 @@ mod tests {
         layer.frames_per_second = 60.;
         layer.delay = 48;
         layer.color = vec![(0, [0; 4]), (75, [150; 4]), (150, [0; 4])];
-        (layer.movement, layer.scale) = wide_curves(&def, 500, [1.; 3], &[(0, [1.; 3])]);
+        let w = wide::integrate(&def, 500, [1.; 3], [0.; 3], [&vec![(0, [1.; 3])]; 3]).unwrap();
+        (layer.movement, layer.scale) = (w.movement, w.scale);
         let source = layer.movement.clone();
         assert!(travel_steps(&source, 0, 500, false).len() > 255);
         layer.fit_wide_travel();

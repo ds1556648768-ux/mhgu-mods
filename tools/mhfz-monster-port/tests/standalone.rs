@@ -134,7 +134,22 @@ fn compare_appearance(tag: &str, standard: &Path, packaged: &Path) -> Result<()>
     match tag {
         "em057_11" => {
             assert_eq!((word(&model, 32), word(&native, 32)), (16, 24));
-            assert_eq!(mrl, read(packaged, arc::MATERIAL)?);
+            let mut expected = mrl.clone();
+            mhgu_resource::mrl::animate_opacity(
+                &mut expected,
+                36,
+                &[
+                    (0, 0.8),
+                    (20, 0.3),
+                    (40, 0.9),
+                    (60, 0.3),
+                    (80, 1.0),
+                    (100, 0.3),
+                    (120, 0.8),
+                    (122, 0.8),
+                ],
+            )?;
+            assert!(expected == read(packaged, arc::MATERIAL)?);
             assert_eq!(blend(30), 0xd3b1_d18e);
         }
         "em110_09" => {
@@ -388,7 +403,8 @@ fn native_draws_are_only_added_by_the_plugin() -> Result<()> {
     let (bindings, standard, packaged) = compare("em110-supremacy-doragyurosu", "em110_09")?;
     assert!(!bindings.contains("FX_COMMON_") && !bindings.contains("FX_JOINT_GROUPS"));
     assert!(bindings.contains("FX_142_26:") && bindings.contains("FX_3505_3:"));
-    assert_eq!(bindings.matches("pub const CHILD_").count(), 8);
+    assert_eq!(bindings.matches("pub const CHILDREN_").count(), 16);
+    assert_eq!(bindings.matches("pub const CHILD_").count(), 10);
     assert!(!bindings.contains("CHILD_164_20:")); // The selector changes from 21 to 22.
     assert!(!bindings.contains("BREATH_SPARKS") && !bindings.contains("motion_effects("));
     assert_eq!(standard.len(), 3269);
@@ -409,6 +425,43 @@ fn moving_shell_playback_is_bound_only_by_the_plugin() -> Result<()> {
     assert!(!bindings.contains("FLYING_BUG_PARTICLES") && !bindings.contains("SCATTER_FLIGHTS"));
     assert_eq!(bindings.matches("pub const CHILD_").count(), 7);
     assert!(!bindings.contains("CHILD_1231_26:")); // Three controllers.
+    assert_eq!(bindings.matches("pub const CHILDREN_").count(), 17);
+    for (parent, children) in [
+        (
+            "1231_9",
+            &[
+                ("1231_10", 0, 18, 3000, 0),
+                ("1231_11", 0, 6, 3000, 0),
+                ("1231_12", 0, 4, 3000, 0),
+            ][..],
+        ),
+        (
+            "1233_0",
+            &[("1233_2", 20, 10, 6000, 0), ("1233_5", 170, 8, 6000, 20)],
+        ),
+        (
+            "1233_7",
+            &[("1233_8", 0, 10, 60, 0), ("1233_9", 50, 20, 120, 0)],
+        ),
+    ] {
+        let body = bindings
+            .split_once(&format!("CHILDREN_{parent}: &[ChildEmitter] = &["))
+            .unwrap()
+            .1
+            .split_once("];")
+            .unwrap()
+            .0;
+        let mut rows = body.trim().lines();
+        for (name, delay, interval, life, y) in children {
+            assert_eq!(
+                rows.next().unwrap(),
+                format!(
+                    "ChildEmitter {{ route: FX_{name}, delay: {delay}, interval: {interval}, life: {life}, offset: [0.0, {y}.0, 0.0] }},"
+                )
+            );
+        }
+        assert_eq!(rows.next(), None);
+    }
     assert!(bindings.contains("route: FX_1230_4, delay: 0, interval: 8, life: 3000"));
     assert!(bindings.contains("route: FX_1231_14, delay: 0, interval: 10, life: 500"));
     assert_eq!(standard.len(), 708);
@@ -433,13 +486,11 @@ fn moving_shell_playback_is_bound_only_by_the_plugin() -> Result<()> {
             }
             *repeats.entry(period).or_insert(0) += 1;
         }
-        if word(&data, model + 140) != word(plugin, model + 140) {
+        if plugin[model + 139] & 0x80 != 0 {
+            // Single-draw fallback without depth must not discard the HD range.
             assert_eq!(word(&data, model + 140), 0.05f32.to_bits(), "{name}");
-            assert_eq!(word(plugin, model + 140), 0, "{name}");
-            data[model + 140..model + 144].fill(0);
-            if data[model + 139] == 0 {
-                data[model + 136..model + 139].fill(0);
-            }
+            assert_eq!(word(plugin, model + 140), 0.05f32.to_bits(), "{name}");
+            data[model + 139] |= 0x80;
             single_pass += 1;
         }
         assert!(data == *plugin, "unexpected changes to {name}");

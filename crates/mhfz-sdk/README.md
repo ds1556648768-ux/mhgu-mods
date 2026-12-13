@@ -13,7 +13,9 @@
 | [sprint](src/sprint.rs) | 每个成员持有一份 `Sprint`，按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
 | [effects](src/effects.rs) / [sound](src/sound.rs) | 读取 Frontier 粒子和声音时间线。声音游标的 `update_with` 将跨过的请求交给武器选择音库或 GU 地形、防具声音；`MonsterAudio`、`play_monster_events` 与 `play_random` 为移植怪物提供多音库动作音轨游标与关节定位播放。物种回调可用 `next_index()` 定位同帧的原表行，在出声时选取请求并交给 `play_monster_event`。`MotionClock` 按 `[当前姿势帧, 下一播放帧)` 扫描特效事件。需要同时处理动作表和程序触发的粒子时，可将 `window` 返回的同一帧区间传给 `motion_events`。`world_pose_angles` 与 `world_pose_angles_inverted` 将取样姿势（含 FZ 模式 2 反转基底）转换为 GU 的世界粒子旋转角。 |
 | [effects::sharpen](src/effects.rs) | 播放公共片段 413 和穿龙棍 1210 的磨刀火星及完成闪光。武器提供转换后的粒子组，节奏取 MHF-Z 摩擦声与族 21 的触发帧。 |
-| [effects::model](src/effects/model.rs) | 按 `effect\frontier_` 前缀识别武器和怪物模型粒子，将 Frontier 模型粒子的发射镜像、RGB 增益、摄像机轴向偏移和场景深度淡化接入 GU 绘制。 |
+| [effects::ChildClock](src/effects/children.rs) | 以父组出生为零点，每两个源帧按原表顺序派发所有到期的周期子轨。父组退出和子轨寿命终点不再发射。调用者在每次发射时提供当前关节或保存的世界点，并在父组失效或换区时清理时钟。 |
+| [effects::model](src/effects/model.rs) | 按 `effect\frontier_` 前缀识别武器和怪物模型粒子，将 Frontier 模型粒子的发射镜像、RGB 增益、摄像机轴向偏移和场景深度淡化接入 GU 绘制。换模层在零缩放等待期不提交绘制。按网格选择雾效，按定义控制深度写入。主通道有深度图时用原生体积透明着色器，缺图时按[混合方式分配透明度](src/effects/fade.rs)。 |
+| [换模取样](src/effects/birth.rs)与[宽定义偏差](src/effects/wide.rs) | `A9958C` 在同一颗粒子的换模段间传递两组随机游标。`A9A280` 在 GU 写入当前帧角度和缩放后加上对应偏差，位移只作用于绘制矩阵。重复绘制不消耗随机数。 |
 | [trail](src/trail.rs) | 根据历史刀身姿态插值 Frontier 刀轨，在模型粒子绘制回调中提交。 |
 
 装备组通过 `weapon::RULES` 共用弹刀策略，按动作表选择收拔刀与翻滚结束条件。成员只持有自己的动作和资源状态。武器使用 `Components::bind` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖；武器装备条目与配色/模型路径由 `mhgu-sdk-runtime` 自动扫描 `nativeNX/table/equipment/` 下的 JSON 清单并完成注册（双部件武器通过 `mhgu_sdk::weapon::style::part_motion::bind_offhand_template` 绑定共享副手动作模板）。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。

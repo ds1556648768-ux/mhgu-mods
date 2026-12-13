@@ -87,7 +87,13 @@ python3 plugins/em108-howling-zinogre/tests/verify_tail.py \
   --baseline "$EM108_PREVIOUS_ARC"
 ```
 
+## 常驻背光
+
+[成品检查](../tests/verify_identity.py)核对绘制组 14、材质 36、贴图 09 的绑定与透明度通道。[部位回放](../tests/verify_breaks.py)把成品的材质动画交给 GU `B0B5EC`、`B0B718` 和 `B0EA4C` 读取、复制和插值，逐个对照 Vita `81B41DAA` 的 61 个采样点以及回绕后的取值。回放验证曲线和周期，实际起播时刻与最终合成需在游戏中观察。
+
 ## 实机复现
+
+极吼出场后先从正面观察[常驻背光](presentation.md#常驻背光)，以暗色山体为背景，再绕到侧面看它转身。检查光晕随时间明暗变化、边缘没有整片青绿色三角形，单独移动的虫点仍可见。换区返回后重复观察。
 
 进任务后看不到极吼时，按顺序检查 MHGURecomp 的 `log.txt`。古迹主目标应出现在 1 区。
 

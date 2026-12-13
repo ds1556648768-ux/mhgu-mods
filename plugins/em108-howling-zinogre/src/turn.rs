@@ -200,7 +200,8 @@ struct BugBurst {
     position: [f32; 3],
     yaw: u16,
     remaining: f32,
-    age: f32,
+    children: mhfz_sdk::effects::ChildClock,
+    lifetime: f32,
     area: u8,
 }
 
@@ -219,13 +220,13 @@ pub(super) fn advance_bug_bursts(ctx: &mut MonsterContext<'_>) {
         if !ctx.in_active_area() {
             burst._effect = crate::lightning::OwnedEffect::default();
         }
+        burst
+            .children
+            .advance(delta, port::PLANTED_BUG_CHILDREN, burst.lifetime, |child| {
+                bug_sparks(ctx, child.route, burst.position, burst.yaw);
+            });
         burst.remaining -= delta;
         if burst.remaining > 0. {
-            let before = burst.age;
-            burst.age += delta;
-            if port::PLANTED_BUG_CHILD.pulse(burst.age) != port::PLANTED_BUG_CHILD.pulse(before) {
-                bug_sparks(ctx, burst.position, burst.yaw);
-            }
             return true;
         }
         let late = -burst.remaining;
@@ -259,13 +260,13 @@ pub(super) fn advance_bug_bursts(ctx: &mut MonsterContext<'_>) {
 
 // 81F4B76E dispatches the invisible short definition's child keys. In
 // 1231:13 track 9 repeats selector 14 every ten frames until shell 9 retires.
-fn bug_sparks(ctx: &MonsterContext<'_>, position: [f32; 3], yaw: u16) {
+fn bug_sparks(ctx: &MonsterContext<'_>, route: usize, position: [f32; 3], yaw: u16) {
     if !ctx.in_active_area() {
         return;
     }
     unsafe {
         port::EFFECTS.emit(
-            port::PLANTED_BUG_CHILD.route,
+            route,
             mhgu_sdk::weapon::style::particle::Anchor::World(position, yaw),
         );
     }
@@ -322,14 +323,18 @@ fn bugs(ctx: &mut MonsterContext<'_>) {
         } else {
             (Default::default(), 0)
         };
-        bug_sparks(ctx, p, yaw);
+        let mut children = mhfz_sdk::effects::ChildClock::default();
+        children.advance(late, port::PLANTED_BUG_CHILDREN, delay, |child| {
+            bug_sparks(ctx, child.route, p, yaw);
+        });
         with_tracking(ctx, |s| {
             s.bursts.push(BugBurst {
                 _effect: effect,
                 position: p,
                 yaw,
                 remaining: delay - late,
-                age: late,
+                children,
+                lifetime: delay,
                 area: ctx.area(),
             });
             if ctx.in_active_area() && !s.logged_bugs {

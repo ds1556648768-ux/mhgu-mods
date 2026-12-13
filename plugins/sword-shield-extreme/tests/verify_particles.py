@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 NX = ROOT / "dist/sword-shield-extreme/romfs/nativeNX"
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
-from verify_native_fx import emit_model_layer, model_renderer
+from verify_native_fx import check_fade, emit_model_layer, model_renderer
 from verify_style import SUBMIT_MODEL, boot, load_registered_style
 from verify_port import Scene, float_bits
 from unicorn import arm_const as arm
@@ -213,8 +213,14 @@ def replay():
     assert g.hooks[SUBMIT_MODEL] == shared_submit
     load, _, draw = model_renderer(g, NX, depth_scene=True)
 
+    # Isolate fade and fog from wide-definition motion. 81F826B2 maps
+    # 512 to zero signed deviation. Dedicated track tests cover other draws.
+    table = 0x177EF60
+    saved = [bytes(game.cpu.mem_read(table, 4096 * 4)) for game in (native, g)]
+    for game in (native, g):
+        game.cpu.mem_write(table, struct.pack("<I", 512) * 4096)
     # Clip 1447 uses 4020:5 in the air and 4035:2 / 4036:2 on dry / wet ground.
-    # Vacuum 3013:10 uses the shared RGB gain without a depth record.
+    # Vacuum 3013:10 has no fog or depth writes and no soft threshold.
     for layer, threshold, frames in ((20, .03, 5), (49, .03, 12), (90, .01, 5), (2, 0, 5)):
         data = (NX / f"effect/frontier_sns/e{layer}.efl").read_bytes()
         gen = emit_model_layer(g, load, data, frames)
@@ -225,7 +231,7 @@ def replay():
             (configured,) = struct.unpack("<f", g.cpu.mem_read(params + 140, 4))
             assert math.isclose(configured, threshold, abs_tol=1e-7)
         else:
-            assert signature == bytes(3)
+            assert signature == b"FZF" and g.cpu.mem_read(params + 139, 5) == bytes([0x60, 0, 0, 0, 0])
 
         assert g.string(params + 80).startswith("effect\\frontier_sns\\")
         baseline = native_draw(emit_model_layer(native, native_load, data, frames))
@@ -237,9 +243,9 @@ def replay():
         if threshold:
             near, far = adapted
             assert near.alpha > 0 and far.alpha > 0
-            assert near.alpha + far.alpha == original.alpha
+            check_fade(original, near, far)
             for sample, fraction in ((near, .25), (far, .75)):
-                assert sample.rgb == rgb and sample.uv == original.uv
+                assert sample.rgb == rgb and sample.uv == original.uv, (layer, sample, rgb, original)
                 assert not sample.flags & 0x18
                 assert math.isclose(
                     original.position[2] - sample.position[2],
@@ -247,7 +253,11 @@ def replay():
                     abs_tol=.001,
                 )
         else:
-            assert adapted == (original._replace(rgb=rgb),)
+            assert adapted == (original._replace(
+                rgb=rgb, flags=(original.flags & ~0x18) | 0x1000,
+                category=17 if original.alpha == 255 else original.category),)
+    for game, random in zip((native, g), saved):
+        game.cpu.mem_write(table, random)
     routes = (ROOT / "target/assets/effects/routes.bin").read_bytes()
     layer, count = struct.unpack_from("<2H", routes, 4 * 23)
     assert count == 1

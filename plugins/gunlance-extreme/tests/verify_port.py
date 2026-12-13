@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 NX = ROOT / "dist/gunlance-extreme/romfs/nativeNX"
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
-from verify_native_fx import emit_model_layer, model_renderer
+from verify_native_fx import check_fade, emit_model_layer, model_renderer
 from verify_style import (
     character_save,CHANGE_ACTION, COLLISION_PASS, INIT_HUNTER, DISPATCH, WEAPON_DISPATCH, api_for, boot,
                           guild_evade_table, hunters, load_registered_style, quest_arc, quest_entries, setup_controller)
@@ -3193,7 +3193,7 @@ def verify_particles():
         if original.alpha == 0 or expected == original.rgb:
             continue
         assert near.rgb == far.rgb == expected, path
-        assert near.alpha + far.alpha == original.alpha, path
+        check_fade(original, near, far)
         assert near.uv == far.uv == original.uv, path
         assert near.position != far.position, path
         print(f"Native GU draw verified fade, RGB gain and alpha for {path.name}; {stepped} stepped UV emitters")
@@ -3253,7 +3253,7 @@ def verify_particles():
             control, = draw(gen)
             assert control.alpha > 0 and any(control.rgb)
             assert near.rgb == far.rgb == tuple((channel * 7 + 5) // 10 for channel in control.rgb)
-            assert near.alpha + far.alpha == control.alpha
+            check_fade(control, near, far)
             assert near.position != far.position and not (near.flags & 0x18 or far.flags & 0x18)
             if delay > 1:
                 early = draw(emit_model_layer(g, load, data, delay - 1))
@@ -3278,7 +3278,7 @@ def verify_particles():
             assert control and len(result) == 2 * len(control), (index, selector)
             for original, (near, far) in zip(control, zip(result[::2], result[1::2])):
                 assert original.alpha > 0
-                assert near.alpha + far.alpha == original.alpha
+                check_fade(original, near, far)
                 assert near.rgb == far.rgb == tuple((channel * 7 + 5) // 10 for channel in original.rgb)
     print("Blade, accessory, terrain and muzzle layers passed fade, alpha and 0.7 RGB checks")
 

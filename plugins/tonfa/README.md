@@ -97,4 +97,6 @@ python3 plugins/tonfa/tests/verify_program.py "$MHFZ_DECODED_DAT"
 
 最后一条命令读取解码后的 `mhfdat.bin`，用于逐行核对源派生与事件。位置与位移仍需运行前两条成品回放。
 
+构建时还会在 `target/assets/` 保留 `4011.bank` 和 `4012.bank`，供[血花与拳击换模回放](../../tools/tests/verify_frontier_mesh_tracks.py)使用。这两份原表只留在本地。
+
 单独测试时加载 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/` 与 `plugins/tonfa/dist/tonfa/`。后者含 NRO、专用图标和武器 ARC。已有其他风格的开发合包可追加 `--include-tonfa`，在 `dist/mods/` 生成同一份武器内容。共用资源和联机两端应使用同一次构建的 SDK。

@@ -11,7 +11,7 @@ from verify_native_fx import binding_stack
 from verify_style import (
     character_save,
     COLLISION_PASS, DECODE, DISPATCH, ENCODE, FX_RELEASE, GAME_STYLE, INIT_HUNTER, MANAGER, PROVIDER,
-    SUBMIT_MODEL, api_for, boot, hunters, load_registered_style, select_character, service,
+    ADVANCE_MODEL, BIRTH_MODEL, SUBMIT_MODEL, api_for, boot, hunters, load_registered_style, select_character, service,
     setup_controller, style_descriptor,
 )
 
@@ -73,22 +73,23 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     g = boot(elf, config, ("registry",))
     plugin = name + "-extreme"
     nx = repo / "plugins" / plugin / "dist" / plugin / "romfs/nativeNX"
-    assert SUBMIT_MODEL not in g.hooks
+    endpoints = (BIRTH_MODEL, ADVANCE_MODEL, SUBMIT_MODEL)
+    assert all(addr not in g.hooks for addr in endpoints)
     if name != "gunlance":
         # Gunlance registers the shared renderer without binding blade strips.
         # Draw the tested assets before their style starts tracking strip history.
         provider = repo / "plugins/gunlance-extreme/dist/gunlance-extreme/romfs/nativeNX/plugins/gunlance_extreme.nro"
         load_registered_style(g, provider, base=0x9300000)
-        submit = g.hooks[SUBMIT_MODEL]
+        hooks = [g.hooks[a] for a in endpoints]
         verify_effects(g, nx, tag)
     desc = load_registered_style(g, nx / "plugins" / (plugin.replace("-", "_") + ".nro"))
     _, selected = service(g)
     assert (g.get(desc), g.get(desc + 4), g.run(selected, weapon_id)) == (style, weapon_id, style)
     if name == "gunlance":
-        assert SUBMIT_MODEL in g.hooks
+        assert all(addr in g.hooks for addr in endpoints)
         verify_effects(g, nx, tag)
     else:
-        assert g.hooks[SUBMIT_MODEL] == submit
+        assert [g.hooks[a] for a in endpoints] == hooks
     init = g.hooks[INIT_HUNTER]
     actor, equipped, remote = hunters(g)
     for hunter in (actor, remote):

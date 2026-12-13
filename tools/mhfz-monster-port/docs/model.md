@@ -8,6 +8,10 @@
 
 通用转换器从 FMOD 读取对象、局部材质槽、纹理索引、混合系数和顶点颜色。独立 CLI 保留原始材质和基础分组，支持透明、加法和反源色混合。反源色层的源图由材质引用确定，转换时反转 RGB，并从灰度顶点色恢复强度。原版依赖物种回调的动态外观由插件通过 `Extensions::appearance` 注册，构建时提供 `--vita`。
 
+FMOD 的 `SRC_ALPHA / INV_SRC_ALPHA`、`SRC_ALPHA / ONE` 和 `ONE / SRC_ALPHA` 都依赖源 Alpha。贴图存在低于 255 的 Alpha 时选用 `FAlbedoMap` 和 `FTransparencyAlpha`，在半透明通道保留透明度，开启深度测试并关闭深度写入。独立 CLI 和插件生成的各阶段材质都按实际引用的贴图判断。见[霸种翼膜](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#身体材质与部位显隐)。
+
+物种插件还可用 `Plan::opacity` 为指定对象的局部槽提供线性循环曲线，写入对应材质的 `CBMaterial` 漫反射 Alpha。共用材质的槽必须使用相同的混合状态和曲线。未指定曲线时保持静态。见[极吼常驻背光](../../../plugins/em108-howling-zinogre/docs/presentation.md#常驻背光)。
+
 - [显隐表读取和绘制组生成](../src/appearance.rs)按 `816B7778` 和 `81D92E74` 遍历当前模型的有效槽位。插件用 `Source::table` 读每张表，把回调的选表条件转为 `Plan::visibility`，通过 `Plan::textures` 选择阶段贴图。共享同一张图的阶段合并成一次绘制，独立显隐的材质分配连续的 GU 绘制组。
 - [极吼构建入口](../../../plugins/em108-howling-zinogre/assets/src/appearance.rs)选择满电、眼睑、头角、前爪和断尾表，另按部位回调指定的地址和条数调用 `Source::break_rows`。插件在运行时分别处理破坏登记和外观。
 - [霸种构建入口](../../../plugins/em110-supremacy-doragyurosu/assets/src/appearance.rs)按物种回调选择成对的破坏显隐表、阶段图和起身后的叠加层。详见[源表与绘制回放](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#身体材质与部位显隐)。
