@@ -263,6 +263,64 @@ def verify(emd):
         write(rows + 8000 * i, emd[ptr:ptr + 8000])
     hook(0x81D935DC, lambda: ret(rows + reg(r2) * 40))
     hook(0x81D93538, lambda: ret(rows + 8000 + reg(r2) * 40))
+    # Run 3:15 with the actual turn, distance and crossing gates. There
+    # is no pose evaluator here, so move the actor explicitly instead.
+    def atan2():
+        args = [struct.unpack("<f", struct.pack("<I", reg(r)))[0]
+                for r in (arm.UC_ARM_REG_S0, arm.UC_ARM_REG_S1)]
+        put(arm.UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", math.atan2(*args)))[0])
+        ret()
+
+    pursuit_hooks = [
+        hook(0x8100C670, atan2),
+        hook(0x81699568, lambda: write(reg(r1), bytes(12)) or ret()),
+        hook(0x81E59FE4, ret), hook(0x816B1C78, ret), hook(0x81900FB4, ret),
+        hook(0x816B0C24, ret),
+    ]
+    write(ACTOR, bytes(4096))
+    field(3, "B", 95)
+    field(20, "BB", 15, 3)
+    field(2581, "BHH", 1, 0, 0)
+    field(2848, "f", 1.)
+    field(3206, "H", 100)
+    hunter = 0x83A28E70 + 172
+    goal = struct.pack("<3f", 1200., 0., 1800.)
+    write(hunter, goal)
+    run(0x81696E72, ACTOR, ACTOR + 2852)
+    motions.clear()
+    run(0x81D5341E)
+    assert motions == [17] and word(ACTOR + 8) == 150
+    field(488, "f", 80.)
+    for i in range(1, 9):
+        if i == 5:
+            write(hunter, struct.pack("<3f", -100., 0., 200.))
+        field(476, "ff", 2. * i, 2.)
+        run(0x81D5341E)
+        assert read(ACTOR + 2852, 12) == goal and word(ACTOR + 164) == i * 256
+        assert not read(ACTOR + 1296, 1)[0]
+    field(172, "3f", 1400., 0., 1500.)
+    for frame in (38., 40.):
+        field(476, "f", frame)
+        run(0x81D5341E)
+        assert motions == ([17] if frame == 38 else [17, 121])
+    assert word(ACTOR + 164) == 6 * 256
+    write(hunter, bytes(12))
+    # 816A44BE clears hostility on disengagement, leaving both awake
+    # bytes untouched. Supply the real recognition row to 8168D472.
+    common = ACTOR + 0x18000
+    write(0x82BB48DC, struct.pack("<I", common))
+    write(common + 8, struct.pack("<I", common + 256))
+    start = struct.unpack_from("<I", emd, 8)[0] + 52 * 95
+    write(common + 256 + 52 * 95, emd[start:start + 52])
+    field(2678, "HB", 1, 1)
+    field(2788, "I", 1000)
+    field(3270, "BB", 95, 1)
+    run(0x816A011E)
+    assert not read(ACTOR + 2680, 1)[0] and not word(ACTOR + 2788)
+    assert read(ACTOR + 3270, 2) == bytes([95, 1])
+    for handle in pursuit_hooks:
+        cpu.hook_del(handle)
+    print("Vita 3:15 world goal, 256-unit turn, gate 40 and awake state after disengagement verified")
     for addr in (0x81E59FE4, 0x818DDBB4, 0x816A2C1E, 0x816A444C, 0x816A141A, 0x816A2DDE, 0x8168E01E):
         hook(addr, ret)
     gates = [hook(addr, lambda: ret(1)) for addr in (0x816A2FEA, 0x8173331C, 0x81733142)]

@@ -6,6 +6,81 @@ from itertools import count
 from unicorn import arm_const as arm
 
 
+def check_cart(g, actor, status, patch, tick, skin, rate, baseline):
+    """Faint, lose GU alert/rage, refresh the spawn, then return behind it."""
+    cpu = g.cpu
+    old = g.get(0x1885B58)
+    g.put(0x1885B58, g.alloc(64))
+    hunter, vt, active = g.alloc(15000), g.alloc(640), g.alloc(4)
+    g.put(hunter, vt)
+    g.put(vt + 136, active)
+    patch(active, lambda *_: 1)
+    patch(0x276748, lambda _, i, *_args: hunter if i == 0 else 0)
+    area = cpu.mem_read(actor + 4180, 1)[0]
+    cpu.mem_write(status + 64, bytes(12))
+    g.put(status + 84, 0)
+
+    def idle(hunter_area, z):
+        cpu.mem_write(hunter + 4180, bytes([hunter_area]))
+        cpu.mem_write(hunter + 64, struct.pack("<3f", 0., 0., z))
+        cpu.mem_write(actor + 29664, bytes((3, 128)))
+        cpu.mem_write(status + 417, bytes(1))
+        tick()
+        skin.check(g, actor, 2)
+        assert tuple(cpu.mem_read(actor + 29664, 2)) != (3, 240)
+        return cpu.mem_read(status + 564, 1)[0]
+
+    expected = baseline * 1.5 + 2. * 117 / 120
+    assert idle(area, 1500.) == 0
+    for rebuild in (False, True):
+        assert idle(area ^ 1, 1500.) == 255
+        cpu.mem_write(status + 1285, bytes(1))
+        cpu.mem_write(status + 589, bytes(1))
+        g.put(status + 1292, 0)
+        if rebuild:
+            cpu.mem_write(status + 23744, b"\x01")
+        assert idle(area ^ 1, 1500.) == 255
+        assert math.isclose(rate(), baseline + 2. * 117 / 120, abs_tol=0.0001)
+        assert idle(area, -1500.) == 0
+        assert cpu.mem_read(status + 589, 1)[0] & 1
+        assert struct.unpack("<f", cpu.mem_read(status + 1292, 4))[0] == 2000.
+        assert math.isclose(rate(), expected, abs_tol=0.0001)
+    assert idle(area ^ 1, 1500.) == 255
+    # Reconstruct a CommonLarge object with a new address. The old set
+    # retains its phase, while a different low-HP set must still collapse.
+    def spawn_copy(set_id, hp, slot=128):
+        copy, data = g.alloc(51904), g.alloc(24576)
+        cpu.mem_write(copy, bytes(cpu.mem_read(actor, 51904)))
+        cpu.mem_write(data, bytes(cpu.mem_read(status, 24576)))
+        g.put(copy + 5160, data)
+        cpu.mem_write(data + 438, struct.pack("<H", set_id))
+        g.put(data + 880, hp)
+        cpu.mem_write(data + 1285, bytes(1))
+        cpu.mem_write(data + 417, bytes(1))
+        cpu.mem_write(copy + 29664, bytes((3, slot)))
+        g.run(0xADB3C, copy)
+        return copy
+
+    same = g.half(status + 438)
+    resumed = spawn_copy(same, 409)
+    skin.check(g, resumed, 2)
+    assert cpu.mem_read(resumed + 29665, 1)[0] == 128
+    other = same ^ 1
+    fresh = spawn_copy(other, 409)
+    assert cpu.mem_read(fresh + 29665, 1)[0] == 240
+    skin.check(g, fresh, 0)
+    # A new hunt can reuse the exact set ID even after abandoning awake.
+    skin.check(g, spawn_copy(other, 409, 242), 2)
+    skin.check(g, spawn_copy(other, 1000), 0)
+    assert idle(area, -1500.) == 0
+    assert math.isclose(rate(), expected, abs_tol=0.0001)
+    assert idle(area ^ 1, 1500.) == 255
+    g.put(0x1885B58, old)
+    patch(0x276748, lambda *_: 0)
+    cpu.mem_write(status + 589, bytes(1))
+    print("GU cart, rage restart, revision change and rear re-entry retain awake skin and suppressed charge")
+
+
 def check_target(g, native, actor, status, patch, tick, clips):
     emc = (native / "enemy/em110_09/main.emc").read_bytes()
     group = struct.unpack_from("<I", emc, 20)[0]
@@ -207,24 +282,45 @@ def check_target(g, native, actor, status, patch, tick, clips):
         tick()
         assert yaw() == before
     g.put(status + 84, 0)
-    position(1, 0., 0., 1800.)
+    # 81D55DFC: both the stopping distance and the steering use the
+    # original world point, even if the hunter crosses us or leaves.
+    position(1, 1200., 0., 1800.)
     g.cpu.mem_write(actor + 29664, bytes((3, 146)))
     g.cpu.mem_write(status + 417, bytes(1))
     tick()
+    for i in range(1, 9):
+        if i == 5:
+            position(1, -100., 0., 200.)
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", float(i)))
+        tick()
+        assert yaw() == 128 * i, (i, yaw())
     g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
-    tick()
-    assert clips[-1] == 17
-    # Reaching the hunter after the marker must wait for the next loop.
-    position(1, 0., 0., 300.)
-    g.cpu.mem_write(actor + 1280, struct.pack("<f", 41.))
     tick()
     assert clips[-1] == 17
     tick(True)
     assert clips[-1] == 17
-    position(1, 0., 0., 1800.)
+    before = yaw()
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
+    tick()
+    assert yaw() == before + 128 and clips[-1] == 17
+    # Reach the original point after the gate. Even as the hunter leaves,
+    # the monster turns toward that point from its new position.
+    g.cpu.mem_write(hunters[1] + 4180, other)
+    g.cpu.mem_write(status + 64, struct.pack("<3f", 1400., 0., 1500.))
+    g.cpu.mem_write(actor + 1280, struct.pack("<f", 41.))
+    tick()
+    assert clips[-1] == 17 and yaw() == before and primary() == 255
+    tick(True)
+    assert clips[-1] == 17
     g.cpu.mem_write(actor + 1280, struct.pack("<f", 40.))
     tick()
     assert clips[-1] == 121
+    g.cpu.mem_write(status + 64, bytes(12))
+    g.put(status + 84, 0)
+    g.cpu.mem_write(hunters[1] + 4180, same)
+    position(1, 0., 0., 1500.)
+    idle()
+    assert primary() == 1
     print("GU 3D band edge, directional variants, two spins, pursuit and timed aim verified")
     position(1, 0., 0., 1500.)
     g.cpu.mem_write(actor + 29664, bytes((3, 196)))

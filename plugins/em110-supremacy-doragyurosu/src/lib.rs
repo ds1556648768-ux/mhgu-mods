@@ -46,6 +46,7 @@ const PAUSE: ActionId = ActionId::new(3, 130);
 const STORM: ActionId = ActionId::new(3, 131 + 63);
 const FLIGHT: ActionId = ActionId::new(3, 131 + 65);
 const AIR_LAND: ActionId = ActionId::new(3, 243);
+const AWAKE_RAGE_MIN: f32 = 2000.;
 
 static SPECIES: SpeciesDefinition = SpeciesDefinition {
     alerts_hunters: Some(true),
@@ -95,6 +96,7 @@ static PLUS: Bank = Bank::new(port::SOUND_PLUS);
 
 #[derive(Default)]
 struct State {
+    actor: u32,
     spawn: Option<MonsterSpawn>,
     awake: bool,
     charge: u8,
@@ -132,7 +134,36 @@ struct State {
     air_flinch: bool,
 }
 
+fn wake_health((hp, max): (u32, u32)) -> bool {
+    hp > 0 && max > 0 && u64::from(hp) * 100 / u64::from(max) <= 40
+}
+
 impl State {
+    // Each of the three quests starts at full health. A rebuilt, already
+    // awakened individual can resume at low HP without replaying the rise.
+    fn rebind(&mut self, ctx: &MonsterContext<'_>) {
+        let spawn = ctx.spawn();
+        let mut next = State {
+            actor: ctx.actor_address(),
+            spawn: Some(spawn),
+            ..State::default()
+        };
+        if self.awake
+            && !self.death_started
+            && wake_health(ctx.health())
+            && self
+                .spawn
+                .is_some_and(|old| old.kind == spawn.kind && old.set_id == spawn.set_id)
+        {
+            next.awake = true;
+            next.charge = self.charge;
+            next.charge_frames = self.charge_frames;
+            next.part_hits = self.part_hits;
+            next.targeting.resume_from(&self.targeting);
+        }
+        *self = next;
+    }
+
     fn awaken(&mut self) {
         if !self.awake {
             self.awake = true;
@@ -142,18 +173,15 @@ impl State {
     }
 }
 
-static STATES: Shared<BTreeMap<u32, State>> = Shared::new(BTreeMap::new());
+static STATES: Shared<BTreeMap<u16, State>> = Shared::new(BTreeMap::new());
 
 // Game-thread callbacks use the state briefly, then release it before calling GU.
 fn with_state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> R {
     STATES.with(|states| {
-        let spawn = Some(ctx.spawn());
-        let state = states.entry(ctx.actor_address()).or_default();
-        if state.spawn != spawn {
-            *state = State {
-                spawn,
-                ..State::default()
-            };
+        let spawn = ctx.spawn();
+        let state = states.entry(spawn.set_id).or_default();
+        if state.actor != ctx.actor_address() || state.spawn != Some(spawn) {
+            state.rebind(ctx);
         }
         f(state)
     })
@@ -185,12 +213,7 @@ fn advance(ctx: &mut MonsterContext<'_>) {
 }
 
 fn interrupt(ctx: &mut MonsterContext<'_>) -> bool {
-    let (hp, max) = ctx.health();
-    if with_state(ctx, |s| !s.awake)
-        && hp > 0
-        && max > 0
-        && u64::from(hp) * 100 / u64::from(max) <= 40
-    {
+    if with_state(ctx, |s| !s.awake) && wake_health(ctx.health()) {
         with_state(ctx, |s| {
             s.requests = &[];
             s.rage_damage = 0;
@@ -483,6 +506,14 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     // 81D61ACE invokes 8169B0D6 for 4:28 even if collapse began calm.
     if matches!(action, WAKE_WAIT | WAKE) && !with_state(ctx, |s| s.awake) {
         ctx.start_enrage(port::RAGE_FRAMES);
+    } else if ctx.locally_owned()
+        && !ctx.is_enraged()
+        && !ctx.is_fatigued()
+        && with_state(ctx, |s| s.awake && s.targeting.has_recognized_hunter())
+    {
+        // GU can clear rage during disengagement. Extending a stopped
+        // timer does nothing. Restore the minimum without refilling charge.
+        ctx.start_enrage(AWAKE_RAGE_MIN);
     }
     let enraged = ctx.is_enraged();
     aura::tick(ctx, frames, enraged);
@@ -544,7 +575,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
     if let Some((before, frames, charge, aura)) = phase {
         // Vita 81D4E4DE keeps at least 1000 native ticks while the awake flag is set.
-        ctx.extend_enrage(2000.);
+        ctx.extend_enrage(AWAKE_RAGE_MIN);
         let position = ctx.position();
         let crosses = |period: f32| (before % period) + frames >= period;
         if crosses(150.) {
@@ -767,7 +798,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     STATES.with(|states| {
-        states.remove(&ctx.actor_address());
+        states.entry(ctx.spawn().set_id).or_default().rebind(ctx);
     });
 }
 

@@ -153,6 +153,7 @@ pub struct Motion {
     pub previous_sample: f32,
     pub spin_speed: f32,
     pub approach_ready: bool,
+    approach_goal: Option<[f32; 3]>,
     approach_distance: f32,
     stop_requested: bool,
     approach_position: Option<[f32; 3]>,
@@ -166,15 +167,21 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
     let slot = decode(action).map(|v| v.0);
     let approach = if clip == 17 && with_state(ctx, |s| s.motion.approach_position.is_none()) {
         let [fallback, stop, ..] = port::EMD[121].floats;
-        Some(target::current(ctx).map_or(fallback, |b| (b.distance - stop).max(0.)))
+        let origin = ctx.simulation_position();
+        let goal = target::position(ctx);
+        let distance = goal.map_or(fallback, |p| {
+            (target::bearing(origin, p).distance - stop).max(0.)
+        });
+        Some((origin, goal, distance))
     } else {
         None
     };
     with_state(ctx, |s| {
         let motion = &mut s.motion;
-        if let Some(distance) = approach {
+        if let Some((origin, goal, distance)) = approach {
+            motion.approach_goal = goal;
             motion.approach_distance = distance;
-            motion.approach_position = Some(ctx.simulation_position());
+            motion.approach_position = Some(origin);
         }
         motion.previous_sample = 0.;
         motion.second_pivot = previous == 101 && slot == Some(67);
@@ -223,24 +230,31 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
     };
     let heading = Angle::from_units(ctx.yaw());
     if clip == 17 {
-        // 816A2C1E snapshots the approach distance. 816A2FEA consumes
-        // forward displacement. 81733142 tests the crossing once per loop.
-        let [gate, ..] = port::EMD[121].shorts;
+        // 81D55DFC and 816A2DDE both read the point at actor +2852.
+        // Replaying clip 17 never samples the hunter again.
+        let [gate, rate, ..] = port::EMD[121].shorts;
         let position = ctx.simulation_position();
         let (sin, cos) = heading.sin_cos();
-        let close = target::current(ctx).is_none_or(|b| b.distance < port::EMD[121].floats[1]);
-        with_state(ctx, |s| {
+        let to = with_state(ctx, |s| {
             let m = &mut s.motion;
+            let to = m.approach_goal.map(|goal| target::bearing(position, goal));
             if let Some(last) = m.approach_position.replace(position) {
                 m.approach_distance -=
                     (position[0] - last[0]) * sin + (position[2] - last[2]) * cos;
             }
-            m.stop_requested |= close
+            m.stop_requested |= to.is_none_or(|b| b.distance < port::EMD[121].floats[1])
                 || m.approach_distance <= 0.
                 || m.elapsed >= 2. * f32::from(port::EMD[17].shorts[0]);
             let gate = f32::from(gate);
             m.approach_ready = previous < gate && sample >= gate && m.stop_requested;
+            to
         });
+        if ctx.locally_owned()
+            && let Some(to) = to
+        {
+            ctx.set_yaw(heading.step_toward(to.yaw, (f32::from(rate) * ticks) as u16));
+        }
+        return;
     }
     if !ctx.locally_owned() {
         return;
@@ -261,7 +275,6 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
     }
     let to = target::current(ctx);
     let turn = match clip {
-        17 => f32::from(port::EMD[121].shorts[1]) * ticks,
         123 if to.is_some_and(|b| b.distance >= 100.) => {
             let [start, end, rate, _] = port::EMD[123].shorts;
             inside(start.into(), end.into()) * f32::from(rate)

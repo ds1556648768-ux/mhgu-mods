@@ -42,12 +42,27 @@ impl Default for Tracking {
 }
 
 impl Tracking {
+    pub fn has_recognized_hunter(&self) -> bool {
+        self.hunters
+            .iter()
+            .any(|h| h.position.is_some() && h.recognition > 0.)
+    }
+
+    pub fn resume_from(&mut self, previous: &Self) {
+        // Carry the remaining recognition time, never a stale lock or pose.
+        for (hunter, old) in self.hunters.iter_mut().zip(&previous.hunters) {
+            hunter.recognition = old.recognition;
+            hunter.score = old.score;
+        }
+        self.delay = 0.;
+    }
+
     pub fn credit_hit(&mut self, slot: u8) {
         self.pending_hits |= 1 << slot;
     }
 }
 
-fn bearing(from: [f32; 3], to: [f32; 3]) -> Bearing {
+pub(super) fn bearing(from: [f32; 3], to: [f32; 3]) -> Bearing {
     Bearing::between_xz((from[0], from[2]), (to[0], to[2]))
 }
 
@@ -69,6 +84,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
         for (slot, (hunter, position)) in ai.hunters.iter_mut().zip(positions).enumerate() {
             let was_recognized = hunter.recognition > 0.;
             hunter.recognition = (hunter.recognition - frames).max(0.);
+            let returning = hunter.position.is_none() && hunter.recognition > 0.;
             hunter.position = position;
             let Some(position) = position else {
                 hunter.in_sight = false;
@@ -102,7 +118,8 @@ pub fn update(ctx: &mut MonsterContext<'_>, frames: f32) {
             hunter.in_sight = visible;
             // Sustained sight keeps an acquired hunter recognized while threat
             // decays for target selection. Only the sight edge awards SIGHT_SCORE.
-            if visible && was_recognized
+            if returning
+                || visible && was_recognized
                 || within_height && to.distance <= CLOSE_RANGE
                 || score > 0. && hunter.score >= RECOGNITION_SCORE
             {
@@ -168,16 +185,17 @@ pub fn choose(ctx: &mut MonsterContext<'_>) -> Option<(Bearing, f32)> {
 }
 
 /// 8168E01E keeps the current hunter while its roster slot is valid in this area.
-pub fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+pub fn position(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
     if !ctx.locally_owned() {
-        return ctx
-            .primary_target_position()
-            .map(|position| bearing(ctx.simulation_position(), position));
+        return ctx.primary_target_position();
     }
-    let position = with_state(ctx, |s| {
+    with_state(ctx, |s| {
         s.targeting
             .primary
             .and_then(|slot| s.targeting.hunters[slot].position)
-    })?;
-    Some(bearing(ctx.simulation_position(), position))
+    })
+}
+
+pub fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+    Some(bearing(ctx.simulation_position(), position(ctx)?))
 }
