@@ -36,6 +36,8 @@ export MHFZ_PYTHON="$(command -v python3)"
 
 ## 单插件构建
 
+[MHGU 实用插件](../plugins/mhgu-utilities/README.md#构建与安装)单独构建，运行 `python3 plugins/mhgu-utilities/package.py` 即可生成可选目录。伤害数字需要同时更新 SDK 运行时。
+
 选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧依次传 MHXR 数据、GU 资源，省略时先读已导出的 `MHXR_DAT` 与 `MHGU_ROMFS`，再读仓库根目录的 `.env`。怪物与地图先传 GU 资源，再传 `--dat`。
 
 ```sh
@@ -83,13 +85,15 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/accel-axe/package.py
+  python3 plugins/mhgu-utilities/package.py
   python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
-         --include-howling-zinogre --include-supremacy-doragyurosu
+         --include-howling-zinogre --include-supremacy-doragyurosu --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
+  python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
   python3 tools/package_release.py "$@" --7z
   python3 tools/tests/verify_packed_release.py "$@"
 )
@@ -102,6 +106,7 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | `2-frontier-monsters` | `--include-howling-zinogre` 或 `--include-supremacy-doragyurosu` 选择相应怪物与任务 |
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
+| `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。
 

@@ -373,6 +373,7 @@ unsafe fn resolve_affinity(
         crate::equipment::traits::on_crit_roll(actor, target, hit, part, affinity, &mut result);
         stun::contact(actor, hit, target, part);
         notify_contact(actor, hit, target, part, affinity);
+        crate::monster::damage::resolved(actor, hit, target, part, affinity);
     }
     result
 }

@@ -1,4 +1,4 @@
-"""Assemble the built SDK, weapons, monsters and maps as a packed release."""
+"""Assemble the built SDK, weapons, monsters, maps and utilities as a packed release."""
 
 import argparse
 from collections import defaultdict
@@ -25,6 +25,8 @@ MAGNET_SPIKE = "magnet-spike"
 TONFA = "tonfa"
 ACCEL_AXE = "accel-axe"
 XR_WEAPONS_FOLDER = "4-xr-weapons"
+UTILITIES = "mhgu-utilities"
+UTILITIES_FOLDER = "5-mhgu-utilities"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
 FRONTIER_MAPS = "frontier-maps"
@@ -55,7 +57,7 @@ KINDS = {
 def read_overlay(name):
     crate = PLUGINS / ("mhgu-sdk-runtime" if name == SDK else name)
     root = crate / "dist" / name / "romfs/nativeNX"
-    nro = name if name == SDK else name.replace("-", "_")
+    nro = name if name in (SDK, UTILITIES) else name.replace("-", "_")
     plugin = root / "plugins" / f"{nro}.nro"
     if not plugin.is_file():
         raise ValueError(f"Build {name} before assembling the release")
@@ -163,12 +165,12 @@ def write_arc(path, resources):
 def package(
     *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_frontier_maps=False,
+    include_frontier_maps=False, include_utilities=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
-    runtime, other = read_overlay(SDK)
-    if other:
-        raise ValueError("Unexpected resources in the SDK development overlay")
+    standalone = {SDK_FOLDER: SDK}
+    if include_utilities:
+        standalone[UTILITIES_FOLDER] = UTILITIES
     equipment_files = []
     for name, enabled, folder, namespace in (
         (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
@@ -205,9 +207,13 @@ def package(
     # Stage the entire release before replacing a previous generated package.
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         release = Path(staging) / destination.name
-        sdk_nx = release / SDK_FOLDER / "romfs/nativeNX"
-        (sdk_nx / "plugins").mkdir(parents=True)
-        shutil.copy2(runtime, sdk_nx / "plugins")
+        for folder, name in standalone.items():
+            plugin, other = read_overlay(name)
+            if other:
+                raise ValueError(f"Unexpected resources in the {name} development overlay")
+            target = release / folder / "romfs/nativeNX/plugins"
+            target.mkdir(parents=True)
+            shutil.copy2(plugin, target)
         weapons_nx = release / WEAPONS_FOLDER / "romfs/nativeNX"
         (weapons_nx / "plugins").mkdir(parents=True)
         write_arc(weapons_nx / "arc/frontier/common.arc", common)
@@ -310,6 +316,8 @@ if __name__ == "__main__":
                         help="include the Magnet Spike transaction test plugin")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-utilities", action="store_true",
+                        help="include the optional MHGU utilities plugin with damage numbers")
     parser.add_argument("--include-howling-zinogre", action="store_true",
                         help="include Howling Zinogre and its three Hub quests "
                              "(add --include-frontier-maps to bundle the map)")
@@ -326,6 +334,7 @@ if __name__ == "__main__":
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
         include_accel_axe=args.include_accel_axe,
+        include_utilities=args.include_utilities,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_frontier_maps=args.include_frontier_maps,

@@ -1,0 +1,18 @@
+[package]
+name = "mhgu-utilities"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[target.'cfg(all(target_arch = "arm", target_endian = "little"))'.dependencies]
+mhgu-sdk = { path = "../../crates/mhgu-sdk" }
+mhgu-forge = { version = "1.5.0", features = ["imgui"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1

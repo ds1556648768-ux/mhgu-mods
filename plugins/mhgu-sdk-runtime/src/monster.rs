@@ -26,6 +26,8 @@ use mhgu_sdk::{
     sync::Shared,
 };
 
+pub(crate) mod damage;
+
 struct HookEntry {
     selector: &'static MonsterSelector,
     hooks: &'static BehaviorHooks,
@@ -1163,11 +1165,14 @@ unsafe extern "C" fn register_damage_credit(kind: MonsterKind, callback: DamageC
 #[forge::hook(offset = 0x9d6f8)]
 unsafe fn queue_damage(actor: u32, part: u32, amount: i32, mode: i32) -> i32 {
     let accepted = original!(actor, part, amount, mode);
-    if accepted > 0
-        && part < 8
-        && on_game_thread()
-        && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
-        && ctx.locally_owned()
+    if accepted <= 0 || part >= 8 || !on_game_thread() {
+        return accepted;
+    }
+    let Some(ctx) = (unsafe { MonsterContext::from_raw(actor) }) else {
+        return accepted;
+    };
+    damage::accepted(&ctx, part as u8, accepted as u32);
+    if ctx.locally_owned()
         && let Some(callback) = DAMAGE_HANDLERS.with(|handlers| handlers.get(&ctx.kind()).copied())
     {
         callback(&ctx, part as u8, accepted);
@@ -1186,10 +1191,16 @@ unsafe extern "C" fn register_damage(kind: MonsterKind, callback: DamageQueuedFn
             true
         }
     });
-    if registered && !DAMAGE_INSTALLED.swap(true, Ordering::AcqRel) {
-        forge::install_hook!(forge::mem::text_addr(), queue_damage);
+    if registered {
+        install_damage_queue();
     }
     registered
+}
+
+fn install_damage_queue() {
+    if !DAMAGE_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), queue_damage);
+    }
 }
 
 // 169548 reads status +900 for monster-owned contacts. C0528 rewrites it
@@ -1237,6 +1248,7 @@ static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
 
 pub(super) fn install(base: u32) {
     crate::monster_ailments::publish();
+    damage::publish();
     let _ = unsafe { publish(&SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
     let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };

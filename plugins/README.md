@@ -2,6 +2,10 @@
 
 [项目首页](../README.md) · [移植流程](../docs/README.md) · [构建与安装](../docs/build.md) · [验收记录](../docs/validation.md)
 
+## 实用工具
+
+[MHGU 实用插件](mhgu-utilities/README.md)提供任务内伤害数字，默认只显示本人的命中。可在 Forge 菜单调整大小和队友显示。配合新版 SDK 使用，可单独安装或启用整合包内的 `5-mhgu-utilities`。
+
 ## 武器
 
 点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。

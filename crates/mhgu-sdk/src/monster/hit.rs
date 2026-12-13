@@ -137,6 +137,42 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 /// Several submissions in one scene frame produce separate callbacks.
 pub type DamageQueuedFn = extern "C" fn(ctx: &MonsterContext<'_>, part: u8, amount: i32);
 
+/// One hunter contact for which GU accepted positive damage. Owned values only.
+/// `amount` includes GU's defense and wake-up modifiers, before remaining HP clipping.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct HunterDamage {
+    pub position: [f32; 3],
+    pub affinity: f32,
+    pub amount: u32,
+    pub kind: MonsterKind,
+    pub part: u8,
+    pub hunter_slot: u8,
+    pub local: bool,
+}
+
+pub type HunterDamageFn = extern "C" fn(&HunterDamage);
+
+const HUNTER_DAMAGE: service::Endpoint<HunterDamageService> =
+    service::Endpoint::new(c"mhgu::HunterDamageV1", *b"HDM1");
+
+#[repr(C)]
+#[doc(hidden)]
+pub struct HunterDamageService(pub extern "C" fn(HunterDamageFn) -> bool);
+
+/// Subscribe once on the game thread, e.g. from `scene::when_ready`.
+/// Independent of species registrations and monster network ownership.
+pub fn observe_hunter_damage(callback: HunterDamageFn) -> bool {
+    unsafe { HUNTER_DAMAGE.find_on_game_thread() }.is_some_and(|s| (s.0)(callback))
+}
+
+/// # Safety
+/// Only the runtime may publish the process-lifetime observer service.
+#[doc(hidden)]
+pub unsafe fn publish_hunter_damage(api: &'static HunterDamageService) -> bool {
+    unsafe { HUNTER_DAMAGE.publish(api) }
+}
+
 /// Optional species bonus added to the attack rate after GU recalculates it.
 pub type AttackRateBonusFn = extern "C" fn(ctx: &MonsterContext<'_>) -> f32;
 

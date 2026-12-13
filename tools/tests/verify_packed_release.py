@@ -11,7 +11,8 @@ sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
     ACCEL_AXE, XR_WEAPONS_FOLDER, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER, MONSTERS_FOLDER,
-    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, WEAPONS, WEAPONS_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
+    WEAPONS, WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -108,7 +109,7 @@ def verify_monster_effects(native, plugin, species, banks):
 def verify_payloads(
     release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_frontier_maps=False,
+    include_frontier_maps=False, include_utilities=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
@@ -118,6 +119,8 @@ def verify_payloads(
         folders.append(MAPS_FOLDER)
     if include_accel_axe:
         folders.append(XR_WEAPONS_FOLDER)
+    if include_utilities:
+        folders.append(UTILITIES_FOLDER)
     assert sorted(path.name for path in release.iterdir()) == folders
     sdk = release / SDK_FOLDER
     assert (sdk / "romfs/nativeNX/plugins/mhgu-sdk.nro").read_bytes() == SDK_NRO.read_bytes()
@@ -126,6 +129,11 @@ def verify_payloads(
     used = Counter()
     expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
     native = Path("romfs/nativeNX")
+    if include_utilities:
+        nro = native / "plugins/mhgu-utilities.nro"
+        source = PLUGINS / UTILITIES / "dist" / UTILITIES / nro
+        assert (release / UTILITIES_FOLDER / nro).read_bytes() == source.read_bytes()
+        expected_files += 1
     destination = release / MONSTERS_FOLDER / native
     monster_files = set()
     if include_howling_zinogre:
@@ -490,6 +498,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
