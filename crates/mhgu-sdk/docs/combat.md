@@ -4,6 +4,8 @@
 
 ## 猎人伤害事件
 
+事件沿用 `mhgu::HunterDamageV1`。结构末尾新增物理肉质 `hitzone`（未知时为 0）、属性会心 `elemental_crit` 和特殊会心 `status_crit`。这两个标记分别表示正属性伤害获得倍率加成和异常蓄积取整后增加。与物理会心倍率分别读取。使用本次构建的 SDK 与插件，避免混用不同布局。
+
 在 `scene::when_ready` 的初始化回调中调用 [`monster::hit::observe_hunter_damage`](../src/monster/hit.rs)，可订阅 `mhgu::HunterDamageV1`。无需登记风格或物种。缺少服务或不在 GU 游戏线程时返回 `false`。多个插件可以订阅，同一函数重复登记只触发一次。参见[实用插件](../../../plugins/mhgu-utilities/src/damage_numbers/overlay.rs)。
 
 回调接收 `&HunterDamage`，可复制命中位置、会心倍率、正伤害、物种、部位、猎人槽和本机标记。每次原生命中独立派发，含其他成员控制的怪物。位置为命中时的世界坐标。伤害值取 GU `9D6F8` 返回值，包含防御和唤醒修正，尚未按剩余体力截断。仅覆盖已关联到猎人命中的提交。需要按物种观察其他来源的部位伤害时，使用 `register_damage_queued`。

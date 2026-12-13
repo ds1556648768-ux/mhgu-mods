@@ -149,6 +149,11 @@ pub struct HunterDamage {
     pub part: u8,
     pub hunter_slot: u8,
     pub local: bool,
+    /// Physical hitzone chosen by GU's Weakness Exploit rules, or zero if unavailable.
+    pub hitzone: u8,
+    pub elemental_crit: bool,
+    /// True when Critical Status increased the integer buildup.
+    pub status_crit: bool,
 }
 
 pub type HunterDamageFn = extern "C" fn(&HunterDamage);
