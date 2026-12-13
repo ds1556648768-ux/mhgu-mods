@@ -1,4 +1,4 @@
-//! Native MHXR Accel Axe VFX playback (`effect\xr_ax\particles` PEL -> 25 MHXR EFLs).
+//! Native MHXR Accel Axe VFX playback (`effect\xr_ax\particles` PEL and EFLs).
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use mhgu_sdk::weapon::style::particle::{self, Anchor, Bank, TrackedUnits};
 
@@ -54,6 +54,16 @@ unsafe fn tracked(actor: u32, route: Route, slot: usize) -> bool {
     unsafe {
         LOOP_UNITS.stop_slots(slot..slot + 1);
         LOOP_UNITS.emit_layers(&FX, route as usize, anchor, 1, slot) == 0
+    }
+}
+
+/// A staggered X+A can replace a neutral opener before its generators fire.
+/// Track it until the action changes, without retiming ordinary attacks.
+pub unsafe fn emit_opener(actor: u32, route: Route, from_neutral: bool) {
+    if from_neutral {
+        unsafe { tracked(actor, route, 0) };
+    } else {
+        unsafe { emit(actor, route) };
     }
 }
 

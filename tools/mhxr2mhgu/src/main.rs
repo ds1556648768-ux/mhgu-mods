@@ -123,7 +123,7 @@ fn build_motions(extracted_ios: &Path) -> Result<Vec<Asset>> {
 
     // Bank 0: player\mot\xr_ax\0 (IDs 1000..1099 -> mot_w15_1000 slots 0..28)
     let mut b0 = lmt64_to_32::BankBuilder::new(64)?;
-    let n0 = b0.copy_all_from_64(&m1000, 0)?;
+    let n0 = b0.build_movement_bank(&m1000)?;
 
     // Bank 2: player\mot\xr_ax\2 (IDs 1200..1299 -> fallback idle/sheathe from mot_w15_1000)
     let mut b2 = lmt64_to_32::BankBuilder::new(32)?;
@@ -131,18 +131,16 @@ fn build_motions(extracted_ios: &Path) -> Result<Vec<Asset>> {
     b2.copy_clip_from_64(&m1000, 2, 2)?;
     b2.copy_clip_from_64(&m1000, 3, 3)?;
 
-    // Bank 4: player\mot\xr_ax\4 (IDs 1400..1499 -> mot_w15_1100 slots 0..43 + mot_w15_1300 at 50..52)
+    // Bank 4: player\mot\xr_ax\4 (IDs 1400..1499 -> mot_w15_1100 slots 0..43 + mot_w15_1300 at 50..52 and generated transitions at 53..54)
     let mut b4 = lmt64_to_32::BankBuilder::new(64)?;
-    let n4a = b4.copy_all_from_64(&m1100, 0)?;
-    let n4b = b4.copy_all_from_64(&m1300, 50)?;
+    let n4 = b4.build_attack_bank(&m1100, &m1300, &m1000)?;
 
-    // Weapon gimmick bank: weapon\xr\accel_axe\mot\0 (unified slots 0/1/2/6/7 driving ALL bones 1,2,3,4,6!)
+    // Weapon gimmick bank: weapon\xr\accel_axe\mot\0 (unified slots 0/1/2/6/7 driving the flaps, lever, rotor and rods)
     let mut bw = lmt64_to_32::BankBuilder::new(16)?;
     let nw = bw.build_unified_wg15(&wg15)?;
 
     println!(
-        "  [LMT] Converted 64->32 LMT v67: bank0={n0} clips, bank4={} clips, wg15={nw} clips",
-        n4a + n4b
+        "  [LMT] Converted 64->32 LMT v67: bank0={n0} clips, bank4={n4} clips, wg15={nw} clips"
     );
 
     Ok(vec![
@@ -271,8 +269,8 @@ fn main() -> Result<()> {
     // Hunter and weapon hatch motions
     assets.extend(build_motions(&extracted_ios)?);
 
-    // Nine blade shapes and two burst shapes
-    let hit_assets = hts_gen::build_all()?;
+    // Blade, blast and shockwave hit shapes
+    let hit_assets = hts_gen::build_all(&extracted_ios)?;
     println!("  [HTS] Generated {} hit shape groups", hit_assets.len());
     assets.extend(hit_assets);
 

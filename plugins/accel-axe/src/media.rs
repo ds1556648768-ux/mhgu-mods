@@ -1,9 +1,16 @@
 //! Accel Axe hit shapes (we15_hit_data00..08 + burst) and converted MHXR sound banks.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
+use crate::{battle, motion};
 use mhgu_sdk::{
-    combat::collision::CachedHitShape,
+    combat::collision::{CachedHitShape, Contact},
+    geometry::Angle,
+    sync::Shared,
     weapon::style::{
-        action::melee::{DamageKind, MonsterReaction, Strike, StrikePower},
+        action::{
+            self, MotionFrame,
+            melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
+        },
+        movement, particle,
         sound::Bank,
     },
 };
@@ -19,8 +26,13 @@ pub const SHAPE_MELEE_8: usize = 7;
 pub const SHAPE_MELEE_9: usize = 8;
 pub const SHAPE_BURST: usize = 9;
 pub const SHAPE_CRESCENT: usize = 10;
+pub const SHAPE_SHOT: usize = 11;
+pub const SHAPE_RISING_SHOT: usize = 12;
+pub const SHAPE_HEAVY_SHOT: usize = 13;
+pub const SHAPE_DIVE: usize = 14;
+pub const SHAPE_SLAM: usize = 15;
 
-static SHAPES: [CachedHitShape; 11] = [
+static SHAPES: [CachedHitShape; 16] = [
     CachedHitShape::new(cr"player\hit\xr_ax\melee_1"),
     CachedHitShape::new(cr"player\hit\xr_ax\melee_2"),
     CachedHitShape::new(cr"player\hit\xr_ax\melee_3"),
@@ -32,6 +44,11 @@ static SHAPES: [CachedHitShape; 11] = [
     CachedHitShape::new(cr"player\hit\xr_ax\melee_9"),
     CachedHitShape::new(cr"player\hit\xr_ax\burst"),
     CachedHitShape::new(cr"player\hit\xr_ax\crescent"),
+    CachedHitShape::new(cr"player\hit\xr_ax\shot"),
+    CachedHitShape::new(cr"player\hit\xr_ax\rising"),
+    CachedHitShape::new(cr"player\hit\xr_ax\heavy"),
+    CachedHitShape::new(cr"player\hit\xr_ax\dive"),
+    CachedHitShape::new(cr"player\hit\xr_ax\slam"),
 ];
 
 static WEAPON_SE: Bank = Bank::new(cr"sound\se\pl\xr_ax\weapon");
@@ -55,6 +72,97 @@ pub unsafe fn play_weapon_se(actor: u32, cue: u8) {
 
 pub unsafe fn play_common_se(actor: u32, cue: u8) {
     unsafe { COMMON_SE.play(actor, cue) };
+}
+
+// Only the local battle controller submits strikes. Pair adjustments with the
+// GU contact, including when both slots are occupied by the same move.
+#[derive(Clone, Copy)]
+struct ActiveStrike {
+    actor: u32,
+    serial: u16,
+    shape: usize,
+    radius: Option<f32>,
+    center: Option<[f32; 3]>,
+}
+
+static ACTIVE: Shared<[Option<ActiveStrike>; 2]> = Shared::new([None; 2]);
+
+pub fn clear_contacts() {
+    ACTIVE.with(|slots| *slots = [None; 2]);
+}
+
+unsafe fn serial(hit: u32) -> u16 {
+    // GU 168960 assigns this ID each time a blade contact is constructed.
+    unsafe { ((hit + 52) as *const u16).read() }
+}
+
+unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
+    let joint = match shape {
+        SHAPE_SHOT => 5,
+        SHAPE_RISING_SHOT | SHAPE_HEAVY_SHOT => 4,
+        SHAPE_DIVE => return unsafe { particle::joint_position(actor, 2) },
+        SHAPE_SLAM => {
+            let [x, y, z] = unsafe { movement::position(actor) };
+            let (sin, cos) = Angle::from_units(unsafe { movement::yaw(actor) }).sin_cos();
+            return Some([x + 100. * sin, y, z + 100. * cos]);
+        }
+        _ => return None,
+    };
+    let pose = unsafe { particle::weapon_joint_pose(actor, joint)? };
+    Some([pose[12], pose[13], pose[14]])
+}
+
+/// Called just before GU expands the current pose. Switching an HTS group
+/// leaves the original strike's serial, remaining time and hit history intact.
+pub unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
+    let Some(index) = BLADE_CONTACT_OFFSETS
+        .iter()
+        .position(|&off| actor + off == hit)
+    else {
+        return 0;
+    };
+    let Some(contact) = (unsafe { Contact::from_raw(hit) }) else {
+        return 0;
+    };
+    let Some(mut strike) = ACTIVE.with(|slots| slots[index]) else {
+        return 0;
+    };
+    if strike.actor != actor || strike.serial != unsafe { serial(hit) } {
+        return 0;
+    }
+    if let Some(radius) = strike.radius {
+        // Sample after animation, then leave the explosion at that world point.
+        if strike.center.is_none() {
+            strike.center = unsafe { blast_center(actor, strike.shape) }
+                .filter(|point| point.iter().all(|v| v.is_finite()));
+            ACTIVE.with(|slots| slots[index] = Some(strike));
+        }
+        return u32::from(
+            strike
+                .center
+                .is_some_and(|point| unsafe { contact.submit_world_sphere(point, radius) }),
+        );
+    }
+    let (group, slot) = unsafe { action::current(actor) };
+    let (clip, starts_right) = match (action::custom_id(group, slot), strike.shape) {
+        (
+            Some(
+                battle::ACT_COMBO_2
+                | battle::ACT_COMBO_2_FROM_DASH
+                | battle::ACT_COMBO_2_FROM_BURST,
+            ),
+            SHAPE_MELEE_1 | SHAPE_MELEE_4,
+        ) => (1402, false),
+        (Some(battle::ACT_RISING_SLASH), SHAPE_MELEE_2 | SHAPE_MELEE_5) => (1405, true),
+        _ => return 0,
+    };
+    let right = motion::right_hand(clip, unsafe { MotionFrame::sample(actor) });
+    if let Some(groups) = contact.shape_groups()
+        && let Some(hand) = groups.get(u8::from(right != starts_right))
+    {
+        contact.set_shape_group(hand);
+    }
+    0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -89,5 +197,30 @@ pub unsafe fn submit_strike(
         deflectable: !is_blast,
         reaction: MonsterReaction::Native,
     };
-    strike.submit(actor, &shape);
+    let blades = BLADE_CONTACT_OFFSETS.map(|off| actor + off);
+    let previous = blades.map(|hit| unsafe { serial(hit) });
+    if !strike.submit(actor, &shape) {
+        return;
+    }
+    // GU chooses a free slot and may reuse either one for the next segment.
+    for (i, hit) in blades.into_iter().enumerate() {
+        let id = unsafe { serial(hit) };
+        if id != previous[i] {
+            let radius = match shape_idx {
+                SHAPE_SHOT | SHAPE_RISING_SHOT | SHAPE_HEAVY_SHOT | SHAPE_DIVE | SHAPE_SLAM => {
+                    shape.single_sphere_radius()
+                }
+                _ => None,
+            };
+            let active = ActiveStrike {
+                actor,
+                serial: id,
+                shape: shape_idx,
+                radius,
+                center: None,
+            };
+            ACTIVE.with(|slots| slots[i] = Some(active));
+            break;
+        }
+    }
 }

@@ -102,6 +102,19 @@ pub fn decode_caff_ima4(data: &[u8]) -> Result<(u32, Vec<i16>)> {
     Ok((rate, pcm))
 }
 
+/// Leave 1 dB for DSP quantization overshoot on hot recordings. Keep one
+/// gain for the whole cue and leave quieter recordings at their source level.
+fn reserve_dsp_headroom(pcm: &mut [i16]) {
+    const LIMIT: u16 = 29204;
+    let peak = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0);
+    if peak > LIMIT {
+        let gain = f32::from(LIMIT) / f32::from(peak);
+        for sample in pcm {
+            *sample = (f32::from(*sample) * gain).round() as i16;
+        }
+    }
+}
+
 /// Encode mono i16 PCM into GU Switch DSP ADPCM (`0x79c47b59`).
 pub fn encode_switch_adpcm(pcm: &[i16], rate: u32) -> Vec<u8> {
     let n = pcm.len().max(14);
@@ -138,12 +151,12 @@ pub fn encode_switch_adpcm(pcm: &[i16], rate: u32) -> Vec<u8> {
                 peak = peak.max((x - ((a * h[0] + b * h[1] + 1024) >> 11)).abs());
                 h = [x, h[0]];
             }
-            let scale: i32 = (0..=12).find(|s| peak <= 7 << s).unwrap_or(12);
-            for exp in scale.saturating_sub(1i32)..=scale {
+            let scale = (0u8..=12).find(|s| peak <= 7 << s).unwrap_or(12);
+            for exp in scale.saturating_sub(1)..=scale {
                 let step = 1 << exp;
                 let mut h = history;
                 let mut data = [0u8; 8];
-                data[0] = (pred as u8) << 4 | exp as u8;
+                data[0] = (pred as u8) << 4 | exp;
                 let mut err = 0i64;
                 for (i, &x) in block.iter().enumerate() {
                     let base = (a * h[0] + b * h[1] + 1024) >> 11;
@@ -188,26 +201,47 @@ fn pitch_shift_pcm(pcm: &[i16], pitch_ratio: f32) -> Vec<i16> {
     out
 }
 
-fn decode_fwse(path: &Path, raw: &[u8]) -> Result<(u32, Vec<i16>)> {
-    let rate = u32::from_le_bytes(raw.get(24..28).context("short FWSE")?.try_into()?);
-    ensure!((8000..=96000).contains(&rate), "invalid FWSE sample rate");
-    let output = std::process::Command::new("ffmpeg")
-        .args(["-v", "error", "-nostdin", "-f", "fwse", "-i"])
-        .arg(path)
-        .args(["-ac", "1", "-f", "s16le", "pipe:1"])
-        .output()
-        .context("Android FWSE conversion requires ffmpeg")?;
+/// MHXR Android rSoundSourceADPCM::decodeMono (0x2716260). The predictor
+/// keeps its full precision. NativeVoiceSeAndroid (0x25bfcbc) scales the output.
+fn decode_fwse(raw: &[u8]) -> Result<(u32, Vec<i16>)> {
+    const INDEX: [i32; 16] = [8, 6, 4, 2, -1, -1, -1, -1, -1, -1, -1, -1, 2, 4, 6, 8];
     ensure!(
-        output.status.success() && !output.stdout.is_empty(),
-        "FWSE {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr)
+        raw.len() >= 32 && raw.starts_with(b"FWSE"),
+        "short or invalid FWSE"
     );
-    let pcm = output
-        .stdout
-        .chunks_exact(2)
-        .map(|p| i16::from_le_bytes([p[0], p[1]]))
-        .collect();
+    let field = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+    ensure!(
+        field(4) == 3 && field(16) == 1 && field(28) == 16,
+        "expected mono FWSE v3, 16-bit"
+    );
+    let size = field(8) as usize;
+    let start = field(12) as usize;
+    let count = field(20) as usize;
+    let rate = field(24);
+    ensure!((8000..=96000).contains(&rate), "invalid FWSE sample rate");
+    // Odd sample counts leave a spare low nibble. tIME and ver. follow the audio.
+    ensure!(
+        count > 0
+            && start >= 32
+            && size <= raw.len()
+            && size.saturating_sub(start) >= count.div_ceil(2),
+        "invalid FWSE sample range"
+    );
+    let mut pcm = Vec::with_capacity(count);
+    let mut predictor = 0i32;
+    let mut index = 0i32;
+    for code in raw[start..size]
+        .iter()
+        .flat_map(|b| [b >> 4, b & 15])
+        .take(count)
+    {
+        let delta = (2 * i32::from(code) - 15) * IMA_STEP_TABLE[index as usize];
+        predictor = predictor
+            .checked_add(delta)
+            .context("FWSE predictor overflow")?;
+        index = (index + INDEX[code as usize]).clamp(0, 88);
+        pcm.push((predictor / 15).clamp(-32768, 32767) as i16);
+    }
     Ok((rate, pcm))
 }
 
@@ -224,11 +258,12 @@ pub fn build_bank(entries: &[(&Path, f32)], bank_path: &str, group: u16) -> Resu
     for (i, &(p, pitch)) in entries.iter().enumerate() {
         let raw = std::fs::read(p).with_context(|| format!("read sample {}", p.display()))?;
         let (rate, pcm_raw) = if raw.starts_with(b"FWSE") {
-            decode_fwse(p, &raw)?
+            decode_fwse(&raw).with_context(|| format!("decode {}", p.display()))?
         } else {
             decode_caff_ima4(&raw)?
         };
-        let pcm = pitch_shift_pcm(&pcm_raw, pitch);
+        let mut pcm = pitch_shift_pcm(&pcm_raw, pitch);
+        reserve_dsp_headroom(&mut pcm);
         let wp = format!(r"{bank_path}\w{i:02}");
         assets.push(Asset {
             name: wp.clone(),
@@ -323,4 +358,56 @@ pub fn build_bank(entries: &[(&Path, f32)], bank_path: &str, group: u16) -> Resu
     });
 
     Ok(assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fwse(count: usize) -> Vec<u8> {
+        let mut raw = b"FWSE".to_vec();
+        for field in [3u32, 0, 64, 1, count as u32, 44100, 16] {
+            raw.extend(field.to_le_bytes());
+        }
+        raw.resize(64, 0);
+        raw.extend([0x00, 0x08, 0xf4, 0x69, 0x8a, 0x70]);
+        raw.extend(b"tIME\x08\0\0\0abcdefghver.\x04\0\0\0\x03\0\0\0");
+        let size = raw.len();
+        put(&mut raw, 8, size);
+        raw
+    }
+
+    #[test]
+    fn fwse_keeps_predictor_precision_and_skips_padding_and_tags() {
+        let expected = [-7, -23, -57, -52, 13, -52, -78, -55, -48, -15, -21, -101];
+        for count in [11, 12] {
+            let (rate, samples) = decode_fwse(&fwse(count)).unwrap();
+            assert_eq!(rate, 44100);
+            assert_eq!(samples, expected[..count]);
+        }
+    }
+
+    #[test]
+    fn fwse_rejects_truncated_payload() {
+        let mut raw = fwse(11);
+        raw.truncate(69);
+        put(&mut raw, 8, 69);
+        assert!(decode_fwse(&raw).is_err());
+    }
+
+    #[test]
+    fn dsp_headroom_only_attenuates_loud_cues() {
+        let mut pcm = [i16::MIN, 16384, 0];
+        reserve_dsp_headroom(&mut pcm);
+        assert_eq!(pcm, [-29204, 14602, 0]);
+        let mut quiet = [-1024, 1, 42];
+        reserve_dsp_headroom(&mut quiet);
+        assert_eq!(quiet, [-1024, 1, 42]);
+    }
+
+    #[test]
+    fn dsp_silent_frame_uses_zero_scale() {
+        let wave = encode_switch_adpcm(&[0; 14], 44100);
+        assert_eq!(&wave[120..128], &[0; 8]);
+    }
 }

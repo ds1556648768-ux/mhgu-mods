@@ -122,7 +122,7 @@ def replay(elf, plugin, weapon, vt):
         if plugin is None:
             continue
         if plugin == "accel-axe":
-            for jet in (6, 22, 24, 25):
+            for jet in (6, 22, 25):
                 enter(jet)
                 assert not g.get(actor + 9488) & SLOPE, (plugin, jet)
             g.put(actor + 4076, yaw)

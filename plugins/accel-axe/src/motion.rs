@@ -18,7 +18,6 @@ pub static SHEATHE: mhgu_sdk::weapon::style::remote::Sheathe =
     mhgu_sdk::weapon::style::remote::Sheathe {
         sprints: &[
             crate::battle::ACT_JET_DASH_START,
-            crate::battle::ACT_CHARGED_DASH_START,
             crate::battle::ACT_JET_DASH_LOOP,
             crate::battle::ACT_JET_DASH_BRAKE,
             crate::battle::ACT_DASH_PIVOT,
@@ -28,6 +27,9 @@ pub static SHEATHE: mhgu_sdk::weapon::style::remote::Sheathe =
     };
 
 pub static ROLL: DrawnRoll = DrawnRoll::new(1011, 1012, 1013);
+
+// First frame with both grips aligned in the converted sweep.
+const SWEEP_CATCH: f32 = 98.0;
 
 const PART_BANKS: &[&core::ffi::CStr] = &[cr"weapon\xr\accel_axe\mot\0"];
 
@@ -123,6 +125,16 @@ fn nlerp4(a: [f32; 4], mut b: [f32; 4], t: f32) -> [f32; 4] {
     [q[0] / g, q[1] / g, q[2] / g, q[3] / g]
 }
 
+/// The visual socket and live HTS must change hands on the same body frame.
+pub fn right_hand(clip: u16, mf: action::MotionFrame) -> bool {
+    mf.blend <= 0.0
+        && match clip {
+            1402 => (36.0..SWEEP_CATCH).contains(&mf.frame),
+            1405 | 1439 => (12.0..28.0).contains(&mf.frame),
+            _ => false,
+        }
+}
+
 /// Exact MHXR Accel Axe (`wid = 23`, `cPlayerBase::move_MDL_ACAXE` + `getWeaponDispData`) sockets:
 /// - State 1 (default drawn -> Left Hand, `joint 8`):  pos `[3.0, -2.0, -4.0]`,  rot `ZYX(-35°, 0°, +90°)`
 /// - State 0 (right-hand switch -> Right Hand, `joint 12`): pos `[-3.0, -2.0, -7.0]`, rot `ZYX(-35°, 0°, -90°)`
@@ -158,31 +170,41 @@ extern "C" fn socket(pose: Pose, _part_frame: f32, _part_blend: f32) -> Socket {
         })
     };
 
-    // V5 Item 14: Exact 0.0° discontinuity hand-to-hand socket transition on X2 (`1402`)!
-    // With `b12` unmodified in LMT and `b8` smoothly approaching f99, starting at `s = 0.0` from
-    // exact `Q_L_F99_MATCH` (NO 25% jump!) + shaft-aligned offset ease over `f99..108` eliminates
-    // the 1-frame snap and recovery axe displacement completely!
-    if clip == Some(1402) && mf.blend <= 0.0 {
+    // Ease onto the right grip for the swing. The return handoff at 98
+    // is aligned in the body tracks, before the right wrist turns away.
+    if clip == Some(1402) && right_hand(1402, mf) && live_frame < 41.0 {
         const Q_R_F36_MATCH: [f32; 4] = [-0.128231, -0.018139, -0.730210, 0.670837];
         const O_R_F36_START: [f32; 3] = [0.5, -2.0, -5.5];
-        const Q_L_F99_MATCH: [f32; 4] = [0.108925, -0.106828, 0.725603, 0.670987];
-        const O_L_F99_START: [f32; 3] = [4.5, -1.5, 2.5];
-        if (36.0..41.0).contains(&live_frame) {
-            let s = smoothstep01((live_frame - 36.0) / 5.0);
-            return Socket {
-                joint: 12,
-                offset: lerp3(O_R_F36_START, O_RIGHT, s),
-                rotation: nlerp4(Q_R_F36_MATCH, Q_RIGHT, s),
-                scale: 1.0,
-                blend_motion: true,
+        let s = smoothstep01((live_frame - 36.0) / 5.0);
+        return Socket {
+            joint: 12,
+            offset: lerp3(O_R_F36_START, O_RIGHT, s),
+            rotation: nlerp4(Q_R_F36_MATCH, Q_RIGHT, s),
+            scale: 1.0,
+            blend_motion: true,
+        };
+    }
+
+    // At the catch, express the right-hand socket in the receiving wrist's
+    // coordinates. Both rigs share rotations but have different shoulder widths.
+    if mf.blend <= 0.0
+        && let Some(clip @ (1402 | 1403 | 1455)) = clip
+    {
+        let catch = if clip == 1402 { SWEEP_CATCH } else { 17.0 };
+        if (catch..catch + 6.).contains(&live_frame) {
+            let female = unsafe { hunter::is_female(pose.actor) };
+            let origin = match (clip, female) {
+                (1402, true) => [2.639, -2.089, -4.345],
+                (1402, false) => [1.620, -2.685, -0.617],
+                (1403, true) => [-2.122, -2.884, -9.065],
+                (1403, false) => [-4.485, -5.455, -7.589],
+                (_, true) => [-1.767, -3.831, -6.820],
+                (_, false) => [-3.580, -6.193, -4.473],
             };
-        }
-        if (99.0..108.0).contains(&live_frame) {
-            let s = smoothstep01((live_frame - 99.0) / 9.0);
             return Socket {
                 joint: 8,
-                offset: lerp3(O_L_F99_START, O_LEFT, s),
-                rotation: nlerp4(Q_L_F99_MATCH, Q_LEFT, s),
+                offset: lerp3(origin, O_LEFT, smoothstep01((live_frame - catch) / 6.)),
+                rotation: Q_LEFT,
                 scale: 1.0,
                 blend_motion: true,
             };
@@ -213,27 +235,20 @@ extern "C" fn socket(pose: Pose, _part_frame: f32, _part_blend: f32) -> Socket {
             }
         }
         // Exact 3D FK peak alignment on smoothed MHXR clips:
-        // `1402` switches `8 -> 12` at `f36.0` and `12 -> 8` at `f99.0`;
-        // `1403` aligns at Capcom exact f18; when entered from A2 or late X2 (`start=26`), stay in L-hand!
-        Some(1402) => {
-            if reached(36.0) && !reached(99.0) {
+        // `1402` switches `8 -> 12` at `f36.0` and `12 -> 8` at `f98.0`;
+        // Both slam entries pass the grip before the right hand turns away.
+        Some(id @ (1402 | 1405 | 1439)) => {
+            if right_hand(id, mf) {
                 STATE_RIGHT_HAND
             } else {
                 STATE_LEFT_HAND
             }
         }
-        Some(1403) => {
-            if crate::battle::combo3_from_left_hand(pose.actor) || reached(18.0) {
+        Some(1403 | 1455) => {
+            if crate::battle::combo3_from_left_hand(pose.actor) || reached(17.0) {
                 STATE_LEFT_HAND
             } else {
                 STATE_RIGHT_HAND
-            }
-        }
-        Some(1405 | 1439) => {
-            if reached(12.0) && !reached(28.0) {
-                STATE_RIGHT_HAND
-            } else {
-                STATE_LEFT_HAND
             }
         }
         Some(1440) => {

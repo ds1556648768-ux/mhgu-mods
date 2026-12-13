@@ -28,7 +28,7 @@
 
 ---
 
-Android 资源读取另使用 RustCrypto 的 `blowfish`、`flate2`、`tempfile` 和本机 [FFmpeg](https://ffmpeg.org/)。
+Android 资源读取另使用 RustCrypto 的 `blowfish`、`flate2` 和 `tempfile`。FWSE 音频由[转换器](../../tools/mhxr2mhgu/src/sound.rs)直接解码。
 
 ## 3. 版权与免责声明（Disclaimer）
 

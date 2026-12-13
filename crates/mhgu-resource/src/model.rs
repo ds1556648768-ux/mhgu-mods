@@ -388,7 +388,7 @@ pub fn static_prop(o: &MeshGroup, names: &[String]) -> Result<Vec<u8>> {
             vb.u16(f16::from_f32(x).to_bits());
         }
     }
-    static_model(o, names, vb, StaticDraw::PROP)
+    static_model(&o.vertices, &single_group(o), names, vb, StaticDraw::PROP)
 }
 
 /// GU's model particles with vertex colour use IANonSkinBC, as in cm153_000.
@@ -397,12 +397,41 @@ pub fn static_colored(
     names: &[String],
     colors: Option<&[[f32; 4]]>,
 ) -> Result<Vec<u8>> {
+    static_colored_parts(&o.vertices, &single_group(o), names, colors)
+}
+
+/// Each static draw has an independent group ID and material slot. GU model
+/// emitters look up the first draw with the requested group (0xB49090).
+pub struct StaticPart<'a> {
+    pub group: u16,
+    pub material: u32,
+    pub strip: &'a [u16],
+}
+
+fn single_group(o: &MeshGroup) -> Vec<StaticPart<'_>> {
+    o.strips
+        .iter()
+        .map(|(&material, strip)| StaticPart {
+            group: 0,
+            material,
+            strip,
+        })
+        .collect()
+}
+
+/// Encode individually addressable model particle draws sharing a vertex buffer.
+pub fn static_colored_parts(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+    colors: Option<&[[f32; 4]]>,
+) -> Result<Vec<u8>> {
     ensure!(
-        colors.is_none_or(|c| c.len() == o.vertices.len()),
+        colors.is_none_or(|c| c.len() == vertices.len()),
         "effect vertex color count mismatch"
     );
-    let mut vb = Vec::with_capacity(24 * o.vertices.len());
-    for (i, v) in o.vertices.iter().enumerate() {
+    let mut vb = Vec::with_capacity(24 * vertices.len());
+    for (i, v) in vertices.iter().enumerate() {
         vb.floats(v.position.to_array());
         let [x, y, z] = v
             .normal
@@ -417,7 +446,7 @@ pub fn static_colored(
         vb.extend([r, g, b].map(|c| (127. * c.clamp(0., 1.)).round() as u8));
         vb.push((255. * a.clamp(0., 1.)).round() as u8);
     }
-    static_model(o, names, vb, StaticDraw::EFFECT)
+    static_model(vertices, parts, names, vb, StaticDraw::EFFECT)
 }
 
 /// Model-space static stage vertex (`IANonSkinBC`, 24 bytes).
@@ -475,7 +504,10 @@ pub fn static_stage(objects: &[MeshGroup], names: &[String]) -> Result<Vec<u8>> 
 
 /// Encode unskinned stage meshes with per-vertex RGBA colors and opaque/transparent pass flags.
 pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Result<Vec<u8>> {
-    ensure!(!objects.is_empty(), "expected at least one stage draw group");
+    ensure!(
+        !objects.is_empty(),
+        "expected at least one stage draw group"
+    );
     ensure!(
         names.len() <= 4096,
         "too many materials for a 12-bit MOD index"
@@ -641,17 +673,17 @@ impl StaticDraw {
 }
 
 fn static_model(
-    o: &MeshGroup,
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
     names: &[String],
     vb: Vec<u8>,
     format: StaticDraw,
 ) -> Result<Vec<u8>> {
     let mut b = Bounds::default();
-    for v in &o.vertices {
+    for v in vertices {
         b.add(v.position);
     }
-    let mut groups = vec![0; 16];
-    groups.floats(b.sphere());
+    let mut bounds = BTreeMap::<u16, Bounds>::new();
     let mut materials = vec![];
     for name in names {
         let mut row = [0; 128];
@@ -661,16 +693,31 @@ fn static_model(
     let mut meshes = vec![];
     let mut ib = vec![];
     let mut env = vec![];
-    for (&material, strip) in &o.strips {
+    for &StaticPart {
+        group,
+        material,
+        strip,
+    } in parts
+    {
+        ensure!(
+            group < 4096 && material < 4096 && (material as usize) < names.len(),
+            "invalid static draw binding"
+        );
         let mut mb = Bounds::default();
+        let group_bounds = bounds.entry(group).or_default();
         let verts = strip.iter().copied().filter(|&i| i != u16::MAX);
         for i in verts.clone() {
-            mb.add(o.vertices[usize::from(i)].position);
+            let p = vertices
+                .get(usize::from(i))
+                .context("invalid static index")?
+                .position;
+            mb.add(p);
+            group_bounds.add(p);
         }
         meshes.u16(format.mesh_flags);
-        meshes.u16(o.vertices.len().try_into()?);
+        meshes.u16(vertices.len().try_into()?);
         for n in [
-            0xff00_0000 | material << 12,
+            0xff00_0000 | material << 12 | u32::from(group),
             format.draw,
             0,
             0,
@@ -692,12 +739,27 @@ fn static_model(
         ib.u16(u16::MAX);
         envelope(&mut env, 255, mb);
     }
+    let group_count = bounds.len();
+    let mut groups = Vec::with_capacity(32 * group_count);
+    for (index, (id, group)) in bounds.into_iter().enumerate() {
+        ensure!(
+            usize::from(id) == index,
+            "missing static draw group {index}"
+        );
+        groups.u32(u32::from(id));
+        groups.extend([0; 12]);
+        groups.floats(if group_count == 1 {
+            b.sphere()
+        } else {
+            group.sphere()
+        });
+    }
     let mut out = b"MOD\0".to_vec();
     out.u16(0xd4);
     out.u16(0);
-    out.u16(o.strips.len().try_into()?);
+    out.u16(parts.len().try_into()?);
     out.u16(names.len().try_into()?);
-    for v in [o.vertices.len(), ib.len() / 2, 0, vb.len(), 0, 1] {
+    for v in [vertices.len(), ib.len() / 2, 0, vb.len(), 0, group_count] {
         out.u32(v.try_into()?);
     }
     out.u32(0);
@@ -715,7 +777,7 @@ fn static_model(
     }
     out.floats(b.sphere());
     b.write(&mut out);
-    for v in [1000, 3000, format.model_flags, 0, o.strips.len() as u32] {
+    for v in [1000, 3000, format.model_flags, 0, parts.len() as u32] {
         out.u32(v);
     }
     for data in [groups, materials, meshes, env, vb, ib] {

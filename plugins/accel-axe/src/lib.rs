@@ -13,7 +13,7 @@ use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     controller::HunterController,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, action::melee, archive, guard, hud, part_motion, remote, rules},
+    style::{RegisterError, Style, action::melee, archive, guard, hud, part_motion, remote, rules, world_contact},
 };
 
 const TYPE: WeaponId = WeaponId::new(18).unwrap();
@@ -86,6 +86,7 @@ fn register() -> Result<(), RegisterError> {
         manual: include_str!("manual.txt"),
     };
     if !unsafe { components.bind(&STYLE) }
+        || !unsafe { world_contact::bind(STYLE_ID, media::expand) }
         || !part_motion::bind(STYLE_ID, &motion::PARTS)
         || !hud::bind_meter(STYLE_ID, gauge::meter)
         || !melee::bind_strike_contact(STYLE_ID, gauge::on_hit)

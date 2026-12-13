@@ -12,7 +12,14 @@
 //!     `q_0_gu(f) = q_13_xr(f)`
 //!     `q_1_gu(f) = inv(q_13_xr(f)) * q_1_xr(f)`
 //!   which reproduces every single bone's 3D world position and orientation to <0.04 cm.
+mod burst_sweep;
+mod ground_dash;
+mod recovery;
+
+use crate::mod_v5::ROD_JOINT;
 use anyhow::{Context, Result, ensure};
+use ground_dash::GroundDash;
+use recovery::Pose;
 
 trait Fields {
     fn u16(&mut self, v: u16);
@@ -359,9 +366,7 @@ fn enforce_continuity(samples: &mut [Quat]) {
     }
 }
 
-/// V5 Item 6: Keep `1026` Jet Dash at 100% NATIVE Capcom stride (`1.0x = 528.0 cm` per 23-interval cycle)
-/// with ZERO artificial leg smoothing blur — played in `battle.rs` at `0.85x` Normal (`20.4 cm/f`, exact
-/// velocity match to `1025`'s `20.5 cm/f` exit!) / `1.02x` Charged (`1.2x` faster) so legs are crisp & grounded!
+/// Keep the native 528 cm stride of the 23-frame jet dash loop.
 const DASH_1026_STRIDE_SCALE: f32 = 1.0;
 
 fn resample_1026_quat(src: &[Quat], _smooth_legs: bool) -> Vec<Quat> {
@@ -395,21 +400,16 @@ fn resample_1026_vec3(src: &[[f32; 3]], is_root: bool, src_end_pos: [f32; 3]) ->
     ring
 }
 
-/// V5 Item 14: Smooth ONLY `bid = 8` (Left Hand) approach across `f92..=99` on `1402` X2 recovery,
-/// keeping `bid = 12` (Right Hand) 100% UNMODIFIED so Capcom's exact right-hand axe pose matches
-/// `motion.rs`'s `Q_L_F99_MATCH` to `0.0°` at the `f99.0` handoff with zero pop or offset!
-fn smooth_1402_handoff_wrists(samples: &mut [Quat], bid: u8) {
-    if samples.len() < 105 || bid != 8 {
-        return;
-    }
-    let q_start = samples[92];
-    let q_end = samples[99];
-    for f in 93..99 {
-        let t = (f - 92) as f32 / 7.0;
-        let s = t * t * (3.0 - 2.0 * t);
-        samples[f] = q_start.slerp(q_end, s);
-    }
-    enforce_continuity(samples);
+fn ease(frame: usize, from: usize, to: usize) -> f32 {
+    let t = (frame.saturating_sub(from) as f32 / (to - from) as f32).min(1.);
+    t * t * (3. - 2. * t)
+}
+
+enum Edit<'a> {
+    Original,
+    DrawnRecovery { clip: usize, idle: &'a Pose },
+    GroundDash(&'a GroundDash),
+    BurstSweep,
 }
 
 pub struct BankBuilder {
@@ -506,7 +506,7 @@ impl BankBuilder {
 
     /// Build a complete, unified Switch MHGU `wg15` weapon gimmick bank from MHXR `wg15.lmt`.
     /// Merges Capcom's layered outer-flap slots (0/1/2), throttle-lever slots (3/4/5), rotor spin (6),
-    /// AND retractable 3-rod central core (`bone[4]` translation `(0, -24, 0)` closed <-> `(0, 0, 0)` open)
+    /// AND retractable 3-rod central core (rod joint translation `(0, -24, 0)` closed <-> `(0, 0, 0)` open)
     /// into every single slot so no bone is ever left dangling or clipping!
     pub fn build_unified_wg15(&mut self, wg15_src: &[u8]) -> Result<usize> {
         ensure!(
@@ -538,10 +538,10 @@ impl BankBuilder {
         let spin_b6 = decode_wg_rot(6, 6)?;
 
         const RETRACT_Y: f32 = -24.0;
-        let closed_b4 = [0.0f32, RETRACT_Y, 0.0];
-        let open_b4 = [0.0f32, 0.0, 0.0];
+        let closed_rods = [0.0f32, RETRACT_Y, 0.0];
+        let open_rods = [0.0f32, 0.0, 0.0];
         let nf_open = open_b2.len().max(11);
-        let open_b4_curve: Vec<[f32; 3]> = (0..nf_open)
+        let open_rods_curve: Vec<[f32; 3]> = (0..nf_open)
             .map(|i| {
                 let t = i as f32 / (nf_open - 1).max(1) as f32;
                 let s = t * t * (3.0 - 2.0 * t); // smoothstep
@@ -549,7 +549,7 @@ impl BankBuilder {
             })
             .collect();
         let nf_close = close_b2.len().max(11);
-        let close_b4_curve: Vec<[f32; 3]> = (0..nf_close)
+        let close_rods_curve: Vec<[f32; 3]> = (0..nf_close)
             .map(|i| {
                 let t = i as f32 / (nf_close - 1).max(1) as f32;
                 let s = t * t * (3.0 - 2.0 * t);
@@ -557,7 +557,7 @@ impl BankBuilder {
             })
             .collect();
 
-        // Helper to emit a weapon clip with arbitrary const/animated rot tracks + optional b4 vec3 track
+        // Helper to emit a weapon clip with arbitrary const/animated rot tracks + optional rod position track
         let emit_wg_clip = |builder: &mut Self,
                             dst_slot: usize,
                             frames: u32,
@@ -651,7 +651,7 @@ impl BankBuilder {
                 (3, Quat::IDENTITY),
             ],
             &[],
-            Some((4, closed_b4)),
+            Some((ROD_JOINT, closed_rods)),
             None,
         )?;
         // Slot 1: Opening transition (flaps swing open + throttle pulls back + 3 center rods extend!)
@@ -663,7 +663,7 @@ impl BankBuilder {
             &[],
             &[(1, &open_b1), (2, &open_b2), (3, &open_b3)],
             None,
-            Some((4, &open_b4_curve)),
+            Some((ROD_JOINT, &open_rods_curve)),
         )?;
         // Slot 2: Closing transition (flaps close + throttle returns + 3 center rods retract cleanly inside!)
         emit_wg_clip(
@@ -674,7 +674,7 @@ impl BankBuilder {
             &[],
             &[(1, &close_b1), (2, &close_b2), (3, &close_b3)],
             None,
-            Some((4, &close_b4_curve)),
+            Some((ROD_JOINT, &close_rods_curve)),
         )?;
         // Slot 6: Full Accel closed idle + rotor spin (rods remain cleanly retracted inside!)
         emit_wg_clip(
@@ -688,7 +688,7 @@ impl BankBuilder {
                 (3, Quat::IDENTITY),
             ],
             &[(6, &spin_b6)],
-            Some((4, closed_b4)),
+            Some((ROD_JOINT, closed_rods)),
             None,
         )?;
         // Slot 7: Static FULLY OPEN (flaps wide open, throttle pulled back, 3 rods extended, zero flapping!)
@@ -699,7 +699,7 @@ impl BankBuilder {
             u32::MAX,
             &[(1, q_open_b1), (2, q_open_b2), (3, q_open_b3)],
             &[],
-            Some((4, open_b4)),
+            Some((ROD_JOINT, open_rods)),
             None,
         )?;
         Ok(5)
@@ -712,6 +712,66 @@ impl BankBuilder {
         src: &[u8],
         src_slot: usize,
         dst_slot: usize,
+    ) -> Result<bool> {
+        self.copy_clip(src, src_slot, dst_slot, Edit::Original)
+    }
+
+    pub fn build_movement_bank(&mut self, movement: &[u8]) -> Result<usize> {
+        let idle = Pose::read(movement, 1, 1)?[0];
+        self.copy_bank(movement, 1000, 0, idle)
+    }
+
+    pub fn build_attack_bank(
+        &mut self,
+        attacks: &[u8],
+        specials: &[u8],
+        movement: &[u8],
+    ) -> Result<usize> {
+        let idle = Pose::read(movement, 1, 1)?[0];
+        let mut count = self.copy_bank(attacks, 1400, 0, idle)?;
+        count += self.copy_bank(specials, 1400, 50, idle)?;
+        let dash = GroundDash::new(attacks, idle)?;
+        ensure!(
+            u32_le(&self.out, 8 + 53 * 4)? == 0,
+            "motion 1453 is occupied"
+        );
+        ensure!(
+            self.copy_clip(specials, 1, 53, Edit::GroundDash(&dash))?,
+            "missing w15 1301"
+        );
+        ensure!(
+            u32_le(&self.out, 8 + 54 * 4)? == 0,
+            "motion 1454 is occupied"
+        );
+        ensure!(
+            self.copy_clip(attacks, 4, 54, Edit::BurstSweep)?,
+            "missing w15 1104"
+        );
+        ensure!(
+            u32_le(&self.out, 8 + 55 * 4)? == 0,
+            "motion 1455 is occupied"
+        );
+        ensure!(
+            self.copy_clip(
+                attacks,
+                3,
+                55,
+                Edit::DrawnRecovery {
+                    clip: 1455,
+                    idle: &idle
+                }
+            )?,
+            "missing w15 1103"
+        );
+        Ok(count + 3)
+    }
+
+    fn copy_clip(
+        &mut self,
+        src: &[u8],
+        src_slot: usize,
+        dst_slot: usize,
+        edit: Edit<'_>,
     ) -> Result<bool> {
         ensure!(
             src.len() >= 8 && &src[..4] == b"LMT\0" && u16_le(src, 4)? == 67,
@@ -769,23 +829,28 @@ impl BankBuilder {
             f32_le(src, clip_ptr + 40)?,
         ];
 
-        // Targeted Switch MHGU animation refinements (100% faithful to MHXR keyframes!):
+        let ground_dash = match edit {
+            Edit::GroundDash(dash) => Some(dash),
+            _ => None,
+        };
+        // Clip-specific conversion rules:
         // - `1410` (Air A 360° corkscrew dive, `nf == 13, loop == 0`): preserve EXACT 13f lossless spin
         //   WITHOUT flipping the wrap hemisphere (raw f12->f0 is already 13.3° in the SAME hemisphere!).
-        // - `1026` (Jet Dash `nf == 23, loop == 0`): scale root stride to `0.62x` (`327.4cm/23f`) so
-        //   foot cadence matches ground movement 1:1 when played at `1.42x` (Normal) / `1.70x` (Charged).
-        // - `1420` (Full Burst, `nf == 277`): preserve Capcom's EXACT lossless 277f timing (100% aligned with `acaxe_1120_0.efl` & hitboxes!).
-        // - `1402` (X2, `nf == 153`): smooth the 2-frame f97->99 left-wrist 106° snap & f98->100 right-wrist release snap.
+        // - 1026: retain the native jet dash stride. Runtime sets the playback rate.
         let is_spin_dive_1410 = retarget_pelvis && loop_frame == 0 && frame_cnt == 13;
         let is_jet_dash_1026 = retarget_pelvis && loop_frame == 0 && frame_cnt == 23;
-        let is_x2_1402 = retarget_pelvis && loop_frame == u32::MAX && frame_cnt == 153;
         let close_loop = retarget_pelvis
             && loop_frame == 0
             && frame_cnt >= 2
             && !is_spin_dive_1410
             && !is_jet_dash_1026;
 
-        let out_frame_cnt = if is_jet_dash_1026 {
+        let bridge = matches!(edit, Edit::BurstSweep);
+        let out_frame_cnt = if bridge {
+            burst_sweep::FRAMES as u32
+        } else if ground_dash.is_some() {
+            GroundDash::FRAMES as u32
+        } else if is_jet_dash_1026 {
             frame_cnt + 1
         } else {
             frame_cnt + u32::from(close_loop)
@@ -796,12 +861,12 @@ impl BankBuilder {
             if !is_spin_dive_1410 {
                 enforce_continuity(&mut samples);
             }
+            if ground_dash.is_some() {
+                return GroundDash::extend_recovery(&samples, Quat::slerp);
+            }
             if is_jet_dash_1026 {
                 let is_leg = (14..=19).contains(&bid);
                 return resample_1026_quat(&samples, is_leg);
-            }
-            if is_x2_1402 && (bid == 8 || bid == 12) {
-                smooth_1402_handoff_wrists(&mut samples, bid);
             }
             if close_loop && !samples.is_empty() {
                 let mut closing = samples[0];
@@ -829,12 +894,52 @@ impl BankBuilder {
             samples
         };
 
+        ensure!(
+            ground_dash.is_none() || (retarget_pelvis && frame_cnt == 77 && !close_loop),
+            "expected w15 1301"
+        );
+        let nf = frame_cnt.max(1) as usize;
+        let recovery = if bridge {
+            Some(burst_sweep::transition(src)?)
+        } else if let Edit::DrawnRecovery { clip, idle } = edit {
+            ensure!(
+                retarget_pelvis && !close_loop,
+                "unexpected w15 recovery slot {src_slot}"
+            );
+            let mut poses = Pose::read(src, src_slot, nf)?;
+            if matches!(clip, 1403 | 1455) {
+                let late = if clip == 1455 {
+                    Some(Pose::read(src, 2, 153)?[80])
+                } else {
+                    None
+                };
+                Pose::slam_handoff(&mut poses, late)?;
+            }
+            Pose::finish_drawn(&mut poses, *idle, clip)
+                .with_context(|| format!("w15 recovery slot {src_slot}"))?;
+            Some(poses)
+        } else {
+            None
+        };
+        let rotations = |st: usize| -> Result<Vec<Quat>> {
+            let bone = src[st + 3] as usize;
+            if let Some(poses) = &recovery
+                && (1..20).contains(&bone)
+            {
+                return Ok(poses.iter().map(|p| Quat(p.q[bone].to_array())).collect());
+            }
+            let mut samples = decode_quat_track_64(src, st, nf)?;
+            if let Some(dash) = ground_dash {
+                dash.rotations(src[st + 3], &mut samples)?;
+            }
+            Ok(samples)
+        };
+
         // Build retargeted `q_0_gu = q_13` and `q_1_gu = inv(q_13) * q_1` if this is a hunter clip
         let retargeted = if retarget_pelvis {
-            let nf = frame_cnt.max(1) as usize;
-            let q13_raw = decode_quat_track_64(src, track_ptr + 48 * idx_b13_rot.unwrap(), nf)?;
+            let q13_raw = rotations(track_ptr + 48 * idx_b13_rot.unwrap())?;
             let q1_raw = if let Some(i1) = idx_b1_rot {
-                decode_quat_track_64(src, track_ptr + 48 * i1, nf)?
+                rotations(track_ptr + 48 * i1)?
             } else {
                 vec![Quat::IDENTITY; nf]
             };
@@ -909,7 +1014,6 @@ impl BankBuilder {
         // Re-encode ALL remaining tracks from MHXR `-8`-margin formats (`bt = 4, 5, 6, 7, 11, 12`)
         // into native Switch MHGU high-precision `bt = 6` (rot) / `bt = 4` (pos/root) with
         // hemisphere continuity and seamless loop closure!
-        let nf = frame_cnt.max(1) as usize;
         for t in passthrough {
             let st = track_ptr + 48 * t;
             let dt = dst_tracks + 36 * out_idx;
@@ -922,14 +1026,30 @@ impl BankBuilder {
             let buf_off = u64_le(src, st + 16)?;
 
             if us == 0 && bt != 2 && buf_sz != 0 && buf_off != 0 {
-                let samples = process_rot(decode_quat_track_64(src, st, nf)?, bid);
+                let samples = process_rot(rotations(st)?, bid);
                 self.write_quat_track(dt, bid, &samples)?;
                 continue;
             }
             if (us == 1 || us == 4) && bt != 1 && buf_sz != 0 && buf_off != 0 {
                 let is_root = us == 4 && bid == 255;
-                let samples = process_vec3(decode_vec3_track_64(src, st, nf)?, is_root);
-                if is_root && (close_loop || is_jet_dash_1026) {
+                let mut samples = if let Some(poses) = &recovery
+                    && (is_root || (us == 1 && bid == 0))
+                {
+                    poses
+                        .iter()
+                        .map(|p| if is_root { p.root } else { p.pelvis }.to_array())
+                        .collect()
+                } else {
+                    ensure!(!bridge, "unexpected translation in burst sweep");
+                    process_vec3(decode_vec3_track_64(src, st, nf)?, is_root)
+                };
+                if let Some(dash) = ground_dash {
+                    dash.positions(us, bid, &mut samples)?;
+                    samples = GroundDash::extend_recovery(&samples, |a, b, t| {
+                        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+                    });
+                }
+                if is_root && (bridge || close_loop || is_jet_dash_1026 || ground_dash.is_some()) {
                     if let Some(&last) = samples.last() {
                         for k in 0..3 {
                             self.out.patch(dst_clip + 16 + 4 * k, last[k].to_bits());
@@ -961,12 +1081,30 @@ impl BankBuilder {
         Ok(true)
     }
 
-    /// Copy all valid slots 1:1 from a 64-bit LMT into matching slots (with optional slot offset).
-    pub fn copy_all_from_64(&mut self, src: &[u8], dst_offset: usize) -> Result<usize> {
+    fn copy_bank(
+        &mut self,
+        src: &[u8],
+        base: usize,
+        dst_offset: usize,
+        idle: Pose,
+    ) -> Result<usize> {
         let src_slots = u16_le(src, 6)? as usize;
         let mut copied = 0;
         for s in 0..src_slots {
-            if self.copy_clip_from_64(src, s, s + dst_offset)? {
+            let dst = s + dst_offset;
+            let clip = base + dst;
+            if clip == 1028 {
+                continue;
+            }
+            // Final ground attacks, landing and brake only. Never fade out
+            // an airborne transition, a charge or an intermediate draw.
+            let edit = match clip {
+                1023 | 1027 | 1401..=1406 | 1411 | 1414 | 1420..=1422 | 1439 | 1452 => {
+                    Edit::DrawnRecovery { clip, idle: &idle }
+                }
+                _ => Edit::Original,
+            };
+            if self.copy_clip(src, s, dst, edit)? {
                 copied += 1;
             }
         }

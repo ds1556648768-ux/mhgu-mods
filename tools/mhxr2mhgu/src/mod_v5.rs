@@ -5,6 +5,9 @@ use glam::{Mat4, Vec2, Vec3};
 use mhgu_resource::model::{self, Bone, MeshGroup, Vertex};
 use std::collections::BTreeMap;
 
+// wg15 already references 6 for the rotor. Keep the original shot markers 4 and 5.
+pub const ROD_JOINT: u8 = 7;
+
 fn u16_le(b: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(
         b.get(at..at + 2).context("short MOD u16")?.try_into()?,
@@ -107,23 +110,11 @@ pub fn convert(data: &[u8]) -> Result<ConvertedModel> {
             world,
         });
     }
-    if bones.is_empty() {
-        bones.push(Bone {
-            parent: None,
-            local: Mat4::IDENTITY,
-            world: Mat4::IDENTITY,
-        });
-    }
-    // Repurpose unused `bone[4]` as the retractable central 3-rod exhaust core bone
-    // (identity local transform relative to bone 0 so `wg15` translation `(0, -24, 0)` retracts
-    // the 3 metal rods cleanly inside the axe body when the hatch is closed, zero clipping!).
-    if bones.len() >= 5 {
-        bones[4] = Bone {
-            parent: Some(0),
-            local: Mat4::IDENTITY,
-            world: bones[0].world,
-        };
-    }
+    ensure!(
+        (6..=7).contains(&bones.len()),
+        "expected w15 joints 0 through 5 and optional rotor"
+    );
+    let rods = bones.len() as u8;
 
     // Read original MHXR material names (128-byte null-terminated ASCII each) so we can
     // skip additive flame/glow overlay shells (`_add`, `_add_`, `_adda_`) that would otherwise
@@ -244,10 +235,9 @@ pub fn convert(data: &[u8]) -> Result<ConvertedModel> {
                 merged_idx.push(0xFFFF);
             }
             let idx_base_vert = if vert_byte_off != 0 { 0 } else { vert_base };
-            let mut local_adj: Vec<Vec<usize>> = if bones.len() >= 5
-                && orig_mat_names
-                    .get(orig_mat_id)
-                    .is_some_and(|n| n.to_ascii_lowercase().contains("_emi"))
+            let mut local_adj: Vec<Vec<usize>> = if orig_mat_names
+                .get(orig_mat_id)
+                .is_some_and(|n| n.to_ascii_lowercase().contains("_emi"))
             {
                 vec![Vec::new(); vcnt]
             } else {
@@ -288,7 +278,7 @@ pub fn convert(data: &[u8]) -> Result<ConvertedModel> {
                 }
             }
             // Re-rig connected `_emi_` components forming the 3 central exhaust metal rods
-            // (`|x| <= 4.0, y >= 2.0, z in 84..125`, no blade verts below `y < -28`) onto `bone[4]`
+            // (`|x| <= 4.0, y >= 2.0, z in 84..125`, no blade verts below `y < -28`) onto the dedicated rod joint
             // so `wg15` smoothly retracts them inside the closed axe body with zero polygon stretching!
             if !local_adj.is_empty() {
                 let mut visited = vec![false; vcnt];
@@ -317,7 +307,7 @@ pub fn convert(data: &[u8]) -> Result<ConvertedModel> {
                         .any(|&u| merged_verts[base_out + u].position.y < -28.0);
                     if hits_rods && !hits_blade {
                         for u in comp {
-                            merged_verts[base_out + u].bones = [4, 4, 4, 4];
+                            merged_verts[base_out + u].bones = [rods; 4];
                             merged_verts[base_out + u].weights = [1.0, 0.0, 0.0, 0.0];
                         }
                     }
@@ -337,7 +327,14 @@ pub fn convert(data: &[u8]) -> Result<ConvertedModel> {
         vertices: merged_verts,
         strips,
     }];
-    let mod_bytes = model::encode(&bones, &groups, &material_names)?;
+    let mut ids: Vec<_> = (0..rods).collect();
+    ids.push(ROD_JOINT);
+    bones.push(Bone {
+        parent: Some(0),
+        local: Mat4::IDENTITY,
+        world: bones[0].world,
+    });
+    let mod_bytes = model::encode_with_ids(&bones, &groups, &material_names, &ids)?;
     Ok(ConvertedModel {
         mod_bytes,
         material_names,

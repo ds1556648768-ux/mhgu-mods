@@ -20,7 +20,7 @@ use mhgu_sdk::{
 };
 use mhxr_sdk::input::{STICK_DEADZONE, StickFlick};
 
-// Action IDs (0..=27)
+// Action IDs (0..=29)
 pub const ACT_COMBO_1: u8 = 0; // 纵斩踏步斩 (1401)
 pub const ACT_COMBO_2: u8 = 1; // 横扫斩 (1402)
 pub const ACT_COMBO_3: u8 = 2; // 爆速重斩 (1403)
@@ -28,11 +28,11 @@ pub const ACT_DRAW_SLASH: u8 = 3; // 拔刀纵斩 (1440 -> 1401@20)
 pub const ACT_BURST_COMBO: u8 = 4; // 爆破连斩 A1 (1404)
 pub const ACT_RISING_SLASH: u8 = 5; // 上捞喷射斩 A2 (1405)
 pub const ACT_JET_DASH_START: u8 = 6; // 普通喷射起步 (1025)
-pub const ACT_JET_DASH_LOOP: u8 = 7; // 喷射冲刺循环 (1026: 普通 0.85x / 蓄力 1.02x = 1.2x)
+pub const ACT_JET_DASH_LOOP: u8 = 7; // 喷射冲刺循环 (1026, 0.85x)
 pub const ACT_JET_DASH_BRAKE: u8 = 8; // 喷射刹停 (1027)
 pub const ACT_DASH_SLASH: u8 = 9; // 喷射突进斩 (1406)
 pub const ACT_HYPER_DASH_SLASH: u8 = 10; // 炮击连续回旋斩 (1414)
-pub const ACT_BURST_CHARGE: u8 = 11; // 常规/X连段/突进斩派生蓄力 (1415 -> 1419)
+pub const ACT_BURST_CHARGE: u8 = 11; // 自由态或突进斩后 X+A 蓄力 (1415 -> 1419)
 pub const ACT_FULL_BURST: u8 = 12; // 满蓄大爆破解放斩 (1420)
 pub const ACT_BACK_AVOID: u8 = 13; // 喷射后空翻回避反击 (1421, 支持左摇杆定向)
 pub const ACT_JET_JUMP: u8 = 14; // 喷射腾空起跳 (1021 -> 1022 -> 1023)
@@ -44,13 +44,26 @@ pub const ACT_SPINNING_BURST: u8 = 19; // 霸玉大回旋爆破斩 (1452)
 pub const ACT_COMBO_2_FROM_DASH: u8 = 20; // 突进斩派生横扫 (1443 -> 1402@24)
 pub const ACT_DRAW_BURST: u8 = 21; // 拔刀爆破连斩 (1441 -> 1404@22)
 pub const ACT_DRAW_JET_DASH: u8 = 22; // 拔刀喷射突进 (1442 -> 1025@8)
-pub const ACT_BURST_CHARGE_COMBO: u8 = 23; // A2/X2 衔接蓄力 (1418 -> 1419)
-pub const ACT_CHARGED_DASH_START: u8 = 24; // 蓄力喷射起步 (1028 -> 蓄力冲刺)
+pub const ACT_BURST_CHARGE_COMBO: u8 = 23; // 喷气上捞后长按 X+A 加速蓄力 (1418 -> 1419)
+// Leave slot 24 unused to keep the remaining network action IDs stable.
 pub const ACT_DASH_PIVOT: u8 = 25; // 普通冲刺重复点按R连续变向 (1412, 0燃料, 两段30°+60°)
-pub const ACT_AIR_DASH_SLASH: u8 = 26; // 空中冲刺斩 (1451, 左摇杆+R+X/Y)
-pub const ACT_GROUND_DASH_SLASH: u8 = 27; // 地面冲刺斩 (1451, 左摇杆+R+X/Y, 0.75x空中位移)
+pub const ACT_AIR_DASH_SLASH: u8 = 26; // 空中冲刺斩 (1451, 左摇杆+R+X)
+pub const ACT_GROUND_DASH_SLASH: u8 = 27; // 地面冲刺斩 (1453, 左摇杆+R+X)
 
-pub const ACTIONS: Actions = Actions::new(28);
+pub const ACT_COMBO_2_FROM_BURST: u8 = 28; // 爆破连斩转身横扫 (1454 -> 1402@24)
+
+pub const ACT_LATE_SLAM: u8 = 29; // 横扫后段接爆速重斩 (1455)
+
+pub const ACTIONS: Actions = Actions::new(24)
+    .with(ACT_DASH_PIVOT)
+    .with(ACT_AIR_DASH_SLASH)
+    .with(ACT_GROUND_DASH_SLASH)
+    .with(ACT_COMBO_2_FROM_BURST)
+    .with(ACT_LATE_SLAM);
+
+fn axe_action(current: (u16, u16)) -> Option<u8> {
+    action::custom_id(current.0, current.1).filter(|&id| ACTIONS.contains(id))
+}
 
 /// Unified wg15 weapon hatch & central 3-rod retraction gimmick slots
 const HATCH_CLOSED: u8 = 0; // Flaps closed, lever upright, 3 center rods retracted -24cm inside
@@ -67,23 +80,51 @@ enum BufferedInput {
     XA,
     Roll,
     BackAvoid,
-    JetDashNormal,
-    JetDashCharged,
+    JetDash,
     JetJump,
-    AirDashSlash,
+    Dash(DashAttack),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DashAttack {
+    Slash,
+    Spin,
 }
 
 const BUFFER_TTL: f32 = 22.0;
+// Stop chaining before the axe turns back toward idle in 1401 and 1402.
+const X1_CHAIN_END: f32 = 72.0;
+const X2_CHAIN_END: f32 = 88.0;
+const X1_BLEND_START: f32 = 62.0;
+const X2_BLEND_START: f32 = 74.0;
+const RESTART_BUFFER: f32 = 10.0;
 /// Max press-to-release duration for a clean `R` tap inside `ACT_JET_DASH_LOOP`.
 const R_DASH_TAP_MAX_FRAMES: f32 = 28.0;
-/// Hold thresholds for X-hold -> Charge (1.2x), A-hold -> A1/A2/Charge (1.2x), Neutral X+A -> Charge (0.80x).
-const X_HOLD_CHARGE_FRAMES: f32 = 12.0;
-const A_HOLD_CHAIN_FRAMES: f32 = 12.0;
+/// Hold duration for the A-chain speed bonus and the uppercut's X+A charge.
+const CHAIN_HOLD_FRAMES: f32 = 12.0;
 const XA_NEUTRAL_HOLD_FRAMES: f32 = 8.0;
 
 // ---------------------------------------------------------------------------
 // Raw Physical Pad Snapshot (sticky `held` + OR-accumulated `pressed` edges)
 // ---------------------------------------------------------------------------
+
+// Wait up to one 30 Hz poll for the other face button. Store only the
+// unfinished pair, never the entire pad or an already paid action.
+#[derive(Clone, Copy)]
+struct PendingPair {
+    scope: (u16, u16),
+    keys: u16,
+    remaining: f32,
+}
+
+fn ground_commands(id: u8, phase: u8) -> bool {
+    match id {
+        ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO | ACT_BURST_FALL_LOOP => false,
+        ACT_JET_JUMP => phase == 2,
+        ACT_DASH_FALL | ACT_AIR_DASH_SLASH => phase == 1,
+        _ => true,
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct RawPad {
@@ -91,10 +132,86 @@ struct RawPad {
     held: u16,
     pressed: u16,
     valid: bool,
+    polled: bool,
     suppressed: bool,
 }
 
 impl RawPad {
+    const RXA: u16 = PadButton::R as u16 | PadButton::X as u16 | PadButton::A as u16;
+
+    fn record(&mut self, actor: u32, pad: &Buttons) {
+        if !self.valid || self.actor != actor {
+            self.pressed = 0;
+        }
+        self.actor = actor;
+        self.held = pad.held;
+        self.pressed |= pad.pressed;
+        self.valid = true;
+        self.polled = true;
+        self.suppressed = false;
+    }
+
+    fn spin_pressed(&self) -> bool {
+        !self.held(PadButton::Zl)
+            && self.pressed & Self::RXA != 0
+            && (self.held | self.pressed) & Self::RXA == Self::RXA
+    }
+
+    fn resolve_pair(&mut self, current: (u16, u16), drawn: bool, raw_dt: f32, b: &mut BattleState) {
+        use PadButton::*;
+        let pending = b.pending_pair.take();
+        let free = is_free_drawn(current);
+        if !drawn
+            || self.suppressed
+            || self.held(Zl)
+            || self.pressed(B)
+            || !axe_action(current).map_or(free || current == (1, 6), |id| {
+                ground_commands(id, b.sub_phase)
+            })
+        {
+            return;
+        }
+
+        // Standing and walking are the same input context. A roll or a
+        // different attack must never inherit a delayed R+X or R+A.
+        let scope = if free { (1, 0) } else { current };
+        if self.spin_pressed() {
+            return;
+        }
+        if let Some(mut pair) = pending.filter(|p| p.scope == scope) {
+            // GU can dispatch more than once for a single pad sample.
+            if self.polled {
+                pair.remaining -= raw_dt;
+            }
+            let completed = self.pressed & (Self::RXA ^ pair.keys) != 0;
+            if completed || pair.remaining <= 0.0 || self.held & pair.keys != pair.keys {
+                self.pressed |= pair.keys;
+            } else {
+                b.pending_pair = Some(pair);
+            }
+            return;
+        }
+        let keys = (self.held | self.pressed) & Self::RXA;
+        if self.pressed & keys != 0 && keys & R as u16 != 0 && keys != R as u16 {
+            b.pending_pair = Some(PendingPair {
+                scope,
+                keys,
+                remaining: 2.0,
+            });
+            self.pressed &= !Self::RXA;
+            b.buf_cmd = BufferedInput::None;
+            b.buf_ttl = 0.0;
+            b.roll_buf = BufferedInput::None;
+        }
+    }
+
+    fn dash_slash_pressed(&self) -> bool {
+        use PadButton::*;
+        !self.held(Zl)
+            && (((self.held(R) || self.pressed(R)) && self.pressed(X))
+                || (self.held(X) && self.pressed(R)))
+    }
+
     fn held(&self, btn: PadButton) -> bool {
         self.held & (btn as u16) != 0
     }
@@ -108,6 +225,7 @@ static RAW_PAD: Shared<RawPad> = Shared::new(RawPad {
     held: 0,
     pressed: 0,
     valid: false,
+    polled: false,
     suppressed: false,
 });
 
@@ -131,7 +249,7 @@ fn is_free_drawn(current: (u16, u16)) -> bool {
 /// Low-level GU input filter (Tonfa / Magnet Spike pattern).
 /// Captures ALL raw physical buttons (including `R` and `ZR`/`R2`), keeps `held` sticky so
 /// double-`dispatch` ticks NEVER fall back to masked `Pad::sample`, and masks weapon-owned chords
-/// from GU's native ground dispatcher while letting plain `B` (roll) and `Y` (sheathe) pass!
+/// from GU's native ground dispatcher. Free movement keeps native roll and sheathe.
 pub unsafe extern "C" fn input_filter(actor: u32, pad: &mut Buttons) {
     const X: u16 = PadButton::X as u16;
     const A: u16 = PadButton::A as u16;
@@ -143,7 +261,7 @@ pub unsafe extern "C" fn input_filter(actor: u32, pad: &mut Buttons) {
 
     let current = unsafe { action::current(actor) };
     let drawn = unsafe { action::weapon_drawn(actor) };
-    let custom = action::custom_id(current.0, current.1);
+    let custom = axe_action(current);
     let item_sel = unsafe { input::item_selector_owns_buttons(actor, pad) };
     let forced = unsafe { action::forced(actor) };
     let raw = unsafe { Buttons::native(actor) };
@@ -162,19 +280,7 @@ pub unsafe extern "C" fn input_filter(actor: u32, pad: &mut Buttons) {
     // ALWAYS record raw buttons unless item selector owns the pad, and never mask native recovery!
     if in_ukemi {
         if !item_sel {
-            RAW_PAD.with(|p| {
-                if p.valid && p.actor == actor {
-                    p.held = pad.held;
-                    p.pressed |= pad.pressed;
-                    p.suppressed = false;
-                } else {
-                    p.actor = actor;
-                    p.held = pad.held;
-                    p.pressed = pad.pressed;
-                    p.valid = true;
-                    p.suppressed = false;
-                }
-            });
+            RAW_PAD.with(|p| p.record(actor, pad));
         }
         return;
     }
@@ -203,30 +309,23 @@ pub unsafe extern "C" fn input_filter(actor: u32, pad: &mut Buttons) {
 
     // Save raw buttons BEFORE masking anything from GU!
     // OR-accumulate `pressed` so 60Hz double-polls before 30Hz `dispatch` NEVER drop an edge!
-    RAW_PAD.with(|p| {
-        if p.valid && p.actor == actor {
-            p.held = pad.held;
-            p.pressed |= pad.pressed;
-            p.suppressed = false;
-        } else {
-            p.actor = actor;
-            p.held = pad.held;
-            p.pressed = pad.pressed;
-            p.valid = true;
-            p.suppressed = false;
-        }
-    });
+    RAW_PAD.with(|p| p.record(actor, pad));
 
     // Always hide `R` while drawn in free/custom/roll state so GU never triggers native sprint/guard.
     // While `ZL` (`L2`) is held/pressed (MHGU Type-3 `ZL + Y/X/A` Hunter Arts scheme), NEVER hide
     // face buttons (`X/A/B/Y`) from GU so GU's Hunter Art resolver receives `ZL + Y/X/A` cleanly!
-    // While `R` is held or pressed (without `ZL`), hide `B`, `A`, `X`, `Y` so GU never steals `R+A/B/X/Y`!
+    // While `R` is held or pressed (without `ZL`), hide `B`, `A`, `X`, `Y` to prevent native actions, including sheathing on the unused R+Y chord.
     // During Burst Charge, ALSO hide `ZR` (`R2`) so GU doesn't eat `R2` into camera/hunter-art!
     let r_active = (pad.held | pad.pressed) & R != 0;
     let zl_active = (pad.held | pad.pressed) & ZL != 0;
     let in_charge = matches!(custom, Some(ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO));
     let mut hide = R;
     if !zl_active {
+        // The loop selects moving sheathe itself. Never queue GU's ordinary
+        // sheathe behind it or while the hunter is braking.
+        if matches!(custom, Some(ACT_JET_DASH_LOOP | ACT_JET_DASH_BRAKE)) {
+            hide |= Y;
+        }
         if r_active {
             hide |= B | A | X | Y;
         } else if free && (pad.held | pad.pressed) & (X | A) != 0 {
@@ -249,24 +348,21 @@ unsafe fn sample_raw_pad(actor: u32) -> RawPad {
     if unsafe { gameplay_input_suppressed(actor) } {
         return RawPad {
             actor,
-            held: 0,
-            pressed: 0,
-            valid: false,
             suppressed: true,
+            ..RawPad::default()
         };
     }
     let from_filter = RAW_PAD.with(|p| {
         if p.actor == actor && p.suppressed {
             return Some(RawPad {
                 actor,
-                held: 0,
-                pressed: 0,
-                valid: false,
                 suppressed: true,
+                ..RawPad::default()
             });
         }
         if p.valid && p.actor == actor {
             let snap = *p;
+            p.polled = false;
             p.pressed = 0; // Consume edge ONLY; keep `valid` & `held` sticky until next filter pass!
             Some(snap)
         } else {
@@ -284,6 +380,7 @@ unsafe fn sample_raw_pad(actor: u32) -> RawPad {
         held,
         pressed,
         valid: true,
+        polled: true,
         suppressed: false,
     }
 }
@@ -376,35 +473,44 @@ impl UkemiRecovery {
 }
 
 // ---------------------------------------------------------------------------
-// Full Burst (`ACT_FULL_BURST`) 0.2x Damage Reduction In-Place Super Armor
+// Strong armor uses GU's in-place guard eligibility and damage settlement.
 // ---------------------------------------------------------------------------
 
-unsafe extern "C" fn full_burst_armor_settle(
+unsafe extern "C" fn armor_damage<const DIVISOR: i32>(
     _actor: u32,
     _angle: u16,
     _power: u32,
-    incoming_damage: i32,
+    damage: i32,
 ) -> i32 {
-    if incoming_damage <= 0 {
+    if damage <= 0 {
         return 0;
     }
-    (((incoming_damage as f32) * 0.2) + 0.5).max(1.0) as i32
+    (damage.saturating_add(DIVISOR / 2) / DIVISOR).max(1)
 }
 
-static FULL_BURST_ARMOR: InPlaceGuard = InPlaceGuard {
+static HALF_DAMAGE: InPlaceGuard = InPlaceGuard {
     half_angle: 0x8000,
-    settle: full_burst_armor_settle,
+    settle: armor_damage::<2>,
+};
+static FIFTH_DAMAGE: InPlaceGuard = InPlaceGuard {
+    half_angle: 0x8000,
+    settle: armor_damage::<5>,
 };
 
 pub unsafe extern "C" fn in_place_guard(actor: u32) -> *const InPlaceGuard {
-    let cur = unsafe { action::current(actor) };
-    if cur == (action::GROUP, action::slot(ACT_FULL_BURST))
-        && unsafe { MotionFrame::sample(actor).frame } < 165.0
-    {
-        core::ptr::from_ref(&FULL_BURST_ARMOR)
-    } else {
-        core::ptr::null()
+    // GU owns the scene-time evade clock. Do not turn an evaded hit into chip damage.
+    if unsafe { movement::evade_invulnerability_remaining(actor) } > 0.0 {
+        return core::ptr::null();
     }
+    let frame = unsafe { MotionFrame::sample(actor).frame };
+    let rule = match axe_action(unsafe { action::current(actor) }) {
+        Some(ACT_HYPER_DASH_SLASH) if (18.0..88.0).contains(&frame) => &HALF_DAMAGE,
+        Some(ACT_BURST_FALL_LAND) if (0.0..20.0).contains(&frame) => &HALF_DAMAGE,
+        Some(ACT_FULL_BURST) if (0.0..165.0).contains(&frame) => &FIFTH_DAMAGE,
+        Some(ACT_SPINNING_BURST) if (0.0..145.0).contains(&frame) => &FIFTH_DAMAGE,
+        _ => return core::ptr::null(),
+    };
+    core::ptr::from_ref(rule)
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +527,7 @@ struct PeerState {
     hatch_slot: u8,
     full_accel: bool,
     combo3_left_hand: bool,
+    air_dash_landed: bool,
 }
 
 impl PeerState {
@@ -433,6 +540,7 @@ impl PeerState {
             hatch_slot: HATCH_CLOSED,
             full_accel: false,
             combo3_left_hand: false,
+            air_dash_landed: false,
         }
     }
 }
@@ -444,9 +552,8 @@ static PEERS: PeerStates<PeerState> = PeerStates::new();
 // `combo3_from_left_hand`, `gauge::is_full_accel` -> `peer_is_full_accel`) NEVER re-enter
 // `LOCAL` or `PEERS` spinlocks and can NEVER deadlock!
 static SNAP_LOCAL_ACTOR: AtomicU32 = AtomicU32::new(0);
-static SNAP_LOCAL_ACTIVE_ID: AtomicU8 = AtomicU8::new(u8::MAX);
 static SNAP_LOCAL_HATCH: AtomicU8 = AtomicU8::new(HATCH_CLOSED);
-static SNAP_LOCAL_COMBO3_LEFT: AtomicBool = AtomicBool::new(false);
+static SNAP_LOCAL_AIR_DASH_LANDED: AtomicBool = AtomicBool::new(false);
 
 static SNAP_PEER_ACTOR: [AtomicU32; remote::PLAYER_COUNT] =
     [const { AtomicU32::new(0) }; remote::PLAYER_COUNT];
@@ -462,9 +569,11 @@ static SNAP_PEER_COMBO3_LEFT: [AtomicBool; remote::PLAYER_COUNT] =
 #[inline]
 fn sync_local_snap(b: &BattleState) {
     SNAP_LOCAL_ACTOR.store(b.actor, Ordering::Relaxed);
-    SNAP_LOCAL_ACTIVE_ID.store(b.active_id, Ordering::Relaxed);
     SNAP_LOCAL_HATCH.store(b.hatch_slot, Ordering::Relaxed);
-    SNAP_LOCAL_COMBO3_LEFT.store(b.combo3_left_hand, Ordering::Relaxed);
+    SNAP_LOCAL_AIR_DASH_LANDED.store(
+        b.active_id == ACT_AIR_DASH_SLASH && b.sub_phase == 1,
+        Ordering::Relaxed,
+    );
 }
 
 #[inline]
@@ -501,17 +610,10 @@ pub static POSITION: remote::PositionState = remote::PositionState {
     decode: decode_position_state,
 };
 
-unsafe extern "C" fn encode_action_state(actor: u32) -> u8 {
-    let local_actor = SNAP_LOCAL_ACTOR.load(Ordering::Relaxed);
-    if local_actor != 0
-        && local_actor == actor
-        && SNAP_LOCAL_ACTIVE_ID.load(Ordering::Relaxed) == ACT_COMBO_3
-        && SNAP_LOCAL_COMBO3_LEFT.load(Ordering::Relaxed)
-    {
-        1
-    } else {
-        0
-    }
+// Keep decoding the left-hand start sent by older peers. Local heavy
+// slashes now enter exclusively through the normal X chain.
+unsafe extern "C" fn encode_action_state(_: u32) -> u8 {
+    0
 }
 
 unsafe extern "C" fn decode_action_state(actor: u32, bits: u8) {
@@ -534,7 +636,7 @@ unsafe extern "C" fn encode_position_state(actor: u32) -> remote::PositionSample
         la != 0 && la == actor
     };
     let hatch_open = u8::from(is_local && SNAP_LOCAL_HATCH.load(Ordering::Relaxed) != HATCH_CLOSED);
-    let action_bits = u8::from(is_local && SNAP_LOCAL_COMBO3_LEFT.load(Ordering::Relaxed));
+    let action_bits = u8::from(is_local && SNAP_LOCAL_AIR_DASH_LANDED.load(Ordering::Relaxed)) << 1;
     remote::PositionSample {
         action: action_bits,
         weapon: (fa << 1) | hatch_open,
@@ -557,6 +659,7 @@ unsafe extern "C" fn decode_position_state(actor: u32, sample: remote::PositionS
         }
         if sample.action <= 7 {
             p.combo3_left_hand = (sample.action & 1) != 0;
+            p.air_dash_landed = (sample.action & 2) != 0;
         }
         sync_peer_snap(index, actor, Some(p));
     });
@@ -576,10 +679,7 @@ unsafe extern "C" fn peer_observe(local: u32) {
             .unwrap_or(0);
         let mut need_bind = false;
         let mut need_stop_fx = false;
-        let is_custom = actor != 0 && {
-            let (group, id) = unsafe { action::current(actor) };
-            action::custom(group, id)
-        };
+        let is_custom = actor != 0 && { axe_action(unsafe { action::current(actor) }).is_some() };
         PEERS.update(index, actor, |slot, _| {
             if actor == 0 {
                 if slot.is_some() {
@@ -614,7 +714,29 @@ unsafe extern "C" fn peer_observe(local: u32) {
     }
 }
 
+/// The converted effect and the follow-up animation share one entry frame.
+fn attack_followup(id: u8, full_accel: bool) -> Option<(u16, Fx)> {
+    match id {
+        ACT_DRAW_SLASH => Some((1401, Fx::DrawSlash)),
+        ACT_COMBO_2_FROM_DASH | ACT_COMBO_2_FROM_BURST => Some((1402, Fx::DashCombo2)),
+        ACT_DRAW_BURST if full_accel => Some((1404, Fx::DrawBurstFullAccel)),
+        ACT_DRAW_BURST => Some((1404, Fx::DrawBurstNormal)),
+        _ => None,
+    }
+}
+
+fn combo3_fx(left_hand: bool) -> Fx {
+    if left_hand {
+        Fx::LateSlashX3
+    } else {
+        Fx::SlashX3
+    }
+}
+
 unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
+    if !ACTIONS.contains(state) {
+        return;
+    }
     let Some(index) = (unsafe { Roster::current() }).and_then(|r| r.peer_index(actor)) else {
         return;
     };
@@ -624,6 +746,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
 
     enum PeerAction {
         None,
+        Level,
         Start {
             combo3_left: bool,
             full_accel: bool,
@@ -655,6 +778,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
         if starting {
             p.active_id = state;
             p.sub_phase = 0;
+            p.air_dash_landed = false;
             p.packed = None;
             p.hatch_slot = initial_hatch_slot(state);
             sync_peer_snap(index, actor, Some(p));
@@ -674,28 +798,41 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
                 return;
             }
         }
+        if state == ACT_AIR_DASH_SLASH && p.air_dash_landed && p.sub_phase != 1 {
+            p.sub_phase = 1;
+            p.hatch_slot = HATCH_CLOSING;
+            todo = PeerAction::AdvancePhase {
+                clip: 1023,
+                start: 0.0,
+                blend: 6.0,
+                emit_fx: None,
+            };
+            sync_peer_snap(index, actor, Some(p));
+            return;
+        }
+        if returning_upright(state, p.sub_phase, mf) {
+            todo = PeerAction::Level;
+        }
         if p.sub_phase == 0 && mf.complete() {
+            if let Some((clip, route)) = attack_followup(state, p.full_accel) {
+                p.sub_phase = 1;
+                todo = PeerAction::AdvancePhase {
+                    clip,
+                    start: route.start_frame(),
+                    blend: 0.0,
+                    emit_fx: Some(route),
+                };
+                sync_peer_snap(index, actor, Some(p));
+                return;
+            }
             match state {
-                ACT_DRAW_SLASH => {
-                    p.sub_phase = 1;
+                ACT_AIR_DASH_SLASH => {
+                    p.sub_phase = 2;
                     todo = PeerAction::AdvancePhase {
-                        clip: 1401,
-                        start: 20.0,
-                        blend: 0.0,
-                        emit_fx: Some(Fx::SlashX1),
-                    };
-                }
-                ACT_DRAW_BURST => {
-                    p.sub_phase = 1;
-                    todo = PeerAction::AdvancePhase {
-                        clip: 1404,
-                        start: 22.0,
-                        blend: 0.0,
-                        emit_fx: Some(if p.full_accel {
-                            Fx::BurstA1FullAccel
-                        } else {
-                            Fx::BurstA1Normal
-                        }),
+                        clip: 1022,
+                        start: 60.0,
+                        blend: 4.0,
+                        emit_fx: None,
                     };
                 }
                 ACT_DRAW_JET_DASH => {
@@ -704,16 +841,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
                         clip: 1025,
                         start: 8.0,
                         blend: 0.0,
-                        emit_fx: Some(Fx::DrawJetDash),
-                    };
-                }
-                ACT_COMBO_2_FROM_DASH => {
-                    p.sub_phase = 1;
-                    todo = PeerAction::AdvancePhase {
-                        clip: 1402,
-                        start: 24.0,
-                        blend: 0.0,
-                        emit_fx: Some(Fx::SlashX2),
+                        emit_fx: None,
                     };
                 }
                 ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO => {
@@ -757,6 +885,10 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
     }
     let new_packed = match todo {
         PeerAction::None => None,
+        PeerAction::Level => {
+            unsafe { movement::keep_upright(actor) };
+            None
+        }
         PeerAction::Start {
             combo3_left,
             full_accel,
@@ -770,23 +902,25 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             let (clip, start, blend) = initial_clip_start_blend(state, combo3_left);
             let packed = unsafe { motion::play(actor, clip, start, blend) };
             match state {
-                ACT_COMBO_1 => unsafe { fx::emit(actor, Fx::SlashX1) },
+                ACT_COMBO_1 => unsafe { fx::start_peer_loop(actor, Fx::SlashX1, index) },
                 ACT_COMBO_2 => unsafe { fx::emit(actor, Fx::SlashX2) },
-                ACT_COMBO_3 => unsafe { fx::emit(actor, Fx::SlashX3) },
+                ACT_COMBO_3 => unsafe { fx::emit(actor, combo3_fx(combo3_left)) },
+                ACT_LATE_SLAM => unsafe { fx::emit(actor, Fx::SlashX3) },
                 ACT_BURST_COMBO => unsafe {
-                    fx::emit(
+                    fx::start_peer_loop(
                         actor,
                         if full_accel {
                             Fx::BurstA1FullAccel
                         } else {
                             Fx::BurstA1Normal
                         },
+                        index,
                     )
                 },
                 ACT_RISING_SLASH => unsafe { fx::emit(actor, Fx::RisingA2) },
                 ACT_JET_DASH_START => unsafe { fx::emit(actor, Fx::JetDashStart) },
+                ACT_DRAW_JET_DASH => unsafe { fx::emit(actor, Fx::DrawJetDash) },
                 ACT_JET_DASH_LOOP => unsafe { fx::start_peer_loop(actor, Fx::JetDashLoop, index) },
-                ACT_CHARGED_DASH_START => unsafe { fx::emit(actor, Fx::ChargedDashStart) },
                 ACT_DASH_PIVOT => unsafe { fx::emit(actor, Fx::DashPivot) },
                 ACT_DASH_SLASH => unsafe { fx::emit(actor, Fx::DashSlash) },
                 ACT_HYPER_DASH_SLASH => unsafe {
@@ -829,8 +963,11 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             blend,
             emit_fx,
         } => {
+            if state == ACT_AIR_DASH_SLASH && clip == 1023 {
+                unsafe { action::start_weapon_state(actor) };
+            }
             let packed = unsafe { motion::play(actor, clip, start, blend) };
-            if let Some(route) = emit_fx {
+            if let Some(route) = emit_fx.filter(|_| packed.is_some()) {
                 if matches!(
                     route,
                     Fx::AirBurstDive | Fx::JetDashLoop | Fx::BurnerNormal | Fx::BurnerFullAccel
@@ -872,7 +1009,6 @@ struct BattleState {
     phase_timer: f32,
     hit_mask: u32,
     se_mask: u8,
-    fx_mask: u8,
     loop_fx_timer: f32,
     loop_fx_tracked: bool,
     air_vel_y: f32,
@@ -880,7 +1016,6 @@ struct BattleState {
     air_lockout_timer: f32,
     air_queued_cmd: u8,
     hatch_slot: u8,
-    dash_ticks: f32,
     dash_stick_idle_frames: f32,
     /// Double-tap left-stick detector (0.5s window).
     flick: StickFlick,
@@ -888,36 +1023,26 @@ struct BattleState {
     ukemi: UkemiRecovery,
     /// Pre-input buffered during drawn Roll `(1, 6)`.
     roll_buf: BufferedInput,
-    /// `R` tap detector inside `ACT_JET_DASH_LOOP` & `ACT_CHARGED_DASH_START`.
+    pending_pair: Option<PendingPair>,
+    /// R tap detector during the jet dash loop.
     r_released_since_entry: bool,
     r_tap_armed: bool,
     r_dash_tap_timer: f32,
-    r_consumed: bool,
-    /// Hold timers for `X` (1.2x Charge), `A` (1.2x A1/A2/Charge), and neutral `X+A` (0.80x Charge).
-    x_hold_frames: f32,
+    /// Separate the A-chain speed bonus from the X+A charge inputs.
     a_hold_frames: f32,
     xa_hold_frames: f32,
-    /// Dash, motion-rate, MV multiplier, and charge conversion flags.
-    charged_dash: bool,
-    auto_charge_from_charged_dash: bool,
+    /// Motion rate and charge conversion.
     action_speed_mult: f32,
     next_action_speed: f32,
-    charge_speed_mult: f32,
-    next_charge_speed: f32,
-    charge_mv_mult: f32,
-    next_charge_mv_mult: f32,
-    charge_auto_release: bool,
-    next_charge_auto_release: bool,
-    charge_from_neutral_xa: bool,
-    next_charge_from_neutral_xa: bool,
-    charge_r_hold_frames: f32,
+    charge_zr_hold_frames: f32,
     charge_hatch_opened: bool,
     charge_stage: u8,
     charge_full_ready: bool,
     charge_loop_timer: f32,
     charge_convert_spinning: bool,
-    /// Half-distance Hyper Dash (from X2/X3/A2) & Ground Dash root-motion damping.
+    /// Ground cancels use half the normal 1414 travel.
     hyper_half_dist: bool,
+    spin_turn: SpinTurn,
     next_hyper_half_dist: bool,
     prev_pos: [f32; 3],
     mv_mult: f32,
@@ -932,14 +1057,10 @@ struct BattleState {
     /// 2-phase Continuous Pivot (`1412`) tracking (Phase 1 <= 30° gradual, Phase 2 <= 60° snap).
     pivot_phase1_turned: i32,
     pivot_phase2_done: bool,
-    /// Hand-continuity flag when entering X3 (`1403`) from A2 or late X2 recovery (`start=26`, Left Hand).
-    combo3_left_hand: bool,
-    next_combo3_left_hand: bool,
     entered_from_neutral: bool,
     next_from_neutral: bool,
     entered_as_draw_lunge: bool,
     next_draw_lunge: bool,
-    a2_x3_queued: bool,
     next_blend: f32,
     buf_cmd: BufferedInput,
     buf_ttl: f32,
@@ -952,44 +1073,32 @@ const INIT: BattleState = BattleState {
     phase_timer: 0.0,
     hit_mask: 0,
     se_mask: 0,
-    fx_mask: 0,
     loop_fx_timer: 0.0,
     loop_fx_tracked: false,
     air_vel_y: 0.0,
     air_lockout_timer: 0.0,
     air_queued_cmd: 0,
     hatch_slot: HATCH_CLOSED,
-    dash_ticks: 0.0,
     dash_stick_idle_frames: 0.0,
     flick: StickFlick::EMPTY,
     ukemi: INIT_UKEMI,
     roll_buf: BufferedInput::None,
+    pending_pair: None,
     r_released_since_entry: false,
     r_tap_armed: false,
     r_dash_tap_timer: 0.0,
-    r_consumed: false,
-    x_hold_frames: 0.0,
     a_hold_frames: 0.0,
     xa_hold_frames: 0.0,
-    charged_dash: false,
-    auto_charge_from_charged_dash: false,
     action_speed_mult: 1.0,
     next_action_speed: 1.0,
-    charge_speed_mult: 1.0,
-    next_charge_speed: 1.0,
-    charge_mv_mult: 1.0,
-    next_charge_mv_mult: 1.0,
-    charge_auto_release: false,
-    next_charge_auto_release: false,
-    charge_from_neutral_xa: false,
-    next_charge_from_neutral_xa: false,
-    charge_r_hold_frames: 0.0,
+    charge_zr_hold_frames: 0.0,
     charge_hatch_opened: false,
     charge_stage: 0,
     charge_full_ready: false,
     charge_loop_timer: 0.0,
     charge_convert_spinning: false,
     hyper_half_dist: false,
+    spin_turn: SpinTurn::IDLE,
     next_hyper_half_dist: false,
     prev_pos: [0.0; 3],
     mv_mult: 1.0,
@@ -1002,13 +1111,10 @@ const INIT: BattleState = BattleState {
     gradual_turn_accum: 0.0,
     pivot_phase1_turned: 0,
     pivot_phase2_done: false,
-    combo3_left_hand: false,
-    next_combo3_left_hand: false,
     entered_from_neutral: false,
     next_from_neutral: false,
     entered_as_draw_lunge: false,
     next_draw_lunge: false,
-    a2_x3_queued: false,
     next_blend: 0.0,
     buf_cmd: BufferedInput::None,
     buf_ttl: 0.0,
@@ -1017,6 +1123,7 @@ const INIT: BattleState = BattleState {
 static LOCAL: Shared<BattleState> = Shared::new(INIT);
 
 pub fn begin_hunt(actor: u32) {
+    media::clear_contacts();
     unsafe { fx::stop_all_loops() };
     LOCAL.with(|b| {
         *b = BattleState { actor, ..INIT };
@@ -1048,11 +1155,6 @@ pub fn combo3_from_left_hand(actor: u32) -> bool {
     if actor == 0 {
         return false;
     }
-    let local_actor = SNAP_LOCAL_ACTOR.load(Ordering::Relaxed);
-    if local_actor != 0 && local_actor == actor {
-        return SNAP_LOCAL_ACTIVE_ID.load(Ordering::Relaxed) == ACT_COMBO_3
-            && SNAP_LOCAL_COMBO3_LEFT.load(Ordering::Relaxed);
-    }
     for index in 0..remote::PLAYER_COUNT {
         if SNAP_PEER_ACTOR[index].load(Ordering::Relaxed) == actor {
             return SNAP_PEER_ACTIVE_ID[index].load(Ordering::Relaxed) == ACT_COMBO_3
@@ -1067,18 +1169,16 @@ fn initial_clip_start_blend(id: u8, combo3_left_hand: bool) -> (u16, f32, f32) {
     match id {
         ACT_COMBO_1 => (1401, 0.0, 8.0),
         ACT_COMBO_2 => (1402, 0.0, 4.0),
-        ACT_COMBO_3 => {
-            if combo3_left_hand {
-                (1403, 26.0, 10.0) // From A2 (f88+) or late X2 (f99+): blends smoothly into L-hand swing!
-            } else {
-                (1403, 0.0, 4.0) // From X2 (f58..99): starts at f0 in Right Hand (joint 12)!
-            }
-        }
+        ACT_LATE_SLAM => (1455, 0.0, 6.0),
+        ACT_COMBO_3 => (
+            1403,
+            combo3_fx(combo3_left_hand).start_frame(),
+            if combo3_left_hand { 10.0 } else { 4.0 },
+        ),
         ACT_DRAW_SLASH => (1440, 0.0, 4.0),
         ACT_BURST_COMBO => (1404, 0.0, 8.0),
         ACT_RISING_SLASH => (1405, 0.0, 4.0),
         ACT_JET_DASH_START => (1025, 0.0, 6.0),
-        ACT_CHARGED_DASH_START => (1028, 0.0, 6.0),
         ACT_DASH_PIVOT => (1412, 0.0, 4.0),
         ACT_JET_DASH_LOOP => (1026, 0.0, 2.0),
         ACT_JET_DASH_BRAKE => (1027, 0.0, 4.0),
@@ -1090,12 +1190,14 @@ fn initial_clip_start_blend(id: u8, combo3_left_hand: bool) -> (u16, f32, f32) {
         ACT_BACK_AVOID => (1421, 0.0, 4.0),
         ACT_JET_JUMP => (1021, 0.0, 6.0),
         ACT_DASH_FALL => (1407, 0.0, 4.0),
-        ACT_AIR_DASH_SLASH | ACT_GROUND_DASH_SLASH => (1451, 0.0, 4.0),
+        ACT_AIR_DASH_SLASH => (1451, 0.0, 4.0),
+        ACT_GROUND_DASH_SLASH => (1453, 0.0, 4.0),
         ACT_BURST_FALL_LOOP => (1409, 0.0, 4.0),
         ACT_BURST_FALL_LAND => (1411, 0.0, 2.0),
         ACT_FULL_ACCEL => (1422, 0.0, 4.0),
         ACT_SPINNING_BURST => (1452, 0.0, 6.0),
         ACT_COMBO_2_FROM_DASH => (1443, 0.0, 4.0),
+        ACT_COMBO_2_FROM_BURST => (1454, 0.0, 6.0),
         ACT_DRAW_BURST => (1441, 0.0, 4.0),
         ACT_DRAW_JET_DASH => (1442, 0.0, 4.0),
         _ => (1001, 0.0, 6.0),
@@ -1142,6 +1244,35 @@ unsafe fn set_hatch(actor: u32, new_slot: u8, b: &mut BattleState) {
     }
 }
 
+// Keep GU's terrain alignment through the attack. Allow up to 60 motion
+// frames for GU to ease pitch and roll out before drawn idle takes over.
+fn returning_upright(id: u8, phase: u8, mf: MotionFrame) -> bool {
+    match id {
+        ACT_GROUND_DASH_SLASH => mf.frame >= 40.0,
+        ACT_AIR_DASH_SLASH => phase == 1, // 1023, after floor contact
+        ACT_JET_JUMP => phase == 2,
+        ACT_DASH_FALL => phase == 1 && mf.frame >= 54.0,
+        ACT_COMBO_1
+        | ACT_COMBO_2
+        | ACT_COMBO_3
+        | ACT_LATE_SLAM
+        | ACT_DRAW_SLASH
+        | ACT_BURST_COMBO
+        | ACT_RISING_SLASH
+        | ACT_DASH_SLASH
+        | ACT_HYPER_DASH_SLASH
+        | ACT_FULL_BURST
+        | ACT_BACK_AVOID
+        | ACT_BURST_FALL_LAND
+        | ACT_FULL_ACCEL
+        | ACT_SPINNING_BURST
+        | ACT_COMBO_2_FROM_DASH
+        | ACT_COMBO_2_FROM_BURST
+        | ACT_DRAW_BURST => mf.end > 0.0 && mf.frame >= 48.0 && mf.end - mf.frame <= 60.0,
+        _ => false,
+    }
+}
+
 unsafe fn start_movement(actor: u32, id: u8) {
     if matches!(id, ACT_DASH_FALL | ACT_AIR_DASH_SLASH | ACT_BURST_FALL_LOOP) {
         unsafe { action::start_airborne_weapon_state(actor) };
@@ -1150,8 +1281,11 @@ unsafe fn start_movement(actor: u32, id: u8) {
     unsafe { action::start_weapon_state(actor) };
     if matches!(
         id,
-        ACT_JET_DASH_START | ACT_DRAW_JET_DASH | ACT_CHARGED_DASH_START
-            | ACT_JET_DASH_LOOP | ACT_DASH_PIVOT | ACT_JET_DASH_BRAKE
+        ACT_JET_DASH_START
+            | ACT_DRAW_JET_DASH
+            | ACT_JET_DASH_LOOP
+            | ACT_DASH_PIVOT
+            | ACT_JET_DASH_BRAKE
     ) {
         unsafe { movement::keep_upright(actor) };
     }
@@ -1161,8 +1295,8 @@ unsafe fn start_movement(actor: u32, id: u8) {
 fn hit_profile_for(id: u8) -> (f32, f32) {
     match id {
         ACT_COMBO_1 | ACT_DRAW_SLASH => (25.0, 0.0),
-        ACT_COMBO_2 | ACT_COMBO_2_FROM_DASH => (15.0, 0.0),
-        ACT_COMBO_3 => (40.0, 0.0),
+        ACT_COMBO_2 | ACT_COMBO_2_FROM_DASH | ACT_COMBO_2_FROM_BURST => (15.0, 0.0),
+        ACT_COMBO_3 | ACT_LATE_SLAM => (40.0, 0.0),
         ACT_BURST_COMBO | ACT_DRAW_BURST => (5.0 / 3.0, 10.0 / 3.0), // 3 hits -> total (+5, +10)
         ACT_RISING_SLASH => (5.0, 5.0),                              // 2 hits -> total (+10, +10)
         ACT_DASH_SLASH => (30.0, 0.0),
@@ -1225,12 +1359,30 @@ unsafe fn steer_towards_stick(actor: u32, max_turn_units: i32) {
     unsafe { snap_turn_clamped(actor, max_turn_units) };
 }
 
-// The imported normal evade windows use +6/+10. Jet Jump has its own +5/+10.
-unsafe fn evade_bonus_frames(actor: u32) -> f32 {
-    match unsafe { hunter::evasion_level(actor) } {
-        2.. => 10.,
-        1 => 6.,
-        _ => 0.,
+/// GU scene frames. Only the evade clock scales with Evasion. Keep the
+/// original push protection independent of the attack's animation speed.
+unsafe fn grant_entry_protection(actor: u32, id: u8) {
+    let (base, push) = match id {
+        ACT_DASH_PIVOT => (18.0, 25.0),
+        ACT_BACK_AVOID => (28.0, 37.0),
+        ACT_JET_JUMP => (18.0, 18.0),
+        ACT_GROUND_DASH_SLASH | ACT_AIR_DASH_SLASH => (18.0, 22.0),
+        ACT_BURST_FALL_LOOP => (18.0, 0.0),
+        ACT_HYPER_DASH_SLASH => (18.0, 72.0),
+        ACT_FULL_ACCEL => return unsafe { movement::grant_evade_invulnerability(actor, 30.0) },
+        ACT_SPINNING_BURST => return unsafe { movement::grant_body_push_ignore(actor, 145.0) },
+        _ => return,
+    };
+    let bonus = match unsafe { hunter::evasion_level(actor) } {
+        2.. => 20.0,
+        1 => 10.0,
+        _ => 0.0,
+    };
+    unsafe {
+        movement::grant_evade_invulnerability(actor, base + bonus);
+        if push > 0.0 {
+            movement::grant_body_push_ignore(actor, push);
+        }
     }
 }
 
@@ -1245,7 +1397,6 @@ fn sustains_super_armor(id: u8) -> bool {
         id,
         ACT_RISING_SLASH
             | ACT_JET_DASH_START
-            | ACT_CHARGED_DASH_START
             | ACT_DRAW_JET_DASH
             | ACT_JET_DASH_LOOP
             | ACT_DASH_PIVOT
@@ -1269,6 +1420,53 @@ fn shape_for_accel(actor: u32, normal: usize, accel: usize) -> usize {
         accel
     } else {
         normal
+    }
+}
+
+/// One stick sample per spin. Use the motion playhead so hitstop and
+/// duplicate dispatches cannot spend a second turn on the same frame.
+#[derive(Clone, Copy)]
+struct SpinTurn {
+    start: f32,
+    delta: i32,
+    applied: i32,
+}
+
+impl SpinTurn {
+    const IDLE: Self = Self {
+        start: 0.,
+        delta: 0,
+        applied: 0,
+    };
+
+    unsafe fn sample(actor: u32, start: f32) -> Self {
+        const LIMIT: i32 = 0x0aab; // 15 degrees
+        let rel = unsafe { movement::attack_turn_yaw(actor) }.unwrap_or(0);
+        let delta = -(rel as i16 as i32);
+        Self {
+            start,
+            delta: delta.clamp(-LIMIT, LIMIT),
+            applied: 0,
+        }
+    }
+
+    unsafe fn advance(&mut self, actor: u32, frame: f32) {
+        let t = ((frame - self.start) / 6.).clamp(0., 1.);
+        let total = (self.delta as f32 * (t * t * (3. - 2. * t))) as i32;
+        if total != self.applied {
+            unsafe { movement::turn(actor, (total - self.applied) as u16) };
+            self.applied = total;
+        }
+    }
+
+    unsafe fn update(&mut self, actor: u32, frame: f32) {
+        unsafe { self.advance(actor, frame) };
+        for at in [18., 38.] {
+            if self.start < at && frame >= at {
+                *self = unsafe { Self::sample(actor, at) };
+                unsafe { self.advance(actor, frame) };
+            }
+        }
     }
 }
 
@@ -1330,6 +1528,11 @@ unsafe fn apply_motion_rate(actor: u32, rate: f32, b: &mut BattleState) {
     }
 }
 
+// Allow a longer transition as the axe starts to turn back during recovery.
+fn chain_blend(frame: f32, start: f32) -> f32 {
+    4.0 + (frame - start).clamp(0.0, 8.0) * 0.5
+}
+
 /// Enter a custom action with an optional custom blend.
 unsafe fn enter_next(actor: u32, id: u8, blend_override: f32, b: &mut BattleState) -> bool {
     b.next_blend = blend_override;
@@ -1341,38 +1544,65 @@ unsafe fn enter_next(actor: u32, id: u8, blend_override: f32, b: &mut BattleStat
         if b.actor != 0 { b.actor } else { actor },
         Ordering::Relaxed,
     );
-    SNAP_LOCAL_ACTIVE_ID.store(id, Ordering::Relaxed);
+    SNAP_LOCAL_AIR_DASH_LANDED.store(false, Ordering::Relaxed);
     SNAP_LOCAL_HATCH.store(initial_hatch_slot(id), Ordering::Relaxed);
-    SNAP_LOCAL_COMBO3_LEFT.store(
-        id == ACT_COMBO_3 && b.next_combo3_left_hand,
-        Ordering::Relaxed,
-    );
     unsafe { action::enter(actor, id) }
 }
 
-/// Enter Burst Charge (`1415` or `1418`) with explicit charge speed (`0.80x` / `1.20x` / `1.50x`),
-/// attack MV multiplier (`1.0x` standard / `1.15x` Charged Dash), auto-release flag, and neutral `X+A` flag.
-#[allow(clippy::too_many_arguments)]
-unsafe fn enter_charge(
-    actor: u32,
-    use_combo_1418: bool,
-    speed_mult: f32,
-    mv_mult: f32,
-    auto_release: bool,
-    from_neutral_xa: bool,
-    blend: f32,
-    b: &mut BattleState,
-) -> bool {
-    b.next_charge_speed = speed_mult;
-    b.next_charge_mv_mult = mv_mult;
-    b.next_charge_auto_release = auto_release;
-    b.next_charge_from_neutral_xa = from_neutral_xa;
-    let target = if use_combo_1418 {
-        ACT_BURST_CHARGE_COMBO
+/// A ground cancel uses the same window for both dash attacks. Neutral
+/// and active jet dashes enter the full-distance spin separately.
+unsafe fn chain_dash(actor: u32, attack: DashAttack, b: &mut BattleState) -> bool {
+    match attack {
+        DashAttack::Slash if b.active_id != ACT_GROUND_DASH_SLASH => {
+            gauge::spend_attack_fuel(10.0)
+                && unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) }
+        }
+        DashAttack::Spin if b.active_id != ACT_HYPER_DASH_SLASH => unsafe {
+            enter_spin(actor, SpinEntry::Chain, b)
+        },
+        _ => false,
+    }
+}
+
+enum SpinEntry {
+    Direct,
+    Chain,
+    ChargeCancel,
+}
+
+unsafe fn enter_spin(actor: u32, entry: SpinEntry, b: &mut BattleState) -> bool {
+    // Both charges already spent 30 fuel on entry.
+    if !matches!(entry, SpinEntry::ChargeCancel) && !gauge::spend_attack_fuel(20.0) {
+        return false;
+    }
+    b.next_hyper_half_dist = matches!(entry, SpinEntry::Chain);
+    let blend = if matches!(entry, SpinEntry::Direct) {
+        4.0
     } else {
-        ACT_BURST_CHARGE
+        6.0
     };
-    unsafe { enter_next(actor, target, blend, b) }
+    unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, blend, b) }
+}
+
+fn charge_rate(id: u8) -> f32 {
+    if id == ACT_BURST_CHARGE_COMBO {
+        1.20
+    } else {
+        0.80
+    }
+}
+
+/// Release the private action only after GU accepts the roll or moving sheathe.
+unsafe fn leave_for_ground_action(actor: u32, b: &mut BattleState) {
+    unsafe {
+        fx::stop_loops();
+        set_hatch(actor, HATCH_CLOSED, b);
+    }
+    b.active_id = u8::MAX;
+    b.roll_buf = BufferedInput::None;
+    b.buf_cmd = BufferedInput::None;
+    b.buf_ttl = 0.0;
+    b.r_tap_armed = false;
 }
 
 /// Enter GU native directional drawn roll (`1011`/`1012`/`1013`) if player has evade stamina.
@@ -1382,66 +1612,53 @@ unsafe fn try_roll_cancel(actor: u32, b: &mut BattleState) -> bool {
     }
     let rel_yaw = unsafe { movement::attack_turn_yaw(actor) }.unwrap_or(0);
     if unsafe { motion::ROLL.enter(actor, rel_yaw) } {
-        unsafe {
-            fx::stop_loops();
-            set_hatch(actor, HATCH_CLOSED, b);
-        }
-        b.active_id = u8::MAX;
-        b.charged_dash = false;
-        b.auto_charge_from_charged_dash = false;
-        b.roll_buf = BufferedInput::None;
-        b.buf_cmd = BufferedInput::None;
-        b.buf_ttl = 0.0;
+        unsafe { leave_for_ground_action(actor, b) };
         return true;
     }
     false
 }
 
-/// Update continuous hold timers for `X`, `A`, and neutral `X+A` using raw 60Hz elapsed time.
+/// Count one uninterrupted press. Releasing a modifier must not start a new hold.
 fn update_hold_timers(pad: &RawPad, raw_dt: f32, b: &mut BattleState) {
     use PadButton::*;
-    if pad.held(Zl) {
-        b.x_hold_frames = 0.0;
-        b.a_hold_frames = 0.0;
-        b.xa_hold_frames = 0.0;
-        return;
-    }
-    if pad.held(X) && !pad.held(A) {
-        b.x_hold_frames = (b.x_hold_frames + raw_dt).min(120.0);
-    } else {
-        b.x_hold_frames = 0.0;
-    }
-    if pad.held(A) && !pad.held(X) {
-        b.a_hold_frames = (b.a_hold_frames + raw_dt).min(120.0);
-    } else {
-        b.a_hold_frames = 0.0;
-    }
-    if pad.held(X) && pad.held(A) && !pad.held(R) {
-        b.xa_hold_frames = (b.xa_hold_frames + raw_dt).min(120.0);
-    } else {
-        b.xa_hold_frames = 0.0;
-    }
+    let unmodified = !pad.held(Zl) && !pad.held(R);
+    let held_for = |previous: f32, held: bool, pressed: bool| {
+        if !unmodified || !held {
+            0.0
+        } else if pressed {
+            raw_dt
+        } else if previous > 0.0 {
+            (previous + raw_dt).min(120.0)
+        } else {
+            0.0
+        }
+    };
+    b.a_hold_frames = held_for(b.a_hold_frames, pad.held(A) && !pad.held(X), pad.pressed(A));
+    b.xa_hold_frames = held_for(
+        b.xa_hold_frames,
+        pad.held(X) && pad.held(A),
+        pad.pressed(X) || pad.pressed(A),
+    );
 }
 
 /// Capture new button edges & double-tap stick flicks into our preceding input buffer.
 /// - Global Swap: `R + A` = `Buf::BackAvoid`, `R + B` = `Buf::JetJump`!
 /// - `Select` (Full Accel) is NEVER buffered inside attacks (cannot cancel recovery!).
-fn latch_input(
-    _actor: u32,
-    _input: &Input,
-    pad: &RawPad,
-    dt: f32,
-    stick_double_tapped: bool,
-    b: &mut BattleState,
-) {
+fn latch_input(pad: &RawPad, dt: f32, stick_double_tapped: bool, b: &mut BattleState) {
     use BufferedInput as Buf;
     use PadButton::*;
 
-    if b.buf_ttl > 0.0 {
-        b.buf_ttl -= dt;
-        if b.buf_ttl <= 0.0 {
+    // Only a fresh edge can fill the buffer. A new hold may begin more than
+    // 22 frames before its window, but enter_next consumes it exactly once.
+    b.buf_ttl = (b.buf_ttl - dt).max(0.0);
+    if b.buf_ttl == 0.0 {
+        let still_held = match (b.active_id, b.buf_cmd) {
+            (ACT_BURST_COMBO | ACT_DRAW_BURST, Buf::A) => b.a_hold_frames > 0.0,
+            (ACT_DASH_SLASH | ACT_RISING_SLASH, Buf::XA) => b.xa_hold_frames > 0.0,
+            _ => false,
+        };
+        if !still_held {
             b.buf_cmd = Buf::None;
-            b.buf_ttl = 0.0;
         }
     }
 
@@ -1454,23 +1671,20 @@ fn latch_input(
     let r_p = pad.pressed(R);
     let r_any = r || r_p;
     let x = pad.pressed(X);
-    let y = pad.pressed(Y);
     let a = pad.pressed(A);
     let b_btn = pad.pressed(B);
     let xa = (pad.held(X) && a) || (pad.held(A) && x);
 
-    let next = if (r_any && a) || (pad.held(A) && r_p) {
+    let next = if pad.spin_pressed() && ground_commands(b.active_id, b.sub_phase) {
+        Some(Buf::Dash(DashAttack::Spin))
+    } else if (r_any && a) || (pad.held(A) && r_p) {
         Some(Buf::BackAvoid)
     } else if (r_any && b_btn) || (pad.held(B) && r_p) {
         Some(Buf::JetJump)
-    } else if (r_any && (x || y)) || ((pad.held(X) || pad.held(Y)) && r_p) {
-        Some(Buf::AirDashSlash)
+    } else if pad.dash_slash_pressed() {
+        Some(Buf::Dash(DashAttack::Slash))
     } else if stick_double_tapped {
-        if r_any {
-            Some(Buf::JetDashCharged)
-        } else {
-            Some(Buf::JetDashNormal)
-        }
+        Some(Buf::JetDash)
     } else if xa && !r_any {
         Some(Buf::XA)
     } else if a && !r_any {
@@ -1493,12 +1707,7 @@ fn latch_input(
 unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     let blend_override = b.next_blend;
     let action_speed = b.next_action_speed;
-    let charge_speed = b.next_charge_speed;
-    let charge_mv = b.next_charge_mv_mult;
-    let charge_auto = b.next_charge_auto_release;
-    let charge_neutral = b.next_charge_from_neutral_xa;
     let mv_mult = b.next_mv_mult;
-    let combo3_left = b.next_combo3_left_hand;
     let from_neutral = b.next_from_neutral;
     let draw_lunge = b.next_draw_lunge;
     let free_360 = b.next_free_360_turn;
@@ -1506,12 +1715,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
 
     b.next_blend = 0.0;
     b.next_action_speed = 1.0;
-    b.next_charge_speed = 1.0;
-    b.next_charge_mv_mult = 1.0;
-    b.next_charge_auto_release = false;
-    b.next_charge_from_neutral_xa = false;
     b.next_mv_mult = 1.0;
-    b.next_combo3_left_hand = false;
     b.next_from_neutral = false;
     b.next_draw_lunge = false;
     b.next_free_360_turn = false;
@@ -1519,6 +1723,8 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
 
     b.actor = actor;
     b.active_id = id;
+    b.buf_cmd = BufferedInput::None;
+    b.buf_ttl = 0.0;
     b.entered_from_neutral = from_neutral;
     b.entered_as_draw_lunge = id == ACT_DASH_SLASH && draw_lunge;
     b.free_360_turn = free_360;
@@ -1533,7 +1739,6 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.phase_timer = 0.0;
     b.hit_mask = 0;
     b.se_mask = 0;
-    b.fx_mask = 0;
     b.loop_fx_timer = 0.0;
     b.loop_fx_tracked = false;
     unsafe { fx::stop_loops() };
@@ -1541,12 +1746,10 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.r_released_since_entry = !pad.held(PadButton::R);
     b.r_tap_armed = false;
     b.r_dash_tap_timer = 0.0;
-    b.r_consumed = false;
-    b.a2_x3_queued = false;
     b.air_lockout_timer = 0.0;
     b.air_queued_cmd = 0;
     b.roll_buf = BufferedInput::None;
-    b.charge_r_hold_frames = 0.0;
+    b.charge_zr_hold_frames = 0.0;
     b.charge_hatch_opened = false;
     b.charge_stage = 0;
     b.charge_full_ready = false;
@@ -1555,50 +1758,6 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     unsafe { set_hatch(actor, initial_hatch_slot(id), b) };
     b.action_speed_mult = action_speed;
     b.mv_mult = mv_mult;
-    b.charge_speed_mult = if matches!(id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO) {
-        charge_speed
-    } else {
-        1.0
-    };
-    b.charge_mv_mult = if matches!(id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO) {
-        charge_mv
-    } else {
-        1.0
-    };
-    b.charge_auto_release = if matches!(id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO) {
-        charge_auto
-    } else {
-        false
-    };
-    b.charge_from_neutral_xa = if matches!(id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO) {
-        charge_neutral
-    } else {
-        false
-    };
-    b.combo3_left_hand = id == ACT_COMBO_3 && combo3_left;
-
-    match id {
-        ACT_JET_DASH_START | ACT_DRAW_JET_DASH | ACT_DASH_PIVOT => {
-            b.charged_dash = false;
-            b.dash_ticks = 0.0;
-        }
-        ACT_CHARGED_DASH_START => {
-            b.charged_dash = true;
-            b.dash_ticks = 0.0;
-        }
-        ACT_JET_DASH_LOOP => {
-            b.dash_ticks = 0.0;
-        }
-        ACT_DASH_SLASH => {
-            // Preserve `auto_charge_from_charged_dash` when entered from Charged Dash tap-R
-            b.charged_dash = false;
-        }
-        _ => {
-            b.charged_dash = false;
-            b.auto_charge_from_charged_dash = false;
-        }
-    }
-
     let (hit_fuel, hit_accel) = hit_profile_for(id);
     gauge::set_hit_profile(hit_fuel, hit_accel);
     gauge::set_charge_primed_spin(false);
@@ -1616,7 +1775,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     // - Burst Charge: ZERO turning! Post-charge release (`1420`/`1452`): ±60° (`0x2AAB`).
     // - Back Avoid (`1421`): Left stick directly sets hunter's FACING (`stick_world`)!
     // - `ACT_DASH_PIVOT` (`1412`): ZERO startup snap (2-phase turn inside `tick_custom`: 0..0.2s 30° smooth + 60° snap!).
-    // - `ACT_GROUND_DASH_SLASH` / `ACT_AIR_DASH_SLASH` (`1451`): Full 360° Left Stick direction!
+    // - `ACT_GROUND_DASH_SLASH` / `ACT_AIR_DASH_SLASH` (`1453` / `1451`): Full 360° Left Stick direction!
     // - X2 max `±45°` (`0x2000`), OR from Roll: `360°` WITH smooth `0.2s` (`12f`) turn cushion!
     // - X3 max `±45°` (`0x2000`) gradual over `0.2–0.3s` (`15f`) before swing!
     // - A2 max `±90°` (`0x4000`, or `360°` from Roll!) gradual over `0.35s` (`21f`) before swing!
@@ -1626,7 +1785,6 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         | ACT_JET_DASH_LOOP
         | ACT_JET_DASH_BRAKE
         | ACT_DASH_PIVOT => {}
-        ACT_DASH_SLASH if b.auto_charge_from_charged_dash => {}
         ACT_DASH_SLASH if b.entered_as_draw_lunge => {
             if let Some(stick_world) = unsafe { world_stick_yaw(actor) } {
                 unsafe { movement::set_facing(actor, stick_world) };
@@ -1637,11 +1795,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
                 unsafe { movement::set_facing(actor, stick_world) };
             }
         }
-        ACT_JET_DASH_START
-        | ACT_CHARGED_DASH_START
-        | ACT_DRAW_JET_DASH
-        | ACT_AIR_DASH_SLASH
-        | ACT_GROUND_DASH_SLASH => {
+        ACT_JET_DASH_START | ACT_DRAW_JET_DASH | ACT_AIR_DASH_SLASH | ACT_GROUND_DASH_SLASH => {
             if let Some(stick_world) = unsafe { world_stick_yaw(actor) } {
                 unsafe { movement::set_facing(actor, stick_world) };
             }
@@ -1649,6 +1803,8 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         ACT_FULL_BURST | ACT_SPINNING_BURST => {
             unsafe { snap_turn_clamped(actor, 0x2AAB) };
         }
+        ACT_HYPER_DASH_SLASH => b.spin_turn = unsafe { SpinTurn::sample(actor, 0.) },
+        ACT_COMBO_2_FROM_BURST => {} // Keep the planted pivot in the authored facing.
         ACT_COMBO_2 | ACT_COMBO_2_FROM_DASH => {
             if b.free_360_turn {
                 // Roll -> X2 has 360° range WITH smooth 0.2s (`12f`) pre-swing turn cushion!
@@ -1658,7 +1814,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
                 unsafe { snap_turn_clamped(actor, 0x2000) };
             }
         }
-        ACT_COMBO_3 => {
+        ACT_COMBO_3 | ACT_LATE_SLAM => {
             // Max 45° (`0x2000`) smoothly transitioning over ~0.25s (`15f`) before swing!
             unsafe { begin_gradual_turn(actor, 0x2000, 15.0, b) };
         }
@@ -1675,31 +1831,19 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         }
     }
 
-    // Compute motion speed rate BEFORE and AFTER `motion::play` so GU never runs a frame at 1.0x!
-    // - `1026` (100% native 528cm stride) plays @ `0.85x` Normal (20.4 cm/f matches 1025 exit!) / `1.02x` Charged (`1.2x` faster!).
-    // - Air A `1409` hover startup @ `1.45x` (~0.12s faster, right in 0.1–0.2s window!).
-    // - A2 -> X3 plays @ `1.2x` (`b.action_speed_mult`).
-    // - Charge (`0.80x` Neutral X+A / `1.20x` Hold X & Hold A / `1.50x` Charged Dash tap-R!).
+    // Set the rate before and after starting the clip. At 0.85x the loop
+    // matches the exit velocity of 1025 without changing its stride.
     let base_rate = match id {
-        ACT_JET_DASH_START | ACT_DRAW_JET_DASH => 1.0,
-        ACT_CHARGED_DASH_START => 1.0,
-        ACT_DASH_PIVOT => 1.0,
-        ACT_JET_DASH_LOOP => {
-            if b.charged_dash {
-                1.02
-            } else {
-                0.85
-            }
-        }
+        ACT_JET_DASH_LOOP => 0.85,
         ACT_BURST_FALL_LOOP => 1.45,
-        ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO => b.charge_speed_mult,
-        ACT_RISING_SLASH | ACT_COMBO_3 => b.action_speed_mult,
+        ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO => charge_rate(id),
+        ACT_RISING_SLASH => b.action_speed_mult,
         _ => 1.0,
     };
     let final_rate = base_rate * gauge::speed_rate();
     unsafe { apply_motion_rate(actor, final_rate, b) };
 
-    let (clip, start_frame, default_blend) = initial_clip_start_blend(id, b.combo3_left_hand);
+    let (clip, start_frame, default_blend) = initial_clip_start_blend(id, false);
     let blend = if blend_override > 0.0 {
         blend_override
     } else {
@@ -1715,13 +1859,14 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         ACT_COMBO_1
         | ACT_COMBO_2
         | ACT_COMBO_2_FROM_DASH
+        | ACT_COMBO_2_FROM_BURST
         | ACT_DRAW_SLASH
         | ACT_BURST_COMBO
         | ACT_DRAW_BURST
         | ACT_DASH_SLASH => unsafe {
             hunter::grant_super_armor(actor, 70.0);
         },
-        ACT_COMBO_3 => unsafe {
+        ACT_COMBO_3 | ACT_LATE_SLAM => unsafe {
             hunter::grant_super_armor(actor, 95.0);
         },
         ACT_JET_JUMP => unsafe {
@@ -1734,29 +1879,26 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     }
 
     let full_accel = gauge::is_full_accel(actor);
-    let evade_bonus = unsafe { evade_bonus_frames(actor) };
+    unsafe { grant_entry_protection(actor, id) };
     match id {
         ACT_COMBO_1 => unsafe {
-            fx::emit(actor, Fx::SlashX1);
+            fx::emit_opener(actor, Fx::SlashX1, from_neutral);
         },
         ACT_COMBO_2 => unsafe {
             fx::emit(actor, Fx::SlashX2);
         },
-        ACT_COMBO_3 => {
-            // When entered from A2/late X2 (`start = 26.0`), defer `Fx::SlashX3` to f56 in `tick_custom`
-            // so the slash VFX aligns 1:1 with the `f77` heavy overhead slam even at 1.2x speed!
-            if !b.combo3_left_hand {
-                unsafe { fx::emit(actor, Fx::SlashX3) };
-            }
-        }
+        ACT_COMBO_3 | ACT_LATE_SLAM => unsafe {
+            fx::emit(actor, Fx::SlashX3);
+        },
         ACT_BURST_COMBO => unsafe {
-            fx::emit(
+            fx::emit_opener(
                 actor,
                 if full_accel {
                     Fx::BurstA1FullAccel
                 } else {
                     Fx::BurstA1Normal
                 },
+                from_neutral,
             );
         },
         ACT_RISING_SLASH => unsafe {
@@ -1768,19 +1910,11 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         },
         ACT_DRAW_JET_DASH => unsafe {
             media::play_common_se(actor, 0);
+            fx::emit(actor, Fx::DrawJetDash);
         },
         ACT_DASH_PIVOT => unsafe {
-            let iframes = 25.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
-            movement::grant_body_push_ignore(actor, iframes);
             media::play_common_se(actor, 0);
             fx::emit(actor, Fx::DashPivot);
-        },
-        ACT_CHARGED_DASH_START => unsafe {
-            let iframes = 25.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
-            movement::grant_body_push_ignore(actor, iframes);
-            media::play_common_se(actor, 2);
         },
         ACT_JET_DASH_LOOP => unsafe {
             b.loop_fx_tracked = fx::start_loop(actor, Fx::JetDashLoop, 0);
@@ -1802,61 +1936,37 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
             let _ = fx::start_loop(actor, route, 0);
         },
         ACT_FULL_ACCEL => unsafe {
-            movement::grant_evade_invulnerability(actor, 55.0);
             media::play_common_se(actor, 17);
             fx::emit(actor, Fx::FullAccel);
         },
         ACT_SPINNING_BURST => unsafe {
-            movement::grant_evade_invulnerability(actor, 145.0);
-            movement::grant_body_push_ignore(actor, 145.0);
             media::play_common_se(actor, 19);
             fx::emit(actor, Fx::ChargeReleaseFlash);
             let _ = fx::start_loop(actor, Fx::SpinningBurst, 0);
         },
         ACT_HYPER_DASH_SLASH => unsafe {
-            let iframes = 50.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
-            movement::grant_body_push_ignore(actor, iframes);
             media::play_common_se(actor, 1);
             let _ = fx::start_loop(actor, Fx::HyperDashSlash, 0);
         },
         ACT_BACK_AVOID => unsafe {
-            let iframes = 21.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
-            movement::grant_body_push_ignore(actor, iframes);
             media::play_common_se(actor, 1);
             fx::emit(actor, Fx::BackAvoid);
         },
         ACT_JET_JUMP => unsafe {
-            // Exact 60Hz Jet Jump iframes: Base 18f, Evasion+1 23f, Evasion+2 28f!
-            let jump_iframes = match hunter::evasion_level(actor) {
-                0 => 18.0,
-                1 => 23.0,
-                _ => 28.0,
-            };
-            movement::grant_evade_invulnerability(actor, jump_iframes);
-            movement::grant_body_push_ignore(actor, jump_iframes);
             fx::emit(actor, Fx::JetJump);
         },
         ACT_DASH_FALL => unsafe {
             fx::emit(actor, Fx::AirSlashX);
         },
         ACT_AIR_DASH_SLASH | ACT_GROUND_DASH_SLASH => unsafe {
-            let iframes = 22.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
-            movement::grant_body_push_ignore(actor, iframes);
             media::play_common_se(actor, 0);
             fx::emit(actor, Fx::AirDashSlash);
         },
         ACT_BURST_FALL_LOOP => unsafe {
-            let iframes = 30.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
             media::play_common_se(actor, 2);
             let _ = fx::start_loop(actor, Fx::AirBurstHover, 1);
         },
         ACT_BURST_FALL_LAND => unsafe {
-            let iframes = 30.0 + evade_bonus;
-            movement::grant_evade_invulnerability(actor, iframes);
             fx::emit(actor, Fx::AirBurstLand);
         },
         _ => {}
@@ -1882,7 +1992,6 @@ unsafe fn try_neutral_entry(
     }
     let sel = unsafe { select_pressed(actor, input) };
     let x = pad.pressed(X);
-    let y = pad.pressed(Y);
     let a = pad.pressed(A);
     let b_btn = pad.pressed(B);
     let r = pad.held(R);
@@ -1893,19 +2002,24 @@ unsafe fn try_neutral_entry(
 
     if !drawn {
         // CRITICAL: STRICTLY NEVER intercept plain sheathed `A` or `R + A` (without `X`)!
-        let rxa_pressed = r_any && (xa_pressed || (r_p && pad.held(X) && pad.held(A)));
-        if rxa_pressed && gauge::spend_mobility_fuel(4.0) {
-            return unsafe { action::enter_draw_attack(actor, ACT_DRAW_JET_DASH) };
+        if pad.spin_pressed() {
+            return gauge::spend_mobility_fuel(4.0)
+                && unsafe { action::enter_draw_attack(actor, ACT_DRAW_JET_DASH) };
         }
         if !r_any && xa_pressed && gauge::spend_attack_fuel(10.0) {
             return unsafe { action::enter_draw_attack(actor, ACT_DRAW_BURST) };
         }
         if !pad.held(A) && !a && ((r_any && x) || (pad.held(X) && r_p)) {
             b.next_draw_lunge = true;
-            b.auto_charge_from_charged_dash = false;
             return unsafe { action::enter_draw_attack(actor, ACT_DASH_SLASH) };
         }
         if x && !r_any && !pad.held(A) {
+            if input.stick_strength < STICK_DEADZONE
+                && matches!(unsafe { action::current(actor) }, (1, 0 | 46))
+            {
+                // GU owns the equip event and the handoff to drawn idle.
+                return unsafe { action::transition_to(actor, 1, 1) };
+            }
             return unsafe { action::enter_draw_attack(actor, ACT_DRAW_SLASH) };
         }
         return false;
@@ -1919,6 +2033,9 @@ unsafe fn try_neutral_entry(
     if sel && gauge::activate_full_accel() {
         return unsafe { action::enter(actor, ACT_FULL_ACCEL) };
     }
+    if pad.spin_pressed() {
+        return unsafe { enter_spin(actor, SpinEntry::Direct, b) };
+    }
     // 2. Left Stick + R + A -> Directional Back Avoid (4 Fuel, 0 in Full Accel)!
     if ((r_any && a) || (pad.held(A) && r_p)) && gauge::spend_mobility_fuel(4.0) {
         return unsafe { action::enter(actor, ACT_BACK_AVOID) };
@@ -1927,10 +2044,8 @@ unsafe fn try_neutral_entry(
     if ((r_any && b_btn) || (pad.held(B) && r_p)) && gauge::spend_mobility_fuel(4.0) {
         return unsafe { action::enter(actor, ACT_JET_JUMP) };
     }
-    // 4. Ground `R + X` or `R + Y` -> Ground Dash Slash (10 Fuel, 360° stick, 0.75x Air Dash travel)!
-    if ((r_any && (x || y)) || ((pad.held(X) || pad.held(Y)) && r_p))
-        && gauge::spend_attack_fuel(10.0)
-    {
+    // 4. Ground `R + X` -> Ground Dash Slash (10 Fuel, 360° stick, 0.75x Air Dash travel)!
+    if pad.dash_slash_pressed() && gauge::spend_attack_fuel(10.0) {
         return unsafe { action::enter(actor, ACT_GROUND_DASH_SLASH) };
     }
     // 5. Full Accel active + tap X + A -> direct Spinning Burst (`1452`, 1.0x MV)!
@@ -1940,13 +2055,10 @@ unsafe fn try_neutral_entry(
     }
     // 6. Neutral Hold X + A -> Burst Charge (30 Fuel, `0.80x` speed, `1.0x` MV)!
     if xa_held && b.xa_hold_frames >= XA_NEUTRAL_HOLD_FRAMES && gauge::spend_attack_fuel(30.0) {
-        return unsafe { enter_charge(actor, false, 0.80, 1.0, false, true, 4.0, b) };
+        return unsafe { enter_next(actor, ACT_BURST_CHARGE, 4.0, b) };
     }
     // 7. Double-tap Left Stick within 0.5s (4 Fuel startup, 0 in Full Accel)!
     if stick_double_tapped && gauge::spend_mobility_fuel(4.0) {
-        if r_any {
-            return unsafe { action::enter(actor, ACT_CHARGED_DASH_START) };
-        }
         return unsafe { action::enter(actor, ACT_JET_DASH_START) };
     }
     // 8. A (without R or X chord) -> Burst Combo A1 (10 Fuel; cannot execute if Fuel < 10!)
@@ -1980,9 +2092,37 @@ unsafe fn tick_custom(
     use BufferedInput as Buf;
     use PadButton::*;
 
-    if unsafe { action::waiting_to_start(actor) } {
+    let starting = unsafe { action::waiting_to_start(actor) };
+    if starting {
         unsafe { start_custom(actor, id, pad, b) };
+    }
+    // A fresh R cancels either charge even on its first tick or on release.
+    if matches!(id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO)
+        && pad.pressed(R)
+        && !pad.held(Zl)
+        && !pad.pressed(Zl)
+        && unsafe { enter_spin(actor, SpinEntry::ChargeCancel, b) }
+    {
+        gauge::set_charge_primed_spin(false);
+        unsafe { fx::stop_loops() };
         return;
+    }
+    if starting {
+        // The previous command has been spent, but a new press can arrive
+        // on the very first tick of the next move.
+        if !pad.pressed(X) && !pad.pressed(A) {
+            b.xa_hold_frames = 0.0;
+        } else if matches!(
+            id,
+            ACT_BURST_COMBO | ACT_DRAW_BURST | ACT_RISING_SLASH | ACT_DASH_SLASH
+        ) || (pad.spin_pressed() && id != ACT_JET_DASH_LOOP)
+        {
+            latch_input(pad, 0.0, false, b);
+        }
+        // A fresh Y on the first poll of 1026 has no later buffered edge.
+        if id != ACT_JET_DASH_LOOP || !pad.pressed(Y) {
+            return;
+        }
     }
 
     if pad.held(R) {
@@ -2002,6 +2142,9 @@ unsafe fn tick_custom(
     b.phase_timer += dt;
     let mf = unsafe { MotionFrame::sample(actor) };
     let frame = mf.frame;
+    if returning_upright(id, b.sub_phase, mf) {
+        unsafe { movement::keep_upright(actor) };
+    }
     let bonus = gauge::attack_bonus_pct();
     let mv_mult = b.mv_mult;
     let l_std = shape_for_accel(actor, media::SHAPE_MELEE_1, media::SHAPE_MELEE_4);
@@ -2020,7 +2163,7 @@ unsafe fn tick_custom(
 
     // Only run generic latch_input outside ACT_JET_DASH_LOOP (which has dedicated R tap & stick-release logic)
     if id != ACT_JET_DASH_LOOP {
-        latch_input(actor, input, pad, dt, stick_double_tapped, b);
+        latch_input(pad, dt, stick_double_tapped, b);
     }
 
     let mut once_hit = |bit: u8,
@@ -2054,9 +2197,8 @@ unsafe fn tick_custom(
 
     let cmd = b.buf_cmd;
     let x_still_holding = pad.held(X) && !pad.held(A) && !pad.held(R);
-    let x_hold_ready = x_still_holding && b.x_hold_frames >= X_HOLD_CHARGE_FRAMES;
     let a_still_holding = pad.held(A) && !pad.held(X) && !pad.held(R);
-    let a_hold_ready = a_still_holding && b.a_hold_frames >= A_HOLD_CHAIN_FRAMES;
+    let a_hold_ready = a_still_holding && b.a_hold_frames >= CHAIN_HOLD_FRAMES;
     let try_art = |min_frame: f32| -> bool {
         if frame >= min_frame && unsafe { action::activate_hunter_art(actor) } {
             unsafe { fx::stop_loops() };
@@ -2064,6 +2206,21 @@ unsafe fn tick_custom(
         }
         false
     };
+
+    if b.sub_phase == 0
+        && mf.complete()
+        && let Some((clip, route)) = attack_followup(id, full_accel)
+    {
+        b.sub_phase = 1;
+        b.hit_mask = 0;
+        b.se_mask = 0;
+        if unsafe { motion::play(actor, clip, route.start_frame(), 0.0) }.is_some() {
+            unsafe { fx::emit(actor, route) };
+        } else {
+            unsafe { action::finish_weapon_state_with_blend(actor, 8) };
+        }
+        return;
+    }
 
     match id {
         ACT_COMBO_1 => {
@@ -2075,7 +2232,7 @@ unsafe fn tick_custom(
                     return;
                 }
                 if b.xa_hold_frames >= XA_NEUTRAL_HOLD_FRAMES && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 0.80, 1.0, false, true, 4.0, b) };
+                    unsafe { enter_next(actor, ACT_BURST_CHARGE, 4.0, b) };
                     return;
                 }
             }
@@ -2086,11 +2243,6 @@ unsafe fn tick_custom(
                 if try_art(48.0) {
                     return;
                 }
-                let soft_blend = if frame >= 74.0 { 8.0 } else { 4.0 };
-                if x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.2, 1.0, false, false, 8.0, b) };
-                    return;
-                }
                 match cmd {
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -2100,28 +2252,18 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
                         return;
                     }
-                    Buf::A if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_BURST_COMBO, 8.0, b) };
+                    Buf::X if frame < X1_CHAIN_END && !x_still_holding => {
+                        let blend = chain_blend(frame, X1_BLEND_START);
+                        unsafe { enter_next(actor, ACT_COMBO_2, blend, b) };
                         return;
                     }
-                    Buf::X if !x_still_holding => {
-                        unsafe { enter_next(actor, ACT_COMBO_2, soft_blend, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2130,26 +2272,16 @@ unsafe fn tick_custom(
                 }
             }
         }
-        ACT_COMBO_2 | ACT_COMBO_2_FROM_DASH => {
-            if id == ACT_COMBO_2_FROM_DASH && b.sub_phase == 0 {
-                if mf.complete() {
-                    b.sub_phase = 1;
-                    b.hit_mask = 0;
-                    b.se_mask = 0;
-                    b.fx_mask = 0;
-                    unsafe { fx::emit(actor, Fx::SlashX2) };
-                    if unsafe { motion::play(actor, 1402, 24.0, 0.0) }.is_none() {
-                        unsafe { action::finish_weapon_state_with_blend(actor, 8) };
-                    }
-                }
+        ACT_COMBO_2 | ACT_COMBO_2_FROM_DASH | ACT_COMBO_2_FROM_BURST => {
+            if id != ACT_COMBO_2 && b.sub_phase == 0 {
                 return;
             }
             // Aligned to 1402 arm peak f40; MV 30 * 0.7 = 21!
             once_se(0, 32.0, false, 1);
             once_hit(0, 35.0, l_std, 21, 13.0, 0, 3, false);
-            // Accelerate X2 recovery animation by ~1.18x once active swing ends (`f >= 56.0`)!
+            // Only Full Accel affects recovery speed. It may expire mid-swing.
             if frame >= 56.0 {
-                let rec_rate = 1.18 * gauge::speed_rate();
+                let rec_rate = gauge::speed_rate();
                 if (b.current_rate - rec_rate).abs() > 0.01 {
                     unsafe { apply_motion_rate(actor, rec_rate, b) };
                 }
@@ -2157,10 +2289,8 @@ unsafe fn tick_custom(
             // V5 Items 11, 12, 16, 18:
             // - Earliest `Stick + R + A` Back Avoid moved 0.4s earlier (`f >= 50.0`, pre-input)!
             // - `R+B` Jet Jump cancels X2 recovery cleanly (`f >= 50.0`)!
-            // - REMOVED `A -> A2` on X2! Added `X+A -> 0.5x Hyper Dash Slash` at `f >= 74.0` (0.2–0.3s later, pre-input)!
-            // - `R+X`/`R+Y` -> Ground Dash Slash at `f >= 58.0`!
+            // - `R+X` -> Ground Dash Slash at `f >= 58.0`!
             if frame >= 50.0 && frame < 99.0 {
-                let soft_blend = if frame >= 74.0 { 6.0 } else { 4.0 };
                 match cmd {
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -2170,25 +2300,23 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if frame >= 58.0 && gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
+                    Buf::Dash(attack)
+                        if frame >= 58.0 && unsafe { chain_dash(actor, attack, b) } =>
+                    {
                         return;
                     }
-                    Buf::XA if frame >= 74.0 && gauge::spend_attack_fuel(20.0) => {
-                        b.next_hyper_half_dist = true;
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 6.0, b) };
+                    Buf::X if (58.0..X2_CHAIN_END).contains(&frame) && !x_still_holding => {
+                        let blend = chain_blend(frame, X2_BLEND_START);
+                        // The right hand is already behind the hip in the late sweep.
+                        let slam = if frame >= X2_BLEND_START {
+                            ACT_LATE_SLAM
+                        } else {
+                            ACT_COMBO_3
+                        };
+                        unsafe { enter_next(actor, slam, blend, b) };
                         return;
                     }
-                    Buf::X if frame >= 58.0 && !x_still_holding => {
-                        b.next_combo3_left_hand = false;
-                        unsafe { enter_next(actor, ACT_COMBO_3, soft_blend, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if frame >= 64.0 && gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if frame >= 64.0 && gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if frame >= 64.0 && gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2199,10 +2327,6 @@ unsafe fn tick_custom(
                 if try_art(99.0) {
                     return;
                 }
-                if frame >= 136.0 && x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, true, 1.2, 1.0, false, false, 10.0, b) };
-                    return;
-                }
                 match cmd {
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -2212,26 +2336,8 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    // X2 + `X+A` -> 0.5x Hyper Dash Slash (20 Fuel)!
-                    Buf::XA if gauge::spend_attack_fuel(20.0) => {
-                        b.next_hyper_half_dist = true;
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    Buf::X if !x_still_holding => {
-                        b.next_combo3_left_hand = true;
-                        unsafe { enter_next(actor, ACT_COMBO_3, 10.0, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2240,22 +2346,13 @@ unsafe fn tick_custom(
                 }
             }
         }
-        ACT_COMBO_3 => {
-            // Emit deferred X3 slash VFX at f56 when entered from A2/late X2 (`start=26`) so VFX aligns with f77!
-            if b.combo3_left_hand && (b.fx_mask & 1) == 0 && frame >= 56.0 {
-                b.fx_mask |= 1;
-                unsafe { fx::emit(actor, Fx::SlashX3) };
-            }
+        ACT_COMBO_3 | ACT_LATE_SLAM => {
             // Aligned to 1403 arm peak f77; MV 68 * 0.7 = 48!
             once_se(0, 68.0, false, 2);
             once_se(1, 74.0, true, 3);
             once_hit(0, 72.0, l_heavy, 48, 16.0, 15, 5, false);
             if frame >= 88.0 {
                 if try_art(88.0) {
-                    return;
-                }
-                if x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.2, 1.0, false, false, 8.0, b) };
                     return;
                 }
                 match cmd {
@@ -2267,32 +2364,15 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    // X3 + `X+A` -> 0.5x Hyper Dash Slash (`f >= 96.0`, recovery only, pre-input allowed!)
-                    Buf::XA if frame >= 96.0 && gauge::spend_attack_fuel(20.0) => {
-                        b.next_hyper_half_dist = true;
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     // ANY X3 + `A` -> A2 (`ACT_RISING_SLASH`, 20 Fuel)!
                     Buf::A if gauge::spend_attack_fuel(20.0) => {
                         b.next_action_speed = 1.0;
                         unsafe { enter_next(actor, ACT_RISING_SLASH, 8.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::X if !x_still_holding => {
-                        unsafe { enter_next(actor, ACT_COMBO_1, 8.0, b) };
                         return;
                     }
                     Buf::Roll if unsafe { try_roll_cancel(actor, b) } => return,
@@ -2312,16 +2392,6 @@ unsafe fn tick_custom(
                         return;
                     }
                 }
-                if mf.complete() {
-                    b.sub_phase = 1;
-                    b.hit_mask = 0;
-                    b.se_mask = 0;
-                    b.fx_mask = 0;
-                    unsafe { fx::emit(actor, Fx::SlashX1) };
-                    if unsafe { motion::play(actor, 1401, 20.0, 0.0) }.is_none() {
-                        unsafe { action::finish_weapon_state_with_blend(actor, 8) };
-                    }
-                }
                 return;
             }
             // MV 28 * 0.7 = 20!
@@ -2329,11 +2399,6 @@ unsafe fn tick_custom(
             once_hit(0, 26.0, l_std, 20, 12.0, 0, 2, false);
             if frame >= 48.0 {
                 if try_art(48.0) {
-                    return;
-                }
-                let soft_blend = if frame >= 74.0 { 8.0 } else { 4.0 };
-                if x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.2, 1.0, false, false, 8.0, b) };
                     return;
                 }
                 match cmd {
@@ -2345,28 +2410,18 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
                         return;
                     }
-                    Buf::A if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_BURST_COMBO, 8.0, b) };
+                    Buf::X if frame < X1_CHAIN_END && !x_still_holding => {
+                        let blend = chain_blend(frame, X1_BLEND_START);
+                        unsafe { enter_next(actor, ACT_COMBO_2, blend, b) };
                         return;
                     }
-                    Buf::X if !x_still_holding => {
-                        unsafe { enter_next(actor, ACT_COMBO_2, soft_blend, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2377,25 +2432,6 @@ unsafe fn tick_custom(
         }
         ACT_BURST_COMBO | ACT_DRAW_BURST => {
             if id == ACT_DRAW_BURST && b.sub_phase == 0 {
-                if mf.complete() {
-                    b.sub_phase = 1;
-                    b.hit_mask = 0;
-                    b.se_mask = 0;
-                    b.fx_mask = 0;
-                    unsafe {
-                        fx::emit(
-                            actor,
-                            if full_accel {
-                                Fx::BurstA1FullAccel
-                            } else {
-                                Fx::BurstA1Normal
-                            },
-                        );
-                    }
-                    if unsafe { motion::play(actor, 1404, 22.0, 0.0) }.is_none() {
-                        unsafe { action::finish_weapon_state_with_blend(actor, 8) };
-                    }
-                }
                 return;
             }
             if id == ACT_BURST_COMBO
@@ -2412,15 +2448,15 @@ unsafe fn tick_custom(
                 }
                 // Note: 10 Fuel was already spent on A1; require 20 more for total 30 Fuel!
                 if b.xa_hold_frames >= XA_NEUTRAL_HOLD_FRAMES && gauge::spend_attack_fuel(20.0) {
-                    unsafe { enter_charge(actor, false, 0.80, 1.0, false, true, 4.0, b) };
+                    unsafe { enter_next(actor, ACT_BURST_CHARGE, 4.0, b) };
                     return;
                 }
             }
-            // Aligned to 1404 peaks f22 / f37 / f53; MVs (30,38,36)*0.7 = (21,27,25)!
+            // MHXR we15_atk003 checks frame 26, including the draw entry at frame 22.
             once_se(0, 20.0, false, 3);
             once_se(1, 34.0, false, 1);
             once_se(2, 50.0, true, 6);
-            once_hit(0, 22.0, media::SHAPE_BURST, 21, 10.0, 15, 3, true);
+            once_hit(0, 26.0, media::SHAPE_SHOT, 21, 10.0, 15, 3, true);
             once_hit(1, 34.0, l_std, 27, 14.0, 10, 4, false);
             once_hit(2, 50.0, l_heavy, 25, 14.0, 15, 4, false);
             if a_hold_ready {
@@ -2434,12 +2470,6 @@ unsafe fn tick_custom(
                     return;
                 }
                 let soft_blend = if frame >= 88.0 { 8.0 } else { 4.0 };
-                // Hold A -> A2 (20 Fuel) @ 1.2x speed!
-                if a_hold_ready && gauge::spend_attack_fuel(20.0) {
-                    b.next_action_speed = 1.2;
-                    unsafe { enter_next(actor, ACT_RISING_SLASH, soft_blend, b) };
-                    return;
-                }
                 match cmd {
                     Buf::BackAvoid if frame >= 148.0 && gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -2450,35 +2480,24 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
                         return;
                     }
-                    // Press A anywhere in A1 recovery -> A2 (20 Fuel)!
-                    Buf::A if !a_still_holding && gauge::spend_attack_fuel(20.0) => {
-                        b.next_action_speed = 1.0;
+                    // 1454 starts in the wide stance around 1404 frame 80.
+                    Buf::X if (70.0..92.0).contains(&frame) && !x_still_holding => {
+                        unsafe { enter_next(actor, ACT_COMBO_2_FROM_BURST, 6.0, b) };
+                        return;
+                    }
+                    // A second press can be buffered. Holding the opener only changes its speed.
+                    Buf::A if gauge::spend_attack_fuel(20.0) => {
+                        b.next_action_speed = if a_hold_ready { 1.2 } else { 1.0 };
                         unsafe { enter_next(actor, ACT_RISING_SLASH, soft_blend, b) };
                         return;
                     }
-                    Buf::X if frame <= 120.0 && gauge::spend_attack_fuel(20.0) => {
-                        b.next_action_speed = 1.0;
-                        unsafe { enter_next(actor, ACT_RISING_SLASH, soft_blend, b) };
-                        return;
-                    }
-                    Buf::X => {
-                        unsafe { enter_next(actor, ACT_COMBO_1, 8.0, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2489,35 +2508,24 @@ unsafe fn tick_custom(
         }
         ACT_RISING_SLASH => {
             // A2 (`1405`, 177f):
-            // - Pressing X queues X3 and enters `1403@26` (L-hand, blend=10) at `f >= 88.0` @ `1.2x` speed (0.4s earlier)!
-            // - Pressing `X+A` chains into 0.5x Hyper Dash Slash (`ACT_HYPER_DASH_SLASH`, 20 Fuel) at `f >= 76.0` (0.2s later, pre-input)!
-            // - Hold A -> Burst Charge (`1418`, 30 Fuel) @ `1.2x` speed!
+            // Hold X+A for accelerated charge (1418).
             // Aligned to 1405 peaks f14 / f29; MVs (34, 24)*0.7 = (24, 17)!
             once_se(0, 14.0, false, 1);
             once_se(1, 26.0, true, 6);
             once_hit(0, 16.0, r_std, 24, 14.0, 8, 3, false);
-            once_hit(1, 26.0, media::SHAPE_BURST, 17, 10.0, 10, 3, true);
-            if frame >= 56.0 && cmd == Buf::X {
-                b.a2_x3_queued = true;
-                b.buf_cmd = Buf::None;
-                b.buf_ttl = 0.0;
-            }
+            once_hit(1, 28.0, media::SHAPE_RISING_SHOT, 17, 10.0, 10, 3, true);
             if frame >= 64.0 {
                 if try_art(64.0) {
                     return;
                 }
-                if b.a2_x3_queued && frame >= 88.0 {
-                    b.a2_x3_queued = false;
-                    b.next_combo3_left_hand = true;
-                    b.next_action_speed = 1.2;
-                    unsafe { enter_next(actor, ACT_COMBO_3, 10.0, b) };
-                    return;
-                }
-                if a_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, true, 1.2, 1.0, false, false, 6.0, b) };
-                    return;
-                }
                 match cmd {
+                    Buf::XA
+                        if b.xa_hold_frames >= CHAIN_HOLD_FRAMES
+                            && gauge::spend_attack_fuel(30.0) =>
+                    {
+                        unsafe { enter_next(actor, ACT_BURST_CHARGE_COMBO, 6.0, b) };
+                        return;
+                    }
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
                         return;
@@ -2526,27 +2534,14 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    // A2 + `X+A` -> 0.5x Hyper Dash Slash at `f >= 76.0` (0.2s later, 20 Fuel)!
-                    Buf::XA if frame >= 76.0 && gauge::spend_attack_fuel(20.0) => {
-                        b.next_hyper_half_dist = true;
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::A
                         if frame >= 146.0 && !a_still_holding && gauge::spend_attack_fuel(10.0) =>
                     {
                         unsafe { enter_next(actor, ACT_BURST_COMBO, 8.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2565,7 +2560,6 @@ unsafe fn tick_custom(
                     }
                     unsafe {
                         apply_motion_rate(actor, gauge::speed_rate(), b);
-                        fx::emit(actor, Fx::DrawJetDash);
                     }
                 }
                 return;
@@ -2580,16 +2574,16 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 4.0, b) };
                         return;
                     }
-                    Buf::JetJump | Buf::XA if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetJump if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_JUMP, 4.0, b) };
                         return;
                     }
-                    Buf::A if gauge::spend_attack_fuel(20.0) => {
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 4.0, b) };
+                    Buf::A | Buf::Dash(DashAttack::Spin)
+                        if unsafe { enter_spin(actor, SpinEntry::Direct, b) } =>
+                    {
                         return;
                     }
                     Buf::X => {
-                        b.auto_charge_from_charged_dash = false;
                         unsafe { enter_next(actor, ACT_DASH_SLASH, 4.0, b) };
                         return;
                     }
@@ -2641,16 +2635,16 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 4.0, b) };
                         return;
                     }
-                    Buf::JetJump | Buf::XA if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetJump if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_JUMP, 4.0, b) };
                         return;
                     }
-                    Buf::A if gauge::spend_attack_fuel(20.0) => {
-                        unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 4.0, b) };
+                    Buf::A | Buf::Dash(DashAttack::Spin)
+                        if unsafe { enter_spin(actor, SpinEntry::Direct, b) } =>
+                    {
                         return;
                     }
                     Buf::X => {
-                        b.auto_charge_from_charged_dash = false;
                         unsafe { enter_next(actor, ACT_DASH_SLASH, 4.0, b) };
                         return;
                     }
@@ -2671,62 +2665,9 @@ unsafe fn tick_custom(
                 return;
             }
         }
-        ACT_CHARGED_DASH_START => {
-            unsafe { steer_towards_stick(actor, 0x0078) };
-            if (b.fx_mask & 1) == 0 && frame >= 30.0 {
-                b.fx_mask |= 1;
-                unsafe { fx::emit(actor, Fx::ChargedDashStart) };
-            }
-            once_se(0, 32.0, true, 6);
-            if !pad.held(R) && !pad.pressed(R) {
-                b.r_released_since_entry = true;
-            }
-            if frame >= 36.0
-                && b.r_released_since_entry
-                && pad.pressed(R)
-                && !pad.held(A)
-                && !pad.held(B)
-            {
-                b.auto_charge_from_charged_dash = true;
-                b.next_mv_mult = 1.15;
-                unsafe { enter_next(actor, ACT_DASH_SLASH, 4.0, b) };
-                return;
-            }
-            match cmd {
-                Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
-                    unsafe { enter_next(actor, ACT_BACK_AVOID, 4.0, b) };
-                    return;
-                }
-                Buf::JetJump if gauge::spend_mobility_fuel(4.0) => {
-                    unsafe { enter_next(actor, ACT_JET_JUMP, 4.0, b) };
-                    return;
-                }
-                Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                    b.next_mv_mult = 1.15;
-                    unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 4.0, b) };
-                    return;
-                }
-                Buf::Roll if unsafe { try_roll_cancel(actor, b) } => return,
-                _ => {}
-            }
-            if mf.complete() {
-                b.charged_dash = true;
-                if input.stick_strength >= STICK_DEADZONE {
-                    unsafe { enter_next(actor, ACT_JET_DASH_LOOP, 2.0, b) };
-                } else {
-                    unsafe { enter_next(actor, ACT_JET_DASH_BRAKE, 4.0, b) };
-                }
-                return;
-            }
-        }
         ACT_JET_DASH_LOOP => {
-            // V5 Items 6, 25, 27, 28:
-            // - Native 1.0x `1026` stride played @ `0.85x` Normal / `1.02x` Charged (exact stride sync!).
-            // - Normal Dash loop: 0 fuel/s (passive fuel regen paused); tap `R`: 0-fuel 2-phase Pivot (`1412`).
-            // - Charged Dash loop: -2 fuel/s & +1 accel/s (never waived by Full Accel); attacks get `1.15x` MV;
-            //   tap `R` -> Dash X -> auto `1.5x` speed Charge (R1/R2 tap/hold converts to `1.35x` Spinning Burst!).
+            // No continuous fuel cost or passive recovery during the loop.
             b.hatch_slot = HATCH_CLOSED;
-            b.dash_ticks += raw_dt;
             if !b.loop_fx_tracked {
                 b.loop_fx_timer += raw_dt;
                 if b.loop_fx_timer >= 6.0 {
@@ -2736,12 +2677,7 @@ unsafe fn tick_custom(
                     }
                 }
             }
-            let turn = if b.charged_dash { 0x0078 } else { 0x00B0 };
-            unsafe { steer_towards_stick(actor, turn) };
-            if b.charged_dash && !gauge::tick_charged_dash(raw_dt) {
-                unsafe { enter_next(actor, ACT_JET_DASH_BRAKE, 4.0, b) };
-                return;
-            }
+            unsafe { steer_towards_stick(actor, 0x00B0) };
 
             let zl = pad.held(Zl);
             let r = pad.held(R);
@@ -2750,47 +2686,43 @@ unsafe fn tick_custom(
             let a_p = !zl && pad.pressed(A);
             let b_p = !zl && pad.pressed(B);
             let x_p = !zl && pad.pressed(X);
-            let y_p = !zl && pad.pressed(Y);
+            let y_p = !zl && !pad.pressed(Zl) && pad.pressed(Y);
             let xa = !zl && ((pad.held(X) && a_p) || (pad.held(A) && x_p));
-            let dash_mv = if b.charged_dash { 1.15 } else { 1.0 };
 
             if unsafe { action::activate_hunter_art(actor) } {
                 unsafe { fx::stop_loops() };
                 b.r_tap_armed = false;
                 return;
             }
+            if pad.spin_pressed() {
+                b.r_tap_armed = false;
+                unsafe { enter_spin(actor, SpinEntry::Direct, b) };
+                return;
+            }
             if ((r_any && a_p) || (pad.held(A) && r_p)) && gauge::spend_mobility_fuel(4.0) {
                 b.r_tap_armed = false;
-                b.r_consumed = true;
                 unsafe { enter_next(actor, ACT_BACK_AVOID, 4.0, b) };
                 return;
             }
             if ((r_any && b_p) || (pad.held(B) && r_p)) && gauge::spend_mobility_fuel(4.0) {
                 b.r_tap_armed = false;
-                b.r_consumed = true;
                 unsafe { enter_next(actor, ACT_JET_JUMP, 4.0, b) };
                 return;
             }
-            if ((r_any && (x_p || y_p)) || ((pad.held(X) || pad.held(Y)) && r_p))
-                && gauge::spend_attack_fuel(10.0)
-            {
+            if pad.dash_slash_pressed() && gauge::spend_attack_fuel(10.0) {
                 b.r_tap_armed = false;
-                b.r_consumed = true;
-                b.next_mv_mult = dash_mv;
                 unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 4.0, b) };
                 return;
             }
             if b_p && !r_any && unsafe { try_roll_cancel(actor, b) } {
-                b.r_tap_armed = false;
                 return;
             }
 
             if !r && !r_p {
                 b.r_released_since_entry = true;
-                b.r_consumed = false;
             }
             let mut fire_r_tap = false;
-            if b.r_released_since_entry && !b.r_consumed {
+            if b.r_released_since_entry {
                 if r_p && !pad.held(A) && !pad.held(B) && !pad.held(X) && !pad.held(Y) {
                     if !r {
                         fire_r_tap = true;
@@ -2807,52 +2739,30 @@ unsafe fn tick_custom(
                         b.r_dash_tap_timer = 0.0;
                     } else {
                         b.r_dash_tap_timer = (b.r_dash_tap_timer + raw_dt).min(60.0);
-                        if b.charged_dash
-                            && b.r_dash_tap_timer >= 6.0
-                            && !pad.held(A)
-                            && !pad.held(B)
-                            && !pad.held(X)
-                            && !pad.held(Y)
-                        {
-                            fire_r_tap = true;
-                            b.r_tap_armed = false;
-                            b.r_consumed = true;
-                        }
                     }
                 }
             }
 
             if fire_r_tap {
-                if b.charged_dash {
-                    b.auto_charge_from_charged_dash = true;
-                    b.next_mv_mult = 1.15;
-                    unsafe { enter_next(actor, ACT_DASH_SLASH, 4.0, b) };
-                } else {
-                    unsafe { enter_next(actor, ACT_DASH_PIVOT, 4.0, b) };
-                }
+                unsafe { enter_next(actor, ACT_DASH_PIVOT, 4.0, b) };
                 return;
             }
 
             if !r_any {
-                if !b.charged_dash && xa && gauge::consume_full_accel_for_spinning_burst() {
-                    b.next_mv_mult = dash_mv;
+                if xa && gauge::consume_full_accel_for_spinning_burst() {
                     unsafe { enter_next(actor, ACT_SPINNING_BURST, 4.0, b) };
                     return;
                 }
-                if a_p && gauge::spend_attack_fuel(20.0) {
-                    b.next_hyper_half_dist = false;
-                    b.next_mv_mult = dash_mv;
-                    unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, 4.0, b) };
+                if !xa && a_p && unsafe { enter_spin(actor, SpinEntry::Direct, b) } {
                     return;
                 }
-                if x_p {
-                    b.auto_charge_from_charged_dash = false;
-                    b.next_mv_mult = dash_mv;
+                if !xa && x_p {
                     unsafe { enter_next(actor, ACT_DASH_SLASH, 4.0, b) };
                     return;
                 }
-                if y_p {
-                    unsafe { enter_next(actor, ACT_JET_DASH_BRAKE, 4.0, b) };
+                // GU 1:3 owns the drawn flag and requests moving sheathe 5009 (XR 1009).
+                if y_p && unsafe { action::transition_to(actor, 1, 3) } {
+                    unsafe { leave_for_ground_action(actor, b) };
                     return;
                 }
             }
@@ -2885,10 +2795,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_BURST_COMBO, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::JetJump if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
@@ -2897,11 +2804,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2925,22 +2828,16 @@ unsafe fn tick_custom(
             once_se(0, 26.0, false, 2);
             once_se(1, 32.0, true, 3);
             once_hit(0, 30.0, l_std, 25, 16.0, 0, 3, false);
-            if b.auto_charge_from_charged_dash && frame >= 54.0 {
-                b.auto_charge_from_charged_dash = false;
-                if gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.50, 1.15, true, false, 8.0, b) };
-                    return;
-                }
+            if frame >= 54.0 {
+                b.hatch_slot = HATCH_CLOSED;
+            } else if frame >= 42.0 {
+                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
             }
             if frame >= 54.0 {
                 if try_art(54.0) {
                     return;
                 }
                 let soft_blend = if frame >= 76.0 { 8.0 } else { 4.0 };
-                if x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.2, 1.0, false, false, 6.0, b) };
-                    return;
-                }
                 match cmd {
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -2950,13 +2847,15 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
-                        b.next_mv_mult = 1.0;
-                        unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
+                    // XR we15_atk005_1_tbl: the grip lines up with 1415 at 58–72.
+                    // A held chord can outlast BUFFER_TTL. Ignore released taps.
+                    Buf::XA
+                        if (58.0..=72.0).contains(&frame)
+                            && b.xa_hold_frames > 0.0
+                            && gauge::spend_attack_fuel(30.0) =>
+                    {
+                        unsafe { enter_next(actor, ACT_BURST_CHARGE, 6.0, b) };
                         return;
                     }
                     Buf::A if gauge::spend_attack_fuel(10.0) => {
@@ -2971,11 +2870,7 @@ unsafe fn tick_custom(
                         }
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -2985,32 +2880,23 @@ unsafe fn tick_custom(
             }
         }
         ACT_HYPER_DASH_SLASH => {
-            if frame <= 68.0 {
-                unsafe { steer_towards_stick(actor, 0x0100) };
+            if mf.blend <= 0.0 {
+                unsafe { b.spin_turn.update(actor, frame) };
             }
             if b.hyper_half_dist && frame <= 105.0 {
                 unsafe { damp_ground_forward_travel(actor, 0.50, &mut b.prev_pos) };
             } else {
                 b.prev_pos = unsafe { movement::position(actor) };
             }
-            // Exact MHXR `we15_atk009` (`0x225fce0`): refresh iframes at f46 -> f0..72 + Evade bonus!
-            if (b.fx_mask & 1) == 0 && frame >= 46.0 {
-                b.fx_mask |= 1;
-                unsafe {
-                    let iframes = 26.0 + evade_bonus_frames(actor);
-                    movement::grant_evade_invulnerability(actor, iframes);
-                    movement::grant_body_push_ignore(actor, iframes);
-                }
-            }
             once_se(0, 16.0, true, 1);
             once_se(1, 36.0, false, 2);
-            once_se(2, 56.0, true, 6);
+            once_se(2, 50.0, true, 6);
             once_se(3, 86.0, true, 7);
             // V5 0.7x aligned 6-hit cadence (1414, 130f, L-hand Joint 8, NEVER >2 concurrent slots!)
             once_hit(0, 18.0, l_std, 17, 10.0, 0, 2, false);
-            once_hit(1, 22.0, media::SHAPE_BURST, 14, 8.0, 8, 2, true);
+            once_hit(1, 18.0, media::SHAPE_HEAVY_SHOT, 14, 8.0, 8, 2, true);
             once_hit(2, 38.0, l_std, 20, 10.0, 0, 2, false);
-            once_hit(3, 56.0, media::SHAPE_BURST, 17, 8.0, 10, 2, true);
+            once_hit(3, 50.0, media::SHAPE_HEAVY_SHOT, 17, 8.0, 10, 2, true);
             once_hit(4, 68.0, l_std, 22, 10.0, 0, 2, false);
             once_hit(5, 88.0, l_fin, 34, 14.0, 18, 4, false);
             if frame < 95.0 {
@@ -3034,10 +2920,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
@@ -3052,11 +2935,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_COMBO_2, 8.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3071,10 +2950,8 @@ unsafe fn tick_custom(
             // - Hatch opens ONLY at crouch (`1415 @ f52`, `1418 @ f30`) with distinct open SFX (cue 5),
             //   floor ring ONLY (`acaxe_001` G04), and 3 crisp orange nozzle flames (`acaxe_000` mask=1)!
             // - Stage flashes play in tracked loop slot `2` (ZERO persistent pink sphere ever!).
-            // - ANY Burst Charge when Full Accel is ready/active can hold R1/R2 >= 0.5s (`30f`)
-            //   to convert full-charge release into Spinning Burst (Neutral `X+A` -> `1.35x` MV!).
-            // - Charged Dash auto-charge (`charge_auto_release`) accepts TAP OR HOLD of R1/R2
-            //   to convert into `1.35x` MV Spinning Burst + activate Full Accel!
+            // - ANY Burst Charge when Full Accel is ready/active can hold ZR >= 0.5s (`30f`)
+            //   to convert full-charge release into Spinning Burst (normal 1.35x, uppercut 1.0x).
             if (cmd == Buf::Roll || (pad.pressed(B) && !pad.held(R)))
                 && unsafe { try_roll_cancel(actor, b) }
             {
@@ -3084,17 +2961,13 @@ unsafe fn tick_custom(
 
             let fa_eligible = gauge::can_activate_full_accel() || gauge::is_full_accel(actor);
             if fa_eligible && !b.charge_convert_spinning {
-                let r12_held = pad.held(R) || pad.held(Zr);
-                let r12_pressed = pad.pressed(R) || pad.pressed(Zr);
-                if b.charge_auto_release && (r12_pressed || r12_held) {
-                    b.charge_convert_spinning = true;
-                } else if r12_held {
-                    b.charge_r_hold_frames = (b.charge_r_hold_frames + raw_dt).min(60.0);
-                    if b.charge_r_hold_frames >= 30.0 {
+                if pad.held(Zr) {
+                    b.charge_zr_hold_frames = (b.charge_zr_hold_frames + raw_dt).min(60.0);
+                    if b.charge_zr_hold_frames >= 30.0 {
                         b.charge_convert_spinning = true;
                     }
                 } else {
-                    b.charge_r_hold_frames = 0.0;
+                    b.charge_zr_hold_frames = 0.0;
                 }
                 if b.charge_convert_spinning {
                     gauge::set_charge_primed_spin(true);
@@ -3108,7 +2981,6 @@ unsafe fn tick_custom(
                 }
             }
 
-            let c_mult = b.charge_speed_mult;
             let crouch_frame = if id == ACT_BURST_CHARGE_COMBO {
                 30.0
             } else {
@@ -3176,10 +3048,9 @@ unsafe fn tick_custom(
                     } else {
                         b.hatch_slot = HATCH_STATIC_OPEN;
                     }
-                    let rate = c_mult * gauge::speed_rate();
+                    let rate = charge_rate(id) * gauge::speed_rate();
                     unsafe { apply_motion_rate(actor, rate, b) };
                     if unsafe { motion::play(actor, 1419, 0.0, 2.0) }.is_none() {
-                        b.next_mv_mult = b.charge_mv_mult;
                         unsafe { enter_next(actor, ACT_FULL_BURST, 2.0, b) };
                         return;
                     }
@@ -3211,29 +3082,15 @@ unsafe fn tick_custom(
                 }
             }
 
-            let button_released = !pad.held(X) && !pad.held(A);
-            let should_unleash = if b.charge_auto_release {
-                b.charge_full_ready
-                    || (b.charge_loop_timer >= 14.0 && (pad.pressed(X) || pad.pressed(A)))
-            } else {
-                (b.charge_full_ready && button_released)
-                    || (b.charge_loop_timer >= 14.0 && button_released)
-            };
-
-            if should_unleash {
+            if !pad.held(X) && !pad.held(A) && b.charge_loop_timer >= 14.0 {
                 gauge::set_charge_primed_spin(false);
                 if b.charge_convert_spinning && b.charge_full_ready {
                     if !gauge::is_full_accel(actor) {
                         let _ = gauge::activate_full_accel();
                     }
-                    b.next_mv_mult = if b.charge_from_neutral_xa || b.charge_auto_release {
-                        1.35
-                    } else {
-                        b.charge_mv_mult
-                    };
+                    b.next_mv_mult = if id == ACT_BURST_CHARGE { 1.35 } else { 1.0 };
                     unsafe { enter_next(actor, ACT_SPINNING_BURST, 4.0, b) };
                 } else {
-                    b.next_mv_mult = b.charge_mv_mult;
                     unsafe { enter_next(actor, ACT_FULL_BURST, 2.0, b) };
                 }
                 return;
@@ -3246,9 +3103,6 @@ unsafe fn tick_custom(
             // - f62: flip launch -> SFX @ f58
             // - f104: massive overhead cleave (209.8°/2f, pelvY drops 261 -> 70.8!) -> Hit 1 @ f98, Crescent Hit 2 @ f104!
             // MVs (36, 72, 95) * 0.7 = (25, 50, 67)!
-            if (45.0..=112.0).contains(&frame) {
-                unsafe { movement::grant_evade_invulnerability(actor, 6.0) };
-            }
             once_se(0, 16.0, false, 4);
             once_se(1, 58.0, true, 14);
             once_se(2, 98.0, true, 13);
@@ -3279,24 +3133,8 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    Buf::X => {
-                        unsafe { enter_next(actor, ACT_COMBO_2, 8.0, b) };
-                        return;
-                    }
-                    Buf::A if gauge::spend_attack_fuel(20.0) => {
-                        b.next_action_speed = 1.0;
-                        unsafe { enter_next(actor, ACT_RISING_SLASH, 8.0, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3306,14 +3144,6 @@ unsafe fn tick_custom(
             }
         }
         ACT_BACK_AVOID => {
-            if (b.fx_mask & 1) == 0 && frame >= 16.0 {
-                b.fx_mask |= 1;
-                unsafe {
-                    let iframes = 21.0 + evade_bonus_frames(actor);
-                    movement::grant_evade_invulnerability(actor, iframes);
-                    movement::grant_body_push_ignore(actor, iframes);
-                }
-            }
             if frame >= 24.0 {
                 unsafe { hunter::grant_super_armor(actor, 8.0) };
             }
@@ -3321,17 +3151,13 @@ unsafe fn tick_custom(
             once_se(0, 12.0, false, 3);
             once_se(1, 15.0, true, 6);
             once_hit(0, 14.0, l_std, 22, 12.0, 10, 3, false);
-            once_hit(1, 14.0, media::SHAPE_BURST, 18, 12.0, 10, 3, true);
+            once_hit(1, 16.0, media::SHAPE_HEAVY_SHOT, 18, 12.0, 10, 3, true);
             if frame >= 76.0 {
                 if try_art(76.0) {
                     return;
                 }
                 match cmd {
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3339,12 +3165,8 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::X => {
-                        b.auto_charge_from_charged_dash = false;
                         unsafe { enter_next(actor, ACT_DASH_SLASH, 6.0, b) };
                         return;
                     }
@@ -3400,12 +3222,8 @@ unsafe fn tick_custom(
                         step.velocity[1]
                     };
 
-                    // Accept BOTH `R + X` and `R + Y` for Air Dash Slash!
-                    let rxy = (pad.held(R) && (pad.pressed(X) || pad.pressed(Y)))
-                        || ((pad.held(X) || pad.held(Y)) && pad.pressed(R))
-                        || cmd == Buf::AirDashSlash;
-                    if rxy {
-                        b.air_queued_cmd = 3; // Air Dash Slash (`Stick + R + X/Y`, 10 Fuel)
+                    if pad.dash_slash_pressed() || cmd == Buf::Dash(DashAttack::Slash) {
+                        b.air_queued_cmd = 3; // Air Dash Slash (`Stick + R + X`, 10 Fuel)
                         b.buf_cmd = Buf::None;
                         b.buf_ttl = 0.0;
                     } else if matches!(cmd, Buf::A | Buf::BackAvoid) || pad.pressed(A) {
@@ -3467,10 +3285,7 @@ unsafe fn tick_custom(
                                 unsafe { enter_next(actor, ACT_BURST_COMBO, 6.0, b) };
                                 return;
                             }
-                            Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                                unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                                return;
-                            }
+                            Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                             Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                                 unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
                                 return;
@@ -3479,11 +3294,7 @@ unsafe fn tick_custom(
                                 unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                                 return;
                             }
-                            Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                                unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                                return;
-                            }
-                            Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                            Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                                 unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                                 return;
                             }
@@ -3533,10 +3344,6 @@ unsafe fn tick_custom(
                     return;
                 }
                 let soft_blend = if frame >= 74.0 { 8.0 } else { 4.0 };
-                if x_hold_ready && gauge::spend_attack_fuel(30.0) {
-                    unsafe { enter_charge(actor, false, 1.2, 1.0, false, false, 8.0, b) };
-                    return;
-                }
                 match cmd {
                     Buf::BackAvoid if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_BACK_AVOID, 6.0, b) };
@@ -3546,10 +3353,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
@@ -3563,11 +3367,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_COMBO_2, soft_blend, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3577,12 +3377,8 @@ unsafe fn tick_custom(
             }
         }
         ACT_AIR_DASH_SLASH => {
-            // V5 Item 15:
-            // - Triggered by BOTH `Stick + R + X` and `Stick + R + Y` (10 Fuel)!
-            // - Horizontal travel reduced to `0.75x` of previous (`9.0` active / `4.78` glide), ZERO Y change in `sub_phase 0`!
-            // - `R+A` / `A` -> Air A (30 Fuel) ONLY cancels recovery (`frame >= 38.0`, pre-input allowed).
-            // - Recovery fall (`sub_phase == 2`): HOLDS `1451` recovery pose (instead of snapping to `1022`!) down to ground,
-            //   and on landing enters `1401 @ 40.0` where `X` chains directly into `ACT_COMBO_2` (X2)!
+            // Finish the spin while starting the descent, then use the
+            // airborne loop's settled pose until GU detects actual contact.
             if b.sub_phase == 0 || b.sub_phase == 2 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
                 if b.sub_phase == 0 {
@@ -3590,20 +3386,18 @@ unsafe fn tick_custom(
                     once_se(0, 14.0, false, 2);
                     once_se(1, 20.0, true, 6);
                     once_hit(0, 18.0, l_std, 27, 16.0, 10, 3, false);
-                    once_hit(1, 24.0, media::SHAPE_BURST, 18, 12.0, 12, 3, true);
-                } else {
-                    // Hold `1451` recovery pose cleanly while descending to ground!
-                    unsafe { apply_motion_rate(actor, 0.02, b) };
+                    once_hit(1, 24.0, media::SHAPE_SHOT, 18, 12.0, 12, 3, true);
                 }
                 let fwd_speed = if b.sub_phase == 0 && frame < 46.0 {
                     9.0 * dt
                 } else {
                     4.78 * dt
                 };
-                let (vel_y, grav_y, land_probe) = if b.sub_phase == 0 {
-                    (0.0, 0.0, None)
+                let descending = b.sub_phase == 2 || frame >= 68.0 || mf.complete();
+                let (vel_y, grav_y, land_probe) = if descending {
+                    (b.air_vel_y, -0.58, Some(0.0))
                 } else {
-                    (b.air_vel_y, -0.58, Some(22.0))
+                    (0.0, 0.0, None)
                 };
                 let step = unsafe {
                     movement::advance_airborne(
@@ -3614,13 +3408,23 @@ unsafe fn tick_custom(
                         land_probe,
                     )
                 };
-                b.air_vel_y = if b.sub_phase == 0 {
-                    0.0
-                } else if step.velocity[1] < 0.0 {
-                    step.velocity[1].max(-10.5)
-                } else {
-                    step.velocity[1]
-                };
+                b.air_vel_y = step.velocity[1].max(-10.5);
+                if step.landed {
+                    b.sub_phase = 1;
+                    b.phase_timer = 0.0;
+                    b.air_vel_y = 0.0;
+                    b.air_queued_cmd = 0;
+                    unsafe {
+                        set_hatch(actor, HATCH_CLOSING, b);
+                        action::start_weapon_state(actor);
+                        if motion::play(actor, 1023, 0.0, 6.0).is_none() {
+                            action::finish_weapon_state_with_blend(actor, 8);
+                        } else {
+                            apply_motion_rate(actor, gauge::speed_rate(), b);
+                        }
+                    }
+                    return;
+                }
 
                 if matches!(cmd, Buf::A | Buf::BackAvoid) || pad.pressed(A) {
                     b.air_queued_cmd = 2;
@@ -3629,45 +3433,26 @@ unsafe fn tick_custom(
                 }
                 let can_air_a = b.sub_phase == 2 || frame >= 38.0;
                 let can_repeat = b.sub_phase == 2 || b.phase_timer >= 54.0;
-                if can_repeat {
-                    let rxy = (pad.held(R) && (pad.pressed(X) || pad.pressed(Y)))
-                        || ((pad.held(X) || pad.held(Y)) && pad.pressed(R))
-                        || cmd == Buf::AirDashSlash;
-                    if rxy && gauge::spend_attack_fuel(10.0) {
-                        unsafe { enter_next(actor, ACT_AIR_DASH_SLASH, 4.0, b) };
-                        return;
-                    }
+                if can_repeat
+                    && (pad.dash_slash_pressed() || cmd == Buf::Dash(DashAttack::Slash))
+                    && gauge::spend_attack_fuel(10.0)
+                {
+                    unsafe { enter_next(actor, ACT_AIR_DASH_SLASH, 4.0, b) };
+                    return;
                 }
                 if can_air_a && b.air_queued_cmd == 2 && gauge::spend_attack_fuel(30.0) {
                     b.air_queued_cmd = 0;
                     unsafe { enter_next(actor, ACT_BURST_FALL_LOOP, 4.0, b) };
                     return;
                 }
-                if (b.sub_phase == 2 && step.landed) || b.phase_timer >= 145.0 {
-                    b.sub_phase = 1;
-                    b.phase_timer = 0.0;
-                    b.air_vel_y = 0.0;
-                    b.air_queued_cmd = 0;
-                    let rate = gauge::speed_rate();
-                    unsafe {
-                        apply_motion_rate(actor, rate, b);
-                        set_hatch(actor, HATCH_CLOSING, b);
-                        action::start_weapon_state(actor);
-                    }
-                    // Land smoothly into `1401 @ 40.0` recovery pose so `X` chains cleanly into X2 (`ACT_COMBO_2`)!
-                    if unsafe { motion::play(actor, 1401, 40.0, 6.0) }.is_none() {
-                        unsafe { action::finish_weapon_state_with_blend(actor, 8) };
-                    } else {
-                        unsafe { apply_motion_rate(actor, rate, b) };
-                    }
-                    return;
-                }
-                if b.sub_phase == 0 && (mf.complete() || frame >= 68.0) {
+                if b.phase_timer >= 145.0 {
+                    // A ledge drop must go to GU's falling state, never a midair landing.
+                    unsafe { action::abort_weapon_motion(actor) };
+                } else if b.sub_phase == 0 && mf.complete() {
                     b.sub_phase = 2;
-                    b.air_vel_y = 0.0;
-                    // Freeze on `1451` recovery pose (`f68`) while falling!
-                    let _ = unsafe { motion::play(actor, 1451, 68.0, 0.0) };
-                    unsafe { apply_motion_rate(actor, 0.02, b) };
+                    if unsafe { motion::play(actor, 1022, 60.0, 4.0) }.is_none() {
+                        unsafe { action::abort_weapon_motion(actor) };
+                    }
                 }
                 return;
             }
@@ -3687,10 +3472,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::XA if gauge::consume_full_accel_for_spinning_burst() => {
                         b.next_mv_mult = 1.0;
                         unsafe { enter_next(actor, ACT_SPINNING_BURST, 6.0, b) };
@@ -3705,11 +3487,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_COMBO_2, 6.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3719,14 +3497,11 @@ unsafe fn tick_custom(
             }
         }
         ACT_GROUND_DASH_SLASH => {
-            // Ground Dash Slash (`1451`, `Left Stick + R + X` or `R + Y`, 10 Fuel)!
-            // - Direction set by Left Stick (360°); travel distance strictly 0.75x of Air Dash Slash (~310cm vs 414cm -> 0.537 of 577cm LMT root)!
-            // - Recovery (`f >= 38.0`): `X` -> X2 (`ACT_COMBO_2`), `A` -> A2 (`ACT_RISING_SLASH`, 20 Fuel), plus R+A/R+B/Dash/Roll!
-            unsafe { damp_ground_forward_travel(actor, 0.537, &mut b.prev_pos) };
+            // 1453 owns the full ground stride and planted recovery.
             once_se(0, 14.0, false, 2);
             once_se(1, 20.0, true, 6);
             once_hit(0, 18.0, l_std, 27, 16.0, 10, 3, false);
-            once_hit(1, 24.0, media::SHAPE_BURST, 18, 12.0, 12, 3, true);
+            once_hit(1, 24.0, media::SHAPE_SHOT, 18, 12.0, 12, 3, true);
             if frame < 52.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 64.0 {
@@ -3747,6 +3522,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::X => {
                         unsafe { enter_next(actor, ACT_COMBO_2, 6.0, b) };
                         return;
@@ -3756,11 +3532,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_RISING_SLASH, 6.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3776,7 +3548,7 @@ unsafe fn tick_custom(
             if b.sub_phase == 0 {
                 unsafe { steer_towards_stick(actor, 0x0280) };
                 // MV 18 * 0.7 = 13!
-                once_hit(0, 6.0, media::SHAPE_BURST, 13, 8.0, 8, 1, true);
+                once_hit(0, 14.0, media::SHAPE_HEAVY_SHOT, 13, 8.0, 8, 1, true);
                 if (b.se_mask & 1) == 0 && frame >= 12.0 {
                     b.se_mask |= 1;
                     unsafe { media::play_common_se(actor, 6) };
@@ -3817,7 +3589,7 @@ unsafe fn tick_custom(
                 unsafe {
                     media::submit_strike(
                         actor,
-                        media::SHAPE_BURST,
+                        media::SHAPE_DIVE,
                         mv,
                         bonus,
                         0.0,
@@ -3848,7 +3620,7 @@ unsafe fn tick_custom(
             // Aligned to 1411 slam peaks f3..f13; MVs (54, 72)*0.7 = (38, 50)!
             once_se(0, 3.0, true, 7);
             once_hit(0, 4.0, l_fin, 38, 14.0, 20, 5, false);
-            once_hit(1, 10.0, media::SHAPE_BURST, 50, 14.0, 30, 6, true);
+            once_hit(1, 6.0, media::SHAPE_SLAM, 50, 14.0, 30, 6, true);
             if frame < 45.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 57.0 {
@@ -3877,19 +3649,12 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     Buf::X => {
                         unsafe { enter_next(actor, ACT_COMBO_2, 8.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3912,15 +3677,8 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3962,10 +3720,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_JET_JUMP, 6.0, b) };
                         return;
                     }
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
-                        unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
-                        return;
-                    }
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => return,
                     // Post-Spinning-Burst `X` -> X2, `A` -> A2 (20 Fuel)!
                     Buf::X => {
                         unsafe { enter_next(actor, ACT_COMBO_2, 8.0, b) };
@@ -3976,11 +3731,7 @@ unsafe fn tick_custom(
                         unsafe { enter_next(actor, ACT_RISING_SLASH, 8.0, b) };
                         return;
                     }
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 6.0, b) };
-                        return;
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
+                    Buf::JetDash if gauge::spend_mobility_fuel(4.0) => {
                         unsafe { enter_next(actor, ACT_JET_DASH_START, 6.0, b) };
                         return;
                     }
@@ -3993,15 +3744,39 @@ unsafe fn tick_custom(
     }
 
     if mf.complete() {
+        // Only a recent tap may start a new chain after recovery.
+        if b.buf_ttl >= BUFFER_TTL - RESTART_BUFFER {
+            let opener = match (id, cmd) {
+                (
+                    ACT_COMBO_1
+                    | ACT_DRAW_SLASH
+                    | ACT_COMBO_2
+                    | ACT_COMBO_2_FROM_DASH
+                    | ACT_COMBO_2_FROM_BURST
+                    | ACT_BURST_COMBO
+                    | ACT_DRAW_BURST
+                    | ACT_FULL_BURST,
+                    Buf::X,
+                ) if !pad.held(X) => Some(ACT_COMBO_1),
+                (ACT_FULL_BURST, Buf::A) if !pad.held(A) && gauge::spend_attack_fuel(10.0) => {
+                    Some(ACT_BURST_COMBO)
+                }
+                _ => None,
+            };
+            if let Some(next) = opener
+                && unsafe { enter_next(actor, next, 8.0, b) }
+            {
+                return;
+            }
+        }
         unsafe {
             fx::stop_loops();
             set_hatch(actor, HATCH_CLOSED, b);
         }
         b.active_id = u8::MAX;
-        b.charged_dash = false;
-        b.auto_charge_from_charged_dash = false;
         b.buf_cmd = Buf::None;
         b.buf_ttl = 0.0;
+        b.xa_hold_frames = 0.0;
         sync_local_snap(b);
         unsafe { action::finish_weapon_state_with_blend(actor, 8) };
     }
@@ -4009,6 +3784,7 @@ unsafe fn tick_custom(
 
 /// A controller takeover cancels the action but preserves both gauges.
 pub unsafe extern "C" fn suspend(actor: u32) {
+    media::clear_contacts();
     motion::ROLL.clear_for(actor);
     RAW_PAD.with(|pad| {
         if pad.actor == actor {
@@ -4037,19 +3813,20 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
     let dt = unsafe { movement::motion_frames(actor) }.clamp(0.0, 4.0);
     let current = unsafe { action::current(actor) };
     let drawn = unsafe { action::weapon_drawn(actor) };
-    let custom = action::custom_id(current.0, current.1);
-    let pad = unsafe { sample_raw_pad(actor) };
+    let custom = axe_action(current);
+    let mut pad = unsafe { sample_raw_pad(actor) };
 
     if current != (1, 6) {
         motion::ROLL.clear_for(actor);
     }
 
-    // V5 Energy Loop: Pause passive +2/s Fuel regen ONLY during Jet Dash / Charged Dash loop!
+    // Only the jet dash loop pauses passive fuel recovery.
     let pause_fuel_regen = matches!(custom, Some(ACT_JET_DASH_LOOP));
     gauge::tick(actor, raw_dt, pause_fuel_regen);
 
     let stick_double_tapped = LOCAL.with(|b| {
         if b.actor == 0 || b.actor == actor {
+            pad.resolve_pair(current, drawn, raw_dt, b);
             update_hold_timers(&pad, raw_dt, b);
             b.flick.update(input_ref, raw_dt)
         } else {
@@ -4113,8 +3890,8 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
 
     // Drawn Roll (`(1, 6)`) recovery cancels with full pre-input during roll!
     // - `Stick + R + A` (Back Avoid) & `Stick + R + B` (Jet Jump): faster cancel (`r_frame >= 22.0`).
-    // - `Double-Tap Stick` / `R + Double-Tap Stick` (Normal / Charged Dash): pre-input during Roll (`r_frame >= 26.0`)!
-    // - `R + X / R + Y` (Ground Dash Slash), `X` -> X2 (`360°` WITH 0.2s turn cushion!), `A` -> A2 (`360°`, 20 Fuel): `r_frame >= 28.0`!
+    // - Double-tap the stick with or without R to dash from frame 26.
+    // - `R + X` (Ground Dash Slash), `X` -> X2 (`360°` WITH 0.2s turn cushion!), `A` -> A2 (`360°`, 20 Fuel): `r_frame >= 28.0`!
     if drawn && current == (1, 6) && !pad.suppressed {
         let entered_from_roll = LOCAL.with(|b| {
             use BufferedInput as Buf;
@@ -4126,20 +3903,16 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
             }
             if !pad.held(Zl) {
                 let r_any = pad.held(R) || pad.pressed(R);
-                if (r_any && pad.pressed(A)) || (pad.held(A) && pad.pressed(R)) {
+                if pad.spin_pressed() {
+                    b.roll_buf = Buf::Dash(DashAttack::Spin);
+                } else if (r_any && pad.pressed(A)) || (pad.held(A) && pad.pressed(R)) {
                     b.roll_buf = Buf::BackAvoid;
                 } else if (r_any && pad.pressed(B)) || (pad.held(B) && pad.pressed(R)) {
                     b.roll_buf = Buf::JetJump;
-                } else if (r_any && (pad.pressed(X) || pad.pressed(Y)))
-                    || ((pad.held(X) || pad.held(Y)) && pad.pressed(R))
-                {
-                    b.roll_buf = Buf::AirDashSlash;
+                } else if pad.dash_slash_pressed() {
+                    b.roll_buf = Buf::Dash(DashAttack::Slash);
                 } else if stick_double_tapped {
-                    b.roll_buf = if r_any {
-                        Buf::JetDashCharged
-                    } else {
-                        Buf::JetDashNormal
-                    };
+                    b.roll_buf = Buf::JetDash;
                 } else if !r_any && pad.pressed(A) {
                     b.roll_buf = Buf::A;
                 } else if !r_any && pad.pressed(X) {
@@ -4161,24 +3934,15 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
                     _ => {}
                 }
             }
-            if r_frame >= 26.0 {
-                match choice {
-                    Buf::JetDashCharged if gauge::spend_mobility_fuel(4.0) => {
-                        b.roll_buf = Buf::None;
-                        return unsafe { enter_next(actor, ACT_CHARGED_DASH_START, 4.0, b) };
-                    }
-                    Buf::JetDashNormal if gauge::spend_mobility_fuel(4.0) => {
-                        b.roll_buf = Buf::None;
-                        return unsafe { enter_next(actor, ACT_JET_DASH_START, 4.0, b) };
-                    }
-                    _ => {}
-                }
+            if r_frame >= 26.0 && choice == Buf::JetDash && gauge::spend_mobility_fuel(4.0) {
+                b.roll_buf = Buf::None;
+                return unsafe { enter_next(actor, ACT_JET_DASH_START, 4.0, b) };
             }
             if r_frame >= 28.0 {
                 match choice {
-                    Buf::AirDashSlash if gauge::spend_attack_fuel(10.0) => {
+                    Buf::Dash(attack) if unsafe { chain_dash(actor, attack, b) } => {
                         b.roll_buf = Buf::None;
-                        return unsafe { enter_next(actor, ACT_GROUND_DASH_SLASH, 6.0, b) };
+                        return true;
                     }
                     Buf::X => {
                         b.roll_buf = Buf::None;
@@ -4211,8 +3975,6 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
             }
             b.hatch_slot = HATCH_CLOSED;
             b.active_id = u8::MAX;
-            b.charged_dash = false;
-            b.auto_charge_from_charged_dash = false;
             b.roll_buf = BufferedInput::None;
             b.buf_cmd = BufferedInput::None;
             b.buf_ttl = 0.0;

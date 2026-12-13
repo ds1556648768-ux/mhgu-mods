@@ -22,6 +22,9 @@ pub fn extract(root: &Path, out: &Path) -> Result<()> {
         let mut raw = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
         unpack(&mut raw, &cipher, out).with_context(|| format!("decode {}", path.display()))
     };
+    if root.join("arc_cmn/shell/shell.arc").is_file() {
+        load("arc_cmn/shell/shell.arc")?;
+    }
     for id in crate::MODELS {
         load(&format!("arc_cmn/weapon/mod/w15/w15_{id:02}.arc"))?;
     }
@@ -58,10 +61,23 @@ fn unpack(raw: &mut [u8], cipher: &BlowfishLE, out: &Path) -> Result<()> {
             EFL_KIND => "efl",
             EAN_KIND => "ean",
             0x79c47b59 => "fwse",
+            crate::hts_gen::HTS_KIND => "hts",
+            0x0c6016b9 => "htd",
             _ => continue,
         };
         let name =
             std::str::from_utf8(row[..64].split(|&c| c == 0).next().unwrap())?.replace('\\', "/");
+        if matches!(ext, "hts" | "htd")
+            && !matches!(
+                name.as_str(),
+                "shell/118/shl_hitsize"
+                    | "shell/118/shl_hitdata"
+                    | "shell/008/shl_hitsize"
+                    | "shell/008/shl_hitdata"
+            )
+        {
+            continue;
+        }
         ensure!(
             !name.is_empty()
                 && Path::new(&name)

@@ -27,17 +27,14 @@ pub const FUEL_MAX: f32 = 100.0;
 pub const ACCEL_MAX: f32 = 100.0;
 
 /// V5 Rates (60 Hz frame basis):
-/// - Fuel passive regen: +2.0/s (paused during Jet Dash / Charged Dash)
+/// - Fuel passive regen: +2.0/s (paused during Jet Dash)
 /// - Accel normal decay: -0.8/s (paused 20s on accel-recovering hit, paused at 100.0)
 /// - Accel Full Accel decay: -1.6/s (NEVER paused by hits; hits give 2.0x accel recovery!)
-/// - Charged Dash loop: -2.0/s Fuel drain (even during Full Accel!), +1.0/s Accel gain!
 const FUEL_REGEN_PER_FRAME: f32 = 2.0 / 60.0;
 const ACCEL_DECAY_NORMAL_PER_FRAME: f32 = 0.8 / 60.0;
 const ACCEL_DECAY_FA_PER_FRAME: f32 = 1.6 / 60.0;
 const ACCEL_HOLD_FRAMES: f32 = 20.0 * 60.0;
 const ACCEL_FULL_GRACE_FRAMES: f32 = 6.0 * 60.0; // 6s Longsword-style full-bar pause before auto-decay!
-const CHARGED_DASH_FUEL_DRAIN_PER_FRAME: f32 = 2.0 / 60.0;
-const CHARGED_DASH_ACCEL_GAIN_PER_FRAME: f32 = 1.0 / 60.0;
 
 #[derive(Clone, Copy)]
 pub struct HitProfile {
@@ -122,7 +119,7 @@ pub fn spend_attack_fuel(cost: f32) -> bool {
     })
 }
 
-/// Spend MOBILITY fuel cost (Jet Dash start, Charged Dash start, Back Avoid, Jet Jump).
+/// Spend MOBILITY fuel cost (Jet Dash start, Back Avoid, Jet Jump).
 /// During Full Accel, ALL mobility actions consume ZERO fuel!
 pub fn spend_mobility_fuel(cost: f32) -> bool {
     if TEST_INFINITE_ENERGY || cost <= 0.0 {
@@ -138,32 +135,6 @@ pub fn spend_mobility_fuel(cost: f32) -> bool {
         } else {
             false
         }
-    })
-}
-
-/// Charged Dash continuous loop tick: drains 2.0/s Fuel (EVEN during Full Accel!),
-/// pauses passive Fuel regen, and recovers +1.0/s Accel Gauge!
-/// Returns `false` if Fuel has completely run out (caller should brake out of dash).
-pub fn tick_charged_dash(raw_dt: f32) -> bool {
-    if TEST_INFINITE_ENERGY {
-        return true;
-    }
-    LOCAL.with(|g| {
-        let drain = raw_dt * CHARGED_DASH_FUEL_DRAIN_PER_FRAME;
-        g.fuel = (g.fuel - drain).max(0.0);
-        let gain = raw_dt * CHARGED_DASH_ACCEL_GAIN_PER_FRAME;
-        let prev = g.accel;
-        g.accel = (g.accel + gain).min(ACCEL_MAX);
-        if g.accel >= 99.5 {
-            g.accel = ACCEL_MAX;
-            if prev < 99.5 {
-                g.full_grace_frames = ACCEL_FULL_GRACE_FRAMES;
-            }
-        }
-        if !g.full_accel {
-            g.accel_decay_hold = g.accel_decay_hold.max(ACCEL_FULL_GRACE_FRAMES);
-        }
-        g.fuel > 0.01
     })
 }
 
@@ -235,7 +206,7 @@ pub fn speed_rate() -> f32 {
 }
 
 /// Per-frame gauge tick (60 Hz `raw_dt`).
-/// - `pause_fuel_regen`: `true` during Normal Jet Dash loop and Charged Dash loop!
+/// - `pause_fuel_regen`: `true` during the Jet Dash loop.
 pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
     LOCAL.with(|g| {
         if g.actor != actor {
@@ -249,7 +220,7 @@ pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
             return;
         }
 
-        // Fuel passive regen (+2.0/s unconditionally except during Jet Dash / Charged Dash)
+        // Fuel passive regen (+2.0/s unconditionally except during Jet Dash)
         if !pause_fuel_regen && g.fuel < FUEL_MAX {
             g.fuel = (g.fuel + raw_dt * FUEL_REGEN_PER_FRAME).min(FUEL_MAX);
         }
