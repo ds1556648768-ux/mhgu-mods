@@ -91,6 +91,25 @@ def verify_contacts(g, actor, callbacks, set_action, attack, press, dispatch):
     handoff(28, 1402, 35, 36, 21, 200)
     handoff(5, 1405, 16, 28, 24, 200)
 
+    # Both contacts can still be live when GU takes control. Never
+    # disable a slot GU has already reassigned to a different strike.
+    g.stub(0x2B99D4, lambda *_: 0)
+    for reuse in (False, True):
+        start(5)
+        tick(16)
+        tick(28)
+        assert all(g.cpu.mem_read(hit + 5, 1)[0] for hit in (blade, other))
+        if reuse:
+            g.cpu.mem_write(other + 52, struct.pack("<H", g.half(other + 52) + 1))
+        set_action(64, 6)
+        press(0)
+        assert not g.cpu.mem_read(blade + 5, 1)[0]
+        assert bool(g.cpu.mem_read(other + 5, 1)[0]) == reuse
+        set_action(1, 0)
+        press(0)
+    g.cpu.hook_del(g.traps.pop(0x2B99D4))
+    print("XR interruption closes both strikes and preserves a reassigned contact")
+
     start(4)
     tick(25)
     assert g.half(blade + 52) == 0xFFFF

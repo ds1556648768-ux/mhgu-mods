@@ -978,6 +978,52 @@ def verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pa
         aim = None
     print("XR Type 1/2 camera and attack headings for dash, lunge and spin passed")
 
+    # 1421 retreats along -Z. Every entry aims the counter at the stick,
+    # including a buffered follow-up from a roll, sweep or dash.
+    for fixed in (0, 1):
+        for source in ("free", "walk", "roll", "sweep", "dash"):
+            for heading in (0, 0x4000, 0x8000, 0xc000, 0xe800, None):
+                aim = None
+                if source in ("free", "walk", "roll"):
+                    ready()
+                    if source == "walk":
+                        set_action(2, 30)
+                    elif source == "roll":
+                        set_action(1, 6)
+                else:
+                    start(1 if source == "sweep" else 7)
+                gate = {"free": 2, "walk": 2, "roll": 22, "sweep": 50, "dash": 2}[source]
+                tick(gate - 2, 0x140)
+                assert tick(gate, 0x140) == (16, 0x800d), (source, state())
+                # Pushing forward while facing forward must not cause a half-turn.
+                initial = 0 if heading == 0 else 0x3100
+                for offset in (4076, 5280):
+                    g.put(actor + offset, initial)
+                g.put(actor + 9536, fixed)
+                g.cpu.mem_write(actor + 5132, struct.pack("<H", 0xe000))
+                aim = heading
+                g.run(WEAPON_DISPATCH, actor)
+                assert g.half(actor + 1204) == 1421
+                expected = initial if heading is None else heading
+                assert g.half(actor + 4076) == g.half(actor + 5280) == expected, (
+                    fixed, source, heading, g.half(actor + 4076))
+                g.put(actor + 9536, 0)
+        # R+B keeps the existing capped turn toward the attack direction.
+        aim = None
+        ready()
+        press(0xc0)
+        for offset in (4076, 5280):
+            g.put(actor + offset, 0)
+        g.put(actor + 9536, fixed)
+        g.cpu.mem_write(actor + 5132, struct.pack("<H", 0xe000))
+        aim = 0x4000
+        g.run(WEAPON_DISPATCH, actor)
+        assert g.half(actor + 1204) == 1021
+        assert g.half(actor + 4076) == (0xe800 if fixed else 0x1800)
+        g.put(actor + 9536, 0)
+    aim = None
+    print("XR back-avoid counter aim from idle, walk, roll, sweep and dash, centered stick and jet jump passed")
+
     limit = 0xAAB
     for step in (1., 2., 1.1, 2.2):
         for half in (False, True):
@@ -1721,7 +1767,7 @@ def verify_battle(g, callbacks, arc):
         g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 107))
         press(0x20)
         assert g.half(actor + 9482) == 0x800f
-    verify_followups(g, actor, set_action, WEAPON_DISPATCH, press, meter, contact)
+    verify_followups(g, actor, set_action, WEAPON_DISPATCH, press, meter, contact, hits, sounds)
     verify_dash_sheathe(g, actor, set_action, press, meter, g.get(callbacks["WeaponPartMotion"] + 12))
     set_action(1, 0)
     g.put(actor + 5060, g.alloc(1500))

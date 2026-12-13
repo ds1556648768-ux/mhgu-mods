@@ -91,6 +91,23 @@ pub fn clear_contacts() {
     ACTIVE.with(|slots| *slots = [None; 2]);
 }
 
+/// Only touch the live hunter's contacts while GU still owns the same serial.
+/// A replacement action may already have reused one of the two blade slots.
+pub unsafe fn cancel_contacts(actor: u32) {
+    let strikes = ACTIVE.with(|slots| core::mem::take(slots));
+    for (offset, strike) in BLADE_CONTACT_OFFSETS.into_iter().zip(strikes) {
+        let hit = actor + offset;
+        if let Some(strike) = strike
+            && strike.actor == actor
+            && strike.serial == unsafe { serial(hit) }
+            && let Some(contact) = unsafe { Contact::from_raw(hit) }
+            && contact.owner_address() == actor
+        {
+            contact.disable();
+        }
+    }
+}
+
 unsafe fn serial(hit: u32) -> u16 {
     // GU 168960 assigns this ID each time a blade contact is constructed.
     unsafe { ((hit + 52) as *const u16).read() }

@@ -337,6 +337,11 @@ def verify_recovery_poses(arc, g, actor, socket):
                 tip, grip = edge_and_wrist(q, pelvis[-1])
                 edge.append(tip)
                 wrists.append(grip)
+        if clip == 1421:
+            # Back-avoid steering assumes the actual clip retreats along -Z.
+            dx, dz = (position(4, 255, frames - 1, axis) - position(4, 255, 0, axis)
+                      for axis in (0, 2))
+            assert abs(dx) < .01 and dz < -1000, (dx, dz)
         if clip in (1404, 1402):
             frame = 80 if clip == 1404 else 24
             endpoints[clip] = poses[frame], pelvis[frame]

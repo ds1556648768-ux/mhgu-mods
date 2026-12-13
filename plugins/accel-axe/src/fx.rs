@@ -6,14 +6,14 @@ use mhgu_sdk::weapon::style::particle::{self, Anchor, Bank, TrackedUnits};
 include!("../target/assets/routes.rs");
 const ROUTES: &[u8] = include_bytes!("../target/assets/routes.bin");
 static FX: Bank = Bank::new(cr"effect\xr_ax\particles", ROUTES);
-static LOOP_UNITS: TrackedUnits<20> = TrackedUnits::new();
+static ACTION_UNITS: TrackedUnits<20> = TrackedUnits::new();
 
 extern "C" fn on_unit_released(unit: u32) {
-    LOOP_UNITS.forget(unit);
+    ACTION_UNITS.forget(unit);
 }
 
 pub fn bind(style_id: u32) -> bool {
-    LOOP_UNITS.bind(style_id, on_unit_released)
+    ACTION_UNITS.bind(style_id, on_unit_released)
 }
 
 pub unsafe fn preload() {
@@ -35,12 +35,10 @@ unsafe fn resolve_anchor(actor: u32, route: Route) -> Option<Anchor> {
     })
 }
 
-/// Emit a one-shot MHXR Accel Axe VFX attached to the hunter's scene root (`joint -1`) with full facing.
+/// One-shot routes can contain many delayed generators. The fourth
+/// slot belongs to this action, alongside its three sustained layers.
 pub unsafe fn emit(actor: u32, route: Route) {
-    let Some(anchor) = (unsafe { resolve_anchor(actor, route) }) else {
-        return;
-    };
-    unsafe { FX.emit(route as usize, anchor) };
+    unsafe { tracked(actor, route, 3) };
 }
 
 /// Reuse a tracked slot only after releasing its previous particle.
@@ -49,18 +47,8 @@ unsafe fn tracked(actor: u32, route: Route, slot: usize) -> bool {
         return false;
     };
     unsafe {
-        LOOP_UNITS.stop_slots(slot..slot + 1);
-        LOOP_UNITS.emit_layers(&FX, route as usize, anchor, 1, slot) == 0
-    }
-}
-
-/// A staggered X+A can replace a neutral opener before its generators fire.
-/// Track it until the action changes, without retiming ordinary attacks.
-pub unsafe fn emit_opener(actor: u32, route: Route, from_neutral: bool) {
-    if from_neutral {
-        unsafe { tracked(actor, route, 0) };
-    } else {
-        unsafe { emit(actor, route) };
+        ACTION_UNITS.stop_slots(slot..slot + 1);
+        ACTION_UNITS.emit_layers(&FX, route as usize, anchor, 1, slot) == 0
     }
 }
 
@@ -81,7 +69,7 @@ pub unsafe fn wake(actor: u32, owner: usize, active: u8, wanted: u8) -> u8 {
             continue;
         }
         if wanted & bit == 0 {
-            unsafe { LOOP_UNITS.stop_slots(slot..slot + 1) };
+            unsafe { ACTION_UNITS.stop_slots(slot..slot + 1) };
             live &= !bit;
         } else if unsafe { tracked(actor, route, slot) } {
             live |= bit;
@@ -90,30 +78,30 @@ pub unsafe fn wake(actor: u32, owner: usize, active: u8, wanted: u8) -> u8 {
     live
 }
 
-/// Local effects use slots 0..4. Peer slots begin at 4.
+/// The fourth local slot is reserved for one-shot routes.
 pub unsafe fn start_loop(actor: u32, route: Route, slot: usize) -> bool {
-    slot < 4 && unsafe { tracked(actor, route, slot) }
+    slot < 3 && unsafe { tracked(actor, route, slot) }
 }
 
-pub unsafe fn start_peer_loop(actor: u32, route: Route, peer_index: usize) {
+pub unsafe fn start_peer(actor: u32, route: Route, peer_index: usize) {
     if peer_index < 4 {
         unsafe { tracked(actor, route, 4 + 4 * peer_index) };
     }
 }
 
-pub unsafe fn stop_peer_loops(peer_index: usize) {
+pub unsafe fn stop_peer(peer_index: usize) {
     if peer_index < 4 {
         let slot = 4 + 4 * peer_index;
-        unsafe { LOOP_UNITS.stop_slots(slot..slot + 4) };
+        unsafe { ACTION_UNITS.stop_slots(slot..slot + 4) };
     }
 }
 
-/// Immediately stop all active LOCAL tracked looping VFX (slots `0..4`, preserving remote peers!).
-pub unsafe fn stop_loops() {
-    unsafe { LOOP_UNITS.stop_slots(0..4) };
+/// Stop only the local action, including deferred emitters.
+pub unsafe fn stop_local() {
+    unsafe { ACTION_UNITS.stop_slots(0..4) };
 }
 
-/// Stop ALL tracked looping VFX across both local player and all multiplayer peers (hunt start/exit).
-pub unsafe fn stop_all_loops() {
-    unsafe { LOOP_UNITS.stop() };
+/// Release every owner when a new hunt begins.
+pub unsafe fn stop_all() {
+    unsafe { ACTION_UNITS.stop() };
 }

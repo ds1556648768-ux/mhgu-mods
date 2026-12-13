@@ -146,7 +146,7 @@ def verify_draw_timing(g, arc, effects):
     print("XR native first slash draw at +30, +10, +16 and +50 passed")
 
 
-def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
+def verify_followups(g, actor, set_action, dispatch, press, meter, contact, hits, sounds):
     # Contact tests have already populated the hunter skeleton.
     emitted = []
     handle, parent = g.alloc(8), g.alloc(4)
@@ -179,6 +179,7 @@ def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
                      (0x3288C4, lambda size, *_: g.alloc(size)), (0x328900, lambda *_: 0),
                      (0x3267D0, spawn), (0x326C78, lambda *_: 0)):
         g.stub(addr, fn)
+    g.stub(0x32A400, lambda unit, mode, *_: stopped.append((unit, mode)))
     for state, clip, entry, selector in ((3, 1401, 20, 31), (20, 1402, 24, 32), (28, 1402, 24, 32), (21, 1404, 22, 35)):
         emitted.clear()
         set_action(16, 0x8000 + state)
@@ -201,7 +202,6 @@ def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
 
     # A staggered X+A starts a real opener. Its delayed generators must
     # be stopped before they can fire over the charge pose.
-    g.stub(0x32A400, lambda unit, mode, *_: stopped.append((unit, mode)))
     # Real weapon parent rather than a fallback to the hunter root.
     weapon, vt, get_parent = g.alloc(1600), g.alloc(320), g.alloc(4)
     g.put(actor + 9120, weapon)
@@ -242,7 +242,8 @@ def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
                 age = f - 54 + step
                 removed = (age > 48) + (age > 84)
                 assert emitted == [5, 47, 46, 6], (f, emitted)
-                assert stopped == [(u, 1) for u in units[::-1][:removed]], (f, stopped)
+                # The launch unit retires on entry to the running loop.
+                assert stopped == [(u, 1) for u in [units[0], *units[::-1][:removed]]], (f, stopped)
         assert gait_changes == [(1026, 0.)], gait_changes
         assert emitted == [5, 47, 46, 6], emitted
         press(0x40, strength=100, elapsed=step)
@@ -250,7 +251,7 @@ def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
         assert g.half(actor + 9482) == 0x8019
         g.run(dispatch, actor)
         assert emitted == [5, 47, 46, 6, 19], emitted
-        assert stopped == [(u, 1) for u in units[3:0:-1]], stopped
+        assert stopped == [(u, 1) for u in [units[0], *units[3:0:-1]]], stopped
         g.cpu.mem_write(actor + 1280, struct.pack("<ff", 60., 60.))
         press(0, strength=100, elapsed=step)
         assert g.half(actor + 9482) == 0x8007
@@ -283,5 +284,119 @@ def verify_followups(g, actor, set_action, dispatch, press, meter, contact):
         assert g.half(actor + 1204) == 1415
         assert emitted == ([selector] if selector else [])
         assert stopped == [(unit, 1) for unit in units], (first, emitted, units, stopped)
-    g.cpu.hook_del(g.traps.pop(0x32A400))
     print("XR neutral X+A cancels pending A and X particles on charge entry")
+
+    # GU's priority branch bypasses the equipment update, sometimes with
+    # the old private slot still selected. Cleanup must run before it.
+    forced_dispatch = g.get(g.get(actor) + 752)
+    g.stub(forced_dispatch, lambda *_: 0)
+    g.stub(0x2B99D4, lambda *_: 0)
+    g.stub(g.originals[0x32A104], lambda *_: 0)
+
+    def force(locked):
+        g.cpu.mem_write(actor + 9493, bytes([4 if locked else 0]))
+
+    def begin(state):
+        set_action(1, 0)
+        press(0)
+        emitted.clear()
+        units.clear()
+        stopped.clear()
+        set_action(16, 0x8000 + state)
+        g.run(dispatch, actor)
+
+    for step in (1, 2):
+        begin(7)
+        assert emitted == [47, 46, 6]
+        force(True)
+        press(0, strength=100, elapsed=step)
+        assert stopped == [(u, 1) for u in units], ("forced dash", units, stopped)
+        set_action(64, 6)
+        press(0, strength=100, elapsed=step)
+        force(False)
+        press(0, strength=100, elapsed=step)
+        set_action(1, 0)
+        press(0, strength=100, elapsed=step)
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
+        assert stopped == [(u, 1) for u in units]
+
+        # One generator list already finished in GU. A direct knockback
+        # without a priority tick must retire only the remaining lists.
+        begin(7)
+        assert emitted == [47, 46, 6]
+        g.run(g.hooks[0x32A104], units[1])
+        set_action(64, 6)
+        press(0, elapsed=step)
+        assert stopped == [(units[0], 1), (units[2], 1)]
+
+        # A pending heavy hit and its delayed EFL must not follow a flinch.
+        begin(2)
+        assert emitted == [10]
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", 66., 185.))
+        press(0x100, elapsed=step)
+        before = len(hits), len(sounds)
+        set_action(64, 0)
+        press(0x100, elapsed=step)
+        assert stopped == [(units[0], 1)], ("heavy flinch", stopped)
+        # Even a later dispatch of the old slot cannot own the reaction's clock.
+        set_action(16, 0x8002)
+        g.cpu.mem_write(actor + 5, b"\1")
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", 90., 185.))
+        press(0x100, elapsed=step)
+        assert before == (len(hits), len(sounds)) and emitted == [10]
+        assert g.half(actor + 9478) == 1
+
+        # A different packed motion can precede the action-group change.
+        begin(1)
+        g.cpu.mem_write(actor + 1204, struct.pack("<H", 99))
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", 62., 152.))
+        before = len(hits), len(sounds)
+        press(0, elapsed=step)
+        assert before == (len(hits), len(sounds)) and stopped == [(units[0], 1)]
+
+        # Holding X+A through damage must not build the next neutral charge.
+        begin(0)
+        set_action(64, 6)
+        for _ in range(10):
+            press(0x120, elapsed=step)
+        set_action(1, 0)
+        for _ in range(10):
+            press(0x120, elapsed=step)
+            assert g.half(actor + 9478) == 1, "old held chord escaped damage"
+        press(0)
+        press(0x20)
+        assert g.half(actor + 9482) == 0x8000
+
+        # GU keeps control through knockback and get-up. Hold R+A from
+        # before the hit, press in the air, or press again after landing.
+        for first in (-4, -2, 4, 28, 48):
+            begin(0)
+            for _ in range(4):
+                g.run(contact, actor, 18, 0x3F800000, 0)
+            assert meter()[0] == 100
+            press(0x140 if first == -4 else 0, elapsed=step)
+            set_action(64, 6)
+            g.cpu.mem_write(actor + 5, b"\1")
+            press(0x140 if first < 0 else 0, elapsed=step)
+            g.cpu.mem_write(actor + 5, b"\2")
+            for frame in range(0, 54, step):
+                press(0x140 if frame >= first else 0, elapsed=step)
+                assert (g.half(actor + 9478), g.half(actor + 9482)) == (64, 6), (step, first, frame)
+            assert meter()[0] == 100 and emitted == [8] and stopped == [(units[0], 1)]
+            set_action(1, 0)
+            for _ in range(4):
+                press(0x140, elapsed=step)
+                assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
+        press(0, elapsed=step)
+        press(0x140, elapsed=step)
+        press(0x140, elapsed=2)
+        assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, 0x800d)
+        assert meter()[0] == 96
+        g.run(dispatch, actor)
+        assert g.half(actor + 1204) == 1421
+    set_action(1, 0)
+    press(0)
+    for pc in (0x32A400, forced_dispatch, 0x2B99D4, g.originals[0x32A104]):
+        g.cpu.hook_del(g.traps.pop(pc))
+    print("XR priority knockback, wake cleanup, stale input, delayed FX and motion replacement passed")
+    print("XR R+A leaves GU knockback intact and requires a fresh press after get-up at 30/60 Hz")
