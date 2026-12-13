@@ -1,7 +1,8 @@
 //! Supply registered meshes at GU's weapon-part preparation stage.
 use super::inventory::RegisteredEquipment;
 use super::{active_extended_equipment, equipment, gu, read, records, request_mesh, resource, set};
-use alloc::collections::BTreeSet;
+use crate::weapon::profile;
+use alloc::collections::{BTreeMap, BTreeSet};
 use mhgu_sdk::sync::Shared;
 use resource::Load;
 
@@ -75,12 +76,95 @@ unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
     }
 }
 
+// A completed archive ticket doesn't guarantee that 152960 can already
+// resolve its child rModel. 288954 skips the bind permanently at stage 4
+// if +4996 is null. Keep the existing request in preparation while it loads.
+static RETRIES: Shared<BTreeMap<(u32, u32), u8>> = Shared::new(BTreeMap::new());
+const MAX_PREPARE_RETRIES: u8 = 60;
+
+unsafe fn lobby_style(actor: u32) -> bool {
+    unsafe {
+        let eq = read(actor + 5060);
+        read(actor + 5064) == 1
+            && read(actor + 5068) & 8 == 0
+            && eq != 0
+            && read(eq + 1292) == actor
+            && profile::status_entry(eq).is_some_and(|entry| entry.kind.is_none())
+    }
+}
+
+unsafe fn retry_missing_model(actor: u32, slot: u32, part: u32) {
+    unsafe {
+        let number = read(part + 4988);
+        if slot > 8
+            || read(part + 4984) != 4
+            || read(part + 4996) != 0
+            || number == u32::MAX
+            || read(actor + 9092 + 4 * slot) != part
+            || !lobby_style(actor)
+        {
+            return;
+        }
+        let ticket = 16 + slot;
+        let arc = read(actor + 9796 + 4 * ticket);
+        if arc == 0 || read(arc + 80) & 0x51 != 1 {
+            return;
+        }
+        let weapon = profile::equipment_weapon(read(actor + 5060));
+        if slot >= 7 {
+            // Some weapon kinds have no secondary socket or use a different archive.
+            if (slot == 8 && weapon == 13)
+                || gu!(0x286ac0, actor, weapon, slot - 7, number) == 0
+            {
+                return;
+            }
+        } else if read(actor + 9312) & (1 << slot) != 0 {
+            return;
+        }
+        let attempt = RETRIES.with(|jobs| {
+            let count = jobs.entry((actor, slot)).or_default();
+            *count = count.saturating_add(1);
+            *count
+        });
+        if attempt == 1 {
+            // 27B34C replaces the old ticket using the hunter as owner.
+            // Reopen only the model archive, never the weapon motion banks.
+            if slot >= 7 {
+                gu!(0x27b34c, actor, ticket, 34, weapon, number);
+            } else {
+                gu!(0x2875c0, actor, slot, number);
+            }
+            gu!(0x306e98, part, 2);
+        } else if attempt <= MAX_PREPARE_RETRIES {
+            gu!(0x306e98, part, 3);
+        }
+    }
+}
+
 #[forge::hook(offset = 0x288d10)]
 unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     let native = || unsafe {
-        crate::equipment::prepare_native_part(actor, slot, part)
-            .unwrap_or_else(|| original!(actor, slot, part))
+        let result = crate::equipment::prepare_native_part(actor, slot, part)
+            .unwrap_or_else(|| {
+                let result = original!(actor, slot, part);
+                retry_missing_model(actor, slot, part);
+                result
+            });
+        if read(part + 4984) > 3 {
+            RETRIES.with(|jobs| jobs.remove(&(actor, slot)));
+        }
+        result
     };
+    let dirty = unsafe { read(actor + 9344) };
+    let superseded = match slot {
+        7 | 8 => dirty & 1 != 0,
+        0..=4 => (1..=5).any(|i| dirty & (1 << i) != 0 && unsafe { gu!(0xdae90, i) } == slot),
+        _ => false,
+    };
+    if superseded && unsafe { lobby_style(actor) } {
+        RETRIES.with(|jobs| jobs.remove(&(actor, slot)));
+        return unsafe { gu!(0x306e98, part, 6) };
+    }
     if !(7..=8).contains(&slot) {
         return native();
     }
@@ -95,7 +179,7 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
             return native();
         }
         let weapon = unsafe { equipment(manager, actor) };
-        if unsafe { read(actor + 9344) } & 1 != 0
+        if superseded
             && (weapon.is_some() || REFRESHES.with(|pending| pending.contains(&actor)))
         {
             // This request has been superseded before preparation. GU finishes
@@ -165,6 +249,7 @@ pub(crate) unsafe fn refresh_weapon(actor: u32, record: u32) {
 
 pub(crate) fn forget_actor(actor: u32) {
     REFRESHES.with(|pending| pending.remove(&actor));
+    RETRIES.with(|jobs| jobs.retain(|(owner, _), _| *owner != actor));
 }
 
 unsafe fn busy(actor: u32, slot: u32) -> bool {
@@ -180,7 +265,7 @@ unsafe fn targets_busy(actor: u32, dirty: u32) -> bool {
                 return false;
             }
             let category = crate::weapon::read::<u16>(eq, 28) & 31;
-            if gu!(0xdaea4, u32::from(category)) != crate::weapon::profile::equipment_weapon(eq) {
+            if gu!(0xdaea4, u32::from(category)) != profile::equipment_weapon(eq) {
                 // GU recreates the hunter on category changes.
                 return false;
             }
@@ -202,12 +287,13 @@ unsafe fn apply_changes(actor: u32) -> u32 {
         && unsafe { read(actor + 5064) <= 1 && read(actor + 5068) & 8 == 0 }
         && unsafe { targets_busy(actor, dirty) }
         && (REFRESHES.with(|pending| pending.contains(&actor))
-            || unsafe { active_extended_equipment(actor) }.is_some())
+            || unsafe { active_extended_equipment(actor) }.is_some()
+            || unsafe { lobby_style(actor) })
     {
         return 0;
     }
     if dirty & 1 != 0 {
-        forget_actor(actor);
+        REFRESHES.with(|pending| pending.remove(&actor));
     }
     original!(actor)
 }

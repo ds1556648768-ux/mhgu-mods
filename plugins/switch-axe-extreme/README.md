@@ -83,4 +83,4 @@ python3 plugins/switch-axe-extreme/tests/verify_port.py
 python3 plugins/switch-axe-extreme/tests/verify_lobby.py
 ```
 
-核对双槽、变形与集会所交接。方向派生、瓶光和命中次数见[分项回放](docs/implementation.md#分项回放)。
+核对双槽、变形与集会所交接。集会所回放还会检查退任务时背上的斩斧和防具模型延迟加载、换装与超时回退。方向派生、瓶光和命中次数见[分项回放](docs/implementation.md#分项回放)。
