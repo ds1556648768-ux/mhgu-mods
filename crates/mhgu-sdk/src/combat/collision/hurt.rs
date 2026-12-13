@@ -1,4 +1,8 @@
 //! Monster hurt volumes for effects that only need geometric contact.
+pub use crate::entity::MonsterSpawn;
+use crate::entity::roster::{
+    MONSTER_ID, REVISION, ROSTER, ROSTER_SLOTS, SET_ID, initialized, living, roster_actor,
+};
 use crate::memory::{Field, Object, entry, singleton};
 use crate::weapon::style::particle::{self, Anchor, Bank, ground_heights, transform_offset};
 
@@ -8,14 +12,8 @@ pub use ground_hold::{
     prepare_ground_topple, publish_ground_hold,
 };
 
-const ROSTER: u32 = 0x1851fe0;
-const ROSTER_SLOTS: u8 = 10;
-const ROSTER_ACTORS_OFFSET: usize = 28;
 const BACKGROUND: u32 = 0x21270e0;
 const AREA: Field<u8> = Field::at(4180);
-const MONSTER_ID: Field<u16> = Field::at(46576);
-const SET_ID: Field<u16> = Field::at(438);
-const REVISION: Field<u8> = Field::at(23744);
 const OWNED: Field<u8> = Field::at(29728);
 
 core::arch::global_asm!(
@@ -56,24 +54,7 @@ unsafe extern "C" {
     fn mhgu_cut_hitzone(manager: u32, monster: u32, row: u32, zone: u32, method: usize) -> u32;
 }
 
-/// Identity of a GU monster spawn during a hunt, independent of hit part.
-#[derive(Clone, Copy, Eq, PartialEq)]
-#[repr(C)]
-pub struct MonsterSpawn {
-    pub kind: u16,
-    pub set_id: u16,
-    pub revision: u8,
-}
-
 impl MonsterSpawn {
-    fn from_live(monster: Object<'_>, status: Object<'_>) -> Self {
-        Self {
-            kind: monster.get(MONSTER_ID),
-            set_id: status.get(SET_ID),
-            revision: status.get(REVISION),
-        }
-    }
-
     /// Capture the identity of a living target in the hunter's area.
     ///
     /// # Safety
@@ -99,13 +80,7 @@ impl MonsterSpawn {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum QuestRank {
-    Low,
-    High,
-    Arena,
-    G,
-}
+pub use crate::scene::QuestRank;
 
 /// A living monster in the local hunter's area during this collision pass.
 pub struct Monster<'a> {
@@ -119,7 +94,7 @@ pub struct Monster<'a> {
 impl Monster<'_> {
     /// Whether effects on this collision target belong to GU's displayed area.
     pub fn in_displayed_area(&self) -> bool {
-        crate::stage::active_area().is_none_or(|active| active == self.area)
+        crate::scene::Scene::active_area().is_none_or(|active| active == self.area)
     }
 
     pub fn spawn(&self) -> MonsterSpawn {
@@ -276,8 +251,7 @@ impl Monster<'_> {
 
     /// GU room member currently controlling a replicated monster.
     pub fn network_controller(&self) -> Option<u8> {
-        (self.status.get::<u8>(Field::at(424)) & 8 != 0 && self.spawn.set_id != u16::MAX)
-            .then(|| self.actor.get(Field::at(29732)))
+        self.spawn.controller(self.actor, self.status)
     }
 
     /// This client's roster slot for the current spawn.
@@ -606,16 +580,14 @@ fn local_vector(matrix: &[f32; 16], delta: [f32; 3]) -> [f32; 3] {
 fn live_status(monster: Object<'_>, area: u8) -> Option<Object<'_>> {
     let excluded: unsafe extern "C" fn(u32) -> u32 =
         unsafe { core::mem::transmute(entry(0x7e11c)) };
-    if monster.get::<u8>(Field::at(46585)) == 0
-        || monster.get::<u8>(Field::at(30290)) != 1
+    if !initialized(monster)
         || monster.get(AREA) != area
         || unsafe { excluded(monster.addr()) } != 0
     {
         return None;
     }
     let status = unsafe { Object::at(monster.get(Field::at(5160))) }?;
-    (status.get::<u8>(Field::at(416)) != 0 && status.get::<i32>(Field::at(880)) > 0)
-        .then_some(status)
+    living(status).then_some(status)
 }
 
 impl<'a> HurtScene<'a> {
@@ -640,28 +612,16 @@ impl<'a> HurtScene<'a> {
         super::scene_frames()
     }
 
-    fn quest(&self) -> Option<Object<'_>> {
-        let quest = unsafe { singleton(0x188ad90) }?;
-        (quest.get::<u32>(Field::at(164)) != 0).then_some(quest)
-    }
-
     /// Whether GU currently has quest data loaded.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::has_quest_data()")]
     pub fn has_active_quest(&self) -> bool {
-        self.quest().is_some()
+        crate::scene::Scene::has_quest_data()
     }
 
     /// Difficulty of the active GU quest, if quest data is loaded.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
     pub fn quest_rank(&self) -> Option<QuestRank> {
-        let quest = self.quest()?;
-        let rank: unsafe extern "C" fn(u32) -> u32 =
-            unsafe { core::mem::transmute(entry(0x3a8bdc)) };
-        match unsafe { rank(quest.addr()) } {
-            1 => Some(QuestRank::Low),
-            2 => Some(QuestRank::High),
-            3 => Some(QuestRank::Arena),
-            4 => Some(QuestRank::G),
-            _ => None,
-        }
+        crate::scene::Scene::quest_rank()
     }
 
     /// Resolve an occupant from a previously observed local roster slot.
@@ -872,16 +832,6 @@ impl<'a> HurtScene<'a> {
         }
         nearest
     }
-}
-
-fn roster_actor(roster: Object<'_>, slot: u8) -> Option<Object<'_>> {
-    if slot >= ROSTER_SLOTS {
-        return None;
-    }
-    // GU 5CEB4 bounds-checks and reads this table. GU owns slot insertion
-    // and eviction (5D410, 5D4FC), including after a hunt has started.
-    let address = roster.get(Field::at(ROSTER_ACTORS_OFFSET + 4 * usize::from(slot)));
-    unsafe { Object::at(address) }
 }
 
 fn monster_in_area(roster: Object<'_>, slot: u8, area: u8) -> Option<Monster<'_>> {

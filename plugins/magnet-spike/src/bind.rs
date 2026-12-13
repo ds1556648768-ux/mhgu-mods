@@ -699,7 +699,7 @@ impl Meters {
         }
         self.landing = landing.filter(|landing| landing.remaining > 0.);
         let mut outgoing = Vec::new();
-        let in_quest = scene.has_active_quest();
+        let in_quest = mhgu_sdk::scene::Scene::has_quest_data();
         self.update_holds(scene, frames, in_quest);
         self.network
             .update_controller(scene, frames, in_quest, &mut self.meters);

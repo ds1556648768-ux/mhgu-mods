@@ -4,9 +4,11 @@
 
 ## 碰撞场景与怪物状态
 
+只读场景、任务等级或跨区怪物名单时，见[场景查询与旧接口迁移](scene.md)。以下接口用于碰撞回调中的实时对象操作。
+
 独立近战和世界判定可用 [bind_strike_contact](../src/weapon/style/action/melee.rs) 订阅本地命中。GU 的伤害入口确认对应武器判定后，回调提供动作值、会心倍率和可选的怪物出生标识。SDK 检查怪物存活且和猎人在同一区域后，才提供怪物类型、配置 ID 和复活序号，可复制后用于按出生实例记录积蓄。用 [bind_monster_strikes](../src/weapon/style/action/melee.rs) 可订阅当前客户端所控制怪物的本地与队友命中。按出招者的风格匹配回调，本地猎人可以装备任意武器。本地任务猎人初始化时收到清理回调，可重置上一场任务的累计数据。
 
-[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中提供当前任务等级和按 GU 怪物表顺序迭代的同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](../src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
+[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中按 GU 怪物表顺序迭代同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](../src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
 
 GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB4` 对应的槽表，并按当前区域和存活状态筛选。同一回调有多处使用名单时，可用 `HurtScene::snapshot_monsters` 在栈上采样一次。快照里的怪物借用只在该回调内有效。
 

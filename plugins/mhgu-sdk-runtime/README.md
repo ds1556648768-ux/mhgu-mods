@@ -8,6 +8,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 
 | 文档 | 适用场景 |
 | --- | --- |
+| [场景与怪物查询](../../crates/mhgu-sdk/docs/scene.md) | `mhgu::SceneV1` 为独立 Mod 提供游戏线程只读快照，见[示例](examples/plugins/scene.rs)和[回放](tests/verify_scene.py) |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
 | [战斗与格挡](docs/combat.md) | 碰撞、受制、伤害与接触时序 |
 | [联机与资源](docs/network.md) | 动作包、装备身份、预读、绘制回调 |

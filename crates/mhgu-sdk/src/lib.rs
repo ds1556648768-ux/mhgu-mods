@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod amulet;
 pub mod armor;
 pub mod combat;
+pub mod entity;
 pub mod equipment_effect;
 pub mod equipment_trait;
 pub mod geometry;
@@ -15,6 +16,7 @@ mod memory;
 pub mod monster;
 pub mod motion;
 pub mod quest;
+pub mod scene;
 pub mod stage;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 #[doc(hidden)]

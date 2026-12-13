@@ -2,6 +2,8 @@
 
 [返回 SDK 首页](../README.md)
 
+读取当前场景中的怪物请用 [Scene 和实体快照](scene.md)。本页说明物种注册、行为控制与任务扩展。
+
 ## 独立怪物物种与变种
 
 `MonsterKind` 表示 GU 1.4 的 16 位打包物种 ID（低 8 位为 `base_id` `1..=255`，高 4 位 `bits 8..=11` 为变种号 `sub_id` `0..=15`，`bit 12` 为小型怪标志），可通过 `MonsterKind::large(base_id, sub_id)` 与 `MonsterKind::base(base_id)` 构造，并用 `base_id()`、`sub_id()`、`is_small()`、`is_valid_large()` 拆包或校验。

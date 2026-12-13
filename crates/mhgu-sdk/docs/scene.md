@@ -1,0 +1,88 @@
+# MHGU SDK · 场景与怪物查询
+
+[返回 SDK 首页](../README.md) · [独立插件示例](../../../plugins/mhgu-sdk-runtime/examples/plugins/scene.rs) · [成品回放](../../../plugins/mhgu-sdk-runtime/tests/verify_scene.py)
+
+## 读取当前场景
+
+普通 Forge 模组可以直接在 GU 游戏线程的回调里调用 [`Scene::current()`](../src/scene/runtime.rs)。安装提供 `mhgu::SceneV1` 的 [SDK 运行时](../../../plugins/mhgu-sdk-runtime/README.md) 即可，无需登记武器风格、物种或碰撞观察器。需要在服务发布时初始化的插件可在 Forge 入口调用 `scene::when_ready`，回调执行时游戏可能还没有进入场景。
+
+```rust
+use mhgu_sdk::scene::Scene;
+
+fn visible_health() -> Option<(u64, u64)> {
+    let Scene::Quest(quest) = Scene::current()? else {
+        return None;
+    };
+    let mut total = (0u64, 0u64);
+    for monster in quest.displayed_monsters() {
+        let (hp, max_hp) = monster.health();
+        total.0 += u64::from(hp);
+        total.1 += u64::from(max_hp);
+    }
+    Some(total)
+}
+```
+
+每次读取会复制一份固定容量的快照，不分配堆内存，也不保留游戏对象指针。同一帧有多个读者时可共用一份。刷新数据时重新调用，退出任务时清空按出生标识保存的记录。
+
+| 返回值 | 可读取的数据 |
+| --- | --- |
+| `Some(Scene::Quest(quest))` | `number()` 任务号、`map_id()` 地图基础编号、`is_night()` 夜间标志、`rank()` 等级、`area()` 当前显示区域和怪物列表 |
+| `Some(Scene::Village(place))` | 村庄侧场景的 `id`、`area` 和 GU 原始 `mode` |
+| `Some(Scene::Lobby(place))` | 集会所侧场景的相同字段，包括离线访问 |
+| `Some(Scene::Other { mode })` | 标题等其他模式或未识别地点。即使任务描述符仍在，也不会读取怪物 |
+| `None` | 运行时缺少此服务、当前线程不符、场景尚未建立或任务描述符尚不可用 |
+
+[场景分类](../src/scene/runtime.rs)按 GU `3F8634` 和 `3F8678` 读取 `sScene + 28`。模式 5、6、8 读取任务描述符及 `+73` 区号。模式 2–4 使用 `+76` 的地点编号与 `+77` 的区号，地点 0、7 对应有 Offline 和 Online 两类的 `aVillage00`、`aVillage07`，地点 1–6 归到村庄侧。显示区取值与 `4DF890` 一致。任务号、地图编码和等级来自 `sQuest + 164` 指向的描述符，分别位于 `+8`、`+16`、`+44`。夜间地图编码增加 100，等级按 `3A8BDC` 解释。
+
+## 读取怪物
+
+- `quest.monsters()` 按 GU 的 10 个本地槽顺序遍历已初始化、仍存活的个体，包含其他区域仍驻留的原生怪物和扩展变种。跳过空槽、未激活或没有状态的对象和体力耗尽的个体。尚未生成、已卸载的任务目标不在其中。
+- `quest.displayed_monsters()` 按显示区筛选，区号 255 匹配任意区。这里不判断相机视锥、遮挡或能否命中。
+- `quest.monster_at(slot)` 按本地槽查询。槽号可复用，也可能与队友不同。跨帧跟踪同一只怪物时保存 `monster.spawn()`，下一次用 `quest.find_spawn(spawn)` 核对物种、配置编号及复活序号。配置编号为 `0xffff` 时无法唯一识别，返回 `None`。
+- [`entity::Monster`](../src/entity.rs) 提供 `kind()`、`health()`、`area()`、`position()`、`yaw()`、`current_action()` 和怒态、疲劳、狞猛化、控制权、识别猎人掩码。位置使用模拟坐标，朝向一圈为 65536。异区个体的数据由本机 GU 的更新频率决定。
+- `parts()` 对应 GU 的 8 条部位记录，提供破坏状态、已完成的破坏阶段及本轮硬直剩余耐久。部位含义由物种决定，未使用的记录可能全零。
+
+[槽表读取](../src/entity/roster.rs)沿用 GU `5CEB4`、`5D410` 的顺序。`5CE64` 开启槽表，`5CE8C` 关闭。任务描述符可用但槽表尚未开启时，任务快照的名单为空。
+
+## 旧接口迁移
+
+以下接口保留转调并标记弃用。只查一个场景属性时可直接调用右侧入口，避免每次发射特效都复制整个名单。
+
+| 旧接口 | 现在使用 |
+| --- | --- |
+| `stage::active_area()`、`MonsterContext::active_area()` | `Scene::active_area()` |
+| `HurtScene::has_active_quest()` | `Scene::has_quest_data()`，仅表示描述符已加载。判断是否身处任务请匹配 `Scene::Quest` |
+| `HurtScene::quest_rank()` | `Scene::quest_rank()`，返回 `Option<QuestRank>` |
+| `MonsterContext::quest_rank_raw()` | `Scene::quest_rank().map_or(0, \|rank\| rank as u8)` 保留原有从零开始的等级和缺省值 |
+
+[`HurtScene`](combat.md#碰撞场景与怪物状态) 继续提供同区碰撞对象借用，支持关节查询、命中测试和受制操作。怪物行为回调仍使用 `MonsterContext`。这两类借用不能跨回调保存。[出生标识](../src/entity.rs)与原有 `combat::collision::hurt::MonsterSpawn` 为同一类型。
+
+## 非 Rust 模组接入
+
+通过 [MT 服务表](../src/service.rs)查找 `mhgu::SceneV1`，校验标记 `SCN1`。服务表首项是 ARM32 C ABI 函数 `uint32_t read(void *out)`。调用方提供 4 字节对齐、可写且至少 692 字节的独立缓冲区。只在 GU 游戏线程调用。返回 0 时数据不可用，必须放弃本次结果。1、2、3、4 依次表示任务、村庄、集会所和其他场景。
+
+所有数值为小端，偏移以字节计。头部 `+0`、`+4` 为两个 `u32`，分别是模式和任务号。`+8` 到 `+11` 依次为地点或昼夜地图编码、显示区号、有效记录数、GU 等级编码（1–4，0 表示未知）。仅在任务中读取怪物记录。记录从 `+12` 开始连续存放，每条 68 字节，最多 10 条。
+
+| 记录内偏移 | 类型 | 内容 |
+| --- | --- | --- |
+| 0、2、4 | `u16, u16, u8` | 打包物种号、配置编号、复活序号。跳过填充字节 5 |
+| 6、7 | `u8, u8` | 本地槽号、怪物区号 |
+| 8、12 | `u32, u32` | 当前体力、最大体力 |
+| 16、28 | `f32[3], u16` | 模拟坐标、朝向 |
+| 30、31 | `u8, u8` | 动作组、动作槽 |
+| 32 | `u8` | 位 0–3 分别表示本机控制、发怒、疲劳和狞猛化 |
+| 33、34 | `u8, u8` | 控制成员槽号（255 表示无）、识别猎人掩码。跳过保留字节 35 |
+| 36 | 8 组 `u8, u8, i16` | 破坏状态、破坏阶段、剩余硬直耐久 |
+
+## 验证
+
+在仓库根目录构建运行时并运行离线检查。把[示例源码](../../../plugins/mhgu-sdk-runtime/examples/plugins/scene.rs)放入独立 ARM32 Forge 插件的 `src/lib.rs`，以 `mhgu-sdk` 和 `mhgu-forge` 为依赖。构建示例后传入其 NRO 可另查两种加载顺序。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/package.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_scene.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_scene.py --example "$SCENE_EXAMPLE_NRO"
+```
+
+实机检查时分别进入村庄、离线和联机集会所，接受任务但先不出发，然后进任务、换区、返回并重接同一个任务。核对场景分类、怪物离区前后的位置和体力、重生后的身份及返回集会所后的空名单。

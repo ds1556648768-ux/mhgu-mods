@@ -3,7 +3,7 @@ use super::context::MonsterContext;
 use crate::combat::collision::Contact;
 use crate::{
     combat::collision::{ContactPool, hurt::MonsterSpawn},
-    memory::{Field, Object, entry, singleton},
+    memory::{Field, Object, entry},
     service,
     sync::Shared,
 };
@@ -380,8 +380,7 @@ fn next_id() -> u32 {
 }
 
 fn owner_is_live(owner: u32, spawn: MonsterSpawn, area: u8) -> bool {
-    unsafe { singleton(0x1851fe0) }
-        .is_some_and(|roster| (0..10).any(|i| roster.get::<u32>(Field::at(28 + 4 * i)) == owner))
+    crate::entity::roster::slot_of(owner).is_some()
         && unsafe { MonsterContext::from_raw(owner) }.is_some_and(|c| {
             c.spawn() == spawn && c.area() == area && c.locally_owned() && c.health().0 > 0
         })

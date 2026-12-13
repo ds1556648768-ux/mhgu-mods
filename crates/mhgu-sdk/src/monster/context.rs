@@ -2,8 +2,9 @@
 
 use super::{ActionId, MonsterKind, TransitionMode, policy::RuleEvalState};
 use crate::{
-    combat::collision::hurt::MonsterSpawn,
-    memory::{Field, Object, entry, singleton},
+    entity::{MonsterSpawn, roster::MONSTER_ID},
+    memory::{Field, Object, entry},
+    scene::Scene,
 };
 
 const POSITION: Field<[f32; 3]> = Field::at(64);
@@ -18,7 +19,6 @@ const ACTION_SLOT: Field<u8> = Field::at(29665);
 const PREV_GROUP: Field<u8> = Field::at(29666);
 const PREV_SLOT: Field<u8> = Field::at(29667);
 const OWNED: Field<u8> = Field::at(29728);
-const MONSTER_ID: Field<u16> = Field::at(46576);
 const BASE_KIND: Field<u8> = Field::at(46580);
 const SUB_KIND: Field<u8> = Field::at(46581);
 
@@ -26,7 +26,6 @@ const STATUS_POS_X: Field<f32> = Field::at(64);
 const STATUS_POS_Y: Field<f32> = Field::at(68);
 const STATUS_POS_Z: Field<f32> = Field::at(72);
 const STATUS_YAW_U16: Field<u32> = Field::at(84);
-const SET_ID: Field<u16> = Field::at(438);
 const MOVE_MODE: Field<u8> = Field::at(442);
 const TARGET0_X: Field<f32> = Field::at(464);
 const TARGET0_Y: Field<f32> = Field::at(468);
@@ -40,7 +39,6 @@ const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
-const REVISION: Field<u8> = Field::at(23744);
 const QUEST_MAP: Field<u8> = Field::at(23734);
 const FEROCIOUS_STATE: Field<u8> = Field::at(24051);
 
@@ -165,11 +163,7 @@ impl<'a> MonsterContext<'a> {
     }
 
     pub fn spawn(&self) -> MonsterSpawn {
-        MonsterSpawn {
-            kind: self.actor.get(MONSTER_ID),
-            set_id: self.status.get(SET_ID),
-            revision: self.status.get(REVISION),
-        }
+        MonsterSpawn::from_live(self.actor, self.status)
     }
 
     pub fn area(&self) -> u8 {
@@ -177,14 +171,15 @@ impl<'a> MonsterContext<'a> {
     }
 
     /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
     pub fn active_area() -> Option<u8> {
-        crate::stage::active_area()
+        Scene::active_area()
     }
 
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).
     pub fn in_active_area(&self) -> bool {
         let area = self.area();
-        area == 255 || Self::active_area().is_none_or(|active| active == area)
+        area == 255 || Scene::active_area().is_none_or(|active| active == area)
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).
@@ -247,8 +242,7 @@ impl<'a> MonsterContext<'a> {
 
     /// Slot occupied by this exact actor in the current large monster roster.
     pub fn roster_slot(&self) -> Option<usize> {
-        let roster = unsafe { crate::memory::singleton(0x1851fe0) }?;
-        (0..10).find(|&i| roster.get::<u32>(Field::at(28 + 4 * i)) == self.actor_address())
+        crate::entity::roster::slot_of(self.actor_address())
     }
     /// World translation of a joint on the active monster model (uEnemy virtual +208).
     pub fn joint_position(&self, joint: u16) -> Option<[f32; 3]> {
@@ -973,13 +967,9 @@ impl<'a> MonsterContext<'a> {
     }
 
     /// Quest difficulty with zero-based rank values.
+    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
     pub fn quest_rank_raw(&self) -> u8 {
-        let Some(quest) = (unsafe { singleton(0x188ad90) }) else {
-            return 0;
-        };
-        let rank: unsafe extern "C" fn(u32) -> u8 =
-            unsafe { core::mem::transmute(entry(0x3a8bdc)) };
-        unsafe { rank(quest.addr()) }.saturating_sub(1)
+        Scene::quest_rank().map_or(0, |rank| rank as u8)
     }
 
     /// Active `EMC` table index (`actor+29436`).
@@ -1043,7 +1033,7 @@ impl<'a> MonsterContext<'a> {
         RuleEvalState {
             area: self.area(),
             sub_kind: self.sub_kind(),
-            quest_rank: self.quest_rank_raw(),
+            quest_rank: Scene::quest_rank().map_or(0, |rank| rank as u8),
             part_broken_mask,
             target_valid_mask,
             target_kind: self.status.get(TARGET_KIND),

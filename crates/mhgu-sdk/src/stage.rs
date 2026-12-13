@@ -8,12 +8,9 @@
 
 /// Area currently displayed by GU's scene (4DF890).
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
 pub fn active_area() -> Option<u8> {
-    use crate::memory::{Field, singleton};
-    let scene = unsafe { singleton(0x188ca48) }?;
-    let mode = scene.get::<u32>(Field::at(28));
-    let offset = if matches!(mode, 5 | 6 | 8) { 73 } else { 77 };
-    Some(scene.get::<u8>(Field::at(offset)))
+    crate::scene::Scene::active_area()
 }
 
 /// First non-retail map ID available to content plugins.

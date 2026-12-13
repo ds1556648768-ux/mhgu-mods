@@ -93,7 +93,7 @@ pub unsafe fn area(actor: u32) -> u8 {
 /// The actor must be a live hunter on the game thread.
 pub unsafe fn in_displayed_area(actor: u32) -> bool {
     let owner = unsafe { area(actor) };
-    crate::stage::active_area().or_else(|| unsafe { local().map(|hunter| area(hunter)) })
+    crate::scene::Scene::active_area().or_else(|| unsafe { local().map(|hunter| area(hunter)) })
         == Some(owner)
 }
 
@@ -104,7 +104,7 @@ pub unsafe fn in_displayed_area(actor: u32) -> bool {
 pub unsafe fn visible_to(actor: u32, observer: u32) -> bool {
     let owner = unsafe { area(actor) };
     owner == unsafe { area(observer) }
-        && crate::stage::active_area().is_none_or(|area| area == owner)
+        && crate::scene::Scene::active_area().is_none_or(|area| area == owner)
 }
 
 /// # Safety
