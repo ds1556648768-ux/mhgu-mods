@@ -1,6 +1,4 @@
-//! MH4U attaches uEm083 to uEm024 joint 0 (89FE4C -> 9554C8, mode 4).
-//! GU evaluates the two actors separately. Supply the missing parent tracks
-//! before joint 200, keeping every original tail track and event in its bank.
+//! Relative companion motion. GU supplies the parent transform at runtime.
 use anyhow::{Context, Result, ensure};
 
 const TRACK_BYTES: usize = 36;
@@ -22,59 +20,45 @@ fn tracks(bytes: &[u8], clip: usize) -> Result<&[u8]> {
         .context("truncated LMT tracks")
 }
 
-pub fn with_body_root(bytes: &[u8], bank: u16) -> Result<Vec<u8>> {
+/// Shared MODs store the attachment as the physical parent of the
+/// companion subtree. Resolve it back to the logical ID used by GU.
+pub fn parent_joint(model: &mh4u_resource::model::ModFile, root: u8) -> Result<u8> {
+    let subtree = model
+        .bones
+        .iter()
+        .find(|b| b.id == root)
+        .context("missing companion subtree")?;
+    let index = subtree.parent.context("companion subtree has no parent")?;
+    let parent = model
+        .bones
+        .get(usize::from(index))
+        .context("invalid parent bone")?;
+    ensure!(
+        parent.parent.is_none() && parent.local.abs_diff_eq(glam::Mat4::IDENTITY, 1e-5),
+        "relative motion needs an identity attachment root"
+    );
+    Ok(parent.id)
+}
+
+/// Both actors can use the same motion bank. Inspect tracks, not slot
+/// numbers, to distinguish relative clips from the parent's own motions.
+pub fn validate_relative_tracks(bytes: &[u8], root: u8, parent: u8) -> Result<()> {
     ensure!(
         bytes.starts_with(b"LMT\0C\0") && bytes.len() >= 8,
         "expected LMT v67"
     );
-    let slots = usize::from(u16::from_le_bytes(bytes[6..8].try_into()?));
-    let mut out = bytes.to_vec();
-    for slot in 100..slots {
-        let tail = word(bytes, 8 + slot * 4)?;
-        if tail == 0 {
+    let slots = u16::from_le_bytes(bytes[6..8].try_into()?);
+    for slot in 0..usize::from(slots) {
+        let clip = word(bytes, 8 + slot * 4)?;
+        if clip == 0 {
             continue;
         }
-        let motion = bank * 256 + u16::try_from(slot)?;
-        // Independent sweeps and rock breaks use the stationary root of the
-        // corresponding stance. Transitions, dives and reactions share timing.
-        let parent_slot = match motion {
-            613..=617 | 623 | 624 => 1, // 513, stance 0
-            633 | 634 => 21,            // 533, stance 1
-            653 => 41,                  // 553, stance 2
-            _ => slot - 100,
-        };
-        let body = word(bytes, 8 + parent_slot * 4)?;
-        ensure!(body != 0, "missing parent for tail motion {motion}");
-        let original = tracks(bytes, tail)?;
+        let rows = tracks(bytes, clip)?;
+        let has = |joint| rows.chunks_exact(TRACK_BYTES).any(|r| r[3] == joint);
         ensure!(
-            original.chunks_exact(TRACK_BYTES).all(|t| t[3] != 0),
-            "duplicate root in {motion}"
+            !has(root) || !has(parent),
+            "slot {slot} animates both relative root and attachment"
         );
-        let root: Vec<_> = tracks(bytes, body)?
-            .chunks_exact(TRACK_BYTES)
-            .filter(|t| t[3] == 0)
-            .collect();
-        ensure!(
-            root.len() == 2 && root[0][1] == 0 && root[1][1] == 1,
-            "missing joint 0 rotation or translation for {motion}"
-        );
-        for t in &root {
-            ensure!(
-                word(t, 8)? == 0 || word(bytes, body + 8)? == word(bytes, tail + 8)?,
-                "animated parent duration mismatch for {motion}"
-            );
-        }
-        // Key buffers and compression parameters use absolute bank offsets.
-        // Append only the descriptors, without moving those buffers.
-        out.resize(out.len().next_multiple_of(16), 0);
-        let offset = u32::try_from(out.len())?;
-        let count = u32::try_from(original.len() / TRACK_BYTES + root.len())?;
-        out[tail..tail + 4].copy_from_slice(&offset.to_le_bytes());
-        out[tail + 4..tail + 8].copy_from_slice(&count.to_le_bytes());
-        for t in root {
-            out.extend_from_slice(t);
-        }
-        out.extend_from_slice(original);
     }
-    Ok(out)
+    Ok(())
 }

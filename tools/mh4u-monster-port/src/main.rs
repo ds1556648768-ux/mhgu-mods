@@ -82,11 +82,23 @@ struct Profile {
     companion: Option<CompanionProfile>,
     #[serde(default)]
     bgm: Option<BgmProfile>,
+    /// Plugin-selected effects, independent of the animation MEF bindings.
+    #[serde(default)]
+    effect_routes: BTreeMap<String, EffectRoute>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EffectRoute {
+    efl: String,
+    scale: Option<[f32; 3]>,
+    mask: Option<u32>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CompanionProfile {
+    relative_root: u8,
     target: u8,
     #[serde(default)]
     target_variant: u8,
@@ -290,18 +302,42 @@ fn mrl_albedo<'a>(mrl: &'a MrlFile, mat: &MrlMaterial) -> Option<&'a str> {
         .map(|t| t.path.as_str())
 }
 
+/// Both monster encoders emit one draw per input mesh in source order.
+/// The six em001 proxies and its severed tail use 0xe6c8 in 4U and 0xe4c0
+/// in GU. Their material and group may also be used by visible geometry.
+fn apply_shadow_passes(source: &ModFile, model: &mut [u8]) -> Result<()> {
+    let count = usize::from(u16::from_le_bytes(model[8..10].try_into()?));
+    let start = u32::from_le_bytes(model[48..52].try_into()?) as usize;
+    ensure!(count == source.meshes.len(), "monster draw count changed");
+    let rows = model.get_mut(start..start + count * 48).context("short GU draw table")?;
+    for (mesh, row) in source.meshes.iter().zip(rows.chunks_exact_mut(48)) {
+        let binding = u32::from_le_bytes(row[4..8].try_into()?);
+        ensure!(
+            binding & 0xfff == u32::from(mesh.group_id)
+                && (binding >> 12) & 0xfff == u32::from(mesh.material_index),
+            "monster draw order changed"
+        );
+        if mesh.pass_mask == 0xe6c8 {
+            row[..2].copy_from_slice(&0xe4c0u16.to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
 fn convert_skinned_body(
     mod_file: &ModFile,
     mrl_file: &MrlFile,
     src_arc: &[ArcAsset],
     skin_mrl_tpl: &[u8],
-    spec_tex_bytes: &[u8],
+    sphere_tpl: &[u8],
     tag_name: &str,
 ) -> Result<(Vec<GuAsset>, Vec<u8>, Vec<u8>)> {
     let mut tex_assets = Vec::new();
     let mut tex_paths = Vec::new();
     let mut tex_idx_by_src: BTreeMap<String, usize> = BTreeMap::new();
 
+    let mut maps = gu_mrl::SkinMaps::new(sphere_tpl);
+    let mut masks = BTreeMap::new();
     // Register body textures referenced by MRL materials.
     for mat in &mrl_file.materials {
         let Some(src_path) = mrl_albedo(mrl_file, mat) else {
@@ -312,19 +348,33 @@ fn convert_skinned_body(
         }
         let asset = m4_arc::find_asset(src_arc, src_path, m4_arc::TEXTURE)
             .with_context(|| format!("missing body texture {src_path}"))?;
-        let mut decoded = tex::decode(&asset.data)?;
+        let decoded = tex::decode(&asset.data)?;
         // Opaque skin uses the fourth channel as a mask. Alpha-weighted GU mip
         // generation must not drop RGB in the black portions of that mask.
         let uses_opacity = mrl_file.materials.iter().any(|m| {
             mrl_albedo(mrl_file, m) == Some(src_path)
                 && (m.flags & 0x0100_0000 != 0 || m.blend_state != BS_SOLID)
         });
-        if !uses_opacity {
-            for alpha in decoded.face_rgba[0].iter_mut().skip(3).step_by(4) {
-                *alpha = 255;
-            }
+        if !uses_opacity && decoded.format == tex::FMT_ETC1A4 {
+            // GU's BM+A sampler reads red. Keep the same data in alpha for
+            // shader variants that use a packed BM, without weighting base RGB.
+            let mask: Vec<u8> = decoded.rgba().chunks_exact(4)
+                .flat_map(|p| [p[3], p[3], p[3], 255]).collect();
+            let leaf = src_path.rsplit('\\').next().unwrap_or(src_path);
+            let path = format!(r"enemy\{tag_name}\tex\{leaf}+A");
+            masks.insert(src_path, tex_paths.len());
+            tex_paths.push(path.clone());
+            tex_assets.push(GuAsset {
+                name: path,
+                kind: gu_arc::TEXTURE,
+                data: gu_tex::rgba8(decoded.width, decoded.height, &mask)?,
+            });
         }
-        let gu_bytes = gu_tex::rgba8(decoded.width, decoded.height, decoded.rgba())?;
+        let gu_bytes = if uses_opacity {
+            gu_tex::rgba8(decoded.width, decoded.height, decoded.rgba())?
+        } else {
+            gu_tex::rgba8_with_mask(decoded.width, decoded.height, decoded.rgba())?
+        };
         let leaf = src_path.rsplit('\\').next().unwrap_or(src_path);
         let gu_path = format!(r"enemy\{tag_name}\tex\{leaf}");
         let idx = tex_paths.len();
@@ -336,14 +386,14 @@ fn convert_skinned_body(
             data: gu_bytes,
         });
     }
-    // Append neutral specular map expected by GU skin MRL template.
+    // Only the additive layer lacks a material mask.
     let spec_path = format!(r"enemy\{tag_name}\tex\spec_flat");
     let spec_idx = tex_paths.len();
     tex_paths.push(spec_path.clone());
     tex_assets.push(GuAsset {
         name: spec_path,
         kind: gu_arc::TEXTURE,
-        data: spec_tex_bytes.to_vec(),
+        data: gu_tex::rgba8(4, 4, &[0, 0, 0, 255].repeat(16))?,
     });
 
     // Build MRL matching MOD material_names order.
@@ -353,9 +403,39 @@ fn convert_skinned_body(
     for (mi, name) in mod_file.material_names.iter().enumerate() {
         let mat = mrl_file.find_by_name(name)
             .with_context(|| format!("missing body material {name}"))?;
-        let albedo = mrl_albedo(mrl_file, mat)
-            .and_then(|p| tex_idx_by_src.get(p).copied())
-            .with_context(|| format!("missing body albedo {name}"))?;
+        let src = mrl_albedo(mrl_file, mat).context("missing base texture")?;
+        let albedo = *tex_idx_by_src.get(src).with_context(|| format!("missing body albedo {name}"))?;
+        if let Some(&mask) = masks.get(src) {
+            maps.specular.insert(mi as u32, mask);
+        }
+        if mat.class_hash == 0x3c89_94e1 {
+            maps.constant_fog.insert(mi as u32);
+        }
+        if mat.blend_state == BS_SOLID
+            && let Some(ti) = mat.sphere_texture()
+        {
+            let path = &mrl_file.textures[ti].path;
+            let index = if let Some(&index) = tex_idx_by_src.get(path) {
+                index
+            } else {
+                let asset = m4_arc::find_asset(src_arc, path, m4_arc::TEXTURE)?;
+                let image = tex::decode(&asset.data)?;
+                let leaf = path.rsplit('\\').next().context("empty sphere map path")?;
+                let name = format!(r"enemy\{tag_name}\tex\{leaf}");
+                let index = tex_paths.len();
+                tex_paths.push(name.clone());
+                tex_idx_by_src.insert(path.clone(), index);
+                tex_assets.push(GuAsset {
+                    name,
+                    kind: gu_arc::TEXTURE,
+                    data: gu_tex::rgba8(image.width, image.height, image.rgba())?,
+                });
+                index
+            };
+            maps.sphere.insert(mi as u32, index);
+            // The GU sphere variant reads its mask from the BM alpha channel.
+            maps.specular.insert(mi as u32, albedo);
+        }
         let blend = match mat.blend_state {
             BS_SOLID => None,
             BS_ADD_ALPHA => Some(SkinBlend::AddAlpha),
@@ -372,7 +452,9 @@ fn convert_skinned_body(
             cutout: mat.flags & 0x0100_0000 != 0,
         });
     }
-    let gu_mrl_bytes = gu_mrl::encode_skin(skin_mrl_tpl, &tex_paths, &gu_mats, spec_idx, &blends, None)?;
+    let gu_mrl_bytes = gu_mrl::encode_skin_with_maps(
+        skin_mrl_tpl, &tex_paths, &gu_mats, spec_idx, &blends, None, Some(&maps),
+    )?;
 
     // Build skinned MOD preserving all 56 bones, exact logical IDs, and sparse draw groups.
     let joints: Vec<Bone> = mod_file
@@ -411,9 +493,10 @@ fn convert_skinned_body(
         sort_keys,
         ..SkinLayers::default()
     };
-    let gu_mod_bytes =
+    let mut gu_mod_bytes =
         encode_skinned_grouped(&joints, &objects, &mod_file.material_names, &logical, &layers)?;
 
+    apply_shadow_passes(mod_file, &mut gu_mod_bytes)?;
     Ok((tex_assets, gu_mrl_bytes, gu_mod_bytes))
 }
 
@@ -423,7 +506,7 @@ fn convert_tail_prop(
     body_tex_paths: &[String],
     spec_idx: usize,
     skin_mrl_tpl: &[u8],
-    body_mrl: &MrlFile,
+    sphere_tpl: &[u8],
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut vertices = Vec::new();
     let mut parts_owned: Vec<(u16, u32, Vec<u16>)> = Vec::new();
@@ -455,40 +538,29 @@ fn convert_tail_prop(
             strip: s.as_slice(),
         })
         .collect();
-    let mod_bytes = static_prop_parts(&vertices, &parts, &tail_mod.material_names)?;
+    let mut mod_bytes = static_prop_parts(&vertices, &parts, &tail_mod.material_names)?;
+    apply_shadow_passes(tail_mod, &mut mod_bytes)?;
 
-    let tail_mrl_parsed = MrlFile::parse(tail_mrl_bytes).ok();
+    let mrl = MrlFile::parse(tail_mrl_bytes)?;
+    let mut maps = gu_mrl::SkinMaps::new(sphere_tpl);
     let mut mats = Vec::with_capacity(tail_mod.material_names.len());
-    for name in &tail_mod.material_names {
-        let crc = !crc32fast::hash(name.as_bytes());
-        let src_tex = tail_mrl_parsed
-            .as_ref()
-            .and_then(|m| {
-                m.materials
-                    .iter()
-                    .find(|x| x.name_crc == crc)
-                    .and_then(|mat| mrl_albedo(m, mat))
-            })
-            .or_else(|| {
-                body_mrl
-                    .materials
-                    .iter()
-                    .find(|x| x.name_crc == crc)
-                    .and_then(|mat| mrl_albedo(body_mrl, mat))
-            });
-        let albedo = src_tex
-            .and_then(|p| {
-                let leaf = p.rsplit('\\').next().unwrap_or(p);
-                body_tex_paths.iter().position(|tp| tp.ends_with(leaf))
-            })
-            .unwrap_or(0);
-        mats.push(GuMaterial {
-            name: name.clone(),
-            albedo,
-            cutout: false,
-        });
+    let texture_index = |i: usize| -> Result<usize> {
+        let leaf = mrl.textures[i].path.rsplit('\\').next().context("empty tail texture")?;
+        body_tex_paths.iter().position(|tp| tp.ends_with(leaf))
+            .with_context(|| format!("missing tail texture {leaf}"))
+    };
+    for (i, name) in tail_mod.material_names.iter().enumerate() {
+        let mat = mrl.find_by_name(name).context("missing tail material")?;
+        let albedo = texture_index(mat.albedo_tex.context("missing tail albedo")?)?;
+        if let Some(ti) = mat.sphere_texture() {
+            maps.sphere.insert(i as u32, texture_index(ti)?);
+            maps.specular.insert(i as u32, albedo);
+        }
+        mats.push(GuMaterial { name: name.clone(), albedo, cutout: false });
     }
-    let mrl_bytes = gu_mrl::encode(skin_mrl_tpl, body_tex_paths, &mats, spec_idx)?;
+    let mrl_bytes = gu_mrl::encode_skin_with_maps(
+        skin_mrl_tpl, body_tex_paths, &mats, spec_idx, &BTreeMap::new(), None, Some(&maps),
+    )?;
     Ok((mrl_bytes, mod_bytes))
 }
 
@@ -516,8 +588,10 @@ fn sanitize_leaf(path: &str) -> String {
 struct ConvertedEffects {
     assets: Vec<GuAsset>,
     pel_path: String,
-    route_by_efl: BTreeMap<String, usize>,
+    named_routes: BTreeMap<String, usize>,
     mef_defs: BTreeMap<u16, MefDef>,
+    mef_routes: BTreeMap<u16, u16>,
+    route_count: usize,
     spans: Vec<effect::LmtEffectSpan>,
 }
 
@@ -526,6 +600,8 @@ fn convert_effects(
     core_common: &[ArcAsset],
     core_quest: &[ArcAsset],
     fx_mrl_tpl: &[u8],
+    proof: &[u8; 160],
+    effect_routes: &BTreeMap<String, EffectRoute>,
     tag_name: &str,
 ) -> Result<ConvertedEffects> {
     let pools = [em_arc, core_common, core_quest];
@@ -720,10 +796,10 @@ fn convert_effects(
 
     // Build PEL v15 pointing to every converted EFL.
     let mut pel_entries = Vec::with_capacity(converted_efls.len());
-    let mut route_by_efl = BTreeMap::new();
+    let mut named_routes = BTreeMap::new();
     for (idx, (orig_name, gu_name, _)) in converted_efls.iter().enumerate() {
         let leaf = orig_name.rsplit('\\').next().unwrap_or(orig_name).to_owned();
-        route_by_efl.insert(leaf, idx);
+        named_routes.insert(leaf, idx);
         pel_entries.push(PelEntry {
             efl_path: gu_name.clone(),
             index: idx as u16,
@@ -734,7 +810,46 @@ fn convert_effects(
         });
     }
     let pel_path = format!(r"{ns}\particles");
-    let pel_bytes = effect::encode_gu_pel(&pel_entries)?;
+    // A single EFL can have several MEF transforms. Keep shell selectors
+    // stable and let each animation definition select its own PEL record.
+    let mut mef_routes = BTreeMap::new();
+    for def in mef_defs.values() {
+        let prefix = match def.kind {
+            1 => "qe",
+            5 => "em",
+            _ => continue,
+        };
+        let leaf = format!("{prefix}{:03}_{:03}", def.bank, def.efl_id);
+        let Some(&base) = named_routes.get(&leaf) else { continue };
+        let mut entry = pel_entries[base].clone();
+        entry.index = u16::try_from(pel_entries.len())?;
+        entry.generator_mask = def.generator_mask();
+        if def.flags & 0x200 != 0 {
+            entry.scale = def.scale;
+            entry.rotation = def.rotation;
+        }
+        mef_routes.insert(def.key, entry.index);
+        pel_entries.push(entry);
+    }
+    for (name, spec) in effect_routes {
+        ensure!(
+            !name.is_empty() && name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'),
+            "invalid effect route name {name}"
+        );
+        let &base = named_routes.get(&spec.efl)
+            .filter(|&&i| i < converted_efls.len())
+            .with_context(|| format!("missing source EFL {}", spec.efl))?;
+        let mut entry = pel_entries[base].clone();
+        entry.index = u16::try_from(pel_entries.len())?;
+        entry.scale = spec.scale.unwrap_or([1.; 3]);
+        entry.generator_mask = spec.mask.unwrap_or(u32::MAX);
+        ensure!(entry.scale.iter().all(|x| x.is_finite() && *x > 0.), "invalid scale for {name}");
+        ensure!(entry.generator_mask != 0, "empty generator mask for {name}");
+        ensure!(named_routes.insert(name.clone(), pel_entries.len()).is_none(), "duplicate effect route {name}");
+        pel_entries.push(entry);
+    }
+    let route_count = pel_entries.len();
+    let pel_bytes = effect::encode_gu_pel(&pel_entries, proof)?;
 
     // Assemble in strict GU rArchive dependency order: TEX -> EAN -> MRL -> MOD -> EFL -> PEL.
     let mut assets = Vec::new();
@@ -762,7 +877,9 @@ fn convert_effects(
     Ok(ConvertedEffects {
         assets,
         pel_path,
-        route_by_efl,
+        named_routes,
+        mef_routes,
+        route_count,
         mef_defs,
         spans,
     })
@@ -827,6 +944,7 @@ fn append_dalamadur_shell_attacks(etd: &mut EtdFile) {
 }
 
 struct BuiltEntity {
+    parent_joint: Option<u8>,
     target: u8,
     variant: u8,
     resource_slots: Vec<(&'static str, String)>,
@@ -842,9 +960,9 @@ fn build_entity_arc(
     source_species: u8,
     target: u8,
     variant: u8,
-    is_companion: bool,
+    relative_root: Option<u8>,
     skin_mrl_tpl: &[u8],
-    spec_tex_bytes: &[u8],
+    sphere_tpl: &[u8],
     area_templates: &[(&'static str, u32, &'static str, Vec<u8>)],
     carve_body: Option<(&CarvePoint, u16, u8)>,
     carve_tail: Option<(&CarvePoint, u16, u8, u16)>, // (point, radius, cut_part, sever_hp)
@@ -878,11 +996,11 @@ fn build_entity_arc(
         &mrl_file,
         em_arc,
         skin_mrl_tpl,
-        spec_tex_bytes,
+        sphere_tpl,
         &tag_name,
     )?;
     let body_tex_paths: Vec<String> = tex_assets.iter().map(|a| a.name.clone()).collect();
-    let spec_idx = body_tex_paths.len() - 1;
+    let spec_idx = body_tex_paths.iter().position(|p| p.ends_with(r"\spec_flat")).context("missing fallback specular")?;
     assets.extend(tex_assets);
 
     let mod_path = format!(r"enemy\{tag_name}\mod\{tag_name}");
@@ -916,7 +1034,7 @@ fn build_entity_arc(
             &body_tex_paths,
             spec_idx,
             skin_mrl_tpl,
-            &mrl_file,
+            sphere_tpl,
         )?;
         let tail_path = format!(r"enemy\{tag_name}\mod\{tag_name}_tail");
         assets.push(GuAsset {
@@ -992,21 +1110,21 @@ fn build_entity_arc(
     }
 
     // 4. Native LMT v67 motion banks (`Motion0`, `Motion2`, `Motion3`).
+    let parent_joint = relative_root.map(|root| companion::parent_joint(&mod_file, root)).transpose()?;
     for (bank, slot_name) in [(0, "Motion0"), (2, "Motion2"), (3, "Motion3")] {
         let suffix = format!("_{bank}");
         let lmt = em_arc
             .iter()
             .find(|a| a.kind == m4_arc::MOTION_LIST && a.name.ends_with(&suffix))
             .with_context(|| format!("missing LMT {suffix}"))?;
+        if let Some((root, parent)) = relative_root.zip(parent_joint) {
+            companion::validate_relative_tracks(&lmt.data, root, parent)?;
+        }
         let lmt_path = format!(r"enemy\{tag_name}\mot\{tag_name}{suffix}");
         assets.push(GuAsset {
             name: lmt_path.clone(),
             kind: gu_arc::MOTION,
-            data: if is_companion {
-                companion::with_body_root(&lmt.data, bank)?
-            } else {
-                lmt.data.clone()
-            },
+            data: lmt.data.clone(),
         });
         slots.push((slot_name, lmt_path));
     }
@@ -1019,7 +1137,7 @@ fn build_entity_arc(
             .with_context(|| format!("missing ETD {etd_path_4u}"))?
             .data,
     )?;
-    if !is_companion {
+    if relative_root.is_none() {
         append_dalamadur_shell_attacks(&mut etd);
     }
     let emd = EmdFile::parse(
@@ -1154,6 +1272,7 @@ fn build_entity_arc(
     emit_file(output_native, &format!("arc/enemy/{tag_name}.arc"), &arc_bytes)?;
 
     Ok(BuiltEntity {
+        parent_joint,
         target,
         variant,
         resource_slots: slots,
@@ -1197,19 +1316,17 @@ fn main() -> Result<()> {
     let core_common = m4_arc::read_arc(&args.dat.join("eng/data/core_common.arc"))?;
     let core_quest = m4_arc::read_arc(&args.dat.join("eng/data/core_quest.arc"))?;
 
-    // Extract GU shader/area templates matching Frontier port conventions:
-    // - opaque + cutout static-albedo skin MRL from weapon\w00\two005\two005
-    // - single-atlas model-particle MRL from player/quest/w00.arc (effect\base\cm153_000)
-    // - neutral 4x4 flat black specular map
-    // - arena area-routing tables from em072_00.arc (Shagaru Magala)
-    let skin_mrl_raw = fs::read(args.romfs.join("nativeNX/arc/weapon/w00/005.arc"))
-        .context("read GU weapon/w00/005.arc template")?;
-    let skin_mrl_tpl = gu_arc::entries(&skin_mrl_raw)?
-        .into_iter()
-        .find(|e| e.kind == gu_arc::MATERIAL && e.name == r"weapon\w00\two005\two005")
-        .context("missing skin MRL template in weapon/w00/005.arc")?
-        .unpack()?;
-    let spec_tex_bytes = gu_tex::rgba8(4, 4, &[0, 0, 0, 255].repeat(16))?;
+    // GU monster materials with and without a sphere map, both using the
+    // native skinned declaration without a tangent-space normal texture.
+    let monster_mrl = |tag: &str| -> Result<Vec<u8>> {
+        let raw = fs::read(args.romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
+        gu_arc::entries(&raw)?.into_iter()
+            .find(|e| e.kind == gu_arc::MATERIAL && e.name.ends_with(&format!(r"\mod\{tag}")))
+            .with_context(|| format!("missing GU monster material {tag}"))?
+            .unpack()
+    };
+    let skin_mrl_tpl = monster_mrl("em030_00")?;
+    let sphere_tpl = monster_mrl("em023_00")?;
     let fx_tpl_raw = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))
         .context("read GU player/quest/w00.arc template")?;
     let fx_mrl_tpl = gu_arc::entries(&fx_tpl_raw)?
@@ -1254,7 +1371,15 @@ fn main() -> Result<()> {
     )?;
 
     // 2. Convert effects (23 enemy EFLs + 9 quest EFLs + dependencies -> PEL v15).
-    let effects = convert_effects(&em_arc, &core_common, &core_quest, &fx_mrl_tpl, &primary_tag)?;
+    let native_pel = gu_arc::entries(&fx_tpl_raw)?
+        .into_iter()
+        .find(|e| e.kind == effect::GU_PEL_KIND && e.name == r"effect\pel\pl\w00_000")
+        .context("missing native particle proof")?
+        .unpack()?;
+    let proof = effect::proof_template(&native_pel, br"effect\pl\w00\w00_000")?;
+    let effects = convert_effects(
+        &em_arc, &core_common, &core_quest, &fx_mrl_tpl, &proof, &profile.effect_routes, &primary_tag,
+    )?;
 
     // 3. Build primary entity ARC (`em090_00`).
     let primary = build_entity_arc(
@@ -1263,9 +1388,9 @@ fn main() -> Result<()> {
         profile.source,
         profile.target,
         profile.target_variant,
-        false,
+        None,
         &skin_mrl_tpl,
-        &spec_tex_bytes,
+        &sphere_tpl,
         &area_templates,
         gathering.body.as_ref().map(|p| {
             (
@@ -1309,9 +1434,9 @@ fn main() -> Result<()> {
             comp.source,
             comp.target,
             comp.target_variant,
-            true,
+            Some(comp.relative_root),
             &skin_mrl_tpl,
-            &spec_tex_bytes,
+            &sphere_tpl,
             &area_templates,
             gathering.rear.as_ref().map(|p| {
                 (
@@ -1393,6 +1518,9 @@ fn main() -> Result<()> {
             "pub const SPECIES_TAIL: MonsterKind = MonsterKind::large({}, {}).unwrap();",
             comp.target, comp.variant
         )?;
+        let joint = comp.parent_joint.context("missing companion parent joint")?;
+        ensure!(primary.logical_to_physical.contains_key(&joint), "parent skeleton lacks joint {joint}");
+        writeln!(out, "pub const COMPANION_PARENT_JOINT: u16 = {joint};")?;
         writeln!(out, "pub const RESOURCES_TAIL: &[Resource] = &[")?;
         for (slot, path) in &comp.resource_slots {
             writeln!(out, "    Resource {{ slot: ResourceSlot::{slot}, path: c{path:?} }},")?;
@@ -1430,8 +1558,8 @@ fn main() -> Result<()> {
 
     // Effects bank & named route constants.
     writeln!(out, "pub const EFFECT_PEL: &CStr = c{:?};", effects.pel_path)?;
-    let mut route_bytes = Vec::with_capacity(effects.route_by_efl.len() * 4);
-    for idx in 0..effects.route_by_efl.len() {
+    let mut route_bytes = Vec::with_capacity(effects.route_count * 4);
+    for idx in 0..effects.route_count {
         let sel = idx as u16;
         route_bytes.extend(sel.to_le_bytes());
         route_bytes.extend(1u16.to_le_bytes());
@@ -1440,12 +1568,12 @@ fn main() -> Result<()> {
         out,
         "pub static EFFECTS: mhgu_sdk::particle::Bank = mhgu_sdk::particle::Bank::new(EFFECT_PEL, &{route_bytes:?});"
     )?;
-    for (efl_leaf, route_idx) in &effects.route_by_efl {
+    for (efl_leaf, route_idx) in &effects.named_routes {
         let ident = efl_leaf.to_ascii_uppercase();
         writeln!(out, "pub const FX_{ident}: usize = {route_idx};")?;
     }
 
-    // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode, scale_centi)`.
+    // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode)`.
     writeln!(out, "#[derive(Clone, Copy)]")?;
     writeln!(out, "pub struct MefSpan {{")?;
     writeln!(out, "    pub clip: u16,")?;
@@ -1454,7 +1582,8 @@ fn main() -> Result<()> {
     writeln!(out, "    pub route: u16,")?;
     writeln!(out, "    pub bone: i16,")?;
     writeln!(out, "    pub offset: [f32; 3],")?;
-    writeln!(out, "    pub scale: f32,")?;
+    writeln!(out, "    pub follow: bool,")?;
+    writeln!(out, "    pub angles: [u16; 3],")?;
     writeln!(out, "    pub gate: u8,")?;
     writeln!(out, "    pub mode: u8,")?;
     writeln!(out, "}}")?;
@@ -1464,26 +1593,22 @@ fn main() -> Result<()> {
         let Some(def) = effects.mef_defs.get(&sp.mef_key) else {
             continue;
         };
-        let leaf = match def.kind {
-            1 => format!("qe{:03}_{:03}", def.bank, def.efl_id),
-            5 => format!("em{:03}_{:03}", def.bank, def.efl_id),
-            _ => continue,
-        };
-        let Some(&route) = effects.route_by_efl.get(&leaf) else {
+        let Some(&route) = effects.mef_routes.get(&sp.mef_key) else {
             continue;
         };
+        let offset = if def.flags & 0x200 != 0 { def.offset } else { [0.; 3] };
+        let rotation = if def.flags & 0x200 != 0 { def.rotation } else { [0.; 3] };
         writeln!(
             out,
-            "    MefSpan {{ clip: {}, start: {}, end: {}, route: {}, bone: {}, offset: [{:?}, {:?}, {:?}], scale: {:?}, gate: {}, mode: {} }},",
+            "    MefSpan {{ clip: {}, start: {}, end: {}, route: {}, bone: {}, offset: {:?}, follow: {}, angles: {:?}, gate: {}, mode: {} }},",
             sp.clip_id,
             sp.start_frame,
             sp.end_frame,
             route,
             def.joint,
-            def.offset[0],
-            def.offset[1],
-            def.offset[2],
-            def.scale[0],
+            offset,
+            def.flags & 1 != 0,
+            rotation.map(|deg| (deg * (65536.0 / 360.0)) as i32 as u16),
             def.gate,
             def.mode,
         )?;

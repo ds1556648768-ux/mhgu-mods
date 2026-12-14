@@ -4,6 +4,8 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 
 const ALBEDO: u32 = 0xcd06f371;
+const NORMAL: u32 = 0x2266_0374;
+const SPHERE: u32 = 0x343f_4382;
 const SPECULAR: u32 = 0x0ed1b385;
 fn word(b: &[u8], p: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(
@@ -144,7 +146,10 @@ struct Template<'a> {
     has_cb_material: bool,
 }
 
-fn templates(src: &[u8], unlit: bool) -> Result<[Option<Template<'_>>; 2]> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkinTemplate { Standard, Unlit, Sphere, ConstantFog }
+
+fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]> {
     ensure!(src.starts_with(b"MRL\0\x22\0\0\0"), "expected GU MRL v0x22");
     let mut variants = [None, None];
     let count = word(src, 8)? as usize;
@@ -156,7 +161,7 @@ fn templates(src: &[u8], unlit: bool) -> Result<[Option<Template<'_>>; 2]> {
         .0
         .iter()
     {
-        if word(row, 48)? != 0 {
+        if word(row, 48)? != 0 && mode != SkinTemplate::ConstantFog {
             continue;
         }
         let start = word(row, 52)? as usize;
@@ -170,17 +175,23 @@ fn templates(src: &[u8], unlit: bool) -> Result<[Option<Template<'_>>; 2]> {
         for i in 0..n {
             if word(block, 12 * i)? & 15 == 3 {
                 slots.push((12 * i + 4, word(block, 12 * i + 8)?));
-            } else if unlit && word(block, 12 * i)? & 15 == 0 {
+            } else if mode == SkinTemplate::Unlit && word(block, 12 * i)? & 15 == 0 {
                 let feature = word(block, 12 * i + 4)?;
                 vertex_color |= feature == FEAT_CONSTANT_COLOR;
                 vertex_alpha |= feature == FEAT_TRANSPARENCY_ALPHA_CONST;
             }
         }
-        if unlit && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha) {
+        if mode == SkinTemplate::Unlit && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha) {
+            continue;
+        }
+        if mode == SkinTemplate::ConstantFog && word(row, 0)? != MAT_STAGE_CONSTANT_FOG {
+            continue;
+        }
+        if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere) {
             continue;
         }
         if slots.iter().any(|&(_, h)| h == ALBEDO)
-            && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR))
+            && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | SPHERE))
         {
             let cut = ((word(row, 28)? >> 24) & 1) as usize;
             variants[cut].get_or_insert(Template {
@@ -229,8 +240,41 @@ pub fn encode_skin(
     blends: &BTreeMap<u32, SkinBlend>,
     unlit_template: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let choices = templates(template, false)?;
-    let unlit = unlit_template.map(|src| templates(src, true)).transpose()?;
+    encode_skin_with_maps(template, paths, materials, specular, blends, unlit_template, None)
+}
+
+/// Native shader variants and texture indices for each skinned draw material.
+pub struct SkinMaps<'a> {
+    pub template: &'a [u8],
+    pub sphere: BTreeMap<u32, usize>,
+    pub specular: BTreeMap<u32, usize>,
+    pub constant_fog: std::collections::BTreeSet<u32>,
+}
+
+impl<'a> SkinMaps<'a> {
+    pub fn new(template: &'a [u8]) -> Self {
+        Self {
+            template,
+            sphere: BTreeMap::new(),
+            specular: BTreeMap::new(),
+            constant_fog: Default::default(),
+        }
+    }
+}
+
+pub fn encode_skin_with_maps(
+    template: &[u8],
+    paths: &[String],
+    materials: &[Material],
+    specular: usize,
+    blends: &BTreeMap<u32, SkinBlend>,
+    unlit_template: Option<&[u8]>,
+    maps: Option<&SkinMaps<'_>>,
+) -> Result<Vec<u8>> {
+    let choices = templates(template, SkinTemplate::Standard)?;
+    let unlit = unlit_template.map(|src| templates(src, SkinTemplate::Unlit)).transpose()?;
+    let sphere = maps.map(|m| templates(m.template, SkinTemplate::Sphere)).transpose()?;
+    let constant = maps.map(|m| templates(m.template, SkinTemplate::ConstantFog)).transpose()?;
     let mat_start = 28 + 76 * paths.len();
     ensure!(specular < paths.len(), "missing specular texture");
     let mut out = b"MRL\0".to_vec();
@@ -259,15 +303,21 @@ pub fn encode_skin(
     for (i, m) in materials.iter().enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
         let blend = blends.get(&(i as u32));
+        let index = i as u32;
+        let env = maps.and_then(|maps| maps.sphere.get(&index).copied());
+        let spec = maps.and_then(|maps| maps.specular.get(&index).copied()).unwrap_or(specular);
         let choice = match blend {
+            None if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
+            None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) =>
+                constant.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
             Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
             Some(mode) if !mode.uses_source_alpha() => choices[0].as_ref(),
             _ => choices[m.cutout as usize].as_ref(),
         };
         let t = choice.with_context(|| {
             format!(
-                "no static {} albedo template (use em030_00.arc)",
-                if m.cutout { "alpha-tested" } else { "opaque" }
+                "no compatible {} material template for {}",
+                if m.cutout { "alpha-tested" } else { "opaque" }, m.name
             )
         })?;
         let row = mat_start + i * 60;
@@ -289,11 +339,18 @@ pub fn encode_skin(
         }
         out.resize(out.len().next_multiple_of(16), 0);
         let pos = out.len();
+        // Copy only the static parameters, never a donor's eye animation.
+        out.patch(row + 48, 0);
         out.patch(row + 52, pos.try_into()?);
         out.patch(row + 56, 0);
         out.extend(t.block);
         for &(off, h) in &t.slots {
-            let idx = if h == ALBEDO { m.albedo } else { specular };
+            let idx = match h {
+                ALBEDO => m.albedo,
+                SPHERE => env.context("missing skin sphere map")?,
+                _ => spec,
+            };
+            ensure!(idx < paths.len(), "invalid map for {}", m.name);
             out.patch(pos + off, (idx + 1).try_into()?);
         }
     }
@@ -481,6 +538,22 @@ pub fn encode_stage(
     materials: &[StageMaterial],
     specular: Option<usize>,
 ) -> Result<Vec<u8>> {
+    encode_stage_with_normals(template_sources, paths, materials, specular, &BTreeMap::new())
+}
+
+/// Bind native normal samplers by MOD material index. Draws using these
+/// materials must also select the matching 32-byte stage vertex stream.
+pub fn encode_stage_with_normals(
+    template_sources: &[&[u8]],
+    paths: &[String],
+    materials: &[StageMaterial],
+    specular: Option<usize>,
+    normals: &BTreeMap<u32, usize>,
+) -> Result<Vec<u8>> {
+    for (&mat, &tex) in normals {
+        ensure!((mat as usize) < materials.len() && tex < paths.len(), "bad stage normal binding");
+    }
+    let mut normal_opaque = None;
     ensure!(!template_sources.is_empty(), "expected at least one stage MRL template");
     ensure!(!materials.is_empty(), "expected at least one stage material");
     if let Some(sp) = specular {
@@ -544,7 +617,7 @@ pub fn encode_stage(
                 }
             }
             if !slots.iter().any(|&(_, h)| h == ALBEDO)
-                || !slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR))
+                || !slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | NORMAL))
             {
                 continue;
             }
@@ -554,6 +627,13 @@ pub fn encode_stage(
                 slots,
                 has_cb_material,
             };
+            if tmpl.slots.iter().any(|&(_, h)| h == NORMAL) {
+                // m16a00d rock01: lit opaque, no alpha test or overlay pass.
+                if mat_class == MAT_STAGE_STD && has_std_alpha && word(row, 28)? == 0x8c80_0000 {
+                    normal_opaque.get_or_insert(tmpl);
+                }
+                continue;
+            }
             match mat_class {
                 MAT_STAGE_STD if has_std_alpha => {
                     if ((word(row, 28)? >> 24) & 1) != 0 {
@@ -602,7 +682,11 @@ pub fn encode_stage(
 
     for (i, m) in materials.iter().enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
-        let t = if m.unlit {
+        let normal = normals.get(&(i as u32));
+        let t = if normal.is_some() {
+            ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
+            normal_opaque.as_ref().context("missing GU stage normal shader")?
+        } else if m.unlit {
             unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
         } else if m.blend == StageBlendMode::Cutout {
             lit_cutout.as_ref().unwrap_or(&lit_opaque)
@@ -655,10 +739,10 @@ pub fn encode_stage(
         out.extend(t.block);
 
         for &(off, h) in &t.slots {
-            let one_based = if h == ALBEDO {
-                (m.albedo + 1) as u32
-            } else {
-                specular.map_or(0, |sp| (sp + 1) as u32)
+            let one_based = match h {
+                ALBEDO => (m.albedo + 1) as u32,
+                NORMAL => (*normal.context("missing stage normal map")? + 1) as u32,
+                _ => specular.map_or(0, |sp| (sp + 1) as u32),
             };
             out.patch(pos + off, one_based);
         }

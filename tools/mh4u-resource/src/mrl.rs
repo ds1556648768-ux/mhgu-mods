@@ -3,6 +3,7 @@ use crate::{cstr_at, f32_le, u32_le};
 use anyhow::{Result, ensure};
 
 pub const TEX_SLOT_ALBEDO: u32 = 0xcd06_f1a0;
+pub const TEX_SLOT_SPHERE: u32 = 0xe88e_61a1;
 pub const TEX_SLOT_NORMAL: u32 = 0x2266_01a2;
 
 pub const BS_SOLID: u32 = 0x62b2_d09e;
@@ -38,6 +39,12 @@ pub struct MrlMaterial {
     /// All `(slot_hash, tex_index)` texture bindings in order.
     pub bindings: Vec<(u32, usize)>,
     pub uv_scroll: Option<MrlUvScroll>,
+}
+
+impl MrlMaterial {
+    pub fn sphere_texture(&self) -> Option<usize> {
+        self.bindings.iter().find_map(|&(slot, index)| (slot == TEX_SLOT_SPHERE).then_some(index))
+    }
 }
 
 #[derive(Clone, Debug)]

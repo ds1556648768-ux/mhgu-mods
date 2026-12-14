@@ -5,6 +5,7 @@
 //! exact cadence intervals (`150` / `80` / `90`), mode 3 `7200`-frame cooldown, and
 //! `1800`-frame mineable meteorite nodes yielding *Shattered Omen* (`40687`) & native GU ores.
 use crate::{
+    effects::Effect,
     mining::is_g_rank,
     port,
     shared::{ENCOUNTER, SOUND_BODY},
@@ -28,26 +29,66 @@ const METEOR_SPAWN_Y: f32 = 10000.0;
 
 // Exact 6 XZ coordinate tables from MH4U `main.elf` `0xD25968` -> `0x10B6590..0x10B6770`.
 const OFFSET_TABLE_0: &[(f32, f32)] = &[
-    (-480.0, -720.0), (-400.0, 10.0), (780.0, -340.0), (500.0, -1020.0),
-    (1000.0, 300.0), (280.0, 50.0), (60.0, -1250.0), (-860.0, -600.0),
-    (-140.0, -610.0), (-400.0, -380.0), (600.0, 840.0), (-30.0, -30.0),
-    (300.0, -460.0), (610.0, 30.0), (-860.0, 110.0), (790.0, 640.0),
-    (-200.0, 1200.0), (-580.0, 1100.0), (200.0, 800.0), (1100.0, 600.0),
+    (-480.0, -720.0),
+    (-400.0, 10.0),
+    (780.0, -340.0),
+    (500.0, -1020.0),
+    (1000.0, 300.0),
+    (280.0, 50.0),
+    (60.0, -1250.0),
+    (-860.0, -600.0),
+    (-140.0, -610.0),
+    (-400.0, -380.0),
+    (600.0, 840.0),
+    (-30.0, -30.0),
+    (300.0, -460.0),
+    (610.0, 30.0),
+    (-860.0, 110.0),
+    (790.0, 640.0),
+    (-200.0, 1200.0),
+    (-580.0, 1100.0),
+    (200.0, 800.0),
+    (1100.0, 600.0),
 ];
 
 const OFFSET_TABLE_1: &[(f32, f32)] = &[
-    (940.0, -560.0), (550.0, 1180.0), (-1000.0, 370.0), (-310.0, -600.0),
-    (40.0, 750.0), (-240.0, 1400.0), (610.0, -1050.0), (4.0, -1000.0),
-    (-1000.0, -300.0), (-560.0, -1110.0), (1170.0, -50.0), (1060.0, 530.0),
-    (-500.0, 240.0), (560.0, -80.0), (-170.0, -1260.0), (-30.0, -35.0),
-    (1160.0, -270.0), (740.0, -1000.0), (90.0, -1270.0),
+    (940.0, -560.0),
+    (550.0, 1180.0),
+    (-1000.0, 370.0),
+    (-310.0, -600.0),
+    (40.0, 750.0),
+    (-240.0, 1400.0),
+    (610.0, -1050.0),
+    (4.0, -1000.0),
+    (-1000.0, -300.0),
+    (-560.0, -1110.0),
+    (1170.0, -50.0),
+    (1060.0, 530.0),
+    (-500.0, 240.0),
+    (560.0, -80.0),
+    (-170.0, -1260.0),
+    (-30.0, -35.0),
+    (1160.0, -270.0),
+    (740.0, -1000.0),
+    (90.0, -1270.0),
 ];
 
 const OFFSET_TABLE_2: &[(f32, f32)] = &[
-    (170.0, -100.0), (660.0, 20.0), (540.0, 410.0), (710.0, -610.0),
-    (-700.0, -340.0), (950.0, 100.0), (50.0, 900.0), (-330.0, 420.0),
-    (-280.0, -210.0), (590.0, -1000.0), (40.0, 20.0), (120.0, -960.0),
-    (340.0, -710.0), (200.0, 400.0), (360.0, -110.0),
+    (170.0, -100.0),
+    (660.0, 20.0),
+    (540.0, 410.0),
+    (710.0, -610.0),
+    (-700.0, -340.0),
+    (950.0, 100.0),
+    (50.0, 900.0),
+    (-330.0, 420.0),
+    (-280.0, -210.0),
+    (590.0, -1000.0),
+    (40.0, 20.0),
+    (120.0, -960.0),
+    (340.0, -710.0),
+    (200.0, 400.0),
+    (360.0, -110.0),
 ];
 
 const SPECIAL_ABS_0: &[(f32, f32)] = &[(-2112.0, 2087.0), (-485.0, -92.0), (-1646.0, 3188.0)];
@@ -79,12 +120,14 @@ struct FallingMeteor {
     vy: f32,
     remaining: f32,
     contact: Option<u32>,
+    fx: Option<Effect>,
     /// True once the landing sweep has been submitted so the contact stays alive for one GU
     /// collision pass before cancellation on the next tick.
     impacted: bool,
 }
 
 struct LiveMeteorNode {
+    fx: Option<Effect>,
     handle: GatherNodeHandle,
     pos: [f32; 3],
     remaining: f32,
@@ -100,6 +143,7 @@ struct MeteorScheduler {
     table_cursor: usize,
     mode3_cooldown: f32,
     rng: u32,
+    bursts: Vec<(f32, Effect)>,
     falling: Vec<FallingMeteor>,
     nodes: Vec<LiveMeteorNode>,
 }
@@ -116,6 +160,7 @@ impl MeteorScheduler {
             table_cursor: 0,
             mode3_cooldown: 0.0,
             rng: 0x2408_3191,
+            bursts: Vec::new(),
             falling: Vec::new(),
             nodes: Vec::new(),
         }
@@ -142,6 +187,7 @@ pub fn teardown_without_actor() {
         s.duration = 0.0;
         s.spawned_count = 0;
         s.mode3_cooldown = 0.0;
+        s.bursts.clear();
         s.falling.clear();
         for n in s.nodes.drain(..) {
             old_nodes.push(n.handle);
@@ -159,6 +205,7 @@ pub fn clear(ctx: &MonsterContext<'_>) {
         s.mode = 0;
         s.duration = 0.0;
         s.spawned_count = 0;
+        s.bursts.clear();
         for m in s.falling.drain(..) {
             if let Some(id) = m.contact {
                 old_contacts.push(id);
@@ -222,10 +269,7 @@ fn spawn_one_meteor(
     let stage = ENCOUNTER.with(|e| e.stage_progress().clamp(0, 2) as usize);
     let (x, z, start_y, subtype) = SCHED.with(|s| {
         if count == 0 {
-            let y0 = ctx
-                .primary_target_position()
-                .map_or(0.0, |p| p[1])
-                + 9000.0;
+            let y0 = ctx.primary_target_position().map_or(0.0, |p| p[1]) + 9000.0;
             let st = if mode == 1 { 4 } else { 2 };
             return (anchor[0], anchor[1], y0, st);
         }
@@ -267,9 +311,8 @@ fn spawn_one_meteor(
         damage_flags: 0,
     });
     SOUND_BODY.play_monster_cue_at(ctx, CUE_METEOR_WARN, [x, floor_y, z]);
-    unsafe {
-        port::EFFECTS.emit(port::FX_EM024_003, Anchor::World([x, floor_y + 40.0, z], 0));
-    }
+    // 0xC7CEDC uses the ground projection for cue 210 only. Subtypes
+    // 2..4 attach one em024_003 to the falling shell with pitch 0x4000.
 
     FallingMeteor {
         subtype,
@@ -278,7 +321,15 @@ fn spawn_one_meteor(
         vy,
         remaining: 180.0,
         contact,
+        fx: None,
         impacted: false,
+    }
+}
+
+// Bound the lifetime of world bursts even if the converted generator loops.
+fn burst(ctx: &MonsterContext<'_>, route: usize, pos: [f32; 3]) {
+    if let Some(fx) = Effect::spawn(ctx, route, Anchor::World(pos, 0)) {
+        SCHED.with(|s| s.bursts.push((30.0, fx)));
     }
 }
 
@@ -319,40 +370,57 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
 
     // 2. Step falling meteors, sweep HDE contacts, and keep landing sweep active for one full
     // GU collision pass before cancelling on the following tick.
-    let mut impacts: Vec<(u8, [f32; 3])> = Vec::new();
-    let mut to_cancel: Vec<u32> = Vec::new();
-    SCHED.with(|s| {
-        s.falling.retain_mut(|m| {
-            if m.impacted {
-                if let Some(id) = m.contact.take() {
-                    to_cancel.push(id);
-                }
-                return false;
-            }
-            m.remaining -= dt;
-            let next_y = m.pos[1] + m.vy * dt;
-            let landed = next_y <= m.floor_y || m.remaining <= 0.0;
-            m.pos[1] = if landed { m.floor_y } else { next_y };
-            if let Some(id) = m.contact {
-                ctx.sustain_world_attack_swept(id, m.pos);
-            }
-            if landed {
-                impacts.push((m.subtype, m.pos));
-                m.impacted = true;
-            }
-            true
-        });
+    let visible = ctx.in_active_area();
+    let (mut falling, mut bursts) = SCHED.with(|s| {
+        (
+            core::mem::take(&mut s.falling),
+            core::mem::take(&mut s.bursts),
+        )
     });
+    bursts.retain_mut(|(remaining, _)| {
+        *remaining -= dt;
+        visible && *remaining > 0.0
+    });
+    SCHED.with(|s| s.bursts = bursts);
+    let mut impacts = Vec::new();
+    falling.retain_mut(|m| {
+        if m.impacted {
+            if let Some(id) = m.contact.take() {
+                ctx.cancel_world_attack(id);
+            }
+            return false;
+        }
+        m.remaining -= dt;
+        let next_y = m.pos[1] + m.vy * dt;
+        let landed = next_y <= m.floor_y || m.remaining <= 0.0;
+        m.pos[1] = if landed { m.floor_y } else { next_y };
+        if let Some(id) = m.contact {
+            ctx.sustain_world_attack_swept(id, m.pos);
+        }
+        if landed {
+            m.fx = None;
+            impacts.push((m.subtype, m.pos));
+            m.impacted = true;
+        } else if !visible {
+            m.fx = None;
+        } else if let Some(fx) = &m.fx {
+            fx.follow(m.pos);
+        } else {
+            m.fx = Effect::spawn(
+                ctx,
+                port::FX_EM024_003,
+                Anchor::RotatedWorld(m.pos, [0x4000, 0, 0]),
+            );
+        }
+        true
+    });
+    SCHED.with(|s| s.falling = falling);
 
     for (subtype, pos) in impacts {
-        unsafe {
-            port::EFFECTS.emit(port::FX_EM024_003, Anchor::World(pos, 0));
-        }
+        // 0xC7D268 selects uShell003 rows 113 / 126, both (35, 4).
+        burst(ctx, port::FX_EM024_005, pos);
         if subtype == 3 {
             SOUND_BODY.play_monster_cue_at(ctx, CUE_METEOR_NODE_SPAWN, pos);
-            unsafe {
-                port::EFFECTS.emit(port::FX_EM024_006, Anchor::World(pos, 0));
-            }
             let drops: &'static [GatherDropRow] = if is_g_rank() {
                 &METEOR_DROPS_G
             } else {
@@ -371,6 +439,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
             if let Some(handle) = GatherNodeHandle::spawn(&spec) {
                 SCHED.with(|s| {
                     s.nodes.push(LiveMeteorNode {
+                        fx: None,
                         handle,
                         pos,
                         remaining: METEOR_NODE_LIFETIME,
@@ -379,28 +448,24 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
             }
         }
     }
-    for id in to_cancel {
-        ctx.cancel_world_attack(id);
-    }
 
     // 3. Track mineable meteorite lifetimes & despawn cues (`214` + `FX_EM024_007`).
-    let mut despawned: Vec<(GatherNodeHandle, [f32; 3])> = Vec::new();
-    SCHED.with(|s| {
-        s.nodes.retain_mut(|n| {
-            n.remaining -= dt;
-            if n.remaining <= 0.0 || !n.handle.is_active() {
-                despawned.push((n.handle, n.pos));
-                false
-            } else {
-                true
-            }
-        });
-    });
-    for (handle, pos) in despawned {
-        handle.unregister();
-        SOUND_BODY.play_monster_cue_at(ctx, CUE_METEOR_NODE_DESPAWN, pos);
-        unsafe {
-            port::EFFECTS.emit(port::FX_EM024_007, Anchor::World(pos, 0));
+    let mut nodes = SCHED.with(|s| core::mem::take(&mut s.nodes));
+    nodes.retain_mut(|n| {
+        n.remaining -= dt;
+        if n.remaining <= 0.0 || !n.handle.is_active() {
+            n.fx = None;
+            n.handle.unregister();
+            SOUND_BODY.play_monster_cue_at(ctx, CUE_METEOR_NODE_DESPAWN, n.pos);
+            burst(ctx, port::FX_EM024_007, n.pos);
+            return false;
         }
-    }
+        if !visible {
+            n.fx = None;
+        } else if n.fx.is_none() {
+            n.fx = Effect::spawn(ctx, port::FX_EM024_006, Anchor::World(n.pos, 0));
+        }
+        true
+    });
+    SCHED.with(|s| s.nodes = nodes);
 }

@@ -750,7 +750,7 @@ pub struct GroupedStageMesh {
 /// Encode unskinned stage meshes with per-vertex RGBA colors and opaque/transparent pass flags.
 pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Result<Vec<u8>> {
     let grouped: Vec<(u16, &StageMeshGroup)> = objects.iter().map(|o| (0u16, o)).collect();
-    encode_static_stage_grouped(&grouped, names)
+    encode_static_stage_grouped(&grouped, names, &BTreeMap::new())
 }
 
 /// Encode unskinned stage meshes preserving sparse GU draw group IDs (e.g. `0, 50, 51, 52`).
@@ -758,14 +758,24 @@ pub fn static_stage_colored_grouped(
     objects: &[GroupedStageMesh],
     names: &[String],
 ) -> Result<Vec<u8>> {
+    static_stage_grouped_with_normals(objects, names, &BTreeMap::new())
+}
+
+/// Use retail terrain streams for the normal-mapped materials in each batch.
+pub fn static_stage_grouped_with_normals(
+    objects: &[GroupedStageMesh],
+    names: &[String],
+    normals: &BTreeMap<u32, usize>,
+) -> Result<Vec<u8>> {
     let grouped: Vec<(u16, &StageMeshGroup)> =
         objects.iter().map(|g| (g.group_id, &g.mesh)).collect();
-    encode_static_stage_grouped(&grouped, names)
+    encode_static_stage_grouped(&grouped, names, normals)
 }
 
 fn encode_static_stage_grouped(
     objects: &[(u16, &StageMeshGroup)],
     names: &[String],
+    normals: &BTreeMap<u32, usize>,
 ) -> Result<Vec<u8>> {
     ensure!(
         !objects.is_empty(),
@@ -793,23 +803,39 @@ fn encode_static_stage_grouped(
             !o.vertices.is_empty() && o.vertices.len() <= u16::MAX as usize,
             "stage group vertex count does not fit a MOD draw"
         );
+        let mapped = o.strips.keys().any(|m| normals.contains_key(m));
+        ensure!(
+            !mapped || (!o.transparent && o.strips.keys().all(|m| normals.contains_key(m))),
+            "mixed stage vertex declarations in one batch"
+        );
         let stream = u32::try_from(vb.len())?;
         let gb = group_bounds.entry(group_id).or_default();
         for v in &o.vertices {
             b.add(v.position);
             gb.add(v.position);
             vb.floats(v.position.to_array());
-            let [x, y, z] = v
-                .normal
-                .to_array()
-                .map(|n| ((n.clamp(-1., 1.) + 1.) * 511.5).round() as u32);
-            vb.u32(x | y << 10 | z << 20 | 3 << 30);
-            vb.u16(f16::from_f32(v.uv.x).to_bits());
-            vb.u16(f16::from_f32(v.uv.y).to_bits());
+            let uv = [f16::from_f32(v.uv.x).to_bits(), f16::from_f32(v.uv.y).to_bits()];
+            if mapped {
+                // m16a00d-rock01: signed normal, fixed terrain tangent,
+                // matching UV0/UV1, then vertex color at +28.
+                vb.extend(v.normal.to_array().map(|n| (n.clamp(-1., 1.) * 127.).round() as i8 as u8));
+                vb.push(0xff);
+                vb.extend([0x49, 0x49, 0x49, 0x7f]);
+                vb.u16(uv[0]);
+                vb.u16(uv[1]);
+            } else {
+                let [x, y, z] = v.normal.to_array()
+                    .map(|n| ((n.clamp(-1., 1.) + 1.) * 511.5).round() as u32);
+                vb.u32(x | y << 10 | z << 20 | 3 << 30);
+            }
+            vb.u16(uv[0]);
+            vb.u16(uv[1]);
             vb.extend(v.color);
         }
         total_verts += o.vertices.len();
-        let fmt = if o.transparent {
+        let fmt = if mapped {
+            StaticDraw::STAGE_NORMAL
+        } else if o.transparent {
             StaticDraw::EFFECT
         } else {
             StaticDraw::STAGE
@@ -943,6 +969,11 @@ impl StaticDraw {
         model_flags: 1,
     };
     // Retail stage terrain (e.g. m16a00d): unskinned IANonSkinBC with bones=0.
+    const STAGE_NORMAL: Self = Self {
+        vertex_layout: 0x926f_d032,
+        draw: 0x0420_0001,
+        ..Self::STAGE
+    };
     const STAGE: Self = Self {
         vertex_layout: 0x207d603b,
         draw: 0x04180101,

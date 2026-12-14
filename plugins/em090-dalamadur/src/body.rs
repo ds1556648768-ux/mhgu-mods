@@ -54,6 +54,7 @@ impl BodyState {
     }
 
     fn reset_action_locals(&mut self, action: ActionId) {
+        self.fx = effects::SpanTracker::new_const();
         self.last_action = action;
         self.saw_action = true;
         self.phase = 0;
@@ -169,6 +170,7 @@ unsafe extern "C" fn on_spawn(ctx: &mut MonsterContext<'_>) {
     }
     record_clip(1, 0.0);
     ctx.play_clip(1, 0);
+    crate::tail::on_body_spawn(ctx);
 }
 
 fn record_clip(clip: u16, sample: f32) {

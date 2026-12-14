@@ -7,7 +7,16 @@ icon_tile = [2, 10]
 body_carve_joint = 5
 body_carve_radius = 1200
 
+[effect_routes]
+# uEffect015 row 2 (0xFD16F8). XY curve 0xFD1514 is constant 13.
+# Z is the 12000-unit shell length divided by the 1000-unit EFL reference length.
+hyperbeam = { efl = "em024_009", scale = [13.0, 13.0, 12.0] }
+# 0x326A6C selects just the active heat layer on joint 4 or 101.
+heat_enraged = { efl = "em024_016", mask = 8 }
+heat_coiled = { efl = "em024_016", mask = 16 }
+
 [companion]
+relative_root = 200
 target = 91
 target_variant = 0
 source = 83

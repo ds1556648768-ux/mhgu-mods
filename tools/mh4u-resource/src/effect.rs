@@ -55,7 +55,10 @@ pub fn efl_4u_to_gu(
     let body_size = u32_le(data, 8)? as usize;
     ensure!(48 + body_size == data.len(), "EFL body size mismatch");
     let gen_count = usize::from(u16_le(data, 16)?);
-    ensure!(48 + gen_count * 16 <= data.len(), "truncated EFL generator directory");
+    ensure!(
+        48 + gen_count * 16 <= data.len(),
+        "truncated EFL generator directory"
+    );
 
     let mut out = data.to_vec();
     out[4..8].copy_from_slice(&GU_EFL_VERSION.to_le_bytes());
@@ -72,8 +75,8 @@ pub fn efl_4u_to_gu(
             continue;
         }
         match kind {
-            0 | 1 => {
-                // Sprite / ribbon generators: TEX at +112..176, EAN at +304..368.
+            0 | 1 | 2 => {
+                // Sprite / ribbon / trail generators: TEX at +112..176, EAN at +304..368.
                 if payload_abs + 176 <= data.len()
                     && let Some(tex) = read_fixed_cstr(data, payload_abs + 112, 64)
                 {
@@ -113,7 +116,10 @@ pub fn efl_4u_to_gu(
 
 /// Convert MH4U `EAN 0x20100924` to GU `EAN 0x20120224` (preserving table body when layout matches).
 pub fn ean_4u_to_gu(data: &[u8]) -> Result<Vec<u8>> {
-    ensure!(data.len() >= 16 && &data[..4] == b"EAN\0", "expected EAN\\0 header");
+    ensure!(
+        data.len() >= 16 && &data[..4] == b"EAN\0",
+        "expected EAN\\0 header"
+    );
     let mut out = data.to_vec();
     out[4..8].copy_from_slice(&0x2012_0224u32.to_le_bytes());
     Ok(out)
@@ -137,6 +143,14 @@ pub struct MefDef {
     pub scale: [f32; 3],
 }
 
+impl MefDef {
+    /// MH4U 0x391EE0 passes the selected layer to 0xC08060. The unsigned
+    /// comparison also maps the -1 sentinel to all generators.
+    pub fn generator_mask(&self) -> u32 {
+        1u32.checked_shl(self.layer as u32).unwrap_or(u32::MAX)
+    }
+}
+
 pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
     ensure!(
         data.len() >= 12 && &data[..4] == b"MEF\0" && u32_le(data, 4)? == 9,
@@ -158,9 +172,21 @@ pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
             joint: i16_le(data, o + 10)?,
             flags: u32_le(data, o + 12)?,
             layer: u32_le(data, o + 16)? as i32,
-            offset: [f32_le(data, o + 24)?, f32_le(data, o + 28)?, f32_le(data, o + 32)?],
-            rotation: [f32_le(data, o + 40)?, f32_le(data, o + 44)?, f32_le(data, o + 48)?],
-            scale: [f32_le(data, o + 56)?, f32_le(data, o + 60)?, f32_le(data, o + 64)?],
+            offset: [
+                f32_le(data, o + 24)?,
+                f32_le(data, o + 28)?,
+                f32_le(data, o + 32)?,
+            ],
+            rotation: [
+                f32_le(data, o + 40)?,
+                f32_le(data, o + 44)?,
+                f32_le(data, o + 48)?,
+            ],
+            scale: [
+                f32_le(data, o + 56)?,
+                f32_le(data, o + 60)?,
+                f32_le(data, o + 64)?,
+            ],
         });
     }
     Ok(out)
@@ -180,9 +206,15 @@ pub struct LmtEffectSpan {
 }
 
 pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
-    ensure!(lmt.len() >= 8 && &lmt[..4] == b"LMT\0", "expected LMT\\0 header");
+    ensure!(
+        lmt.len() >= 8 && &lmt[..4] == b"LMT\0",
+        "expected LMT\\0 header"
+    );
     let clip_count = usize::from(u16_le(lmt, 6)?);
-    ensure!(8 + clip_count * 4 <= lmt.len(), "truncated LMT clip directory");
+    ensure!(
+        8 + clip_count * 4 <= lmt.len(),
+        "truncated LMT clip directory"
+    );
     let mut out = Vec::new();
     for slot in 0..clip_count {
         let clip_off = u32_le(lmt, 8 + slot * 4)? as usize;
@@ -192,17 +224,26 @@ pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpa
         ensure!(clip_off + 56 <= lmt.len(), "truncated LMT clip {slot}");
         let events_off = u32_le(lmt, clip_off + 52)? as usize;
         let g = events_off + 2 * 72;
-        ensure!(g + 72 <= lmt.len(), "truncated LMT clip {slot} event group 2");
+        ensure!(
+            g + 72 <= lmt.len(),
+            "truncated LMT clip {slot} event group 2"
+        );
         let seg_count = u32_le(lmt, g + 64)? as usize;
         let seg_off = u32_le(lmt, g + 68)? as usize;
-        ensure!(seg_off + seg_count * 8 <= lmt.len(), "truncated LMT clip {slot} segments");
+        ensure!(
+            seg_off + seg_count * 8 <= lmt.len(),
+            "truncated LMT clip {slot} segments"
+        );
 
         let mut active: [Option<usize>; 32] = [None; 32];
         let mut last_mask = 0u32;
         let mut frame = 0u32;
         for j in 0..=seg_count {
             let (mask, dur) = if j < seg_count {
-                (u32_le(lmt, seg_off + j * 8)?, u32_le(lmt, seg_off + j * 8 + 4)?)
+                (
+                    u32_le(lmt, seg_off + j * 8)?,
+                    u32_le(lmt, seg_off + j * 8 + 4)?,
+                )
             } else {
                 (0, 0)
             };
@@ -244,8 +285,46 @@ pub struct PelEntry {
     pub generator_mask: u32,
 }
 
+/// Keep GU's opacity, lifetime, visibility masks and animation defaults.
+/// The selector, attachment and transforms come from the caller.
+pub fn proof_template(pel: &[u8], path: &[u8]) -> Result<[u8; 160]> {
+    ensure!(pel.starts_with(b"PEL\0\x0f\0\0\0"), "expected GU PEL v15");
+    let mut pos = 8;
+    for group in 0..3 {
+        let count = u32_le(pel, pos)?;
+        pos += 4;
+        for _ in 0..count {
+            let len = *pel
+                .get(pos)
+                .ok_or_else(|| anyhow::anyhow!("short PEL name"))? as usize;
+            pos += 1;
+            let name = pel
+                .get(pos..pos + len)
+                .ok_or_else(|| anyhow::anyhow!("short PEL path"))?;
+            pos += len;
+            pos += 1 + *pel
+                .get(pos)
+                .ok_or_else(|| anyhow::anyhow!("short PEL script"))?
+                as usize;
+            let mut record: [u8; 160] = pel
+                .get(pos..pos + 160)
+                .ok_or_else(|| anyhow::anyhow!("short PEL proof"))?
+                .try_into()?;
+            pos += 160;
+            if group == 1 && name == path && record[61] == 0 && u32_le(&record, 72)? == 1 {
+                record[..48].fill(0);
+                record[54] = 0;
+                record[56] = 0;
+                record[58] = 0;
+                return Ok(record);
+            }
+        }
+    }
+    anyhow::bail!("no native single-generator proof")
+}
+
 /// Encode GU `PEL\0` v15 (`0x5a525c16`) consumable directly by `mhgu_sdk::particle::Bank`.
-pub fn encode_gu_pel(entries: &[PelEntry]) -> Result<Vec<u8>> {
+pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(b"PEL\0");
     out.extend_from_slice(&15u32.to_le_bytes());
@@ -253,11 +332,15 @@ pub fn encode_gu_pel(entries: &[PelEntry]) -> Result<Vec<u8>> {
     out.extend_from_slice(&(entries.len() as u32).to_le_bytes()); // group 1 count
     for entry in entries {
         let bytes = entry.efl_path.as_bytes();
-        ensure!(bytes.len() <= 255, "PEL efl path too long: {}", entry.efl_path);
+        ensure!(
+            bytes.len() <= 255,
+            "PEL efl path too long: {}",
+            entry.efl_path
+        );
         out.push(bytes.len() as u8);
         out.extend_from_slice(bytes);
         out.push(0); // empty script string
-        let mut params = [0u8; 160];
+        let mut params = *template;
         for (k, &v) in entry.offset.iter().enumerate() {
             params[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
         }

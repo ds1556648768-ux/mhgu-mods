@@ -7,10 +7,12 @@
 //!   + `sustain_world_attack_swept`).
 //! - Emits spatial beam sound cues `208` and `212` re-submitted every `48` frames plus beam VFX.
 use crate::{
+    effects::Effect,
     port,
     shared::{SOUND_BODY, transform_dir, transform_point},
 };
 use mhgu_sdk::{
+    geometry::Bearing,
     monster::{context::MonsterContext, world::WorldAttack},
     particle::Anchor,
     sync::Shared,
@@ -22,7 +24,6 @@ const BEAM_LENGTH: f32 = 12000.0;
 const BEAM_LIFETIME: f32 = 320.0;
 const BEAM_SURGE_SAMPLE: f32 = 380.0;
 const BEAM_SOUND_INTERVAL: f32 = 48.0;
-const BEAM_FX_INTERVAL: f32 = 16.0;
 const CUE_BEAM_SPATIAL: u16 = 208;
 const CUE_BEAM_LOOP: u16 = 212;
 
@@ -31,7 +32,7 @@ struct BeamState {
     upgraded: bool,
     remaining: f32,
     sound_timer: f32,
-    fx_timer: f32,
+    beam: Option<Effect>,
     contact: Option<u32>,
 }
 
@@ -40,23 +41,24 @@ static BEAM: Shared<BeamState> = Shared::new(BeamState {
     upgraded: false,
     remaining: 0.0,
     sound_timer: 0.0,
-    fx_timer: 0.0,
+    beam: None,
     contact: None,
 });
 
 pub fn reset_state() {
     BEAM.with(|b| {
+        b.beam = None;
         b.active = false;
         b.upgraded = false;
         b.remaining = 0.0;
         b.sound_timer = 0.0;
-        b.fx_timer = 0.0;
         b.contact = None;
     });
 }
 
 pub fn stop(ctx: &MonsterContext<'_>) {
     let contact = BEAM.with(|b| {
+        b.beam = None;
         b.active = false;
         b.upgraded = false;
         b.remaining = 0.0;
@@ -116,36 +118,25 @@ pub fn fire(ctx: &mut MonsterContext<'_>) {
     }
     SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, near);
     SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
-    if let Some(parent) = ctx.character().particle_parent() {
-        unsafe {
-            port::EFFECTS.emit(
-                port::FX_EM024_012,
-                Anchor::Joint {
-                    parent,
-                    joint: BEAM_LOGICAL_BONE as i16,
-                    offset: Some(BEAM_ORIGIN_LOCAL),
-                },
-            );
-        }
-    }
+    let beam = spawn_beam(ctx, near, beam_angles(near, far));
     BEAM.with(|b| {
+        b.beam = beam;
         b.active = true;
         b.upgraded = false;
         b.remaining = BEAM_LIFETIME;
         b.sound_timer = BEAM_SOUND_INTERVAL;
-        b.fx_timer = BEAM_FX_INTERVAL;
         b.contact = contact;
     });
 }
 
 pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
-    let (active, expired, needs_upgrade, do_sound, do_fx, old_contact) = BEAM.with(|b| {
+    let (active, expired, needs_upgrade, do_sound, old_contact) = BEAM.with(|b| {
         if !b.active {
-            return (false, false, false, false, false, None);
+            return (false, false, false, false, None);
         }
         b.remaining -= dt;
         if b.remaining <= 0.0 || clip != 576 {
-            return (true, true, false, false, false, b.contact.take());
+            return (true, true, false, false, b.contact.take());
         }
         let upgrade = !b.upgraded && sample >= BEAM_SURGE_SAMPLE;
         if upgrade {
@@ -158,27 +149,25 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
         } else {
             false
         };
-        b.fx_timer -= dt;
-        let fx = if b.fx_timer <= 0.0 {
-            b.fx_timer = BEAM_FX_INTERVAL;
-            true
-        } else {
-            false
-        };
-        (true, false, upgrade, sound, fx, b.contact)
+        (true, false, upgrade, sound, b.contact)
     });
 
     if !active {
         return;
     }
     if expired {
-        BEAM.with(|b| b.active = false);
+        reset_state();
         if let Some(id) = old_contact {
             ctx.cancel_world_attack(id);
         }
         return;
     }
 
+    // A hidden beam must still sweep in the arena for other hunters.
+    let visible = ctx.in_active_area();
+    if !visible {
+        drop(BEAM.with(|b| b.beam.take()));
+    }
     let Some((near, far)) = beam_endpoints(ctx) else {
         return;
     };
@@ -215,16 +204,25 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
         SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
     }
 
-    if do_fx {
-        for frac in [0.15f32, 0.45, 0.75] {
-            let p = [
-                near[0] + (far[0] - near[0]) * frac,
-                near[1] + (far[1] - near[1]) * frac,
-                near[2] + (far[2] - near[2]) * frac,
-            ];
-            unsafe {
-                port::EFFECTS.emit(port::FX_EM024_012, Anchor::World(p, ctx.yaw()));
-            }
-        }
+    if !visible {
+        return;
     }
+    // Follow both endpoints without restarting the nine EFL generators.
+    let angles = beam_angles(near, far);
+    if !BEAM.with(|b| b.beam.as_ref().is_some_and(|fx| fx.pose(near, angles))) {
+        let beam = spawn_beam(ctx, near, angles);
+        BEAM.with(|b| b.beam = beam);
+    }
+}
+
+// 4U 0xC69DDC -> uEffect015 row 2 (0xFD16B0). The shell owns a single
+// em024_009 oriented along +Z, with its origin one beam length behind the tip.
+fn beam_angles(near: [f32; 3], far: [f32; 3]) -> [u16; 3] {
+    let horizontal = Bearing::between_xz((near[0], near[2]), (far[0], far[2]));
+    let pitch = Bearing::between_xz((0., 0.), (near[1] - far[1], horizontal.distance));
+    [pitch.yaw.units(), horizontal.yaw.units(), 0]
+}
+
+fn spawn_beam(ctx: &MonsterContext<'_>, near: [f32; 3], angles: [u16; 3]) -> Option<Effect> {
+    Effect::spawn(ctx, port::FX_HYPERBEAM, Anchor::RotatedWorld(near, angles))
 }

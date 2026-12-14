@@ -14,8 +14,8 @@ use mh4u_resource::{
 };
 use mhgu_resource::{
     arc::{self, Asset, MATERIAL, MODEL, TEXTURE},
-    model::{GroupedStageMesh, StageMeshGroup, StageVertex, static_stage_colored_grouped},
-    mrl::{StageBlendMode, StageMaterial, StageUvAnim, encode_stage},
+    model::{GroupedStageMesh, StageMeshGroup, StageVertex, static_stage_grouped_with_normals},
+    mrl::{StageBlendMode, StageMaterial, StageUvAnim, encode_stage_with_normals},
     stage::{
         AREA_INFO, AreaInfo, AreaRecord, GUI_RESOURCE, ITEM_POP_LIST, ITEM_POP_SET, POINT_POS,
         SCENE_DRAW_LIST, SET_ITEM_DATA, STAGE_INFO_SET, SetItemData, WAY_POINT,
@@ -124,10 +124,10 @@ impl StageTexPool {
             return Ok(idx);
         }
         let asset = arc4::find_asset(src_arc, src_path, arc4::TEXTURE)
-            .with_context(|| format!("missing stage albedo {src_path}"))?;
+            .with_context(|| format!("missing stage texture {src_path}"))?;
         let decoded = tex4::decode(&asset.data)
             .with_context(|| format!("decode MH4U TEX {src_path}"))?;
-        ensure!(decoded.faces == 1, "expected a 2D stage albedo at {src_path}");
+        ensure!(decoded.faces == 1, "expected a 2D stage texture at {src_path}");
         let gu_tex = if decoded.rgba().chunks_exact(4).any(|px| px[3] < 255) {
             tex::rgba8_mip_limit(decoded.width, decoded.height, decoded.rgba(), 4)?
         } else {
@@ -171,6 +171,7 @@ fn convert_stage_model(
     let mrl_file = MrlFile::parse(&mrl_asset.data)
         .with_context(|| format!("parse MRL {src_base}"))?;
 
+    let mut normals = BTreeMap::new();
     let mut mat_is_transparent = vec![false; mod_file.material_names.len()];
 
     for (mi, orig_name) in mod_file.material_names.iter().enumerate() {
@@ -179,6 +180,11 @@ fn convert_stage_model(
         let ti = m.albedo_tex
             .with_context(|| format!("missing albedo binding {src_base}/{orig_name}"))?;
         let albedo_idx = tex_pool.register(src_arc, &mrl_file.textures[ti].path, map_id, k_rewrite)?;
+        if let Some(index) = m.normal_tex {
+            let path = &mrl_file.textures[index].path;
+            let texture = tex_pool.register(src_arc, path, map_id, k_rewrite)?;
+            normals.insert(mi as u32, texture);
+        }
         let tex_path_lower = tex_pool.paths[albedo_idx].to_ascii_lowercase();
         let is_sky_or_cloud = force_unlit
             || tex_path_lower.contains("sky")
@@ -195,7 +201,10 @@ fn convert_stage_model(
             _ if m.flags & 0x0100_0000 != 0 => StageBlendMode::Cutout,
             _ => StageBlendMode::Opaque,
         };
-        let unlit = is_sky_or_cloud || blend == StageBlendMode::Additive;
+        // The opaque storm dome receives light group 4 and distance fog.
+        // Additive wisps above it have no lighting or depth writes.
+        let lit_cloud = m.normal_tex.is_some() && tex_path_lower.contains("kumo");
+        let unlit = (is_sky_or_cloud && !lit_cloud) || blend == StageBlendMode::Additive;
         let two_sided = is_sky_or_cloud || blend != StageBlendMode::Opaque;
         let uv_anim = m.uv_scroll
             .and_then(|scroll| {
@@ -223,16 +232,17 @@ fn convert_stage_model(
         });
     }
 
-    // Group meshes by (group_id, transparent) while preserving exact sparse group IDs.
-    let mut by_key: BTreeMap<(u16, bool), Vec<&ModMesh>> = BTreeMap::new();
+    // A vertex stream cannot mix plain and normal-mapped draws.
+    let mut by_key: BTreeMap<(u16, bool, bool), Vec<&ModMesh>> = BTreeMap::new();
     for mesh in &mod_file.meshes {
         let mi = usize::from(mesh.material_index);
         let trans = mat_is_transparent.get(mi).copied().unwrap_or(false);
         let gid = mesh.group_id;
-        by_key.entry((gid, trans)).or_default().push(mesh);
+        let mapped = normals.contains_key(&(mi as u32));
+        by_key.entry((gid, trans, mapped)).or_default().push(mesh);
     }
 
-    for ((group_id, transparent), list) in by_key {
+    for ((group_id, transparent, _), list) in by_key {
         let mut vertices: Vec<StageVertex> = Vec::new();
         let mut strips: BTreeMap<u32, Vec<u16>> = BTreeMap::new();
         for mesh in list {
@@ -295,9 +305,9 @@ fn convert_stage_model(
     // Opaque meshes first, transparent passes after.
     grouped_meshes.extend(transparent_meshes);
 
-    let gu_mrl = encode_stage(mrl_templates, &tex_pool.paths, &stage_materials, None)
+    let gu_mrl = encode_stage_with_normals(mrl_templates, &tex_pool.paths, &stage_materials, None, &normals)
         .with_context(|| format!("encode GU stage MRL {out_model_path}"))?;
-    let gu_mod = static_stage_colored_grouped(&grouped_meshes, &material_names)
+    let gu_mod = static_stage_grouped_with_normals(&grouped_meshes, &material_names, &normals)
         .with_context(|| format!("encode GU stage MOD {out_model_path}"))?;
 
     // Dependency order inside GU ARC: TEX -> MRL -> MOD.
@@ -586,7 +596,10 @@ fn main() -> Result<()> {
                 _ => !suffix.is_empty(),
             };
             let model = format!(r"{base}\{tag}{suffix}");
-            for a in convert_stage_model(src, &model, unlit, map_id, &mrl_templates, None)? {
+            // m16 supplies MaterialConstantFog for the lower sky. Including
+            // m02 here would select its fog-free additive material instead.
+            let templates = if suffix == "-sky" { &mrl_templates[..1] } else { &mrl_templates[..] };
+            for a in convert_stage_model(src, &model, unlit, map_id, templates, None)? {
                 if seen.insert((a.name.clone(), a.kind)) {
                     out_assets.push(a);
                 }
@@ -603,15 +616,30 @@ fn main() -> Result<()> {
                 data,
             });
         }
-        // Use GU's Switch-compatible `-f` lighting SDL (`m02d`) so player/monster lighting and shadows work cleanly.
-        let light_arc = native.join(format!("arc/stage/m02d/a{area_idx:02}.arc"));
-        for mut a in read_gu_arc(&light_arc)? {
-            if a.kind == SCENE_DRAW_LIST && a.name.ends_with("-f") {
-                a.name = a.name.replace("m02", &m_tag);
-                a.data = retarget_fixed_ascii(a.data, &[("m02", &m_tag)])?;
-                out_assets.push(a);
-            }
+        // GU m25 has the exponential fog fields and the same gradient filter
+        // as the arena. Keep its Switch shadow bindings and independent lights.
+        let light_map = if area_idx == 1 { "m25" } else { "m02" };
+        let light_arc = native.join(format!("arc/stage/{light_map}d/a{area_idx:02}.arc"));
+        let mut light = read_gu_arc(&light_arc)?.into_iter()
+            .find(|a| a.kind == SCENE_DRAW_LIST && a.name.ends_with("-f"))
+            .context("missing GU light scheduler")?;
+        light.name = light.name.replace(light_map, &m_tag);
+        light.data = retarget_fixed_ascii(light.data, &[(light_map, &m_tag)])?;
+        if area_idx == 1 {
+            let path = format!(r"{base}\sdl\{tag}-f");
+            let source = arc4::find_asset(src, &path, arc4::SCHEDULER)?;
+            let lighting = sdl4::convert_v21_to_v22(&source.data, |s| rewrite_m08_stage_path(s, map_id))?;
+            sdl4::copy_static_properties(&mut light.data, &lighting, &[
+                ("ColorFog", "ColorFog", &["mDistanceType", "mDensity", "mExponentDensity", "mStart", "mEnd", "mColor"]),
+                ("MhFilter", "MhFilter", &["mSunPos", "mBreandState", "Top Front", "Top Back", "Top Near", "Top Far",
+                    "Btm Front", "Btm Back", "Btm Near", "Btm Far"]),
+                ("base01-InfiniteLight", "EM01-InfiniteLight", &["mDir", "mColor"]),
+                ("base01-HemiSphereLight", "EM03-HemiSphereLight", &["mDir", "mColor", "mRevColor"]),
+                ("StageDataSet", "StageDataSet", &["light2-inf1-Color", "light2-hemi-Color", "light2-hemi-RevColor"]),
+                ("BloomFilter", "BloomFilter", &["mBloomColor"]),
+            ])?;
         }
+        out_assets.push(light);
         // Retarget GU area footstep & ambience sound banks so footsteps on stone/soil/water/rock/ivy play cleanly.
         let sound_arc = native.join(format!("arc/stage/m16d/a{area_idx:02}.arc"));
         for mut a in read_gu_arc(&sound_arc)? {

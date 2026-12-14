@@ -16,12 +16,12 @@ cargo run --release --manifest-path tools/mh4u-monster-port/Cargo.toml -- \
 ## Outputs
 
 - `arc/enemy/emXXX_YY.arc` (primary and optional companion entity):
-  - Skinned `MOD 0xD4` preserving 56-bone logical IDs and sparse draw groups (`[0..13, 15..25, 100..108]`)
-  - `MRL 0x22` with cutout alpha and additive superheated glow (`XfB__m00_ang`)
+  - Skinned `MOD 0xD4` preserving per-mesh shadow passes, 56-bone logical IDs and sparse draw groups (`[0..13, 15..25, 100..108]`)
+  - `MRL 0x22` with sphere reflections, separate specular masks, cutout alpha and additive superheated glow (`XfB__m00_ang`)
   - Optional severed `TailModel` (`em024_tail`)
-  - Native LMT v67 motion banks (`Motion0`, `Motion2`, `Motion3`). The companion uses the body's joint 0 tracks as the parent of joint 200. [Surface checks](../../plugins/em090-dalamadur/tests/verify_surfaces.py) verify the packaged tracks and the join between the two actors.
+  - Native LMT v67 motion banks (`Motion0`, `Motion2`, `Motion3`). For a shared skeleton, set `companion.relative_root` to the logical root of the relative subtree. The converter resolves its parent from the MOD and emits `COMPANION_PARENT_JOINT`. It keeps the relative LMT tracks intact and rejects clips that also animate the parent. The content plugin owns attachment and teardown. [Surface checks](../../plugins/em090-dalamadur/tests/verify_surfaces.py) verify the packaged tracks and the join between the two actors.
   - Lossless `ADPCM` + `SBKR v4` + `SRQR v5` + `MSS 0x20131015` (shifted `+4096` to stay clear of GU `0x4F1974` low-ID material remap table)
-  - Converted `EFL 0x20120306` + `MOD`/`MRL`/`TEX`/`EAN` dependencies + `PEL v15`
+  - Converted `EFL 0x20120306` + `MOD`/`MRL`/`TEX`/`EAN` dependencies + `PEL v15`. Animation routes inherit GU proof defaults and preserve each MEF definition’s generator mask, rotation and three-axis scale. The optional `[effect_routes]` profile table adds named plugin routes with a source `efl` and optional `mask` and `scale`. The plugin controls attachment, movement and lifetime. See the [Dalamadur profile](../../plugins/em090-dalamadur/port.toml).
   - Converted `BDD`, `CameraBody BDD`, `HDE` (including shell beam/meteor rows), `HTS`, `DTB`, `DTT`, `DTP`, `Carve0..4`, 5 GU area tables, and GU 21-table `EMC` (folding MH4U `0x46` species branches)
   - Per-bone dynamic walkable surface `SBC\xff` resources (`EMD +0x28`)
 - `GUI/mh4u/species/emXXX_YY.tex` (128×128 RGBA8 upscaled from 3DS `cmn_micon_BM_MQ_NOMIP`)

@@ -4,6 +4,10 @@
 
 读取当前场景中的怪物请用 [Scene 和实体快照](scene.md)。本页说明物种注册、行为控制与任务扩展。
 
+## 实体骨骼挂接
+
+当子实体播放相对动作时，内容插件可在游戏线程逐帧调用 `MonsterContext::follow_joint`。该接口通过 GU `0xC2100` 建立模式 4 的零偏移挂接，保持子实体局部位移为零、旋转为单位四元数。GU 在 `0x8A8448` 合成父骨世界变换并使用子实体自身的缩放。调用方负责选择父子实体、保证父实体存活，并在分区或父实体销毁前调用 `release_joint_parent`。未调用接口时沿用 GU 行为，无需额外注册全局钩子。
+
 ## 独立怪物物种与变种
 
 `MonsterKind` 表示 GU 1.4 的 16 位打包物种 ID（低 8 位为 `base_id` `1..=255`，高 4 位 `bits 8..=11` 为变种号 `sub_id` `0..=15`，`bit 12` 为小型怪标志），可通过 `MonsterKind::large(base_id, sub_id)` 与 `MonsterKind::base(base_id)` 构造，并用 `base_id()`、`sub_id()`、`is_small()`、`is_valid_large()` 拆包或校验。

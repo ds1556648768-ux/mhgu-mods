@@ -32,6 +32,8 @@ pub struct ModVertex {
 
 #[derive(Clone, Debug)]
 pub struct ModMesh {
+    /// Render pass mask from the first halfword of the 48-byte draw row.
+    pub pass_mask: u16,
     pub group_id: u16,
     pub material_index: u16,
     pub mesh_id: u16,
@@ -297,6 +299,7 @@ impl ModFile {
             }
 
             meshes.push(ModMesh {
+                pass_mask: u16_le(data, row)?,
                 group_id,
                 material_index,
                 mesh_id,

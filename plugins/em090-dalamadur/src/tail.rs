@@ -6,7 +6,6 @@ use crate::{
 };
 use mhgu_sdk::{
     combat::collision::scene_frames,
-    geometry::Angle,
     monster::{
         ActionId, TransitionMode,
         behavior::BehaviorHooks,
@@ -41,6 +40,7 @@ impl TailState {
     }
 
     fn reset_action_locals(&mut self, action: ActionId) {
+        self.fx = effects::SpanTracker::new_const();
         self.last_action = action;
         self.saw_action = true;
         self.phase = 0;
@@ -213,6 +213,29 @@ fn try_sever_tail(ctx: &mut MonsterContext<'_>) {
     }
 }
 
+// MH4U 89FE4C -> 9554C8, mode 4. Only the rear subtree plays locally.
+// The destroy observer releases the native link before the parent is freed.
+fn follow_body(rear: &mut MonsterContext<'_>, body: &MonsterContext<'_>) {
+    if body.kind() != crate::port::SPECIES_BODY || rear.kind() != crate::port::SPECIES_TAIL {
+        return;
+    }
+    if body.character().area() == rear.character().area() {
+        unsafe { rear.follow_joint(body, crate::port::COMPANION_PARENT_JOINT) };
+    } else {
+        rear.release_joint_parent(body.actor_address());
+    }
+}
+
+/// The rear may have already completed its first tick before the body spawns.
+pub fn on_body_spawn(body: &MonsterContext<'_>) {
+    if STATE.with(|s| s.saw_action) {
+        let actor = ENCOUNTER.with(|e| e.tail_actor);
+        if actor != 0 && let Some(mut rear) = unsafe { MonsterContext::from_raw(actor) } {
+            follow_body(&mut rear, body);
+        }
+    }
+}
+
 unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     let dt = scene_frames().clamp(0.0, 4.0);
     let sample = ctx.character().motion_sample();
@@ -238,17 +261,11 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         e.stance
     });
 
-    // Tail tracks carry the body joint's local motion. Both actors must also
-    // share its world origin and yaw during a dive, sweep and return.
     let parent = ENCOUNTER.with(|e| e.body_actor);
-    if ctx.locally_owned() && parent != 0 && parent != ctx.actor_address()
-        // The destroy observer clears body_actor before GU releases it.
+    if parent != 0 && parent != ctx.actor_address()
         && let Some(body) = unsafe { MonsterContext::from_raw(parent) }
-        && body.kind() == crate::port::SPECIES_BODY
-        && body.character().area() == ctx.character().area()
     {
-        ctx.set_simulation_position(body.simulation_position());
-        ctx.set_yaw(Angle::from_units(body.yaw()));
+        follow_body(ctx, &body);
     }
 
     shared::sync_actor_parts_and_hp(ctx, false);

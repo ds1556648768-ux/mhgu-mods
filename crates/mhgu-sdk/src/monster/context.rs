@@ -115,6 +115,23 @@ unsafe extern "C" fn query_terrain_segment(
     core::arch::naked_asm!("vldr s0, [sp, #16]", "ldr r12, [sp, #20]", "bx r12");
 }
 
+// C2100 consumes the offset multiplier in s0 and the attachment mode on the stack.
+#[unsafe(naked)]
+unsafe extern "C" fn bind_external_pose(
+    _actor: u32,
+    _parent: u32,
+    _joint: u32,
+    _offset: *const [f32; 3],
+    _mode: u32,
+    _entry: usize,
+) {
+    core::arch::naked_asm!("vmov.f32 s0, #1.0", "ldr r12, [sp, #4]", "bx r12");
+}
+
+const LINK_MODE: Field<u8> = Field::at(23599);
+const LINK_PARENT: Field<u32> = Field::at(23600);
+const LINK_JOINT: Field<u32> = Field::at(23604);
+
 impl<'a> MonsterContext<'a> {
     /// Wrap a raw GU `uEnemy` pointer on the game thread.
     ///
@@ -493,6 +510,61 @@ impl<'a> MonsterContext<'a> {
                 )
             } != 0,
         )
+    }
+
+    /// Bind a GU mode-4 child at the local origin of its parent joint.
+    /// GU composes the world transform in 8A8448. Refresh each tick,
+    /// including on replicas. Other attachment modes are left untouched.
+    ///
+    /// # Safety
+    /// The parent must stay live until the child is destroyed or explicitly
+    /// unbound with `release_joint_parent` on the game thread.
+    pub unsafe fn follow_joint(&mut self, parent: &MonsterContext<'_>, joint: u16) -> bool {
+        let actor = self.actor.addr();
+        let owner = parent.actor.addr();
+        let mode = self.status.get(LINK_MODE);
+        if actor == owner || self.character().area() != parent.character().area()
+            || (mode != 0 && (mode != 4 || self.status.get(LINK_PARENT) != owner))
+        {
+            return false;
+        }
+        let Some(matrix) = parent.character().joint_transform(joint) else {
+            return false;
+        };
+        if !matrix.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        // C2100 calls vtable +72 (45884) to populate the model link. The
+        // model can clear +48 independently of the enemy status link.
+        if mode == 0 || self.status.get(LINK_JOINT) != u32::from(joint)
+            || self.actor.get::<u32>(Field::at(48)) != owner
+        {
+            unsafe { bind_external_pose(actor, owner, joint.into(), &[0.0; 3], 4, entry(0xc2100)) };
+        }
+        // 8A8384 builds a LOCAL transform from +64/+80. Mode 4 removes
+        // inherited scale before applying the child's own scale at +96.
+        self.status.set(Field::at(64), [0.0f32; 3]);
+        self.actor.set(Field::at(64), [0.0f32; 3]);
+        self.actor.set(Field::at(80), [0.0f32, 0.0, 0.0, 1.0]);
+        true
+    }
+
+    /// Clear only a mode-4 link to the specified actor, before its storage is freed.
+    pub fn release_joint_parent(&mut self, parent: u32) {
+        if self.status.get(LINK_MODE) == 4 && self.status.get(LINK_PARENT) == parent {
+            unsafe {
+                let release: unsafe extern "C" fn(u32) -> u32 = core::mem::transmute(entry(0xc21b0));
+                release(self.actor.addr());
+            }
+            self.status.set(LINK_PARENT, 0);
+            // C21B0 clears only the enemy link mode. Retire the model
+            // reference as well, before the next 8A8448 dereferences it.
+            if self.actor.get::<u32>(Field::at(48)) == parent {
+                self.actor.set(Field::at(48), 0u32);
+                self.actor.set(Field::at(52), -1i32);
+                self.actor.set(Field::at(58), 0u16);
+            }
+        }
     }
 
     /// Set the authoritative position consumed by GU A8138 before updating the model.

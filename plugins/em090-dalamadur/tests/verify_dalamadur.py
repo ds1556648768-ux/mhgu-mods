@@ -10,6 +10,7 @@ meteor landing 1-frame sweep grace, sync ACK ordering + MonsterReplication codec
 """
 
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from frontier_quest import EXT, LINK, members
 from gu_replay import MANAGER, SDK_NRO, Game
 from verify_equipment_registry import install_fake_heap
-from verify_surfaces import verify_surfaces
+from verify_surfaces import read_actor, reference_pose, verify_surfaces
 
 DALAMADUR_DIST = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX"
 DALAMADUR_NRO = DALAMADUR_DIST / "plugins/em090_dalamadur.nro"
@@ -54,6 +55,76 @@ def parse_hts_groups(hts: bytes):
     return groups
 
 
+def verify_draw_passes(model, severed):
+    count, = struct.unpack_from("<H", model, 8)
+    start, = struct.unpack_from("<I", model, 48)
+    rows = [struct.unpack_from("<H2xI", model, start + i * 48) for i in range(count)]
+    # 105 and 106 each contain a visible part and a shadow in the same group.
+    shadows = {1: 100} if severed else {10: 100, 21: 106, 22: 107, 46: 105, 47: 100}
+    assert count == (2 if severed else 51)
+    assert {i: binding & 4095 for i, (mask, binding) in enumerate(rows) if mask == 0xE4C0} == shadows
+    assert all(mask == 0xEFFF for i, (mask, _) in enumerate(rows) if i not in shadows)
+
+
+BINDINGS = (ROOT / "plugins/em090-dalamadur/target/assets/bindings.rs").read_text()
+
+
+def fx_route(name):
+    key = f"EM024_{name}" if name.isdigit() else name
+    return int(re.search(rf"FX_{key}: usize = (\d+);", BINDINGS)[1])
+
+
+def verify_effects(by_kind):
+    names = {kind: {name for name, _ in entries} for kind, entries in by_kind.items()}
+    layers = {}
+    for name, unpack in by_kind[0x6D5AE854]:
+        efl = unpack()
+        count = struct.unpack_from("<H", efl, 16)[0]
+        generators = []
+        for i in range(count):
+            header, payload = struct.unpack_from("<II", efl, 48 + 16 * i)
+            block = header >> 12
+            kind, addr = payload & 0xff, 48 + (payload >> 8)
+            slots = ((80, 0x58A15856), (80, 0x2749C8A8)) if kind == 5 else ((112, 0x241F5DEB), (304, 0x4E397417))
+            assert kind in (0, 1, 2, 5), (name, i, kind)
+            for offset, asset_type in slots:
+                dep = efl[addr+offset:addr+offset+64].split(b"\0", 1)[0].decode()
+                if dep:
+                    assert dep in names[asset_type], (name, i, kind, dep)
+            generators.append(struct.unpack_from("<I", efl, 48 + 16 * block)[0])
+        layers[name] = generators
+    data = by_kind[0x5A525C16][0][1]()
+    assert struct.unpack_from("<4sII", data) == (b"PEL\0", 15, 0)
+    pos = 16
+    rows = []
+    proofs = []
+    for index in range(struct.unpack_from("<I", data, 12)[0]):
+        path = data[pos+1:pos+1+data[pos]].decode()
+        assert path in layers
+        pos += 1 + data[pos]
+        pos += 1 + data[pos]
+        row = data[pos:pos+160]
+        proofs.append(row)
+        assert struct.unpack_from("<Hh", row, 48) == (index, -1)
+        assert struct.unpack_from("<f", row, 156)[0] == 1
+        mask = struct.unpack_from("<I", row, 72)[0]
+        assert any(mask & gen for gen in layers[path]), (index, path, mask, layers[path])
+        rows.append((path, struct.unpack_from("<3f", row, 32), mask))
+        pos += 160
+    charge = re.findall(r"clip: 576, start: (?:0|94), end: (?:80|216), route: (\d+)", BINDINGS)
+    assert len(charge) == 2
+    path, scale, _ = rows[fx_route("010")]
+    assert scale == (1, 1, 1)
+    assert [rows[int(r)] for r in charge] == [(path, (7, 7, 7), bit) for bit in (1, 2)]
+    assert layers[path] == [1, 2, 2, 2, 2]
+    beam_path = rows[fx_route("009")][0]
+    assert rows[fx_route("HYPERBEAM")] == (beam_path, (13, 13, 12), 0xffffffff)
+    assert len(layers[beam_path]) == 9
+    for route, mask in (("HEAT_ENRAGED", 8), ("HEAT_COILED", 16)):
+        assert rows[fx_route(route)] == (rows[fx_route("016")][0], (1, 1, 1), mask)
+    return proofs
+
+
 def verify_static_assets():
     # 1. Verify enemy ARCs dependency ordering, DTP logical bones, HTS 0xFFFF world anchors, & EMC.
     loaded_assets = {}
@@ -79,13 +150,26 @@ def verify_static_assets():
             bindings = [struct.unpack_from("<3I", mrl, row[13] + 12*j) for j in range(row[6] & 4095)]
             albedo = [names[t - 1] for _, t, h in bindings if h == 0xCD06F371 and t]
             assert albedo == [rf"enemy\{tag}\tex\em024_0{expected}_BM"], albedo
+            sphere = [names[t - 1] for _, t, h in bindings if h == 0x343F4382 and t]
+            spec = [names[t - 1] for _, t, h in bindings if h == 0x0ED1B385 and t]
+            if i in (0, 1, 5):
+                assert sphere == [rf"enemy\{tag}\tex\em024_03_BM"] and spec == albedo
+            elif i in (2, 4):
+                assert spec == [albedo[0] + "+A"] and not sphere
+            elif i in (3, 7):
+                assert row[0] == 0x3C8994E1 and row[12] == row[14] == 0
+        assert set(names) <= {name for name, _ in by_kind[0x241F5DEB]}
         assert last_idx[0x79C47B59] < first_idx[0x15D782FB] < first_idx[0x1BCC4966]
         if has_fx:
             assert last_idx[0x6D5AE854] < first_idx[0x5A525C16]
             assert len(by_kind[0x6D5AE854]) >= 32
+            loaded_assets["proofs"] = verify_effects(by_kind)
         if has_tail:
             mod_names = [n for n, _ in by_kind[0x58A15856]]
             assert any(n.endswith("_tail") for n in mod_names)
+        for name, unpack in by_kind[0x58A15856]:
+            if name.endswith((tag, tag + "_tail")):
+                verify_draw_passes(unpack(), name.endswith("_tail"))
         sbcs = [n for n, _ in by_kind[0x51FC779F]]
         expected_sbc_count = 5 if tag == "em090_00" else 3
         assert len(sbcs) == expected_sbc_count, f"{tag} SBC count {len(sbcs)}"
@@ -230,7 +314,6 @@ def grp(g: Game, actor: int, gid: int) -> bool:
 def main():
     assert DALAMADUR_NRO.is_file(), f"missing {DALAMADUR_NRO}; build plugins/em090-dalamadur first"
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; build plugins/mh4u-maps first"
-    verify_surfaces()
     assets = verify_static_assets()
 
     elf = (ROOT / "mhgu/main.elf").read_bytes()
@@ -238,6 +321,19 @@ def main():
     boot_plugins(elf, sdk_first=False)
     # 2. Boot canonical load order and run live dual-entity gameplay verification.
     g = boot_plugins(elf, sdk_first=True)
+    verify_surfaces(g)
+
+    # Let GU merge the actual PEL rows into an initialized world proof.
+    # Check that world position and angle overrides retain per-axis scale and mask.
+    proof, row = g.alloc(208), g.alloc(160)
+    for src in assets["proofs"]:
+        g.cpu.mem_write(proof, bytes(208))
+        g.put(proof + 4, 0xA)
+        g.cpu.mem_write(proof + 48, struct.pack("<3f", 1., 1., 1.))
+        g.cpu.mem_write(row, src)
+        g.run(0x31CC6C, proof, row)
+        assert g.get(proof + 88) == struct.unpack_from("<I", src, 72)[0]
+        assert bytes(g.cpu.mem_read(proof + 48, 12)) == src[32:44]
 
     # Set up fake sStage singleton (`0x18977A0`) with 3 koware objects (k01, k02, k03 in area 1).
     stage_obj = g.alloc(1024)
@@ -262,8 +358,13 @@ def main():
     loaded_stqr = []
     sbc_resources = {}
 
+    pel = g.alloc(128)
+    g.put(pel + 80, 1)
+
     def fake_load(_mgr, dti, path_ptr, _mode):
         s = bytes(g.cpu.mem_read(path_ptr, 96)).split(b"\0", 1)[0].decode()
+        if dti == 0x1889FDC and s.endswith(r"mh4u_em090_00\particles"):
+            return pel
         if dti == 0x2125D40:
             loaded_stqr.append(s)
             return fake_stqr
@@ -414,6 +515,8 @@ def main():
     noop_stub = g.alloc(4)
     g.stub(noop_stub, lambda *_: 0)
     for vt in (vtbl_body, vtbl_tail):
+        g.put(vt + 72, 0x45884)  # C2100 binds actor+48/+52
+        g.put(vt + 84, 0xC1628)  # 8A8448 resolves the parent joint
         g.put(vt + 208, 0x53AAD8)  # REAL GU bone lookup!
         g.put(vt + 228, noop_stub)
         g.put(vt + 304, noop_stub)  # particle_parent -> 0 in offline test
@@ -424,6 +527,7 @@ def main():
         actor = g.alloc(47000)
         status = g.alloc(24200)
         g.put(actor, vtbl)
+        g.put(actor + 12, 2)  # active parent for GU 8A8448
         g.put(actor + 5160, status)
         g.cpu.mem_write(actor + 96, struct.pack("<3f", 1.0, 1.0, 1.0))  # scale = 1.0
         g.cpu.mem_write(actor + 272, b"\xff" * 64)
@@ -531,6 +635,7 @@ def main():
     g.put(bs_second + 880, 20000)
     g.put(bs_second + 884, 20000)
     g.run(0xADB3C, t_first)
+    assert g.get(ts_first + 23600) == 0
     g.run(0xADB3C, b_second)
     assert g.get(bs_second + 880) == 20000, f"Finding #1 regression (tail-first): body HP={g.get(bs_second + 880)}"
     assert g.get(ts_first + 880) == 20000, f"Finding #1 regression (tail-first): tail HP={g.get(ts_first + 880)}"
@@ -542,7 +647,12 @@ def main():
 
     # Tear down quest 1 via real 0xC9D98 (enemy_dtor) — Finding #5!
     assert len(col_state["active"]) == 8, f"expected 8 dynamic SBCs (5 body + 3 tail), got {len(col_state['active'])}"
+    assert g.cpu.mem_read(ts_first + 23599, 1) == b"\x04"
+    assert g.get(ts_first + 23600) == b_second and g.get(ts_first + 23604) == 0
+    assert g.cpu.mem_read(t_first + 58, 2) == b"\x01\x00"
     g.run(0xC9D98, b_second)
+    assert g.get(ts_first + 23600) == 0 and g.cpu.mem_read(ts_first + 23599, 1) == b"\0"
+    assert g.get(t_first + 48) == 0 and g.cpu.mem_read(t_first + 58, 2) == bytes(2)
     g.run(0xC9D98, t_first)
     assert len(col_state["active"]) == 0, f"Finding #5 regression: leaked SBC handles {col_state['active']}"
     assert len(col_state["unregistered"]) == 8
@@ -730,6 +840,47 @@ def main():
     mwh2_svc = find_service(g, b"mhgu::MonsterWorldAttack::HdeSweep", b"MWH2")
     real_mwa_cancel = g.get(mwa_svc + 4)
     real_mwh2_sweep = g.get(mwh2_svc)
+    emitted, moved, stopped, rotated = [], [], [], []
+    initial = {}
+
+    def vec3(address):
+        return struct.unpack("<3f", g.cpu.mem_read(address, 12))
+
+    def rotate_fx(unit, ptr, *_args):
+        rotated.append((unit, vec3(ptr)))
+        return 0
+
+    handle = g.alloc(8)
+    g.put(0x188A0D4, g.alloc(128))
+    g.put(0x2126F48, g.alloc(128))
+
+    def spawn_fx(_, unit, *_args):
+        route = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
+        emitted.append((route, unit))
+        initial[unit] = (vec3(unit + 304), vec3(unit + 160))
+        return 1
+
+    def move_fx(unit, ptr, *_args):
+        moved.append((unit, struct.unpack("<3f", g.cpu.mem_read(ptr, 12))))
+        return 0
+
+    for addr, fn in ((0x3268D8, lambda *_: handle), (0x3288C4, lambda size, *_: g.alloc(size)),
+                     (0x328900, lambda *_: 0), (0x3267D0, spawn_fx), (0x326C78, lambda *_: 0),
+                     (0x32A4C4, rotate_fx), (0x32A45C, move_fx), (0x32A400, lambda unit, *_: stopped.append(unit))):
+        g.stub(addr, fn)
+    parent = g.alloc(4)
+    g.stub(parent, lambda actor, *_: actor)
+    g.put(vtbl_body + 304, parent)
+    # MHGU sScene displays +73 in quest modes, +77 otherwise. Deliberately
+    # set the unused field to the opposite area to catch the wrong branch.
+    active_scene = g.alloc(128)
+
+    def display_area(area, mode=5):
+        g.put(0x188CA48, active_scene)
+        g.put(active_scene + 28, mode)
+        g.cpu.mem_write(active_scene + 73, bytes([area if mode else 1 - area]))
+        g.cpu.mem_write(active_scene + 77, bytes([1 - area if mode else area]))
+
     meteor_sweeps = []
     meteor_cancels = []
 
@@ -754,6 +905,8 @@ def main():
         new_sweeps = meteor_sweeps[sweeps_before:]
         new_cancels = meteor_cancels[cancels_before:]
         if any(pos[1] == 0.0 for _, pos in new_sweeps):
+            assert [r for r, _ in emitted if r in (fx_route("003"), fx_route("005"))] == [
+                fx_route("003"), fx_route("005")]
             # On the EXACT landing tick: swept to floor_y == 0.0 AND NOT cancelled yet!
             assert len(new_cancels) == 0, "Finding #11 regression: meteor cancelled on same tick as landing sweep!"
             impact_tick_seen = True
@@ -763,9 +916,102 @@ def main():
             assert len(meteor_cancels) > cancels_next_before, "Finding #11: meteor did not cancel on tick after impact!"
             break
     assert impact_tick_seen, "Finding #11: meteor never reached landing sweep during test"
+    meteor_units = [u for r, u in emitted if r == fx_route("003")]
+    assert len(meteor_units) == 1
+    start, angles = initial[meteor_units[0]]
+    assert start[1] > 0 and angles == (90., 0., 0.)
+    impact = next(u for r, u in emitted if r == fx_route("005"))
+    assert initial[impact][0] == (start[0], 0., start[2])
+    assert moved and moved[-1][0] in stopped, (emitted, moved, stopped)
+    assert (fx_route("003"), moved[-1][0]) in emitted
+    assert all(pos in [p for _, p in meteor_sweeps] for _, pos in moved)
+    # Leave before the impact burst finishes. The next rock falls and
+    # lands off-screen with live swept contacts, without any camp particles.
+    display_area(0)
+    before = len(emitted)
+    previous = len(meteor_sweeps)
+    for _ in range(35):
+        g.run(0xADB3C, body_actor)
+        if len(meteor_sweeps) > previous and meteor_sweeps[-1][1][1] == 0:
+            break
+    assert impact in stopped and len(emitted) == before
+    hidden_ys = [pos[1] for _, pos in meteor_sweeps[previous:]]
+    assert hidden_ys and hidden_ys[0] > 0 and hidden_ys[-1] == 0, hidden_ys
+    display_area(1)
+    g.run(0xADB3C, body_actor)
+    assert not any(r == fx_route("005") for r, _ in emitted[before:])
     g.cpu.hook_del(hk_cancel)
     g.cpu.hook_del(hk_sweep)
     assert g.run(0x76154, body_actor, 0, 0, 0, 0) == 1
+
+    def sample_fx(clip, frame):
+        g.cpu.mem_write(body_actor + 1204, struct.pack("<HB", clip, 0))
+        g.cpu.mem_write(body_actor + 1280, struct.pack("<f", frame))
+        g.run(0xADB3C, body_actor)
+
+    # Heat mask 16 remains attached across the previous 45-frame refresh.
+    sample_fx(542, 0)
+    heat_start = len(emitted)
+    sample_fx(3, 10)
+    for frame in range(14, 70, 4):
+        sample_fx(3, frame)
+    heat_units = [u for r, u in emitted[heat_start:] if r == fx_route("HEAT_COILED")]
+    assert len(heat_units) == 1 and heat_units[0] not in stopped, (emitted[-12:], stopped[-12:])
+    assert struct.unpack("<h", g.cpu.mem_read(heat_units[0] + 194, 2))[0] == 101
+    sample_fx(542, 66)
+    assert heat_units[0] in stopped
+    before = len(emitted)
+    sample_fx(542, 70)
+    one_shot = int(re.search(r"clip: 542, start: 68, end: 69, route: (\d+)", BINDINGS)[1])
+    assert [r for r, _ in emitted[before:]].count(one_shot) == 1
+    # 0xFDC898 disables clip 62 gate 5 after the first stage break.
+    gated = int(re.search(r"clip: 62, start: 73, end: 113, route: (\d+)", BINDINGS)[1])
+    sample_fx(62, 73)
+    unit = next(u for r, u in emitted if r == gated)
+    g.cpu.mem_write(kowares[0] + 388, bytes([6]))
+    sample_fx(62, 74)
+    assert unit in stopped
+    before = len(emitted)
+    sample_fx(62, 73)
+    assert not any(r == gated for r, _ in emitted[before:])
+    g.cpu.mem_write(kowares[0] + 388, bytes([0]))
+
+    # While the monster stays in area 1, the local player crosses the camp
+    # boundary. Resume only a still-open interval, never the missed impulse.
+    charge_route = int(re.search(r"clip: 576, start: 94, end: 216, route: (\d+)", BINDINGS)[1])
+    tail_route = int(re.search(r"clip: 616, start: 343, end: 370, route: (\d+)", BINDINGS)[1])
+
+    def sample_tail(frame):
+        g.cpu.mem_write(tail_actor + 1204, struct.pack("<HB", 616, 0))
+        g.cpu.mem_write(tail_actor + 1280, struct.pack("<f", frame))
+        g.run(0xADB3C, tail_actor)
+
+    for scene_mode in (0, 5, 6, 8):
+        display_area(0, scene_mode)
+        before = len(emitted)
+        sample_fx(542, 68)
+        sample_fx(576, 94)
+        sample_tail(343)
+        assert len(emitted) == before
+        display_area(1, scene_mode)
+        sample_fx(576, 100)
+        sample_tail(345)
+        resumed = [(r, u) for r, u in emitted[before:] if r in (charge_route, tail_route)]
+        assert {r for r, _ in resumed} == {charge_route, tail_route}, (scene_mode, resumed)
+        assert not any(r == one_shot for r, _ in emitted[before:])
+        display_area(0, scene_mode)
+        before = len(emitted)
+        sample_fx(576, 101)
+        sample_tail(346)
+        assert len(emitted) == before and all(u in stopped for _, u in resumed)
+        display_area(1, scene_mode)
+        sample_fx(3, 20)
+        aura = next(u for r, u in emitted[before:] if r == fx_route("HEAT_COILED"))
+        display_area(0, scene_mode)
+        before = len(emitted)
+        sample_fx(3, 24)
+        assert len(emitted) == before and aura in stopped
+    g.put(0x188CA48, 0)
 
     # --- TEST G (Finding #9): Exact MH4U 0x771E60/0x8A1604 source stances (65..69->2, 70..74->0, 75..79->1),
     #     timers, tail accompaniment (663/679, 673->674->675, 676->677->675), & interrupt root restore ---
@@ -842,9 +1088,23 @@ def main():
     g.cpu.mem_write(body_actor + 1206, bytes([0]))
     displaced = bytes(g.cpu.mem_read(body_status + 64, 24))
     assert g.get(body_status + 84) == 31175
-    g.run(0xADB3C, tail_actor)
-    assert g.cpu.mem_read(tail_status + 64, 12) == displaced[:12]
-    assert g.get(tail_status + 84) == 31175
+    # Body's live root differs from the simulation origin and yaw. The
+    # relative child must follow the joint even on an independent clip.
+    root_addr = joint_data + 16
+    saved_root = bytes(g.cpu.mem_read(root_addr, 64))
+    front, banks, _ = read_actor("em090_00")
+    for slot in (1, 21, 41):
+        anchor = reference_pose(front, banks[0], slot)[0]
+        g.cpu.mem_write(root_addr, struct.pack("<16f", *anchor))
+        g.run(0xADB3C, tail_actor)
+        assert g.get(tail_status + 23600) == g.get(tail_actor + 48) == body_actor
+        assert g.get(tail_actor + 52) == 0
+        # Run the actual local and parent composition steps of vtable +76/+80.
+        g.run(0x8A8384, tail_actor)
+        g.run(0x8A8448, tail_actor)
+        world = struct.unpack("<16f", g.cpu.mem_read(tail_actor + 176, 64))
+        assert max(abs(a-b) for a, b in zip(anchor, world)) < 0.01, (slot, anchor, world)
+    g.cpu.mem_write(root_addr, saved_root)
     reject_next_action[0] = True
     assert g.run(0x76154, body_actor, 10, 0, 0, 0) == 0
     assert g.cpu.mem_read(body_actor + 29664, 2) == bytes([7, 71])
@@ -878,8 +1138,37 @@ def main():
         # MH4U 770EC0 / 775CBC with a one-frame clock, including the inclusive
         # first vertical step and the exact 506 snap after 58 f32 additions.
         g.cpu.mem_write(clock_obj + 104, struct.pack("<f", 1))
+        charge = int(re.search(r"clip: 576, start: 94, end: 216, route: (\d+)", BINDINGS)[1])
+        sample_beam(94)
+        charge_unit = [u for r, u in emitted if r == charge][-1]
+        assert charge_unit not in stopped
+        sample_beam(216)
+        assert charge_unit in stopped
+        beam_start = len(emitted)
+        head = joint_data + 160 * 31 + 16
+        original_head = bytes(g.cpu.mem_read(head, 64))
         for frame in (248, 279, 280, 281, 320, 379, 380, 381, 447, *range(448, 508)):
+            if frame == 279:
+                # Artificially yaw the physical head +90° and move it 100 units.
+                g.cpu.mem_write(head, struct.pack("<16f", 0,0,-1,0, 0,1,0,0, 1,0,0,0, 3200,310,31,1))
+            elif frame == 280:
+                # A 30 degree upward pitch changes both the ray and the origin.
+                c = 3 ** 0.5 / 2
+                g.cpu.mem_write(head, struct.pack("<16f", 1,0,0,0, 0,c,-.5,0, 0,.5,c,0, 3100,310,31,1))
+            elif frame == 281:
+                g.cpu.mem_write(head, original_head)
             sample_beam(frame)
+            beam_units = [u for r, u in emitted[beam_start:] if r == fx_route("HYPERBEAM")]
+            assert len(beam_units) == 1 and beam_units[0] not in stopped
+            assert not any(r == fx_route("012") for r, _ in emitted[beam_start:])
+            if frame == 248:
+                assert initial[beam_units[0]] == ((3100., 37., 782.), (0., 0., 0.))
+            if frame == 279:
+                assert moved[-1] == (beam_units[0], (3951., 37., 31.)), moved[-1]
+                assert rotated[-1] == (beam_units[0], (0., 90., 0.)), rotated[-1]
+            if frame == 280:
+                assert abs(rotated[-1][1][0] - 330.) < .01, rotated[-1]
+                assert abs(moved[-1][1][1] - (310. - 273.*c + 751.*.5)) < .01
             if second:
                 x, y, z, yaw = root()
                 assert (x, z) == (-3321, 10261)
@@ -908,6 +1197,15 @@ def main():
             assert root() == (-3321, -17949, 10261, 32258)
         check_beam(second)
         if slot == 79:
+            current = [u for r, u in emitted if r == fx_route("HYPERBEAM")][-1]
+            display_area(0)
+            before = len(emitted)
+            sample_beam(508)
+            assert current in stopped and len(emitted) == before
+            display_area(1)
+            sample_beam(509)
+            assert any(r == fx_route("HYPERBEAM") for r, _ in emitted[before:])
+            g.put(0x188CA48, 0)
             sample_beam(750, ended=True)
             advance_timer_ticks(body_actor, 480)
             assert played_clips[-1] == (body_actor, 577)
@@ -917,6 +1215,7 @@ def main():
         g.cpu.mem_write(body_actor + 1204, bytes(3))
         g.run(0xADB3C, body_actor)
         assert root() == (0, 0, 0, 0)
+        assert all(u in stopped for r, u in emitted if r == fx_route("HYPERBEAM"))
 
     # Combo 7:80 poses 2 -> 3 -> 4. Only pose 4 turns and rises.
     assert g.run(0x76154, body_actor, 7, 80, 0, 0) == 1
@@ -1219,6 +1518,50 @@ def main():
                 assert len(played_clips) == before
             assert native_entries == [65, 79, 79]
 
+            if actor == body_actor:
+                # The peer receives 7:79 while in camp. Keep simulating even
+                # though there is no local presentation until the hunter enters.
+                assert g.cpu.mem_read(actor + 29728, 1)[0] == 0
+                display_area(0)
+                before = len(emitted)
+                g.cpu.mem_write(actor + 1206, bytes([4]))
+                # The duplicate packet above already consumed the first 4f.
+                advance_timer_ticks(actor, 596)
+                assert played_clips[-1] == (actor, 576)
+                sample_beam(248)
+                assert len(emitted) == before
+                display_area(1)
+                sample_beam(252)
+                peer_beam = [u for r, u in emitted[before:] if r == fx_route("HYPERBEAM")]
+                assert len(peer_beam) == 1, (emitted[before:], played_clips[-3:])
+                display_area(0)
+                sample_beam(256)
+                assert peer_beam[0] in stopped
+
+                # 7:20 at this HP schedules a shower. Enter after launch,
+                # leave while falling, and return before impact.
+                before = len(emitted)
+                link.action(action_packet(20, 4))
+                assert native_entries[-1] == 20
+                advance_timer_ticks(actor, 36)
+                assert len(emitted) == before
+                display_area(1)
+                g.run(0xADB3C, actor)
+                first_rock = next(u for r, u in emitted[before:] if r == fx_route("003"))
+                assert initial[first_rock][0][1] > 0
+                display_area(0)
+                before = len(emitted)
+                g.run(0xADB3C, actor)
+                assert first_rock in stopped and len(emitted) == before
+                display_area(1)
+                g.run(0xADB3C, actor)
+                next_rock = next(u for r, u in emitted[before:] if r == fx_route("003"))
+                assert 0 < initial[next_rock][0][1] < initial[first_rock][0][1]
+                advance_timer_ticks(actor, 52)
+                assert next_rock in stopped
+                assert any(r == fx_route("005") for r, _ in emitted[before:])
+                g.put(0x188CA48, 0)
+
     # Restore both local; Test J continues from 13700 -> -3700 -> 10000.
     for actor in (body_actor, tail_actor):
         g.cpu.mem_write(actor + 29728, bytes([1]))
@@ -1276,6 +1619,7 @@ def main():
     # Final teardown via 0xC9D98 -> zero leaked handles!
     g.run(0xC9D98, body_actor)
     g.run(0xC9D98, tail_actor)
+    assert sorted(stopped) == sorted(u for _, u in emitted), "particle leak or duplicate stop"
     assert len(col_state["active"]) == 0
     assert g.get(gather_mgr + 92) == 0
 

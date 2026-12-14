@@ -209,3 +209,48 @@ pub fn convert_v21_to_v22(data: &[u8], mut rewrite_str: impl FnMut(&str) -> Stri
     out.extend_from_slice(&new_strings);
     Ok(out)
 }
+
+/// Transfer single-key properties between v22 schedulers without replacing
+/// GU-only nodes (shadow cameras, light indices and object references).
+pub fn copy_static_properties(
+    dst: &mut [u8],
+    src: &[u8],
+    properties: &[(&str, &str, &[&str])],
+) -> Result<()> {
+    fn fields(data: &[u8]) -> Result<std::collections::BTreeMap<(String, String), (u8, u8, usize)>> {
+        ensure!(data.starts_with(b"SDL\0\x16\0"), "expected SDL v22");
+        let count = usize::from(u16_le(data, 6)?);
+        let strings = u32_le(data, 20)? as usize;
+        ensure!(24 + 32 * count <= strings && strings <= data.len(), "invalid SDL table");
+        let name = |i: usize| cstr_at(data, strings + u32_le(data, 24 + i * 32 + 8)? as usize);
+        let mut fields = std::collections::BTreeMap::new();
+        for i in 0..count {
+            let row = 24 + 32 * i;
+            if !matches!(data[row], 6 | 8 | 9 | 11) || u16_le(data, row + 2)? != 1 {
+                continue;
+            }
+            let parent = u32_le(data, row + 4)? as usize;
+            ensure!(parent < count, "invalid SDL parent");
+            let offset = u32_le(data, row + 28)? as usize;
+            let kind = data[row];
+            let size = match kind { 8 => 16, 11 => 1, _ => 4 };
+            ensure!(offset >= 24 + 32 * count && offset + size <= strings, "invalid SDL key");
+            fields.insert((name(parent)?, name(i)?), (kind, data[row + 1], offset));
+        }
+        Ok(fields)
+    }
+    let source = fields(src)?;
+    let target = fields(dst)?;
+    for &(from, to, props) in properties {
+        for &prop in props {
+            let &(kind, ty, a) = source.get(&(from.into(), prop.into()))
+                .ok_or_else(|| anyhow::anyhow!("missing {from}.{prop}"))?;
+            let &(other, dst_ty, b) = target.get(&(to.into(), prop.into()))
+                .ok_or_else(|| anyhow::anyhow!("missing {to}.{prop}"))?;
+            ensure!((kind, ty) == (other, dst_ty), "incompatible {to}.{prop}");
+            let size = match kind { 8 => 16, 11 => 1, _ => 4 };
+            dst[b..b + size].copy_from_slice(&src[a..a + size]);
+        }
+    }
+    Ok(())
+}

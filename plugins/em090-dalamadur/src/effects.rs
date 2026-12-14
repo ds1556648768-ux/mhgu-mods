@@ -1,29 +1,138 @@
 //! MH4U `MEF v9` + `LMT` group-2 particle span playback for Dalamadur body & tail.
-use crate::port;
-use mhgu_sdk::{monster::context::MonsterContext, particle::Anchor};
+use crate::{
+    port,
+    shared::{ENCOUNTER, transform_point},
+};
+use mhgu_sdk::{
+    geometry::{Angle, world_offset},
+    monster::context::MonsterContext,
+    particle::{self, Anchor},
+    sync::Shared,
+};
 
-#[derive(Clone, Copy, Default)]
+use alloc::{collections::BTreeMap, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
+
+// GU can release a generator early and reuse its address for another shell.
+static LIVE: Shared<BTreeMap<u32, u32>> = Shared::new(BTreeMap::new());
+static NEXT: AtomicU32 = AtomicU32::new(1);
+
+extern "C" fn released(unit: u32) {
+    LIVE.with(|live| live.remove(&unit));
+}
+
+pub struct Effect {
+    unit: u32,
+    generation: u32,
+}
+
+impl Effect {
+    /// Particle units are owned by the displayed scene, unlike world attacks.
+    pub fn spawn(ctx: &MonsterContext<'_>, route: usize, anchor: Anchor) -> Option<Self> {
+        if !ctx.in_active_area() {
+            return None;
+        }
+        let mut fx = None;
+        unsafe {
+            if !particle::observe_release(released) {
+                return None;
+            }
+            port::EFFECTS.emit_layers(route, anchor, 1, |_, unit| {
+                let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+                LIVE.with(|live| live.insert(unit, generation));
+                fx = Some(Self { unit, generation });
+            });
+        }
+        fx
+    }
+
+    pub fn live(&self) -> bool {
+        LIVE.with(|live| live.get(&self.unit).copied()) == Some(self.generation)
+    }
+
+    pub fn pose(&self, pos: [f32; 3], angles: [u16; 3]) -> bool {
+        if !self.live() {
+            return false;
+        }
+        unsafe { particle::pose_world_unit(self.unit, pos, angles) };
+        true
+    }
+
+    pub fn follow(&self, pos: [f32; 3]) {
+        if self.live() {
+            unsafe { particle::move_world_unit(self.unit, pos) };
+        }
+    }
+}
+
+impl Drop for Effect {
+    fn drop(&mut self) {
+        let owned = LIVE.with(|live| {
+            if live.get(&self.unit) != Some(&self.generation) {
+                return false;
+            }
+            live.remove(&self.unit);
+            true
+        });
+        if owned {
+            unsafe { particle::stop_unit(self.unit) };
+        }
+    }
+}
+
+// 0x774AA8 indexes 0xFDC898 by packed motion and 0x7731A4 stage progress.
+// 0x391A18 checks the bit for each nonzero MEF gate.
+fn motion_mask(clip: u16) -> u16 {
+    let stages = match clip {
+        62 => [0x7ff, 0x7d9, 0x7d9, 0x7d9],
+        63 => [0x7ff, 0x7ff, 0x7ff, 0x3ab],
+        64 => [0x7ff, 0x6fd, 0x6fd, 0x661],
+        66 => [0x7ff, 0x7ff, 0x5ff, 0x5ff],
+        _ => return u16::MAX,
+    };
+    stages[ENCOUNTER.with(|e| e.stage_progress()) as usize]
+}
+
 pub struct SpanTracker {
+    active: Vec<(u16, u16, Effect)>,
     last_clip: u16,
     last_sample: f32,
+    hidden: bool,
 }
 
 impl SpanTracker {
     pub const fn new_const() -> Self {
         Self {
+            active: Vec::new(),
             last_clip: u16::MAX,
             last_sample: -1.0,
+            hidden: false,
         }
     }
 
-    /// Fire every MEF span whose `start` frame was crossed on `clip` during `(prev..=sample]`.
+    /// MH4U 0x391B50 tracks mode 1 until the event ends. Mode 0 is an
+    /// impulse, often a single frame crossed between two motion samples.
     pub fn update(&mut self, ctx: &MonsterContext<'_>, clip: u16, sample: f32) {
-        if !sample.is_finite() || sample < 0.0 {
+        if !sample.is_finite() || sample < 0.0 || ctx.character().motion_ended() {
+            *self = Self::new_const();
             return;
         }
-        let prev = if self.last_clip == clip && sample >= self.last_sample {
+        if !ctx.in_active_area() {
+            self.active.clear();
+            self.hidden = true;
+            return;
+        }
+        // On re-entry only resume live intervals. Nothing that fired in
+        // another area should be queued up for the hunter's return.
+        let returning = core::mem::take(&mut self.hidden);
+        let mask = motion_mask(clip);
+        let prev = if !returning && self.last_clip == clip && sample >= self.last_sample {
+            self.active.retain(|(end, gate, fx)| {
+                mask & *gate != 0 && fx.live() && sample < f32::from(*end)
+            });
             self.last_sample
         } else {
+            self.active.clear();
             -1.0
         };
         self.last_clip = clip;
@@ -37,14 +146,25 @@ impl SpanTracker {
             if span.clip != clip {
                 continue;
             }
+            let gate = 1u16.checked_shl(u32::from(span.gate)).unwrap_or(0);
+            if mask & gate == 0 {
+                continue;
+            }
             let start = f32::from(span.start);
-            if start <= prev || start > sample {
+            if (returning && span.mode == 0 && start < sample)
+                || start <= prev
+                || start > sample
+                || (sample >= f32::from(span.end) && (span.mode != 0 || prev < 0.0))
+            {
                 continue;
             }
             // GU `sub_9B5DF0` -> `vtable+84` (`0xC1628`) remaps logical bone IDs via `actor+1176`.
-            let anchor = if span.bone >= 0
+            let joint = u8::try_from(span.bone)
+                .ok()
+                .filter(|&id| port::logical_to_physical(id).is_some());
+            let anchor = if span.follow
+                && joint.is_some()
                 && let Some(parent_ptr) = parent
-                && port::logical_to_physical(span.bone as u8).is_some()
             {
                 Anchor::Joint {
                     parent: parent_ptr,
@@ -52,16 +172,18 @@ impl SpanTracker {
                     offset: Some(span.offset),
                 }
             } else {
-                Anchor::World(
-                    [
-                        root_pos[0] + span.offset[0],
-                        root_pos[1] + span.offset[1],
-                        root_pos[2] + span.offset[2],
-                    ],
-                    yaw,
-                )
+                let position = joint
+                    .and_then(|id| ctx.character().joint_transform(u16::from(id)))
+                    .map(|matrix| transform_point(&matrix, span.offset))
+                    .unwrap_or_else(|| world_offset(root_pos, Angle::from_units(yaw), span.offset));
+                let [x, y, z] = span.angles;
+                Anchor::RotatedWorld(position, [x, y.wrapping_add(yaw), z])
             };
-            unsafe { port::EFFECTS.emit(usize::from(span.route), anchor) };
+            if let Some(fx) = Effect::spawn(ctx, usize::from(span.route), anchor) {
+                // Unreleased bursts are still retired on action change or teardown.
+                let end = if span.mode == 0 { u16::MAX } else { span.end };
+                self.active.push((end, gate, fx));
+            }
         }
     }
 }

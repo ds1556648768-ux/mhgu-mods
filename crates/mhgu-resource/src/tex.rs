@@ -21,7 +21,7 @@ fn surface(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
     tiled
 }
 
-fn downsample(pixels: &[u8], w: usize, h: usize) -> Vec<u8> {
+fn downsample(pixels: &[u8], w: usize, h: usize, mask: bool) -> Vec<u8> {
     let nw = (w / 2).max(1);
     let nh = (h / 2).max(1);
     let mut out = Vec::with_capacity(nw * nh * 4);
@@ -35,13 +35,14 @@ fn downsample(pixels: &[u8], w: usize, h: usize) -> Vec<u8> {
                     let p = &pixels[(sy * w + sx) * 4..];
                     let a = u32::from(p[3]);
                     for k in 0..3 {
-                        rgb[k] += u32::from(p[k]) * a;
+                        rgb[k] += u32::from(p[k]) * if mask { 1 } else { a };
                     }
                     alpha += a;
                     count += 1;
                 }
             }
-            out.extend(rgb.map(|v| ((v + alpha / 2) / alpha.max(1)) as u8));
+            let weight = if mask { count } else { alpha };
+            out.extend(rgb.map(|v| ((v + weight / 2) / weight.max(1)) as u8));
             out.push(((alpha + count / 2) / count) as u8);
         }
     }
@@ -57,6 +58,15 @@ pub fn rgba8_unmipped(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub fn rgba8_mip_limit(width: u32, height: u32, rgba: &[u8], levels: u32) -> Result<Vec<u8>> {
+    encode(width, height, rgba, levels, false)
+}
+
+/// Filter RGB independently when the fourth channel is a material mask.
+pub fn rgba8_with_mask(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    encode(width, height, rgba, u32::MAX, true)
+}
+
+fn encode(width: u32, height: u32, rgba: &[u8], levels: u32, mask: bool) -> Result<Vec<u8>> {
     ensure!(
         (1..=8191).contains(&width) && (1..=8191).contains(&height),
         "dimensions do not fit a 2D TEX"
@@ -73,7 +83,7 @@ pub fn rgba8_mip_limit(width: u32, height: u32, rgba: &[u8], levels: u32) -> Res
         if offsets.len() as u32 == levels || (w, h) == (1, 1) {
             break;
         }
-        pixels = downsample(&pixels, w, h).into();
+        pixels = downsample(&pixels, w, h, mask).into();
         w = (w / 2).max(1);
         h = (h / 2).max(1);
     }
@@ -87,4 +97,19 @@ pub fn rgba8_mip_limit(width: u32, height: u32, rgba: &[u8], levels: u32) -> Res
     }
     out.extend(data);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_does_not_hide_rgb_in_mips() {
+        let pixels = [200, 0, 0, 0, 0, 100, 0, 255];
+        let skin = rgba8_with_mask(2, 1, &pixels).unwrap();
+        let cutout = rgba8(2, 1, &pixels).unwrap();
+        assert_eq!(&skin[28..36], &pixels);
+        assert_eq!(&skin[540..544], &[100, 50, 0, 128]);
+        assert_eq!(&cutout[540..544], &[0, 100, 0, 128]);
+    }
 }

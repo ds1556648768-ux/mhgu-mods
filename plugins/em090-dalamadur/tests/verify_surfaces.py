@@ -35,20 +35,15 @@ def tracks(bank, slot):
 
 
 def check_tracks(body, tail):
-    # Body banks still include the unmodified relative tail animations.
+    # Both actors keep the original shared bank, including event offsets.
+    assert body == tail
     checked = 0
-    for bank, data in body.items():
+    for data in tail.values():
         for slot in range(100, struct.unpack_from("<H", data, 6)[0]):
-            clip = word(data, 8 + 4 * slot)
-            if not clip:
+            if not word(data, 8 + 4 * slot):
                 continue
-            parent = slot - 100
-            if bank == 2 and slot in (101, 102, 103, 104, 105, 111, 112, 121, 122, 141):
-                parent = (slot - 100) // 20 * 20 + 1
-            root = [t for t in tracks(data, parent) if t[3] == 0]
-            assert [t[1] for t in root] == [0, 1]
-            assert tracks(tail[bank], slot) == root + tracks(data, slot), (bank, slot)
-            assert tail[bank][clip + 8:clip + 64] == data[clip + 8:clip + 64]
+            joints = {t[3] for t in tracks(data, slot)}
+            assert 200 in joints and 0 not in joints
             checked += 1
     assert checked == 42, checked
 
@@ -149,21 +144,63 @@ def height(face, x, z):
     return None
 
 
-def verify_surfaces():
+def check_push(g, tag, pose, pairs):
+    """Check both sides of the join using GU 17CF40's real capsule/sphere test."""
+    bdd = next(unpack() for name, kind, _, _, unpack in members((ENEMY / f"{tag}.arc").read_bytes())
+               if kind == 0x1AC7B52D and name.endswith("_bodydata"))
+    volume, hunter, delta, opposite = (g.alloc(n) for n in (48, 16, 16, 16))
+    found = set()
+    for i in range(word(bdd, 8)):
+        j, k, kind, _, _, flags, gate, _, radius, *points = struct.unpack_from("<8H7f", bdd, 16 + 44*i)
+        if (j, k) not in pairs or flags & 0x80D2 or gate:
+            continue
+        assert kind == 2 and flags == 0x100
+        found.add((j, k))
+        def endpoint(mat, offset):
+            return [mat[12+r] + sum(mat[4*c+r] * offset[c] for c in range(3)) for r in range(3)]
+        a, b = endpoint(pose[j], points[:3]), endpoint(pose[k], points[3:])
+        g.cpu.mem_write(volume, struct.pack("<4f4ff", *a, 0, *b, 0, radius))
+        dx, dz = b[2] - a[2], a[0] - b[0]
+        length = (dx*dx + dz*dz)**0.5
+        for side in (-1, 1):
+            for margin, hit in ((-10, 1), (10, 0)):
+                d = side * (radius + 50 + margin) / length
+                x, y, z = [(v+w)/2 for v, w in zip(a, b)]
+                g.cpu.mem_write(hunter, struct.pack("<4f", x+dx*d, y, z+dz*d, 50))
+                assert g.run(0x1680D8, volume, hunter, delta, opposite) == hit, (j, k, side, margin)
+    assert found == pairs
+
+
+def verify_surfaces(g=None):
     front, body, front_sbc = read_actor("em090_00")
     rear, tail, rear_sbc = read_actor("em091_00")
     check_tracks(body, tail)
     faces, shell = [], []
+    anchor = reference_pose(front, body[0], 1)[0]
+    halves = []
     for group, model, bank, slot, surfaces in (
         (0, front, body[0], 1, front_sbc), (1, rear, tail[0], 101, rear_sbc)
     ):
         pose = reference_pose(model, bank, slot)
+        if group == 1:
+            pose = {joint: multiply(anchor, local) for joint, local in pose.items()}
+        if g is not None:
+            if group == 0:
+                check_push(g, "em090_00", pose, {(2, 1), (3, 2)})
+            else:
+                check_push(g, "em091_00", pose, {(140, 141), (141, 142)})
+        vertices = set()
+        halves.append(vertices)
         for tri in skin_triangles(model, pose, group):
+            vertices.update(tuple(round(x, 3) for x in v) for v in tri)
             if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri):
                 shell.append(tri)
         for bone, data in surfaces.items():
             if bone != 5:  # Head is still intact.
                 faces.extend((bone, tri) for tri in triangles(data, pose[bone]))
+
+    # All 14 common rim vertices must coincide after the parent transform.
+    assert len(halves[0] & halves[1]) == 14
 
     # Sample across two rear bones, the join and two front bones in the
     # coiled pose. Expected heights come from the source EMD strips.

@@ -703,6 +703,10 @@ pub extern "C" fn on_actor_destroyed(actor: u32) {
         (is_body, is_tail, gone)
     });
     if was_body {
+        let rear = ENCOUNTER.with(|e| e.tail_actor);
+        if rear != 0 && let Some(mut child) = unsafe { MonsterContext::from_raw(rear) } {
+            child.release_joint_parent(actor);
+        }
         hyperbeam::reset_state();
         meteors::teardown_without_actor();
         mining::teardown();

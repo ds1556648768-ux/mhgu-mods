@@ -6,6 +6,7 @@
 //! - Deals `-1` HP every `22` frames (`11` with Heat Surge) via `Hunter::deal_environment_damage(1)`,
 //!   skipping hunters with GU heat immunity or Felyne Fur Coating (`food skill 24`).
 use crate::{
+    effects::Effect,
     port,
     shared::{ENCOUNTER, dist_sq, transform_point},
 };
@@ -13,28 +14,30 @@ use mhgu_sdk::{hunter::Hunter, monster::context::MonsterContext, particle::Ancho
 
 const NORMAL_INTERVAL: f32 = 22.0;
 const SURGE_INTERVAL: f32 = 11.0;
-const FX_REFRESH_INTERVAL: f32 = 45.0;
 
 struct HeatState {
     tick_timer: f32,
-    fx_timer: f32,
+    fx: Option<Effect>,
+    bone: u16,
 }
 
 static HEAT: Shared<HeatState> = Shared::new(HeatState {
     tick_timer: 0.0,
-    fx_timer: 0.0,
+    fx: None,
+    bone: 0,
 });
 
 pub fn reset() {
     HEAT.with(|h| {
         h.tick_timer = 0.0;
-        h.fx_timer = 0.0;
+        h.fx = None;
     });
 }
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     let (enraged, dead) = ENCOUNTER.with(|e| (e.enraged, e.is_dead()));
     if dead {
+        reset();
         return;
     }
 
@@ -49,7 +52,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     };
 
     let Some(mode) = active_mode else {
-        HEAT.with(|h| h.tick_timer = 0.0);
+        reset();
         return;
     };
 
@@ -59,33 +62,38 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
         (101, [500.0, 1300.0, -700.0], 1700.0)
     };
     let Some(mat) = ctx.character().joint_transform(logical_bone) else {
+        HEAT.with(|h| h.fx = None);
         return;
     };
     let center = transform_point(&mat, local_center);
     let scale = ctx.character().scale()[0].max(0.1);
     let radius = base_radius * scale;
 
-    // Emit blue-flame aura VFX (`em024_016`) periodically while aura is active.
-    let emit_fx = HEAT.with(|h| {
-        h.fx_timer -= dt;
-        if h.fx_timer <= 0.0 {
-            h.fx_timer = FX_REFRESH_INTERVAL;
-            true
-        } else {
-            false
+    // MH4U 0x326C40 / 0x326A6C retain one generator while its mask is unchanged.
+    let visible = ctx.in_active_area();
+    let needs_fx = HEAT.with(|h| {
+        if !visible || h.bone != logical_bone {
+            h.fx = None;
+            h.bone = logical_bone;
         }
+        visible && !h.fx.as_ref().is_some_and(Effect::live)
     });
-    if emit_fx && let Some(parent) = ctx.character().particle_parent() {
-        unsafe {
-            port::EFFECTS.emit(
-                port::FX_EM024_016,
-                Anchor::Joint {
-                    parent,
-                    joint: logical_bone as i16,
-                    offset: Some(local_center),
-                },
-            );
-        }
+    if needs_fx && let Some(parent) = ctx.character().particle_parent() {
+        let route = if mode == 0 {
+            port::FX_HEAT_ENRAGED
+        } else {
+            port::FX_HEAT_COILED
+        };
+        let fx = Effect::spawn(
+            ctx,
+            route,
+            Anchor::Joint {
+                parent,
+                joint: logical_bone as i16,
+                offset: Some(local_center),
+            },
+        );
+        HEAT.with(|h| h.fx = fx);
     }
 
     // Apply environmental heat drain locally to the local quest hunter in the same area.

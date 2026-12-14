@@ -91,6 +91,36 @@ def verify_camp_wall(data: bytes):
     assert len(climb) == 4, climb
 
 
+def verify_terrain_normals(entries, model, expected):
+    mrl = entries[model, 0x2749C8A8]()
+    textures, rows = struct.unpack_from("<II", mrl, 20)
+    bindings = {}
+    for i in range(struct.unpack_from("<I", mrl, 8)[0]):
+        row = struct.unpack_from("<15I", mrl, rows + 60 * i)
+        for j in range(row[6] & 4095):
+            cmd, slot, name = struct.unpack_from("<3I", mrl, row[13] + 12 * j)
+            if cmd & 15 == 3 and name == 0x22660374:
+                assert 1 <= slot <= struct.unpack_from("<I", mrl, 12)[0]
+                start = textures + (slot - 1) * 76 + 12
+                path = mrl[start:start + 64].split(b"\0", 1)[0].decode("ascii")
+                assert (path, 0x241F5DEB) in entries
+                bindings[i] = path.split("_", 1)[1]
+    assert bindings == expected, (model, bindings)
+    mod = entries[model, 0x58A15856]()
+    meshes, = struct.unpack_from("<I", mod, 48)
+    used = set()
+    for i in range(struct.unpack_from("<H", mod, 8)[0]):
+        off = meshes + 48 * i
+        mat = (struct.unpack_from("<I", mod, off + 4)[0] >> 12) & 4095
+        layout, = struct.unpack_from("<I", mod, off + 20)
+        if mat in bindings:
+            assert (mod[off + 10], layout) == (32, 0x926FD032)
+            used.add(mat)
+        else:
+            assert (mod[off + 10], layout) == (24, 0x207D603B)
+    assert used == set(bindings)
+
+
 def verify_scene_assets(resources):
     # Check the *value offsets* used by GU, not just strings surviving in SDL.
     scenes = ((("a00", "a01", "a02"), ("a03", "a04", "a05"), ("a06",)),
@@ -132,7 +162,38 @@ def verify_scene_assets(resources):
             assert models == {rf"{base}\{tag}-{target}" for target in targets}, models
             resources[path_hash(name), 0x4C0DB839] = 0x60020000 + area * 5 + slot
         if area == 1:
+            terrain = rf"{base}\{tag}"
+            rock = "rock01_NM"
+            verify_terrain_normals(entries, terrain, {0: rock, 1: "yama01_NM", 4: rock, 5: rock})
+            verify_terrain_normals(entries, terrain + "-a00", {2: "kumo08_NM"})
+            shared = MH4U_MAPS_DIST / "arc/stage/m60d/m60d.arc"
+            props = {(n, k): u for n, k, _, _, u in members(shared.read_bytes())}
+            for i in (1, 2, 3):
+                part = f"{tag}-k{i:02}"
+                expected = {0: rock, 2: rock, 6: "nobo02_NM"} if i == 3 else {0: rock}
+                verify_terrain_normals(props, rf"{base}\{part}\{part}", expected)
             sky = entries[rf"{base}\{tag}-sky", 0x2749C8A8]()
+            assert struct.unpack_from("<I", sky, struct.unpack_from("<I", sky, 24)[0])[0] == 0x3C8994E1
+            storm = entries[rf"{base}\{tag}-a00", 0x2749C8A8]()
+            start, = struct.unpack_from("<I", storm, 24)
+            assert [struct.unpack_from("<I", storm, start + i * 60)[0] for i in range(4)] == [
+                0x23823D1B, 0x23823D1B, 0x5FB0EBE4, 0x23823D1B,
+            ]
+            light = entries[rf"{base}\sdl\{tag}-f", 0x4C0DB839]()
+            strings, = struct.unpack_from("<I", light, 20)
+            def label(i):
+                offset, = struct.unpack_from("<I", light, 24 + 32 * i + 8)
+                return light[strings + offset:].split(b"\0", 1)[0]
+            props = {}
+            for i in range(struct.unpack_from("<H", light, 6)[0]):
+                off = 24 + i * 32
+                if light[off] in (6, 8, 9):
+                    parent, = struct.unpack_from("<I", light, off + 4)
+                    props[label(parent), label(i)] = struct.unpack_from("<I", light, off + 28)[0]
+            assert struct.unpack_from("<I", light, props[b"ColorFog", b"mDistanceType"]) == (3,)
+            assert struct.unpack_from("<f", light, props[b"ColorFog", b"mExponentDensity"]) == (27.5,)
+            fog = struct.unpack_from("<3f", light, props[b"ColorFog", b"mColor"])
+            assert tuple(round(c, 6) for c in fog) == (0.153821, 0.138650, 0.099343)
             tex = rf"{base}\{tag}_sky05_BM"
             assert tex.encode("ascii") + b"\0" in sky
             assert entries[tex, 0x241F5DEB]()[:4] == b"TEX\0"
