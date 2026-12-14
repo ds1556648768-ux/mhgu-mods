@@ -44,7 +44,7 @@ SET_STYLE_HOOKS |= {0x26E964, 0x5B90A8, 0x143390, 0x1437E0, 0x143A14, 0x14426C, 
 SET_STYLE_HOOKS |= {0x62A408, 0x62A7DC, 0x282624, 0x57EDAC}
 
 PROFILE_HOOKS = {0x202640, 0x202764, 0x202894, 0x274400, 0x2776D4, 0x273BE0}
-PROFILE_HOOKS |= {0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2861F0, 0x2875C0, 0x288D10, 0x288954, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
+PROFILE_HOOKS |= {0x62EB04, 0x62E258, 0x57F468, 0x546F84, 0x276478, 0x2861F0, 0x2875C0, 0x288D10, 0x288954, 0x3077F0, 0x589BC4, 0x589D50, 0x553B5C, 0xDAD24,
                   0x1623B4, 0x5A41A0, 0x15FADC, 0x2744BC, 0x388AB4, 0x38EAE4,
                   0x162758, 0x5A7B00, 0x59EAA0, 0x59F560, 0x5A6CB4}
 HIT_ROW = 0x2A8A88
@@ -233,7 +233,7 @@ def save_character(g, slot=0, *, success=True, mode=2):
     g.run(g.hooks[0x3E6434], MANAGER)
 
 
-def boot(elf, config, order=("registry", "sword"), mount_ok=True):
+def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=None):
     g = Game(elf)
     # The fixture starts after class registration. Populate the real weapon
     # DTI parent links so GU's virtual type query can distinguish the lobby.
@@ -299,7 +299,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
         g.files[SAVE] = config
     for name in order:
         path, base = (
-            (PROVIDER, PROVIDER_BASE) if name == "registry" else (CONTENT, 0x9200000)
+            (PROVIDER, PROVIDER_BASE) if name == "registry" else (content or CONTENT, 0x9200000)
         )
         ex = g.load(
             path, base, {} if mount_ok else {"forge_fs_mountSaveData": lambda *_: 0}
@@ -379,6 +379,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True):
     )
     if "registry" in order and "sword" in order:
         expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, 0xA6084, 0x17F188, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+    if "registry" in order and "content" in order:
+        expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],

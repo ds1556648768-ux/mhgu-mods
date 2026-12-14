@@ -58,6 +58,19 @@ pub(super) fn source(equipment: u32) -> u32 {
     })
 }
 
+// 632EE8 opens the status panel with the original cEquip. Quest buffs
+// update the hunter's private copy. Resolve it on every redraw so the UI
+// never retains a pointer past hunter destruction.
+#[forge::hook(offset = 0x62eb04)]
+unsafe fn status_stats(panel: u32, equipment: u32) -> u32 {
+    let current = OWNED.with(|owned| {
+        owned.iter().find_map(|(&quest, &(source, _))| {
+            (source == equipment && equipment != 0).then_some(quest)
+        })
+    });
+    original!(panel, current.unwrap_or(equipment))
+}
+
 #[forge::hook(offset = 0x26e600)]
 unsafe fn copy_equipment(dest: u32, equipment: u32) -> u32 {
     // For example, 2776F4 copies back the human loadout before switching to
@@ -143,6 +156,7 @@ unsafe fn destroy_hunter(actor: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
+    forge::install_hook!(base, status_stats);
     forge::install_hook!(base, copy_equipment);
     forge::install_hook!(base, recreate_hunter);
     forge::install_hook!(base, create_hunter);
