@@ -25,7 +25,7 @@
 
 `SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图，`code` 为 1-based `u32`（`>= 197`）：`197..=255` 可直接写入 `EXT` 图标栏，`>= 256` 则在自定义任务清单（`nativeNX/table/quest/**/*.json`）的可选 `icons` 数组（最多 5 项，`null` 保留 `EXT` 原字节，`0` 清空，`1..=196` 走 GU 原生图集，`>= 197` 走扩展贴图）中绑定。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
 
-内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
+内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。该掩码只维护怪物内部破坏状态；若物种未通过 `ResourceSlot::Parts` 自动上报破坏奖励，主控端（`locally_owned()`）须在破坏成立时显式调用 `report_part_break_reward(slot)`（`slot` 为 `1..=5`），经 GU 原生 `0x9D458(actor, slot, 0)` 去重（`status + 23742`）、入队 `sQuest + 1382` 并广播联机掩码；`part_break_reward_reported(slot)` 可查询该槽是否已上报。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
 
 `SpeciesManager` 提供 `is_native`、`is_registered`、`is_available` 与 `hunting_record` 查询，并按完整打包物种 ID 关联任务、个体及角色狩猎记录。已发布的物种与变种应保持编号稳定；同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
 
@@ -126,7 +126,9 @@
 
 ## 自定义怪物报酬
 
-[monster::rewards](../src/monster/rewards.rs)（MRW1）允许内容按已注册物种和任务难度提供捕获与部位破坏报酬组，运行时复制数据为 GU 原生报酬行。
+[monster::rewards](../src/monster/rewards.rs)（`MRW1`）提供安全接口 `rewards::register(species, rank, &[Group::new(condition, &[Entry { .. }])]) -> Result<(), Error>`，按已注册自定义物种（`MonsterKind`）和 GU 原始任务奖励档位（`questDesc + 44`，`0..=4`：0 村早期、1 下位、2 上位、3 斗技/训练/挑战、4 G 级）提交捕获与部位破坏报酬组，运行时复制并校验数据为 4 字节对齐的 468 字节 GU 原生 `rBui` 行（切片无需 `'static`）。
+
+支持的 18 个有效条件码为捕获 `10`（`CONDITION_CAPTURE`）与部位破坏槽 `1..=5` 对应的 `20 / 30 / 40 / 50 / 60`（`CONDITION_PART_BREAK_1..=5`），以及二名变种（`sub_id == 4` 在 `rank` 为 `2` 或 `4` 时按等级 `level % 3` 叠加偏移 `+1 / +2`）对应的 `11..=12` 至 `61..=62`。物品 ID 须为 GU 原生物品（`1..=2990`）或已通过 `ITM1` 登记的自定义物品。除 C/Rust ABI 外，运行时亦扫描约定目录 `app:/nativeNX/table/monster_reward/**/*.json`，详见[运行时任务报酬说明](../../../plugins/mhgu-sdk-runtime/docs/monsters.md#任务报酬)。
 
 ## 地图注册服务
 

@@ -1,0 +1,72 @@
+{
+  "rewards": [
+    {
+      "species": {"base": 200, "sub": 0},
+      "rank": 4,
+      "groups": [
+        {
+          "condition": "capture",
+          "entries": [
+            {"item": 3001, "quantity": 1, "weight": 70},
+            {"item": 1, "quantity": 2, "weight": 30}
+          ]
+        },
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 3001, "quantity": 1, "weight": 100}
+          ]
+        },
+        {
+          "condition": "part_break_2",
+          "entries": [
+            {"item": 5001, "quantity": 1, "weight": 60},
+            {"item": 3001, "quantity": 2, "weight": 40}
+          ]
+        }
+      ]
+    },
+    {
+      "species": 1224,
+      "rank": 4,
+      "groups": [
+        {
+          "condition": 10,
+          "entries": [
+            {"item": 3001, "quantity": 1, "weight": 100}
+          ]
+        },
+        {
+          "condition": 11,
+          "entries": [
+            {"item": 3001, "quantity": 2, "weight": 100}
+          ]
+        },
+        {
+          "condition": 12,
+          "entries": [
+            {"item": 5001, "quantity": 1, "weight": 100}
+          ]
+        },
+        {
+          "condition": 60,
+          "entries": [
+            {"item": 3001, "quantity": 1, "weight": 100}
+          ]
+        },
+        {
+          "condition": 61,
+          "entries": [
+            {"item": 5001, "quantity": 1, "weight": 100}
+          ]
+        },
+        {
+          "condition": 62,
+          "entries": [
+            {"item": 5001, "quantity": 2, "weight": 100}
+          ]
+        }
+      ]
+    }
+  ]
+}

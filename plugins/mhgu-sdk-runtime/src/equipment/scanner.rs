@@ -248,7 +248,7 @@ fn flush_pending_derivations(weapon_filter: Option<u16>) {
 
 fn is_json_file(name: &str) -> bool {
     name.len() > 5
-        && name[name.len() - 5..].eq_ignore_ascii_case(".json")
+        && name.as_bytes()[name.len() - 5..].eq_ignore_ascii_case(b".json")
         && !name.starts_with('.')
 }
 

@@ -48,6 +48,10 @@ pub(crate) fn common_large(id: MonsterKind) -> bool {
     DEFINITIONS.with(|defs| defs.get(&id).is_some_and(|d| d.data.base_template.is_none()))
 }
 
+pub(crate) fn is_retail(id: MonsterKind) -> bool {
+    retail(id.get().into()).is_some()
+}
+
 pub(crate) fn registered(id: MonsterKind) -> bool {
     DEFINITIONS.with(|defs| defs.contains_key(&id))
 }
@@ -282,6 +286,9 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
         let base = forge::mem::text_addr();
         forge::install_hook!(base, index);
         hunt::install(base);
+    }
+    if result == 0 {
+        crate::monster_rewards::try_activate_pending();
     }
     result
 }

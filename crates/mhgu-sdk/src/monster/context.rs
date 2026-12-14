@@ -203,6 +203,36 @@ impl<'a> MonsterContext<'a> {
         }
     }
 
+    /// Whether GU has already recorded a part-break reward report for `slot`
+    /// (`1..=5`, bit `1 << slot` in `status + 23742`).
+    pub fn part_break_reward_reported(&self, slot: u8) -> bool {
+        (1..=5).contains(&slot) && (self.status.get::<u8>(Field::at(23742)) & (1 << slot)) != 0
+    }
+
+    /// Report a completed part-break reward slot (`1..=5`) through GU's native
+    /// `0x9D458(actor, slot, 0)` path.
+    ///
+    /// Only executes on the console currently owning this monster's simulation
+    /// (`locally_owned()`). GU deduplicates per actor via `status + 23742`,
+    /// enqueues the matching `rBui` condition (`20/30/40/50/60`, plus deviant
+    /// level `% 3` for `sub_id == 4` at ranks 2 and 4) into `sQuest + 1382`,
+    /// updates break objectives, and notifies networked peers via `0xCAFE8`.
+    /// Returns `true` when this call newly set the actor's report bit in
+    /// `status + 23742` (`0 -> 1`). Note that GU still requires `sQuest + 85 == 0`
+    /// to append an entry to `sQuest + 1382`.
+    pub fn report_part_break_reward(&mut self, slot: u8) -> bool {
+        if !(1..=5).contains(&slot) || !self.locally_owned() {
+            return false;
+        }
+        if self.part_break_reward_reported(slot) {
+            return false;
+        }
+        let report: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0x9d458)) };
+        unsafe { report(self.actor.addr(), u32::from(slot), 0) };
+        self.part_break_reward_reported(slot)
+    }
+
     pub fn tail_detached(&self) -> bool {
         self.status.get::<u16>(Field::at(948)) & 1 != 0
     }

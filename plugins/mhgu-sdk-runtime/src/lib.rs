@@ -14,7 +14,7 @@ mod monster;
 mod monster_ailments;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod monster_native;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod monster_rewards;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod quest;
@@ -58,12 +58,15 @@ mod entry {
                 mhgu_sdk::scene::finish_startup();
             }
             mhgu_sdk::weapon::style::registry::finish_startup();
-            mhgu_sdk::monster::behavior::finish_startup();
             mhgu_sdk::stage::finish_startup();
             mhgu_sdk::item::finish_startup();
-            mhgu_sdk::equipment_effect::finish_startup();
         }
         item::scan_romfs();
+        unsafe {
+            mhgu_sdk::monster::behavior::finish_startup();
+            mhgu_sdk::equipment_effect::finish_startup();
+        }
+        crate::monster_rewards::scan_romfs();
         equipment::scan_romfs();
         crate::quest::scan_romfs();
     }

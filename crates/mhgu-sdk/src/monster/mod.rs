@@ -377,5 +377,4 @@ mod tests {
     }
 }
 
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod rewards;

@@ -909,7 +909,9 @@ mod runtime {
             let child = format!("{dir_rel}/{name}");
             if is_dir {
                 collect_json_files(&child, depth + 1, out);
-            } else if name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case(".json") {
+            } else if name.len() > 5
+                && name.as_bytes()[name.len() - 5..].eq_ignore_ascii_case(b".json")
+            {
                 out.push(child);
             }
         }

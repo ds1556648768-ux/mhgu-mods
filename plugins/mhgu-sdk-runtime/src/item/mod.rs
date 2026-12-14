@@ -209,6 +209,7 @@ mod runtime {
         if rc == 0 {
             install_lazy_hooks();
             apply_table_extension();
+            crate::monster_rewards::try_activate_pending();
         }
         rc
     }
@@ -281,7 +282,7 @@ mod runtime {
         })
     }
 
-    pub(super) fn registered(id: u16) -> bool {
+    pub(crate) fn registered(id: u16) -> bool {
         ITEMS.with(|items| items.contains_key(&id))
     }
 
@@ -388,7 +389,9 @@ mod runtime {
             let child = format!("{dir_rel}/{name}");
             if is_dir {
                 collect_json_files(&child, depth + 1, out);
-            } else if name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case(".json") {
+            } else if name.len() > 5
+                && name.as_bytes()[name.len() - 5..].eq_ignore_ascii_case(b".json")
+            {
                 out.push(child);
             }
         }
@@ -450,7 +453,7 @@ mod runtime {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub(crate) use runtime::{install, lookup_gmd, scan_romfs};
+pub(crate) use runtime::{install, lookup_gmd, registered, scan_romfs};
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) use storage::{during_character_load, finish_character_load};
