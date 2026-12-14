@@ -63,6 +63,34 @@ class ReleaseSelection(unittest.TestCase):
                 self.assertEqual((output / release.MONSTERS_FOLDER).is_dir(), howling)
                 self.assertEqual((output / release.MAPS_FOLDER).is_dir(), frontier_maps)
 
+    def test_voljang_overlay_and_material_uniqueness(self):
+        monster = self.overlay(release.VOLJANG)
+        quest = monster / "table/quest/voljang.json"
+        quest.parent.mkdir(parents=True)
+        quest.write_text('[{"quest_id":11000010,"required_species":111}]')
+        materials = '{"items":[{"id":33346},{"id":31714}]}\n'
+        (release.PLUGINS / release.VOLJANG / "materials.json").write_text(materials)
+        item = monster / "table/item/voljang.json"
+        item.parent.mkdir(parents=True)
+        item.write_text(materials)
+        output = release.package(include_voljang=True)
+        monsters = output / release.MONSTERS_FOLDER / "romfs/nativeNX"
+        self.assertEqual((monsters / "table/quest/voljang.json").read_bytes(), quest.read_bytes())
+        self.assertEqual((monsters / "table/item/voljang.json").read_bytes(), item.read_bytes())
+        self.assertFalse((output / release.MAPS_FOLDER).exists())
+
+        # Conflicting material IDs across co-packaged monsters must fail cleanly.
+        dora = self.overlay(release.SUPREMACY_DORAGYUROSU)
+        dora_quest = dora / "table/quest/supremacy_doragyurosu.json"
+        dora_quest.parent.mkdir(parents=True)
+        dora_quest.write_text('[{"quest_id":11000008,"required_species":2414}]')
+        (release.PLUGINS / release.SUPREMACY_DORAGYUROSU / "materials.json").write_text(materials)
+        dora_item = dora / "table/item/supremacy_doragyurosu.json"
+        dora_item.parent.mkdir(parents=True)
+        dora_item.write_text(materials)
+        with self.assertRaisesRegex(ValueError, "Conflicting monster material ID"):
+            release.package(include_supremacy_doragyurosu=True, include_voljang=True)
+
 
 if __name__ == "__main__":
     unittest.main()

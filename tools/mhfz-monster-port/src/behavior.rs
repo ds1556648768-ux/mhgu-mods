@@ -206,6 +206,28 @@ impl Script<'_> {
         Ok(id)
     }
 
+    /// Read an 80 weighted selector covering 32 draws.
+    pub fn weights(&mut self) -> Result<Band> {
+        self.expect(&[0x80, 0])?;
+        let count = self.take()?;
+        let mut buckets = [0; 32];
+        let mut start = 0;
+        for case in 1..=count {
+            self.expect(&[0x80, case])?;
+            let end = start + usize::from(self.take()?);
+            self.expect(&[0x82, 3])?;
+            let slot = self.take()?;
+            buckets
+                .get_mut(start..end)
+                .context("invalid FZ weight")?
+                .fill(slot);
+            start = end;
+        }
+        ensure!(start == buckets.len(), "incomplete FZ weight band");
+        self.expect(&[0x80, 255])?;
+        Ok(buckets)
+    }
+
     /// Read an 83 distance selector. Each 80 block covers exactly 32 draws.
     pub fn bands(&mut self) -> Result<Vec<Band>> {
         self.expect(&[0x83, 0])?;
@@ -216,24 +238,8 @@ impl Script<'_> {
         );
         let mut bands = Vec::new();
         for band in 1..=thresholds + 1 {
-            self.expect(&[0x83, band, 0x80, 0])?;
-            let count = self.take()?;
-            let mut buckets = [0; 32];
-            let mut start = 0;
-            for case in 1..=count {
-                self.expect(&[0x80, case])?;
-                let end = start + usize::from(self.take()?);
-                self.expect(&[0x82, 3])?;
-                let slot = self.take()?;
-                buckets
-                    .get_mut(start..end)
-                    .context("invalid FZ weight")?
-                    .fill(slot);
-                start = end;
-            }
-            ensure!(start == buckets.len(), "incomplete FZ weight band");
-            self.expect(&[0x80, 255])?;
-            bands.push(buckets);
+            self.expect(&[0x83, band])?;
+            bands.push(self.weights()?);
         }
         self.expect(&[0x83, 255])?;
         Ok(bands)

@@ -1,0 +1,8 @@
+target = 111
+target_variant = 0
+pac = "emmodel/em158.pac"
+root_motion = true
+
+[quest]
+rank = 7 # G-Rank Origin Species (MHF-Z species 158, EMD rank 7)
+base_hp = 7200 # Before GU quest multipliers.

@@ -1,0 +1,39 @@
+{
+  "body": {
+    "count": 3,
+    "items": [
+      {"item": 33353, "quantity": 1, "weight": 30},
+      {"item": 33354, "quantity": 1, "weight": 32},
+      {"item": 33355, "quantity": 1, "weight": 8},
+      {"item": 33356, "quantity": 1, "weight": 5},
+      {"item": 33357, "quantity": 1, "weight": 12},
+      {"item": 33358, "quantity": 1, "weight": 8},
+      {"item": 31714, "quantity": 1, "weight": 5}
+    ],
+    "low": [
+      {"item": 33346, "quantity": 1, "weight": 30},
+      {"item": 33347, "quantity": 1, "weight": 32},
+      {"item": 33348, "quantity": 1, "weight": 12},
+      {"item": 33349, "quantity": 1, "weight": 8},
+      {"item": 33350, "quantity": 1, "weight": 10},
+      {"item": 33351, "quantity": 1, "weight": 8}
+    ],
+    "high": [
+      {"item": 33346, "quantity": 1, "weight": 30},
+      {"item": 33347, "quantity": 1, "weight": 32},
+      {"item": 33348, "quantity": 1, "weight": 12},
+      {"item": 33349, "quantity": 1, "weight": 8},
+      {"item": 33350, "quantity": 1, "weight": 10},
+      {"item": 33351, "quantity": 1, "weight": 8}
+    ],
+    "g": [
+      {"item": 33353, "quantity": 1, "weight": 30},
+      {"item": 33354, "quantity": 1, "weight": 32},
+      {"item": 33355, "quantity": 1, "weight": 8},
+      {"item": 33356, "quantity": 1, "weight": 5},
+      {"item": 33357, "quantity": 1, "weight": 12},
+      {"item": 33358, "quantity": 1, "weight": 8},
+      {"item": 31714, "quantity": 1, "weight": 5}
+    ]
+  }
+}

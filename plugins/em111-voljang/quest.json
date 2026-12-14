@@ -1,0 +1,71 @@
+{
+  "main_rewards": [
+    {"item": 33353, "quantity": 1, "weight": 24},
+    {"item": 33354, "quantity": 1, "weight": 22},
+    {"item": 33355, "quantity": 1, "weight": 12},
+    {"item": 33357, "quantity": 1, "weight": 12},
+    {"item": 33358, "quantity": 1, "weight": 10},
+    {"item": 33359, "quantity": 1, "weight": 10},
+    {"item": 33356, "quantity": 1, "weight": 5},
+    {"item": 31714, "quantity": 1, "weight": 5}
+  ],
+  "quests": [
+    {
+      "quest_id": 11000010,
+      "category": "hub",
+      "star": 3,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10334
+      },
+      "required_species": 111,
+      "icons": [10158],
+      "main_rewards": [
+        {"item": 33346, "quantity": 1, "weight": 24},
+        {"item": 33347, "quantity": 1, "weight": 22},
+        {"item": 33348, "quantity": 1, "weight": 14},
+        {"item": 33350, "quantity": 1, "weight": 12},
+        {"item": 33351, "quantity": 1, "weight": 10},
+        {"item": 33352, "quantity": 1, "weight": 10},
+        {"item": 33349, "quantity": 1, "weight": 8}
+      ]
+    },
+    {
+      "quest_id": 11000011,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": 111,
+      "icons": [10158],
+      "main_rewards": [
+        {"item": 33346, "quantity": 1, "weight": 24},
+        {"item": 33347, "quantity": 1, "weight": 22},
+        {"item": 33348, "quantity": 1, "weight": 14},
+        {"item": 33350, "quantity": 1, "weight": 12},
+        {"item": 33351, "quantity": 1, "weight": 10},
+        {"item": 33352, "quantity": 1, "weight": 10},
+        {"item": 33349, "quantity": 1, "weight": 8}
+      ]
+    },
+    {
+      "quest_id": 11000012,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [0, 0, 1],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": 111,
+      "icons": [10158]
+    }
+  ]
+}

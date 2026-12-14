@@ -77,6 +77,9 @@ pub struct Attack {
     duration: Option<u16>,
     shell_joint: Option<u16>,
     windup: bool,
+    radius_scale: Option<f32>,
+    power_bonus: i16,
+    attribute: Option<u8>,
 }
 
 impl Attack {
@@ -88,6 +91,9 @@ impl Attack {
             duration: None,
             shell_joint: None,
             windup: false,
+            radius_scale: None,
+            power_bonus: 0,
+            attribute: None,
         }
     }
 
@@ -104,6 +110,24 @@ impl Attack {
 
     pub fn with_windup(mut self) -> Self {
         self.windup = true;
+        self
+    }
+
+    /// Override the shell or strike radius multiplier when the source callback supplies it.
+    pub fn with_radius_scale(mut self, scale: f32) -> Self {
+        self.radius_scale = Some(scale);
+        self
+    }
+
+    /// Add a native callback power delta (e.g. enraged EMD melee bonus) to SDT +4.
+    pub fn with_power_bonus(mut self, bonus: i16) -> Self {
+        self.power_bonus = bonus;
+        self
+    }
+
+    /// Override the raw Frontier SDT attribute byte (+15) when a callback sets it dynamically.
+    pub fn with_attribute(mut self, attribute: u8) -> Self {
+        self.attribute = Some(attribute);
         self
     }
 }
@@ -144,8 +168,11 @@ fn attack_reaction(source: u16, promoted: bool) -> Result<u8> {
     };
     match reaction {
         1 => Ok(1),
-        2 | 3 | 31 | 48 | 52 | 76 | 150 => Ok(2),
-        4 | 21 | 34 | 50 | 53 => Ok(18),
+        // 128 -> 81747dd4 (sp+12=2) -> 817471b6 -> 817445E8(2) -> 2:2 blow-away.
+        2 | 3 | 31 | 48 | 52 | 76 | 128 | 150 => Ok(2),
+        // 156 -> 81749dfa (2:0x94/0x95 -> 818038F2) and 170 -> 817473d4 (2:0xC1) launch upward.
+        156 | 170 => Ok(3),
+        4 | 18 | 21 | 34 | 50 | 53 => Ok(18),
         38 => Ok(43),
         151 => Ok(24),
         _ => bail!("SDT reaction {source} requires a GU mapping"),
@@ -157,6 +184,7 @@ fn damage_flags(attribute: u8) -> Result<u32> {
     // mask without Frontier's physical bit. Reject unverified attributes.
     match attribute {
         0 | 1 => Ok(0),
+        0x04 | 0x05 => Ok(0x04),
         0x21 => Ok(0x20),
         0x40 => Ok(0x40),
         _ => bail!("unsupported SDT attack attribute {attribute:#04x}"),
@@ -502,6 +530,7 @@ fn tune_data(
     source: u8,
     perception: [u8; 32],
     cut_part: Option<u8>,
+    used_parts: u8,
     common: &CommonParameters,
 ) -> Result<Vec<u8>> {
     ensure!(p.rank < 12, "invalid EMD rank");
@@ -530,11 +559,16 @@ fn tune_data(
     dtt[9] = 1; // GU 57740, perception rows at rEnemyDtTune+120
     dtt.extend(i32::from(hp).to_le_bytes());
     for (part, pair) in parts[..16].as_chunks::<2>().0.iter().enumerate() {
-        ensure!(
-            i16::from_le_bytes(*pair) >= 0,
-            "unsupported negative stagger threshold"
-        );
-        dtt.extend(pair);
+        let threshold = i16::from_le_bytes(*pair);
+        let encoded = if threshold >= 0 {
+            threshold
+        } else if threshold == -1 && used_parts & (1 << part) == 0 {
+            // Unreferenced EMD part slots use -1 (e.g. species 158 slot 7).
+            0
+        } else {
+            bail!("unsupported negative stagger threshold");
+        };
+        dtt.extend(encoded.to_le_bytes());
         if cut_part == Some(part as u8) {
             ensure!(
                 i16::from_le_bytes(parts[16..18].try_into()?) > 0,
@@ -701,6 +735,20 @@ impl MonsterTables {
         })
     }
 
+    /// 81898B32 / 8115F82C: 16-byte auxiliary row at family+12 holds radius percent in word 0.
+    pub fn aux_scale(&self, row: u16) -> Result<f32> {
+        let family = self.family.as_ref().context("missing SDT family")?;
+        let aux = word(family, 12)?;
+        ensure!(
+            aux != 0 && row < half(family, 4),
+            "missing SDT auxiliary parameters"
+        );
+        let at = aux + 16 * usize::from(row);
+        let bytes = self.sdt.get(at..at + 16).context("short SDT aux row")?;
+        let percent = i32::from_le_bytes(bytes[..4].try_into()?);
+        Ok(percent as f32 * 0.01)
+    }
+
     // Preserve row identity. The meaning of each column belongs to the callback.
     fn action_bindings(&self, out: &mut String) -> Result<()> {
         if self.action_base.is_none() {
@@ -770,9 +818,21 @@ impl MonsterTables {
                     continue;
                 }
                 let shape = self.strike_shapes(half(row, 16))?;
-                if matches!(half(shape, 0), 121 | 127) && usize::from(index) >= word(family, 24)? {
+                if f32::from_le_bytes(shape[12..16].try_into()?) <= 0. {
                     eprintln!("SDT {species}:{index} requires a shell callback");
                     continue;
+                }
+                if matches!(half(shape, 0), 121 | 127) {
+                    let has_shell = self
+                        .shell_row(index)
+                        .is_ok_and(|p| p.scale.is_finite() && p.scale > 0.);
+                    let has_aux = self
+                        .aux_scale(index)
+                        .is_ok_and(|s| s.is_finite() && s > 0.);
+                    if !has_shell && !has_aux {
+                        eprintln!("SDT {species}:{index} requires a shell callback");
+                        continue;
+                    }
                 }
                 attacks.push(Attack::sdt(format!("SDT_{index}"), index));
             }
@@ -827,10 +887,33 @@ impl Attack {
             let s = tables.strike_row(self.source_row)?;
             let bytes = tables.strike_shapes(half(s, 16))?;
             let shell = if matches!(half(bytes, 0), 121 | 127) {
-                let params = tables.shell_row(self.source_row)?;
-                let scale = params.scale;
-                ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
-                Some(params)
+                if let Some(scale) = self.radius_scale {
+                    ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
+                    if self.windup {
+                        let mut params = tables.shell_row(self.source_row)?;
+                        params.scale = scale;
+                        Some(params)
+                    } else {
+                        Some(ShellRow {
+                            turn: 0.,
+                            scale,
+                            windup: 0,
+                        })
+                    }
+                } else if let Ok(params) = tables.shell_row(self.source_row)
+                    && params.scale.is_finite()
+                    && params.scale > 0.
+                {
+                    Some(params)
+                } else {
+                    let scale = tables.aux_scale(self.source_row)?;
+                    ensure!(scale.is_finite() && scale > 0., "invalid SDT shell scale");
+                    Some(ShellRow {
+                        turn: 0.,
+                        scale,
+                        windup: 0,
+                    })
+                }
             } else {
                 None
             };
@@ -889,19 +972,29 @@ fn attack_shapes(
     Ok(group)
 }
 
-fn hit_record(s: &[u8; 40], duration: u16, group: u8, promoted: bool) -> Result<[u8; 32]> {
+fn hit_record(
+    s: &[u8; 40],
+    duration: u16,
+    group: u8,
+    promoted: bool,
+    power_bonus: i16,
+    attribute_override: Option<u8>,
+) -> Result<[u8; 32]> {
     ensure!(duration > 0, "attack needs a callback lifetime");
     let mut row = [0; 32];
     let delay = (half(s, 0) / 2) * 2;
     row[..2].copy_from_slice(&delay.to_le_bytes());
     row[2..4].copy_from_slice(&i16::try_from(u32::from(duration) * 2)?.to_le_bytes());
-    row[4..6].copy_from_slice(&s[4..6]);
+    let power = i32::from(half(s, 4)) + i32::from(power_bonus);
+    let power = u16::try_from(power).context("SDT attack power overflow")?;
+    row[4..6].copy_from_slice(&power.to_le_bytes());
     row[6] = attack_reaction(half(s, 6), promoted)?;
     let (hde8, hde9, hde11) = attack_guard_fields(s);
     row[8] = hde8;
     row[9] = hde9;
     row[11] = hde11;
-    row[12..16].copy_from_slice(&damage_flags(s[15])?.to_le_bytes());
+    let attribute = attribute_override.unwrap_or(s[15]);
+    row[12..16].copy_from_slice(&damage_flags(attribute)?.to_le_bytes());
     // 816F6514 takes stun from SDT +33. GU 168BE8 reads a signed byte.
     row[29] = s[33].min(i8::MAX as u8);
     // 816F42C6 submits SDT mask 4 and its independent +24 amount
@@ -913,7 +1006,6 @@ fn hit_record(s: &[u8; 40], duration: u16, group: u8, promoted: bool) -> Result<
     row[25] = group;
     // GU `sub_16CF28` indexes `byte_173EC24 = [0, 5, 15, 25, 40, 50, 100, 200]`
     // by HDE +31 (`a2 + 158`) to deal destructible stage-object (`uKowareObj`) damage.
-    let power = u16::from_le_bytes([s[4], s[5]]);
     row[31] = match power {
         0..=34 => 0,
         35..=54 => 3,
@@ -979,6 +1071,13 @@ pub(super) fn convert(
         name: format!(r"enemy\dt_base\{em}_dtbase"),
         data: base_parameters(&common, combat.area_priority, wall_row, push_row),
     });
+    let mut used_parts = 0u8;
+    for shape in &body {
+        let part = half(shape.source, 6);
+        if part < 8 {
+            used_parts |= 1 << part;
+        }
+    }
     assets.push(Asset {
         kind: 0x48e8ac29,
         name: format!(r"enemy\data\{em}_dttune"),
@@ -989,6 +1088,7 @@ pub(super) fn convert(
             species,
             perception_row(vita, vita.ptr(descriptor + 12)?)?,
             cut_part,
+            used_parts,
             &common,
         )?,
     });
@@ -1054,7 +1154,11 @@ impl Combat {
                 .iter()
                 .any(|r| r.source[16..40].iter().any(|b| *b != 0))
             {
-                shell.map_or(1., |params| params.scale)
+                atk.radius_scale
+                    .or_else(|| shell.map(|params| params.scale))
+                    .unwrap_or(1.)
+            } else if shell.is_none() {
+                atk.radius_scale.unwrap_or(1.)
             } else {
                 1.
             };
@@ -1068,7 +1172,14 @@ impl Combat {
                 geo_ids.push(geometry);
                 groups.len() - 1
             };
-            let mut row = hit_record(s, duration, u8::try_from(group)?, self.promoted_reactions)?;
+            let mut row = hit_record(
+                s,
+                duration,
+                u8::try_from(group)?,
+                self.promoted_reactions,
+                atk.power_bonus,
+                atk.attribute,
+            )?;
             let delay = half(&row, 0);
             if delay != 0 && atk.duration.is_some() {
                 writeln!(bindings, "pub const DELAY_{}: f32 = {delay}.0;", atk.name)?;
@@ -1156,7 +1267,14 @@ mod tests {
 
     #[test]
     fn elemental_mask_strips_only_verified_physical_combinations() {
-        for (raw, flags) in [(0, 0), (1, 0), (0x21, 0x20), (0x40, 0x40)] {
+        for (raw, flags) in [
+            (0, 0),
+            (1, 0),
+            (0x04, 0x04),
+            (0x05, 0x04),
+            (0x21, 0x20),
+            (0x40, 0x40),
+        ] {
             assert_eq!(damage_flags(raw).unwrap(), flags);
         }
         assert!(damage_flags(0x82).is_err());
@@ -1179,6 +1297,10 @@ mod tests {
     #[test]
     fn sdt_reaction_uses_the_entire_halfword_and_source_promotion() {
         assert_eq!(attack_reaction(2, false).unwrap(), 2);
+        assert_eq!(attack_reaction(18, false).unwrap(), 18);
+        assert_eq!(attack_reaction(128, false).unwrap(), 2);
+        assert_eq!(attack_reaction(156, false).unwrap(), 3);
+        assert_eq!(attack_reaction(170, false).unwrap(), 3);
         assert!(attack_reaction(0x102, false).is_err());
         assert!(attack_reaction(5, false).is_err());
         assert_eq!(attack_reaction(5, true).unwrap(), 43);
@@ -1197,12 +1319,16 @@ mod tests {
         row[20] = 4;
         row[24] = 15;
         row[33] = 255;
-        let hde = super::hit_record(&row, 9, 7, true).unwrap();
+        let hde = super::hit_record(&row, 9, 7, true, 0, None).unwrap();
         assert_eq!(hde[..7], [2, 0, 18, 0, 80, 0, 2]);
         assert_eq!(hde[12..20], [0x20, 0, 0, 0, 4, 0, 0, 0]);
         assert_eq!((hde[24], hde[25], hde[29]), (15, 7, 127));
-        assert!(super::hit_record(&row, 0, 7, true).is_err());
-        assert!(super::hit_record(&row, 16384, 7, true).is_err());
+        let boosted = super::hit_record(&row, 9, 7, true, 20, Some(0x05)).unwrap();
+        assert_eq!(&boosted[4..6], &100u16.to_le_bytes());
+        assert_eq!(&boosted[12..16], &0x04u32.to_le_bytes());
+        assert_eq!(boosted[31], 6);
+        assert!(super::hit_record(&row, 0, 7, true, 0, None).is_err());
+        assert!(super::hit_record(&row, 16384, 7, true, 0, None).is_err());
     }
 
     #[test]

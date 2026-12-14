@@ -29,6 +29,7 @@ UTILITIES = "mhgu-utilities"
 UTILITIES_FOLDER = "5-mhgu-utilities"
 HOWLING_ZINOGRE = "em108-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
+VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
 WEAPONS = {
     "great-sword": "gs",
@@ -165,7 +166,7 @@ def write_arc(path, resources):
 def package(
     *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_frontier_maps=False, include_utilities=False,
+    include_voljang=False, include_frontier_maps=False, include_utilities=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     standalone = {SDK_FOLDER: SDK}
@@ -230,6 +231,7 @@ def package(
         for enabled, plugin, manifest in (
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre"),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu"),
+            (include_voljang, VOLJANG, "voljang"),
         ):
             if not enabled:
                 continue
@@ -323,6 +325,8 @@ if __name__ == "__main__":
                              "(add --include-frontier-maps to bundle the map)")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
                         help="include Supremacy Doragyurosu and its three Hub quests")
+    parser.add_argument("--include-voljang", action="store_true",
+                        help="include Voljang and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
                         help="include the independent Frontier map pack")
     parser.add_argument(
@@ -337,6 +341,7 @@ if __name__ == "__main__":
         include_utilities=args.include_utilities,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
+        include_voljang=args.include_voljang,
         include_frontier_maps=args.include_frontier_maps,
     )
     print(release)

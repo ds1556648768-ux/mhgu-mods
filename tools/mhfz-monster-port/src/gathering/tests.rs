@@ -52,6 +52,15 @@ fn geometry_uses_source_but_counts_and_each_bank_use_plugin_data() -> Result<()>
         assets(&monster, &gathering, &data, &mut out)?,
         Some([0, 0, -71])
     );
+    // Frontier corpse rows may carry a local xyz offset (e.g. species 158's (0, 0, 100));
+    // GU DTP centers corpse carves directly on the bound joint.
+    data[332 + 38..332 + 40].copy_from_slice(&100i16.to_le_bytes());
+    let mut offset_out = Vec::new();
+    assert_eq!(
+        assets(&monster, &gathering, &data, &mut offset_out)?,
+        Some([0, 0, -71])
+    );
+    assert_eq!(offset_out[0].data, out[0].data);
     let dtp = &out[0].data;
     assert_eq!((dtp.len(), dtp[10], dtp[13]), (125, 2, 1));
     assert_eq!(&dtp[77..79], &[1, 2]);

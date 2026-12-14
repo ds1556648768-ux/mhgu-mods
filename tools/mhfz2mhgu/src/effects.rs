@@ -138,6 +138,7 @@ pub fn mesh_bank_assets(
     let textures: Vec<_> = model.textures().collect();
     let mut atlases = BTreeMap::new();
     let mut assets = Vec::new();
+    let mut white_atlas = false;
     let mut unfogged = std::collections::BTreeSet::new();
     for &id in playback.meshes.range(ids.clone()) {
         let local = id - ids.start;
@@ -177,42 +178,58 @@ pub fn mesh_bank_assets(
             mesh.strips.insert(u32::try_from(names.len())?, strip);
             let mat = mats.get(index as usize).context("missing FX material")?;
             diffuse.push(mat.diffuse_rgba());
-            let [ordinal] = mat.texture_indices.as_slice() else {
-                anyhow::bail!("expected one effect atlas");
-            };
-            let img = textures
-                .get(*ordinal as usize)
-                .context("missing FX texture binding")?
-                .image_id;
-            let atlas = format!(r"effect\{namespace}\t{}", img as usize + ids.start);
-            let png = match atlases.entry(img) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    let png = image::decode(&pac::member(images, img as usize)?)?;
-                    assets.push(Asset {
-                        name: atlas.clone(),
-                        kind: arc::TEXTURE,
-                        data: tex::rgba8_unmipped(png.width, png.height, &png.rgba)?,
-                    });
-                    entry.insert(png)
+            let (material_atlas, image_used, binding_tex) = match mat.texture_indices.as_slice() {
+                [] => {
+                    // Untextured FMOD effect strips modulate solid diffuse/vertex color.
+                    let atlas = format!(r"effect\{namespace}\t_white");
+                    if !white_atlas {
+                        assets.push(Asset {
+                            name: atlas.clone(),
+                            kind: arc::TEXTURE,
+                            data: tex::rgba8_unmipped(1, 1, &[255, 255, 255, 255])?,
+                        });
+                        white_atlas = true;
+                    }
+                    (atlas, None, "white".to_string())
                 }
-            };
-            let material_atlas = if id == usize::from(CHARGE_AURA_MESH) && mask_aura {
-                let masked_atlas = format!("{path}_alpha");
-                assets.push(Asset {
-                    name: masked_atlas.clone(),
-                    kind: arc::TEXTURE,
-                    data: charge_aura_texture(png)?,
-                });
-                masked_atlas
-            } else {
-                atlas
+                [ordinal] => {
+                    let img = textures
+                        .get(*ordinal as usize)
+                        .context("missing FX texture binding")?
+                        .image_id;
+                    let atlas = format!(r"effect\{namespace}\t{}", img as usize + ids.start);
+                    let png = match atlases.entry(img) {
+                        Entry::Occupied(entry) => entry.into_mut(),
+                        Entry::Vacant(entry) => {
+                            let png = image::decode(&pac::member(images, img as usize)?)?;
+                            assets.push(Asset {
+                                name: atlas.clone(),
+                                kind: arc::TEXTURE,
+                                data: tex::rgba8_unmipped(png.width, png.height, &png.rgba)?,
+                            });
+                            entry.insert(png)
+                        }
+                    };
+                    let material_atlas = if id == usize::from(CHARGE_AURA_MESH) && mask_aura {
+                        let masked_atlas = format!("{path}_alpha");
+                        assets.push(Asset {
+                            name: masked_atlas.clone(),
+                            kind: arc::TEXTURE,
+                            data: charge_aura_texture(png)?,
+                        });
+                        masked_atlas
+                    } else {
+                        atlas
+                    };
+                    (material_atlas, Some(img), img.to_string())
+                }
+                _ => anyhow::bail!("expected at most one effect atlas"),
             };
             let name = model::material_name(index as usize);
             names.push(name);
-            images_used.push(img);
+            images_used.push(image_used);
             material_atlases.push(material_atlas);
-            bindings.push_str(&format!("{id}\t{index}\t0\t{img}\n"));
+            bindings.push_str(&format!("{id}\t{index}\t0\t{binding_tex}\n"));
         }
         // FMOD selects a single colour source. Store normalized material
         // diffuse per strip; vertex RGBA is in the 0..255 range instead.
@@ -244,8 +261,10 @@ pub fn mesh_bank_assets(
             data: mhgu_resource::model::static_colored(&mesh, &names, colors.as_deref())?,
         });
         for sheet in playback.sheets.iter().filter(|s| usize::from(s.mesh) == id) {
-            let [img] = images_used.as_slice() else {
-                anyhow::bail!("animated atlas spans multiple materials on FX mesh {id}");
+            let [Some(img)] = images_used.as_slice() else {
+                anyhow::bail!(
+                    "animated atlas spans multiple or untextured materials on FX mesh {id}"
+                );
             };
             let png = atlases.get(img).context("missing FX sheet image")?;
             let path = sheet.path(namespace);
@@ -270,8 +289,10 @@ pub fn mesh_bank_assets(
             .iter()
             .filter(|s| usize::from(s.mesh) == id)
         {
-            let [img] = images_used.as_slice() else {
-                anyhow::bail!("animated atlas spans multiple materials on FX mesh {id}");
+            let [Some(img)] = images_used.as_slice() else {
+                anyhow::bail!(
+                    "animated atlas spans multiple or untextured materials on FX mesh {id}"
+                );
             };
             let png = atlases.get(img).context("missing FX sheet image")?;
             let path = sheet.path(namespace);

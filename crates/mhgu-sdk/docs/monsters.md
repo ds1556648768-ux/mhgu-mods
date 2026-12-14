@@ -82,7 +82,7 @@
 
 `MonsterContext::attack_rate()` 读取 GU 当前攻击倍率。在已登记的攻击倍率回调中，这个值是本次 `C0528` 算出的原生值，回调只返回要增加的量。未登记或物种不匹配时沿用 GU 结果。
 
-`start_enrage(frames)` 供持有模拟权的活体显式调用。已绑定 DTT、个体标志允许且帧数为有限正数时，经 GU `BD184` 进入生效状态 2，成功后设置持续帧数并返回 `true`。`extend_enrage(frames)` 只延长已经生效的怒态。触发条件、时长和动作由调用者提供。
+`start_enrage(frames)` 供持有模拟权的活体显式调用。已绑定 DTT、个体标志允许且帧数为有限正数时，经 GU `BD184` 进入生效状态 2，成功后设置持续帧数并返回 `true`。`enrage_frames()` 读取当前原生怒计时（`status+1292`），`extend_enrage(frames)` 只延长已经生效的怒态，`end_enrage()` 在持有模拟权时经 `BD184(actor, 0)` 退出怒态并清零剩余帧数。触发条件、时长和动作由调用者提供。
 
 ### 目标和感知
 

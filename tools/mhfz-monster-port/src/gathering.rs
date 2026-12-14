@@ -169,10 +169,10 @@ pub(super) fn assets(
             break;
         }
         if gathering.body.is_some() && flags == 1 {
-            ensure!(
-                body.is_none() && row[34..40] == [0; 6],
-                "unsupported multiple or offset corpse carve points"
-            );
+            // GU DTP (5575C / ABA9C) has no local xyz offset on corpse carve rows,
+            // so Frontier corpse offsets (e.g. species 158's (0, 0, 100) on joint 2)
+            // center directly on the bound joint.
+            ensure!(body.is_none(), "unsupported multiple corpse carve points");
             let id = u16::from(row[32]);
             let joint = if id == 0 {
                 255

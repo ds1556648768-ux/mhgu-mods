@@ -89,8 +89,9 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+  python3 plugins/em111-voljang/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
-         --include-howling-zinogre --include-supremacy-doragyurosu --include-utilities
+         --include-howling-zinogre --include-supremacy-doragyurosu --include-voljang --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
@@ -103,7 +104,7 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | --- | --- |
 | `0-mhgu-sdk` | 共享运行时 |
 | `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
-| `2-frontier-monsters` | `--include-howling-zinogre` 或 `--include-supremacy-doragyurosu` 选择相应怪物与任务 |
+| `2-frontier-monsters` | `--include-howling-zinogre`、`--include-supremacy-doragyurosu` 或 `--include-voljang` 选择相应怪物与任务 |
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
 | `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |

@@ -964,6 +964,11 @@ impl<'a> MonsterContext<'a> {
         true
     }
 
+    /// Remaining GU frames on the active native rage timer (`status+1292`).
+    pub fn enrage_frames(&self) -> f32 {
+        self.status.get(ENRAGED_FRAMES)
+    }
+
     /// Extend the active native rage timer initialized by BD184. Pending and
     /// ending transitions are left to GU's state machine.
     pub fn extend_enrage(&mut self, remaining_frames: f32) {
@@ -974,6 +979,19 @@ impl<'a> MonsterContext<'a> {
         {
             self.status.set(ENRAGED_FRAMES, remaining_frames);
         }
+    }
+
+    /// Explicitly leave GU's native rage state via `BD184(actor, 0)` and clear
+    /// the remaining timer.
+    pub fn end_enrage(&mut self) {
+        if !self.locally_owned() {
+            return;
+        }
+        if self.status.get(ENRAGED_STATE) != 0 {
+            let end: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0xbd184)) };
+            unsafe { end(self.actor_address(), 0) };
+        }
+        self.status.set(ENRAGED_FRAMES, 0.0f32);
     }
 
     /// Whether the monster is currently fatigued (`sub_81744` for EMC 0x1C).

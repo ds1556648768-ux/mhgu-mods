@@ -1,0 +1,319 @@
+{
+  "items": [
+    {
+      "id": 31714,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 8000,
+      "buy_price": 80000,
+      "icon_type": 22,
+      "icon_color": 1,
+      "name": {
+        "jpn": "始淵の黎血",
+        "eng": "Abyssal Origin Blood",
+        "chT": "始淵的黎血",
+        "chS": "始渊的黎血"
+      },
+      "description": {
+        "jpn": "太古より存在するモンスター\nからのみ取れる血液。\n生命の力強さを感じさせる。",
+        "eng": "Blood drawn only from ancient monsters.\nIt pulses with primal vitality.",
+        "chT": "僅能從太古即存在的魔物身上\n採集到的血液。\n散發著強韌的生命力。",
+        "chS": "仅能从太古即存在的怪物身上\n采集到的血液。\n散发着强韧的生命力。"
+      }
+    },
+    {
+      "id": 33346,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 1800,
+      "buy_price": 18000,
+      "icon_type": 12,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の殻",
+        "eng": "Voljang Shell",
+        "chT": "紅蓮獅子的殼",
+        "chS": "红莲狮子的壳"
+      },
+      "description": {
+        "jpn": "ヴォージャンの甲殻。\n体の大部分を覆っており、\n頑強な鎧と化している。",
+        "eng": "Voljang shell covering most of its body\nlike a suit of rugged armor.",
+        "chT": "紅蓮獅子的甲殼。\n覆蓋身體的大部分，\n宛如堅不可摧的鎧甲。",
+        "chS": "红莲狮子的甲壳。\n覆盖身体的大部分，\n宛如坚不可摧的铠甲。"
+      }
+    },
+    {
+      "id": 33347,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 1900,
+      "buy_price": 19000,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の牙",
+        "eng": "Voljang Fang",
+        "chT": "紅蓮獅子的牙",
+        "chS": "红莲狮子的牙"
+      },
+      "description": {
+        "jpn": "ヴォージャンの頑丈な牙。\n火山の鉱石をも容易に噛み\n砕いてしまう。",
+        "eng": "A sturdy Voljang fang capable of\ncrushing volcanic ore with ease.",
+        "chT": "紅蓮獅子堅硬的利牙。\n就連火山礦石也能輕易咬碎。",
+        "chS": "红莲狮子坚硬的利牙。\n就连火山矿石也能轻易咬碎。"
+      }
+    },
+    {
+      "id": 33348,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 2400,
+      "buy_price": 24000,
+      "icon_type": 11,
+      "icon_color": 7,
+      "name": {
+        "jpn": "紅蓮獅子の熱皮",
+        "eng": "Voljang Thermal Hide",
+        "chT": "紅蓮獅子的熱皮",
+        "chS": "红莲狮子的热皮"
+      },
+      "description": {
+        "jpn": "高熱にも耐えるヴォージャン\nの皮。甲殻とは異なり柔らか\nく、加工の自由度も高い。",
+        "eng": "Heat-resistant Voljang hide. Supple\nunlike its shell, making it easy to work.",
+        "chT": "能耐高溫的紅蓮獅子毛皮。\n不同於甲殼，質地柔軟，\n加工自由度極高。",
+        "chS": "能耐高温的红莲狮子毛皮。\n不同于甲壳，质地柔软，\n加工自由度极高。"
+      }
+    },
+    {
+      "id": 33349,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 4500,
+      "buy_price": 45000,
+      "icon_type": 22,
+      "icon_color": 1,
+      "name": {
+        "jpn": "獄卒の血",
+        "eng": "Voljang Blood",
+        "chT": "獄卒之血",
+        "chS": "狱卒之血"
+      },
+      "description": {
+        "jpn": "灼熱の中生きる紅蓮獅子の\n血。体内で熱せられ、強大な\nエネルギー源となっている。",
+        "eng": "Blood of the scorching Voljang.\nSuperheated inside its body as a vast\nsource of energy.",
+        "chT": "生息於灼熱之地的紅蓮獅子之血。\n在體內被加熱，成為強大的\n能量來源。",
+        "chS": "栖息于灼热之地的红莲狮子之血。\n在体内被加热，成为强大的\n能量来源。"
+      }
+    },
+    {
+      "id": 33350,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 2600,
+      "buy_price": 26000,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "jpn": "紅蓮獅子の角",
+        "eng": "Voljang Horn",
+        "chT": "紅蓮獅子的角",
+        "chS": "红莲狮子的角"
+      },
+      "description": {
+        "jpn": "異様な長さが特徴的なヴォー\nジャンの角。堅強な素材とし\nて注目を集めている。",
+        "eng": "An unusually long Voljang horn prized\nby craftsmen as a resilient material.",
+        "chT": "以異樣長度為特徵的紅蓮獅子之角。\n作為堅固素材備受矚目。",
+        "chS": "以异样长度为特征的红莲狮子之角。\n作为坚固素材备受瞩目。"
+      }
+    },
+    {
+      "id": 33351,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 2200,
+      "buy_price": 22000,
+      "icon_type": 9,
+      "icon_color": 7,
+      "name": {
+        "jpn": "紅蓮獅子の着火石",
+        "eng": "Voljang Flint Stone",
+        "chT": "紅蓮獅子的著火石",
+        "chS": "红莲狮子的着火石"
+      },
+      "description": {
+        "jpn": "ヴォージャンの手の甲に付い\nている石。これを擦り合わ\nせ、腕や全身に着火する。",
+        "eng": "Flint embedded on Voljang's knuckles.\nStruck together to ignite its arms and\nentire body.",
+        "chT": "附著在紅蓮獅子手背上的燧石。\n藉由相互摩擦點燃雙臂與全身。",
+        "chS": "附着在红莲狮子手背上的燧石。\n借由相互摩擦点燃双臂与全身。"
+      }
+    },
+    {
+      "id": 33352,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 2300,
+      "buy_price": 23000,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の尾",
+        "eng": "Voljang Tail",
+        "chT": "紅蓮獅子的尾",
+        "chS": "红莲狮子的尾"
+      },
+      "description": {
+        "jpn": "ヴォージャンの尾。擦り減っ\nていることが多いため、傷の\nない物は価値が高い。",
+        "eng": "A Voljang tail. Usually worn down, so\nunblemished specimens fetch a high price.",
+        "chT": "紅蓮獅子的尾巴。平時多已磨損，\n因此完好無傷者價值極高。",
+        "chS": "红莲狮子的尾巴。平时多已磨损，\n因此完好无伤者价值极高。"
+      }
+    },
+    {
+      "id": 33353,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 3600,
+      "buy_price": 36000,
+      "icon_type": 12,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の始殻",
+        "eng": "Voljang Origin Shell",
+        "chT": "紅蓮獅子的始殼",
+        "chS": "红莲狮子的始壳"
+      },
+      "description": {
+        "jpn": "ヴォージャンを覆う甲殻。\n驚くほどに頑丈で、並大抵の\n衝撃では傷付かない。",
+        "eng": "Origin shell encasing Voljang. So hard\nthat ordinary impacts leave no mark.",
+        "chT": "覆蓋紅蓮獅子的始種甲殼。\n堅硬得令人驚嘆，尋常衝擊\n根本無法留下傷痕。",
+        "chS": "覆盖红莲狮子的始种甲壳。\n坚硬得令人惊叹，寻常冲击\n根本无法留下伤痕。"
+      }
+    },
+    {
+      "id": 33354,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 3800,
+      "buy_price": 38000,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の始牙",
+        "eng": "Voljang Origin Fang",
+        "chT": "紅蓮獅子的始牙",
+        "chS": "红莲狮子的始牙"
+      },
+      "description": {
+        "jpn": "鋭く研ぎ澄まされたヴォー\nジャンの牙。入手した者は\n豪傑と称えられる。",
+        "eng": "A razor-honed Voljang origin fang.\nThose who claim one are hailed as heroes.",
+        "chT": "銳利打磨過的紅蓮獅子始牙。\n獲得此物者皆被譽為豪傑。",
+        "chS": "锐利打磨过的红莲狮子始牙。\n获得此物者皆被誉为豪杰。"
+      }
+    },
+    {
+      "id": 33355,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 5200,
+      "buy_price": 52000,
+      "icon_type": 11,
+      "icon_color": 7,
+      "name": {
+        "jpn": "紅蓮獅子の厚熱皮",
+        "eng": "Voljang Thk Thrml Hide",
+        "chT": "紅蓮獅子的厚熱皮",
+        "chS": "红莲狮子的厚热皮"
+      },
+      "description": {
+        "jpn": "非常に高品質なヴォージャン\nの皮。耐熱性と保温性のどち\nらにも優れている。",
+        "eng": "Voljang hide of supreme quality,\nexcelling in both heat resistance and\ninsulation.",
+        "chT": "品質極高的紅蓮獅子毛皮。\n耐熱性與保溫性俱佳。",
+        "chS": "品质极高的红莲狮子毛皮。\n耐热性与保温性俱佳。"
+      }
+    },
+    {
+      "id": 33356,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 9000,
+      "buy_price": 90000,
+      "icon_type": 22,
+      "icon_color": 1,
+      "name": {
+        "jpn": "獄卒の炎血",
+        "eng": "Voljang Thick Blood",
+        "chT": "獄卒的炎血",
+        "chS": "狱卒的炎血"
+      },
+      "description": {
+        "jpn": "業火をまといし紅蓮獅子の\n血。非常に高温なため、\n持ち帰るのも困難とされる。",
+        "eng": "Blazing blood of the hellfire Voljang.\nSo fiercely hot it is difficult even to\ncarry back.",
+        "chT": "身纏業火的紅蓮獅子之血。\n因溫度極高，據說連帶回都\n極為困難。",
+        "chS": "身缠业火的红莲狮子之血。\n因温度极高，据说连带回都\n极为困难。"
+      }
+    },
+    {
+      "id": 33357,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 5600,
+      "buy_price": 56000,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "jpn": "紅蓮獅子の重角",
+        "eng": "Voljang Heavy Horn",
+        "chT": "紅蓮獅子的重角",
+        "chS": "红莲狮子的重角"
+      },
+      "description": {
+        "jpn": "ヴォージャンの禍々しい角。\n職人なら誰もが一度は加工し\nたいと思う逸品。",
+        "eng": "An ominous heavy Voljang horn—a\nmasterwork every smith dreams of forging.",
+        "chT": "紅蓮獅子猙獰的巨角。\n所有工匠都夢寐以求一試身手\n的極品素材。",
+        "chS": "红莲狮子狰狞的巨角。\n所有工匠都梦寐以求一试身手\n的极品素材。"
+      }
+    },
+    {
+      "id": 33358,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 9,
+      "icon_color": 7,
+      "name": {
+        "jpn": "紅蓮獅子の重火石",
+        "eng": "Voljang Hvy Flint Stone",
+        "chT": "紅蓮獅子的重火石",
+        "chS": "红莲狮子的重火石"
+      },
+      "description": {
+        "jpn": "大きな質量を持ったヴォー\nジャンの着火石。着火には\n相当な力が必要。",
+        "eng": "A massive Voljang flint stone. It takes\ntremendous strength just to strike a\nspark from it.",
+        "chT": "份量沉重的紅蓮獅子著火石。\n需要相當大的力道才能擊出火花。",
+        "chS": "分量沉重的红莲狮子着火石。\n需要相当大的力道才能击出火花。"
+      }
+    },
+    {
+      "id": 33359,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 5000,
+      "buy_price": 50000,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "紅蓮獅子の重尾",
+        "eng": "Voljang Heavy Tail",
+        "chT": "紅蓮獅子的重尾",
+        "chS": "红莲狮子的重尾"
+      },
+      "description": {
+        "jpn": "より屈強に成長したヴォー\nジャンの尾。この尾から\n苛烈な攻撃を繰り出す。",
+        "eng": "A Voljang tail grown even mightier,\ncapable of unleashing ferocious blows.",
+        "chT": "成長得更加強壯的紅蓮獅子之尾。\n能揮出極為猛烈的攻擊。",
+        "chS": "成长得更加强壮的红莲狮子之尾。\n能挥出极为猛烈的攻击。"
+      }
+    }
+  ]
+}
