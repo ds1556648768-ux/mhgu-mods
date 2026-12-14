@@ -4,7 +4,8 @@ use crate::{combat::at_floor, particle::Effect, port::*, with_state};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct Orb {
@@ -20,8 +21,8 @@ impl Orb {
             return;
         }
         let (Some(left), Some(right)) = (
-            ctx.joint_position(JOINT_12 as u16),
-            ctx.joint_position(JOINT_22 as u16),
+            ctx.character().joint_position(JOINT_12 as u16),
+            ctx.character().joint_position(JOINT_22 as u16),
         ) else {
             return;
         };
@@ -33,7 +34,7 @@ impl Orb {
             contact: None,
             effect: None,
         };
-        let position = orb.position(ctx.motion_sample());
+        let position = orb.position(ctx.character().motion_sample());
         orb.contact = ctx.spawn_world_attack(&WorldAttack {
             row: ATTACK_STORM_COLUMN.0,
             position,
@@ -81,7 +82,7 @@ impl Orb {
             }
             return;
         }
-        orb.move_to(ctx, orb.position(ctx.motion_sample()));
+        orb.move_to(ctx, orb.position(ctx.character().motion_sample()));
         with_state(ctx, |s| s.orb = Some(orb));
     }
 
@@ -126,6 +127,7 @@ impl Shard {
             self.angles[2] = self.angles[2].wrapping_add(self.spin);
             let [x, y, z] = self.position;
             let floor = ctx
+                .character()
                 .floor_at([x, y + 500., z])
                 .unwrap_or_else(|| ctx.ground_height());
             if y <= floor {

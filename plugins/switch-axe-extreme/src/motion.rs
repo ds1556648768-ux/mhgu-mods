@@ -58,7 +58,7 @@ unsafe extern "C" {
 unsafe fn weapon_tracks(model: u32, actor: u32) -> u32 {
     unsafe {
         if action::current(actor) != (action::GROUP, action::slot(program::SWORD_TO_AXE))
-            || mhgu_sdk::weapon::style::hunter::equipped_weapon(actor) != Some(WEAPON_ID)
+            || mhgu_sdk::hunter::equipped_weapon(actor) != Some(WEAPON_ID)
             || read::<u32>(actor, 9120) != model
         {
             return original!(model, actor);

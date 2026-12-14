@@ -45,18 +45,21 @@ fn visible_health() -> Option<(u64, u64)> {
 
 [槽表读取](../src/entity/roster.rs)沿用 GU `5CEB4`、`5D410` 的顺序。`5CE64` 开启槽表，`5CE8C` 关闭。任务描述符可用但槽表尚未开启时，任务快照的名单为空。
 
+## 活体角色与场景公共模块
+
+[Scene](scene.md) 与 [entity::Monster](../src/entity.rs) 只复制不保留原生指针的只读值快照。在游戏线程回调内操作活体场景角色时，SDK 按 GU 1.4 的 `uFestaChar` 共同基类提供零开销借用句柄（不持有资源所有权，禁止跨回调保存）：
+
+- [`character::Character<'a>`](../src/character.rs)：对应 GU `uFestaChar`（猎人 `uPlayerBase`、武器部件 `uPlWeapon`、怪物 `uEnemy` 的公共基类），提供 `position()`（模型根坐标）、`scale()`、`has_model()`、`area()`、`model_yaw()`、`scene_frames()`、`motion_frame()` / `motion_sample()` / `packed_motion()` / `motion_ended()`、`draw_group_visible()` / `set_draw_group_visible()`、`particle_parent()`、`joint_position()` / `joint_transform()`（映射关节 `vtable + 208`）、`direct_joint_*()`（直调 `0xC1628`，绕过 `53AAD8`）、`ground_heights*()` 与 `floor_at()`。
+- [`hunter::Hunter<'a>`](../src/hunter.rs)：组合 `Character<'a>`，封装猎人专属的装备、体力、任务类型判定（`is_quest`）、目标朝向（`target_yaw`）、主手武器部件挂点（`weapon_parent` / `weapon_joint_pose`）、回避无敌与表面/防具接触音效（`ContactSound`）。
+- [`MonsterContext<'a>`](../src/monster/context.rs) 通过 `character()` 借出同一个 `Character<'_>` 视图，并保留怪物专有的模拟坐标（`simulation_position`）、模拟朝向（`yaw`）与区域可见性（`in_active_area`）；[`hurt::Monster<'a>`](../src/combat/collision/hurt.rs) 同样提供 `character()`，同时保留碰撞通行专用的 `in_displayed_area()` 与碰撞关节查询语义。
+- [`scene::camera`](../src/scene/camera.rs) 提供主相机方向（`direction`）、中心射线（`center_ray`）和 1280×720 HUD 投影（`hud_projection`）；[`scene::random_u32`](../src/scene/runtime.rs) 提供 GU `27C8F8` 场景随机源。
+- [`particle`](../src/particle.rs)、[`sound`](../src/sound.rs)、[`archive`](../src/archive.rs) 与 [`motion::MotionFrame`](../src/motion/mod.rs) 位于顶层，供猎人、怪物与工具插件共用。
+
 ## 旧接口迁移
 
-以下接口保留转调并标记弃用。只查一个场景属性时可直接调用右侧入口，避免每次发射特效都复制整个名单。
+旧 `Scene`、活体角色及已提升至顶层的模块均保留转调并标记弃用，完整新旧对照表、迁移示例与验收命令见[迁移指南](migration.md)。
 
-| 旧接口 | 现在使用 |
-| --- | --- |
-| `stage::active_area()`、`MonsterContext::active_area()` | `Scene::active_area()` |
-| `HurtScene::has_active_quest()` | `Scene::has_quest_data()`，仅表示描述符已加载。判断是否身处任务请匹配 `Scene::Quest` |
-| `HurtScene::quest_rank()` | `Scene::quest_rank()`，返回 `Option<QuestRank>` |
-| `MonsterContext::quest_rank_raw()` | `Scene::quest_rank().map_or(0, \|rank\| rank as u8)` 保留原有从零开始的等级和缺省值 |
-
-[`HurtScene`](combat.md#碰撞场景与怪物状态) 继续提供同区碰撞对象借用，支持关节查询、命中测试和受制操作。怪物行为回调仍使用 `MonsterContext`。这两类借用不能跨回调保存。[出生标识](../src/entity.rs)与原有 `combat::collision::hurt::MonsterSpawn` 为同一类型。
+[`HurtScene`](combat.md#碰撞场景与怪物状态) 继续提供同区碰撞对象借用，支持关节查询、命中测试和受制操作（并可通过 `hunter()` 借出所属猎人）。怪物行为回调仍使用 `MonsterContext`。这两类借用不能跨回调保存。[出生标识](../src/entity.rs)与原有 `combat::collision::hurt::MonsterSpawn` 为同一类型。
 
 ## 非 Rust 模组接入
 
@@ -82,6 +85,7 @@ fn visible_health() -> Option<(u64, u64)> {
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_scene.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_character.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_scene.py --example "$SCENE_EXAMPLE_NRO"
 ```
 

@@ -2,7 +2,7 @@
 use crate::{port::*, with_state};
 use mhgu_sdk::{
     monster::{ActionId, context::MonsterContext},
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 #[derive(Default)]
@@ -62,7 +62,7 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32
         let blinking = s.blink.tick(frames);
         let sleeping = action.group == 10 && matches!(action.slot, 29 | 30);
         let dead = ctx.health().0 == 0 || action.group == 11;
-        let sample = ctx.motion_sample();
+        let sample = ctx.character().motion_sample();
         let rage_glow = s.rage_visual_active(ctx, s.clip, sample);
 
         let mut mask = 0u16;

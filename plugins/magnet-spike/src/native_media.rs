@@ -1,8 +1,13 @@
 //! Feedback issued by the w13 controller in addition to the motion file.
 use crate::{fx, magnet, program::Mode, sound};
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    geometry::Bearing,
+    hunter,
+    motion::MotionFrame,
     particle::{self, Anchor},
+    sync::Shared,
+    weapon::style::remote::{self, Roster},
 };
 mod rows;
 
@@ -122,8 +127,9 @@ impl Playback {
                     Kind::World(bank, selector) => {
                         let (mut point, yaw) = if bank == 4037 && matches!(selector, 64 | 79) {
                             // 81222B38/81222BCC add a yaw-rotated offset to node zero.
-                            let (world, yaw) = particle::world_offset(actor, offset);
-                            let origin = mhgu_sdk::weapon::style::movement::position(actor);
+                            let character = Character::from_raw(actor).expect("live hunter");
+                            let (world, yaw) = character.model_world_offset(offset);
+                            let origin = character.position();
                             let point = fx::model_root(actor).map_or(world, |root| {
                                 core::array::from_fn(|i| root[12 + i] + (world[i] - origin[i]))
                             });
@@ -133,7 +139,9 @@ impl Playback {
                         };
                         if (bank, selector) == (4037, 40) {
                             // 81223B2E traces from 200 above the actor's forward point.
-                            let Some((floor, _)) = particle::ground_heights(actor, point) else {
+                            let Some(floor) =
+                                Character::from_raw(actor).and_then(|c| c.floor_at(point))
+                            else {
                                 continue;
                             };
                             point[1] = floor;
@@ -144,7 +152,7 @@ impl Playback {
                     Kind::Counter => {
                         // 81167412 spawns 100 units forward. Family 121 projectile
                         // parameters 0..2 move all three ranks 40 units per original tick.
-                        let (point, yaw) = particle::world_offset(actor, [0., 0., 100.]);
+                        let (point, yaw) = hunter::world_offset(actor, [0., 0., 100.]);
                         let (sin, cos) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
                         let row = match state {
                             57 => 5,
@@ -228,12 +236,13 @@ impl Playback {
 
 unsafe fn position(actor: u32, joint: i16, offset: [f32; 3]) -> ([f32; 3], [u16; 3]) {
     if joint >= 0
-        && let Some(p) = unsafe { particle::joint_matrix(actor, joint as u32) }
+        && let Some(mat) = unsafe {
+            Character::from_raw(actor).and_then(|c| c.direct_joint_transform(joint as u32))
+        }
     {
-        let mat = unsafe { &*(p as *const [f32; 16]) };
         return (
-            particle::transform_offset(mat, offset),
-            mhfz_sdk::effects::world_pose_angles(mat),
+            particle::transform_offset(&mat, offset),
+            mhfz_sdk::effects::world_pose_angles(&mat),
         );
     }
     let (point, yaw) = unsafe { fx::root_offset(actor, offset) };
@@ -241,7 +250,8 @@ unsafe fn position(actor: u32, joint: i16, offset: [f32; 3]) -> ([f32; 3], [u16;
 }
 
 pub(super) unsafe fn attached(actor: u32, bank: u16, selector: u16, joint: i16, offset: [f32; 3]) {
-    if let Some(parent) = unsafe { particle::parent(actor) } {
+    if let Some(parent) = unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+    {
         unsafe {
             fx::native(
                 bank,
@@ -295,14 +305,6 @@ struct Pending {
 }
 
 use alloc::vec::Vec;
-use mhgu_sdk::{
-    geometry::Bearing,
-    sync::Shared,
-    weapon::style::{
-        hunter,
-        remote::{self, Roster},
-    },
-};
 static PENDING: Shared<Vec<Pending>> = Shared::new(Vec::new());
 
 unsafe fn queue(actor: u32, request: Request) {

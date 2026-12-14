@@ -7,7 +7,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, AtomicU32, Ordering},
 };
-use mhgu_sdk::weapon::style::particle::{self, DrawModel, ModelRenderer, OnRelease};
+use mhgu_sdk::particle::{self, DrawModel, ModelRenderer, OnRelease};
 
 const STATE_STACK_DEPTH_OFFSET: u32 = 0x308e4;
 const STATE_STACK_CAPACITY: u32 = 5;

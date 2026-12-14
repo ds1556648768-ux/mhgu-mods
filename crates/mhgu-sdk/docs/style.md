@@ -40,7 +40,7 @@
 
 [输入快照](../src/weapon/style/input.rs)的 `Buttons::native` 和 `Buttons::filtered` 读取 GU 2A79CC 保留的原始和过滤后四组低位按键。先检查 `commands_enabled`、`item_selector_active` 和 `action::forced`，动作阶段用 `action::phase`。在过滤器内使用传入的按键和 `item_selector_owns_buttons` 判定道具栏优先权。
 
-[移动](../src/weapon/style/movement.rs)的 `scene_frames` 为未乘移动倍率的场景帧，`height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。`hunter::grant_super_armor` 只延长现有计时。以上接口仅操作回调中的活猎人。
+[`character::Character`](../src/character.rs) 的 `scene_frames` 为未乘移动倍率的场景帧，[移动](../src/weapon/style/movement.rs)的 `height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。[`hunter::grant_super_armor`](../src/hunter.rs) 只延长现有计时。以上接口仅操作回调中的活猎人。
 
 输入过滤器可调用 `input::item_selector_owns_buttons`，在 GU 道具栏打开期间将按键交还原生处理。它读取当前键位和道具栏的开启状态。
 
@@ -48,7 +48,7 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 [action::play_motion](../src/weapon/style/action.rs) 通过 `53A06C` 启动主动作层，同步记录本次基础插值时长供后续 `53A0F8` 按播放速率换算，并在本地猎人切动作成功时对齐 GU `281998`/`281A70`/`281B4C` 调用 `19998` 重置任务镜头动作覆盖（FOV/目标偏移/固定镜头）。
 
-[input](../src/weapon/style/input.rs) 读取 GU 的组合键状态、过滤后的 X／A 按下沿和当前附加肩键。通过 [movement](../src/weapon/style/movement.rs) 查询摇杆方向、应用朝向和使用原生耐力入口。方向派生用 `command_stick_yaw`，攻击执行时转向用 `attack_turn_yaw`，两者均读取猎人的 GU 指定方向类型。回避准入复用 `has_evade_stamina` 检查体术、料理和免耗效果。需要消耗强走时间的招式用 `spend_stamina` 先结算 GU 的单次耐力消耗，再以 60 Hz 帧数缩短强走药和强走旋律。读取任务专用字段前，用 [hunter::is_quest](../src/weapon/style/hunter.rs) 核对角色类型。
+[input](../src/weapon/style/input.rs) 读取 GU 的组合键状态、过滤后的 X／A 按下沿和当前附加肩键。通过 [movement](../src/weapon/style/movement.rs) 查询摇杆方向、应用朝向和使用原生耐力入口。方向派生用 `command_stick_yaw`，攻击执行时转向用 `attack_turn_yaw`，两者均读取猎人的 GU 指定方向类型。回避准入复用 `has_evade_stamina` 检查体术、料理和免耗效果。需要消耗强走时间的招式用 `spend_stamina` 先结算 GU 的单次耐力消耗，再以 60 Hz 帧数缩短强走药和强走旋律。读取任务专用字段前，用 [hunter::is_quest](../src/hunter.rs)（或 `Hunter::is_quest`）核对角色类型。
 
 需要读取按下时方向的风格可使用 `DeferredAttack`。仅在 GU 等待 X＋A 时保存过滤后的单键采样，确认同动作内的对应单键时取出。各风格自行选择需要采样的派生。
 
@@ -68,27 +68,27 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 ## 资源与表现
 
-[粒子接口](../src/weapon/style/particle.rs)提供 `weapon_parent` 获取已就绪的主手粒子父节点，`model_path_starts_with` 在模型发生器回调内按调用者给出的路径前缀匹配。资源路径、绘制策略与颜色调整由内容方登记。
+[粒子接口](../src/particle.rs)与[猎人接口](../src/hunter.rs)提供 `hunter::weapon_parent` 获取已就绪的主手粒子父节点，`particle::model_path_starts_with` 在模型发生器回调内按调用者给出的路径前缀匹配。资源路径、绘制策略与颜色调整由内容方登记。
 
 [preload](../src/weapon/style/preload.rs) 登记本地风格在 GU 完成任务猎人初始化后执行的资源准备回调。[MotionBanks](../src/weapon/style/action/motion_bank.rs) 缓存男女模型共用的 LMT。首次播放时才绑定运行时 bank，按装备模型选择基础片段或槽号加 128 的专用片段。私有 HTS 可通过 [CachedHitShape](../src/combat/collision/shapes.rs) 复用已加载资源。
 
-[archive::bind](../src/weapon/style/archive.rs) 为内容登记私有归档及可选依赖，由 GU 在首次匹配路径时加载。[part_motion::begin_motion](../src/weapon/style/part_motion.rs) 重播关联部件并沿用 GU 的混合推进。需要保持起播姿势的内容可显式指定恢复推进时剩余的 GU 场景帧数。
+[archive::bind](../src/archive.rs) 为内容登记私有归档及可选依赖，由 GU 在首次匹配路径时加载。[part_motion::begin_motion](../src/weapon/style/part_motion.rs) 重播关联部件并沿用 GU 的混合推进。需要保持起播姿势的内容可显式指定恢复推进时剩余的 GU 场景帧数。
 
 扩展武器风格可用 [`hud::bind_meter`](../src/weapon/style/hud.rs) 登记任务内分段槽。回调提供余量、每格容量、格数、可选距离提示及最多两条附加进度。SDK 在原生斩味指示旁绘制一至八格。提供 `MeterSprite` 时按武器图集绘制，可相对斩味指示或屏幕中心定位。1024 像素高的 `GaugePlate` 图集用 `with_cells` 指定可见裁片。行距取 32 像素与裁片高度中的较大值。可选的 `MeterOverlay` 可给槽首和各个已充满的格子提供贴图帧，用于消耗与回充提示。可选的 `MeterPanel` 用于显示武器临时状态，回调提供静态 UTF-8 标题和最多两条进度。武器插件管理动画时钟，SDK 通过 GU HUD 绘制帧。回调参数用于匹配当前状态的猎人，怪物位置及动作数据应在所属场景回调中采样。
 
 风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的本地猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
 
-[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和状态栏技能适用性回调。[particle](../src/weapon/style/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
+[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和状态栏技能适用性回调。[particle](../src/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`hunter::weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
 
 需要跟随独立场景对象的特效可使用世界坐标发射。持有单位句柄时，通过 `on_release` 在原生释放前移除记录，在游戏线程用 `move_world_unit` 更新已提交单位的位置，保留其播放进度。对象结束时，先移除记录再调用 `stop_unit`。[磁力弹与部位标记示例](../../../plugins/magnet-spike/src/fx.rs)
 
-[feedback](../src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[melee::first_impact](../src/weapon/style/action/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
+[feedback](../src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[combat::melee::first_impact](../src/combat/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
 
 [HunterController](../src/weapon/controller.rs) 可登记任务镜头回调。`camera_yaw` 返回水平视角的 GU 角度单位，返回 -1 时由游戏决定视角。注册器在原版按键处理前应用该角度。`camera_lens` 在普通任务镜头的碰撞检查前按 GU 帧数调整视野角、水平半径和相对猎人高度。`camera_offset` 为视图更新提供临时的垂直震动。
 
-扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
+扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`combat::melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
 
-`weapon::style::sound::contact` 在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
+[`hunter::contact`](../src/hunter.rs)（或 `Hunter::play_contact_sound`）在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 
 ## 联机与装备
 

@@ -2,14 +2,10 @@
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
-    combat::collision::hurt::MonsterSpawn,
+    combat::{collision::hurt::MonsterSpawn, melee::StrikePower},
     sync::Shared,
-    weapon::style::{
-        action::melee::StrikePower,
-        hud::{
-            GaugePlate, METER_SPRITES, Meter, MeterOverlay, MeterPanel, MeterSprite, MeterTrack,
-            Signal,
-        },
+    weapon::style::hud::{
+        GaugePlate, METER_SPRITES, Meter, MeterOverlay, MeterPanel, MeterSprite, MeterTrack, Signal,
     },
 };
 

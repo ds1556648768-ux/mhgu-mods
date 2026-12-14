@@ -11,12 +11,11 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 use mhgu_sdk::{
+    character::Character,
     combat::collision::hurt::{HurtScene, Target},
     geometry::Angle,
-    weapon::style::{
-        hunter, movement, particle,
-        remote::{self, PeerStates, PositionEvent, Roster, TargetEvent},
-    },
+    hunter,
+    weapon::style::remote::{self, PeerStates, PositionEvent, Roster, TargetEvent},
 };
 
 const SERIAL_MASK: u8 = 63;
@@ -209,8 +208,9 @@ pub(crate) extern "C" fn receive(event: &PositionEvent) {
             replay.stop(serial, bit);
         } else if (replay.launches | replay.stops) & bit == 0 {
             replay.launches |= bit;
-            let position = unsafe { movement::position(actor) };
-            let joint = unsafe { particle::joint_position(actor, SHOT_JOINT) }.unwrap_or(position);
+            let character = unsafe { Character::from_raw(actor) }.expect("live hunter");
+            let position = character.position();
+            let joint = character.direct_joint_position(SHOT_JOINT).unwrap_or(position);
             let joint = core::array::from_fn(|i| event.position[i] + (joint[i] - position[i]));
             // GU 1FFFF4 writes the packet's yaw here before dispatching the event.
             let yaw = unsafe { ((actor + 5280) as *const u16).read() };

@@ -236,7 +236,7 @@ unsafe extern "C" fn spawn_group(
         id,
         owner,
         spawn: ctx.spawn(),
-        area: ctx.area(),
+        area: ctx.character().area(),
         manager: manager.addr(),
         shell,
         monster_reaction: attack.monster_reaction,

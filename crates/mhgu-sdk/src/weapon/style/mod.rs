@@ -1,6 +1,7 @@
 //! Custom hunter styles. ID zero always means GU's equipped native style.
 pub mod action;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::archive")]
 pub mod archive;
 pub mod guard;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -8,6 +9,7 @@ pub mod feedback;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod hud;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::hunter")]
 pub mod hunter;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -17,18 +19,18 @@ pub mod movement;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod part_motion;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::particle")]
 pub mod particle;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod physical;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod preload;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod resource;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod remote;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod rules;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::sound")]
 pub mod sound;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod world_contact;

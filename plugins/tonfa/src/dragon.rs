@@ -2,14 +2,15 @@
 //! 816B1A7C arms every full group; a second fist must not arm it twice.
 use crate::{fx, gauge};
 use mhgu_sdk::{
-    combat::collision::hurt::{HurtScene, Monster, MonsterSpawn},
-    sync::Shared,
-    weapon::style::{
-        action::melee::{self, PartContact},
-        hunter, movement,
-        particle::{self, Anchor},
-        remote,
+    character::Character,
+    combat::{
+        collision::hurt::{HurtScene, Monster, MonsterSpawn},
+        melee::{self, PartContact},
     },
+    hunter,
+    particle::Anchor,
+    sync::Shared,
+    weapon::style::remote,
 };
 
 const DATA: &[u8] = include_bytes!("../target/assets/dragon.bin");
@@ -169,7 +170,7 @@ fn scatter(monster: &Monster<'_>, group: usize, flashes: u8, mut emit: impl FnMu
         let i = if count == 1 {
             0
         } else {
-            (unsafe { mhgu_sdk::weapon::style::sound::random_u32() as usize }) % count
+            (unsafe { mhgu_sdk::scene::random_u32() as usize }) % count
         };
         if let Some(position) = monster.joint_position(joints[i]) {
             emit(position);
@@ -199,7 +200,7 @@ fn hit_flash(
         unsafe {
             fx::FX.emit(
                 route,
-                mhgu_sdk::weapon::style::particle::Anchor::World(point, 0),
+                Anchor::World(point, 0),
             )
         };
     }
@@ -369,7 +370,9 @@ pub fn contact(actor: u32, hit: &PartContact) {
     if detonator(hit.tag) {
         let point = hit_flash(&monster, group, hit.joint, Some(hit.position), 4)
             .or_else(|| monster.joint_position(0))
-            .unwrap_or_else(|| unsafe { movement::position(actor) });
+            .unwrap_or_else(|| unsafe {
+                Character::from_raw(actor).expect("live hunter").position()
+            });
         crate::media::pierce_sound(false, point);
     }
     if !hit.owned {
@@ -582,7 +585,8 @@ impl Target {
                 // struck joint toward the hunter, at chest height.
                 burst.point = monster.joint_position(burst.joint).map(|point| {
                     let Some(caster) = caster else { return point };
-                    let mut chest = unsafe { movement::position(caster) };
+                    let mut chest =
+                        unsafe { Character::from_raw(caster).expect("live hunter").position() };
                     chest[1] += 100.;
                     let delta = core::array::from_fn::<_, 3, _>(|i| chest[i] - point[i]);
                     if delta.into_iter().map(|x| x * x).sum::<f32>() >= 100_000_000. {
@@ -608,7 +612,9 @@ impl Target {
                 && monster.is_some_and(Monster::in_displayed_area)
                 && let Some(mut point) = burst.point
             {
-                if let Some((floor, _)) = unsafe { particle::ground_heights(local, point) } {
+                if let Some(floor) =
+                    unsafe { Character::from_raw(local) }.and_then(|c| c.floor_at(point))
+                {
                     point[1] = floor;
                 }
                 unsafe { fx::FX.emit(32, Anchor::World(point, 0)) };
@@ -636,7 +642,8 @@ impl Target {
             match (part.effect, monster) {
                 (Effect::Sharpen, Some(monster)) => {
                     let radius = 350.;
-                    let position = unsafe { movement::position(actor) };
+                    let position =
+                        unsafe { Character::from_raw(actor).expect("live hunter").position() };
                     let in_range = monster
                         .hurt_joints()
                         .filter_map(|id| monster.joint_position(id))
@@ -737,7 +744,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                                 if usize::from(part) == i {
                                     count += 1;
                                     if count == 1
-                                        || unsafe { mhgu_sdk::weapon::style::sound::random_u32() }
+                                        || unsafe { mhgu_sdk::scene::random_u32() }
                                             % count
                                             == 0
                                     {
@@ -784,7 +791,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 let point = monster
                     .joint_position(part.joint)
                     .or_else(|| monster.joint_position(0))
-                    .unwrap_or_else(|| unsafe { movement::position(scene.owner()) });
+                    .unwrap_or_else(|| scene.hunter().character().position());
                 crate::media::pierce_sound(true, point);
                 scatter(monster, i, 3, |point| unsafe {
                     fx::FX.emit(5, Anchor::World(point, 0));

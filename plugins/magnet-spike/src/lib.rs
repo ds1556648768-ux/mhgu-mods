@@ -121,7 +121,7 @@ fn register_weapon() -> Result<(), RegisterError> {
         return Err(RegisterError::Invalid);
     }
     if !part_motion::bind(STYLE.id, &motion::PARTS)
-        || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, combat::hitstop)
+        || !mhgu_sdk::combat::hitstop::bind(STYLE.id, combat::hitstop)
         || !remote::bind_position_state(STYLE.id, &peer::POSITION)
         || !remote::bind_position_events(STYLE.id, magnet::network::receive)
         || !remote::bind_target_events(STYLE.id, magnet::network::receive_target)
@@ -131,7 +131,7 @@ fn register_weapon() -> Result<(), RegisterError> {
         || !hud::bind_meter(STYLE.id, magnet::meter)
         || !world_contact::bind_attack(STYLE.id, battle::evade_contact)
         || !world_contact::bind_hurt(STYLE.id, magnet::update)
-        || !mhgu_sdk::weapon::style::action::melee::bind_strike_contact(
+        || !mhgu_sdk::combat::melee::bind_strike_contact(
             STYLE.id,
             magnet::strike_contact,
         )

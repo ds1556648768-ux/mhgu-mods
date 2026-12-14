@@ -1,6 +1,6 @@
 //! GU 169548 returns true weapon attack / 100 in s0.
 use core::{ffi::c_void, sync::atomic::Ordering};
-use mhgu_sdk::weapon::style::action::melee::BLADE_CONTACT_OFFSETS;
+use mhgu_sdk::combat::melee::BLADE_CONTACT_OFFSETS;
 use mhgu_sdk::weapon::style::physical::{self, Rule, Scope};
 
 static mut ORIGINAL: *const c_void = core::ptr::null();

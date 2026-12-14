@@ -1,11 +1,11 @@
 //! Standalone ARM32 Forge example. Request this mode from a local quest event.
 #![no_std]
 
-use mhgu_sdk::weapon::{
-    controller::{self, ControllerGroup, ExitReason, HunterController},
-    style::{
-        Input,
-        action::{self, MotionFrame},
+use mhgu_sdk::{
+    character::Character,
+    weapon::{
+        controller::{self, ControllerGroup, ExitReason, HunterController},
+        style::{Input, action},
     },
 };
 
@@ -32,7 +32,9 @@ unsafe extern "C" fn enter(actor: u32, _peer: bool, value: u16) -> bool {
 }
 
 unsafe extern "C" fn update(actor: u32, _input: &Input) -> u32 {
-    if unsafe { MotionFrame::sample(actor) }.complete() {
+    if unsafe { Character::from_raw(actor) }
+        .is_none_or(|character| character.motion_frame().complete())
+    {
         controller::FINISH
     } else {
         0

@@ -2,14 +2,14 @@ use crate::program::Mode;
 use alloc::vec::Vec;
 use mhfz_sdk::effects::{self, MotionClock};
 use mhgu_sdk::{
+    character::Character,
     combat::collision::hurt::Monster,
     geometry::{Angle, Bearing},
+    hunter,
+    motion::MotionFrame,
+    particle::{self, Anchor, Bank},
     sync::Shared,
-    weapon::style::{
-        action::{self, MotionFrame},
-        hunter,
-        particle::{self, Anchor, Bank},
-    },
+    weapon::style::action,
 };
 
 const ROUTES: &[u8] = include_bytes!("../target/assets/frontier_ms_routes.bin");
@@ -145,7 +145,7 @@ impl BindCaster {
 
     unsafe fn flash(actor: u32, route: Route) {
         // 8116648E samples a world point 100 units ahead of the caster.
-        let (point, _) = unsafe { particle::world_offset(actor, [0., 0., 100.]) };
+        let (point, _) = unsafe { hunter::world_offset(actor, [0., 0., 100.]) };
         unsafe { BANK.emit(route as usize, Anchor::World(point, 0)) };
     }
 
@@ -161,7 +161,7 @@ impl BindCaster {
         let crossed = |period| (elapsed / period) as u32 != (previous / period) as u32;
         // 81166A2A and 811672A2 evaluate the hunter-to-monster pose both
         // at emission and on subsequent updates of each 4038:30 pulse.
-        let ([x, y, z], _) = unsafe { particle::world_offset(actor, [0., 50., 100.]) };
+        let ([x, y, z], _) = unsafe { hunter::world_offset(actor, [0., 50., 100.]) };
         let bearing = Bearing::between_xz((x, z), (target[0], target[2]));
         let pitch = libm::roundf(
             -libm::atan2f(target[1] - y, bearing.distance) * (65536. / core::f32::consts::TAU),
@@ -211,7 +211,8 @@ pub(super) unsafe fn native(bank: u16, selector: u16, anchor: Anchor) {
 
 pub(super) unsafe fn charge(actor: u32, selector: u16) {
     if let Some(route) = motion_route(4038, selector)
-        && let Some(parent) = unsafe { particle::parent(actor) }
+        && let Some(parent) =
+            unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
     {
         unsafe {
             BANK.emit(
@@ -238,6 +239,9 @@ pub(super) unsafe fn motion(
         unsafe { effects::sharpen(&BANK, actor, &window, SHARPEN_SPARKS) };
         return;
     }
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
     for event in clock.advance(MOTION_ROWS, clip, sample) {
         // FSKL -> GU logical joints, shared with the hunter motion conversion.
         let joint = match event.node {
@@ -269,7 +273,7 @@ pub(super) unsafe fn motion(
             (1, 14) => [44., 0., 123.],
             _ => event.offset,
         };
-        let (mut point, yaw) = unsafe { particle::world_offset(actor, offset) };
+        let (mut point, yaw) = character.model_world_offset(offset);
         let mut angles = [
             0,
             yaw.wrapping_add(match event.mode {
@@ -282,7 +286,7 @@ pub(super) unsafe fn motion(
         let mut bank = event.bank;
         let mut wet = false;
         let anchor = if event.kind == 7 {
-            let Some(parent) = (unsafe { particle::parent(actor) }) else {
+            let Some(parent) = character.particle_parent() else {
                 continue;
             };
             let offset = Some(event.offset);
@@ -314,10 +318,9 @@ pub(super) unsafe fn motion(
                     }
                 }
             } else if joint >= 0 {
-                let Some(matrix) = (unsafe { particle::joint_matrix(actor, joint as u32) }) else {
+                let Some(pose) = character.direct_joint_transform(joint as u32) else {
                     continue;
                 };
-                let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
                 point = particle::transform_offset(&pose, offset);
                 if event.mode == 0 {
                     angles = mhfz_sdk::effects::world_pose_angles(&pose);
@@ -326,13 +329,9 @@ pub(super) unsafe fn motion(
                 }
             }
             if matches!(event.kind, 1 | 5) {
-                if let Some((floor, water)) = unsafe {
-                    particle::ground_heights_with_tolerance(
-                        actor,
-                        point,
-                        if event.kind == 1 { 18. } else { 1. },
-                    )
-                } {
+                let depth = if event.kind == 1 { 18. } else { 1. };
+                if let Some((floor, water)) = character.ground_heights_with_tolerance(point, depth)
+                {
                     wet = water.is_some();
                     point[1] = water.unwrap_or(floor);
                     if wet && event.kind == 1 {
@@ -404,7 +403,7 @@ impl EvadeFlash {
 
     unsafe fn pose(actor: u32) -> Option<([f32; 3], [u16; 3])> {
         // FZ 8116783E / 811671D4: bank 4038 selector 34 follows weapon node 4.
-        let matrix = unsafe { particle::weapon_joint_pose(actor, 4) }?;
+        let matrix = unsafe { hunter::weapon_joint_pose(actor, 4) }?;
         let [pitch, yaw, _] = mhfz_sdk::effects::world_pose_angles(&matrix);
         Some((
             particle::transform_offset(&matrix, [0., 0., 55.]),
@@ -416,7 +415,10 @@ impl EvadeFlash {
 pub(super) unsafe fn guard(actor: u32, mode: Mode) {
     // FZ joint 14 is GU logical joint 8. The EFL stores the sparks' delays
     // and offsets, letting the native emitter follow the weapon as it moves.
-    let parent = unsafe { particle::parent(actor) };
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let parent = character.particle_parent();
     let attached = |route: Route, offset| {
         if let Some(parent) = parent {
             unsafe {
@@ -441,9 +443,8 @@ pub(super) unsafe fn guard(actor: u32, mode: Mode) {
 
     // 812208B8 samples FZ joint 0, using its pitch and yaw with zero roll.
     // The root is also available before the skeleton's first pose has loaded.
-    let root =
-        unsafe { particle::joint_matrix(actor, 0).map(|matrix| &*(matrix as *const [f32; 16])) };
-    let (burst, ground, angles) = if let Some(root) = root {
+    let root = character.direct_joint_transform(0);
+    let (burst, ground, angles) = if let Some(root) = root.as_ref() {
         let [pitch, yaw, _] = mhfz_sdk::effects::world_pose_angles(root);
         (
             particle::transform_offset(root, [0., 120., 100.]),
@@ -451,11 +452,12 @@ pub(super) unsafe fn guard(actor: u32, mode: Mode) {
             [pitch, yaw, 0],
         )
     } else {
-        let (burst, yaw) = unsafe { particle::world_offset(actor, [0., 120., 100.]) };
-        let (ground, _) = unsafe { particle::world_offset(actor, [0., 0., 100.]) };
+        let (burst, yaw) = character.model_world_offset([0., 120., 100.]);
+        let (ground, _) = character.model_world_offset([0., 0., 100.]);
         (burst, ground, [0, yaw, 0])
     };
-    let wet = unsafe { particle::ground_heights(actor, ground) }
+    let wet = character
+        .ground_heights(ground)
         .is_some_and(|(_, water)| water.is_some());
     let surface = if wet {
         Route::GuardSplash
@@ -545,7 +547,7 @@ impl RepelEffect {
                     scale,
                 },
             );
-            if let Some(parent) = particle::parent(actor) {
+            if let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent) {
                 let offset = match self.mode {
                     Mode::Slash => [60., 0., 60.],
                     Mode::Impact => [0., 0., 170.],
@@ -571,9 +573,10 @@ pub(super) unsafe fn model_root(actor: u32) -> Option<[f32; 16]> {
 }
 
 pub(super) unsafe fn root_offset(actor: u32, offset: [f32; 3]) -> ([f32; 3], u16) {
-    let (position, yaw) = unsafe { particle::world_offset(actor, offset) };
-    let point = unsafe { particle::joint_position(actor, 0) }.map_or(position, |root| {
-        let actor_position = unsafe { particle::world_offset(actor, [0.; 3]) }.0;
+    let character = unsafe { Character::from_raw(actor) }.expect("live hunter");
+    let (position, yaw) = character.model_world_offset(offset);
+    let point = character.direct_joint_position(0).map_or(position, |root| {
+        let actor_position = character.position();
         core::array::from_fn(|i| position[i] + root[i] - actor_position[i])
     });
     (point, yaw)
@@ -634,7 +637,7 @@ impl BoostEffects {
         }
         // FZ 8121D758 resolves node 4 on the *weapon*, including its
         // articulation in each form. 81166E02/811670D6 discard roll.
-        let matrix = area.and_then(|_| unsafe { particle::weapon_joint_pose(actor, 4) });
+        let matrix = area.and_then(|_| unsafe { hunter::weapon_joint_pose(actor, 4) });
         let angles = matrix.as_ref().map_or([0; 3], |matrix| {
             let [pitch, yaw, _] = mhfz_sdk::effects::world_pose_angles(matrix);
             [pitch, yaw, 0]

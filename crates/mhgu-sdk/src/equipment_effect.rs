@@ -639,8 +639,9 @@ mod runtime {
     /// and particle primitives shared by built-in templates and third-party plugins.
     pub mod part_fx {
         use crate::{
+            character::Character,
             memory::{Field, Object, entry, singleton},
-            weapon::style::particle,
+            particle,
         };
 
         core::arch::global_asm!(
@@ -678,15 +679,8 @@ mod runtime {
         /// # Safety
         /// `part` must be a live GU `uPlParts` on the game thread.
         pub unsafe fn set_draw_group(part: u32, group: u8, visible: bool) {
-            if part == 0 {
-                return;
-            }
-            let word = (part + 272 + 4 * u32::from(group >> 5)) as *mut u32;
-            let bit = 1u32 << (group & 31);
-            unsafe {
-                let prev = word.read_unaligned();
-                let next = if visible { prev | bit } else { prev & !bit };
-                word.write_unaligned(next);
+            if let Some(character) = unsafe { Character::from_raw(part) } {
+                unsafe { character.set_draw_group_visible(u16::from(group), visible) };
             }
         }
 
@@ -695,11 +689,8 @@ mod runtime {
         /// # Safety
         /// `part` must be a live GU `uPlParts` on the game thread.
         pub unsafe fn get_draw_group(part: u32, group: u8) -> bool {
-            if part == 0 {
-                return false;
-            }
-            let word = (part + 272 + 4 * u32::from(group >> 5)) as *const u32;
-            unsafe { (word.read_unaligned() & (1u32 << (group & 31))) != 0 }
+            unsafe { Character::from_raw(part) }
+                .is_some_and(|character| character.draw_group_visible(u16::from(group)))
         }
 
         /// Switch MRL material animation track (`0x890ADC` + `0xB0CAB0`).
@@ -893,15 +884,17 @@ mod runtime {
             cue: u32,
             priority: i16,
         ) {
-            if actor == 0 || bank_slot > 13 {
+            if bank_slot > 13 {
                 return;
             }
+            let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+                return;
+            };
             unsafe {
                 let engine = (entry(0x1896f5c) as *const u32).read_unaligned();
                 if engine == 0 {
                     return;
                 }
-                let area = ((actor + 4180) as *const u8).read_unaligned();
                 let play: unsafe extern "C" fn(u32, u32, u32, u32, i32, u32, u32) -> u32 =
                     core::mem::transmute(entry(0x4ef96c));
                 play(
@@ -910,7 +903,7 @@ mod runtime {
                     cue,
                     actor,
                     i32::from(priority),
-                    u32::from(area),
+                    u32::from(character.area()),
                     actor,
                 );
             }
@@ -921,21 +914,15 @@ mod runtime {
         /// # Safety
         /// `actor` must be a live GU hunter and `srqr_resource` a ready `rSoundRequest`.
         pub unsafe fn play_srqr_cue(actor: u32, srqr_resource: u32, cue: u8) {
-            if actor == 0 || srqr_resource == 0 {
-                return;
-            }
-            unsafe {
-                let engine = (entry(0x1896f5c) as *const u32).read_unaligned();
-                if engine == 0 {
-                    return;
-                }
-                let cue_id = 4096 + u32::from(cue);
-                let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
-                    core::mem::transmute(entry(0xb68280));
-                if lookup(srqr_resource, cue_id) != 0 {
-                    let queue: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
-                        core::mem::transmute(entry(0x4eeaa4));
-                    queue(engine, 7, srqr_resource, cue_id, actor, actor + 64);
+            if let Some(character) = unsafe { Character::from_raw(actor) } {
+                unsafe {
+                    crate::sound::queue_resource_at(
+                        7,
+                        actor,
+                        srqr_resource,
+                        cue,
+                        character.position(),
+                    );
                 }
             }
         }

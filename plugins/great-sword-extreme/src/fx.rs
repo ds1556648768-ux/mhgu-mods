@@ -1,9 +1,10 @@
 //! Event requests for converted Frontier EFL resources. GU owns emission,
 //! particle curves, attachment, rendering and destruction.
 use mhfz_sdk::effects::{self, MotionClock, MotionEvent};
-use mhgu_sdk::weapon::style::hunter;
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    hunter,
+    motion::MotionFrame,
     particle::{self, Anchor, Bank, TrackedUnits},
 };
 mod charge;
@@ -38,13 +39,10 @@ static CHARGE_UNITS: TrackedUnits<20> = TrackedUnits::new();
 unsafe fn field<T: Copy>(p: u32, off: u32) -> T {
     unsafe { ((p + off) as *const T).read_unaligned() }
 }
-unsafe fn anchor(p: u32, joint: Option<u8>) -> [f32; 3] {
-    unsafe {
-        if let Some(matrix) = joint.and_then(|j| particle::joint_matrix(p, u32::from(j))) {
-            return field(matrix, 48);
-        }
-        field(p, 64)
-    }
+fn anchor(character: Character<'_>, joint: Option<u8>) -> [f32; 3] {
+    joint
+        .and_then(|j| character.direct_joint_position(u32::from(j)))
+        .unwrap_or_else(|| character.position())
 }
 enum Attachment {
     Burst(Option<u8>),
@@ -55,17 +53,16 @@ unsafe fn attachment(p: u32, mode: Attachment) -> Option<Anchor> {
     if !unsafe { hunter::in_displayed_area(p) } {
         return None;
     }
-    unsafe {
-        Some(match mode {
-            Attachment::Burst(joint) => Anchor::World(anchor(p, joint), field(p, 4076)),
-            Attachment::World(position, yaw) => Anchor::World(position, yaw),
-            Attachment::Follow(joint) => Anchor::Joint {
-                parent: particle::parent(p)?,
-                joint: i16::from(joint),
-                offset: None,
-            },
-        })
-    }
+    let character = unsafe { Character::from_raw(p) }?;
+    Some(match mode {
+        Attachment::Burst(joint) => Anchor::World(anchor(character, joint), character.model_yaw()),
+        Attachment::World(position, yaw) => Anchor::World(position, yaw),
+        Attachment::Follow(joint) => Anchor::Joint {
+            parent: character.particle_parent()?,
+            joint: i16::from(joint),
+            offset: None,
+        },
+    })
 }
 
 unsafe fn route(p: u32, route: usize, mode: Attachment) {
@@ -95,16 +92,21 @@ pub(super) unsafe fn emit(p: u32, id: u16, joint: Option<u8>) {
     }
 }
 pub(super) unsafe fn charged_slash(p: u32) {
+    let Some(character) = (unsafe { Character::from_raw(p) }) else {
+        return;
+    };
     unsafe {
         route(p, 14, Attachment::Follow(2));
-        let mut position = anchor(p, Some(2));
+        let mut position = anchor(character, Some(2));
         position[1] = field(p, 4336);
-        route(p, 15, Attachment::World(position, field(p, 4076)));
+        route(p, 15, Attachment::World(position, character.model_yaw()));
     }
 }
 // Frontier scene node 0 corresponds to the GU actor origin.
 pub(super) unsafe fn shockwave_origin(p: u32, yaw: u16) -> [f32; 3] {
-    let [x, y, z]: [f32; 3] = unsafe { field(p, 64) };
+    let [x, y, z] = unsafe { Character::from_raw(p) }
+        .expect("live hunter")
+        .position();
     let (sin, cos) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
     [x + 200. * sin, y, z + 200. * cos]
 }
@@ -116,7 +118,7 @@ pub(super) unsafe fn radiance(p: u32, position: [f32; 3], yaw: u16) {
 pub(super) unsafe fn guard_body_impact(p: u32) {
     // The existing guard spark is spawned farther forward at the body barrier.
     unsafe {
-        let (position, yaw) = particle::world_offset(p, [0., 55., 95.]);
+        let (position, yaw) = hunter::world_offset(p, [0., 55., 95.]);
         route(p, GUARD_SPARK_ROUTE, Attachment::World(position, yaw));
     }
 }
@@ -185,9 +187,12 @@ unsafe fn motion_effect(p: u32, e: MotionEvent) {
             14 => Some(8),
             _ => return,
         };
+        let Some(character) = Character::from_raw(p) else {
+            return;
+        };
         let anchor = if let Some(joint) = joint {
             if e.kind == 7 && e.mode == 0 {
-                let Some(parent) = particle::parent(p) else {
+                let Some(parent) = character.particle_parent() else {
                     return;
                 };
                 Anchor::Joint {
@@ -196,10 +201,9 @@ unsafe fn motion_effect(p: u32, e: MotionEvent) {
                     offset: Some(e.offset),
                 }
             } else {
-                let Some(m) = particle::joint_matrix(p, joint) else {
+                let Some(m) = character.direct_joint_transform(joint) else {
                     return;
                 };
-                let m = field(m, 0);
                 let angles = if e.mode == 0 {
                     effects::world_pose_angles(&m)
                 } else {
@@ -208,7 +212,7 @@ unsafe fn motion_effect(p: u32, e: MotionEvent) {
                 Anchor::RotatedWorld(particle::transform_offset(&m, e.offset), angles)
             }
         } else {
-            let (position, yaw) = particle::world_offset(p, e.offset);
+            let (position, yaw) = character.model_world_offset(e.offset);
             Anchor::World(position, if e.mode == 5 { 0 } else { yaw })
         };
         PARTICLES.emit(route, anchor);
@@ -226,10 +230,12 @@ unsafe fn guard_counter(p: u32, previous: f32, frame: f32) {
         (crossed(100.) || crossed(108.), SHOCKWAVE_ROUTE),
     ] {
         if emit {
-            unsafe {
-                let yaw = field(p, 4076);
-                let origin = shockwave_origin(p, yaw);
-                route(p, route_id, Attachment::World(origin, yaw));
+            if let Some(character) = unsafe { Character::from_raw(p) } {
+                let yaw = character.model_yaw();
+                unsafe {
+                    let origin = shockwave_origin(p, yaw);
+                    route(p, route_id, Attachment::World(origin, yaw));
+                }
             }
         }
     }

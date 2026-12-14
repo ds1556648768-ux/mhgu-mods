@@ -1,12 +1,6 @@
 //! Rage discharges in 81D5C5C4, independent of the awakened root aura.
 use crate::{PLUS, port::*, with_state};
-use mhgu_sdk::{
-    monster::context::MonsterContext,
-    weapon::style::{
-        particle::{self, Anchor},
-        sound::random_u32,
-    },
-};
+use mhgu_sdk::{monster::context::MonsterContext, particle::Anchor, scene::random_u32};
 
 // 826EEF5C. The two emissions draw independent rows and use different columns.
 const POINTS: [([i16; 2], [f32; 3]); 10] = [
@@ -34,12 +28,12 @@ pub(super) fn tick(ctx: &MonsterContext<'_>, frames: f32, enraged: bool) {
     }
     let crosses = |period| before % period + frames >= period;
     if crosses(150.) {
-        PLUS.play_monster_at(ctx, 11, ctx.position());
+        PLUS.play_monster(ctx, 11);
     }
     if !crosses(period) {
         return;
     }
-    let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
+    let Some(parent) = ctx.character().particle_parent() else {
         return;
     };
     for column in 0..2 {

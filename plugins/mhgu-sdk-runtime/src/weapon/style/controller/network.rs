@@ -7,7 +7,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicU32, Ordering},
 };
-use mhgu_sdk::weapon::style::{action, hunter};
+use mhgu_sdk::{hunter, weapon::style::action};
 
 const SHIFT: u32 = 20;
 const MASK: u16 = 0xfff;

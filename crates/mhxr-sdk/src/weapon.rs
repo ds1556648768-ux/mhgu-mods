@@ -1,7 +1,10 @@
 //! Explore weapons share one equipment group, selected by the GU registry.
-use mhgu_sdk::weapon::{
-    controller::{ControllerGroup, Exit, HunterController, Suspend, Update},
-    style::{Style, archive, manual, preload, remote, rules},
+use mhgu_sdk::{
+    archive,
+    weapon::{
+        controller::{ControllerGroup, Exit, HunterController, Suspend, Update},
+        style::{Style, manual, preload, remote, rules},
+    },
 };
 
 pub static GROUP: ControllerGroup = ControllerGroup::new(u32::from_le_bytes(*b"MHXR"), 0);

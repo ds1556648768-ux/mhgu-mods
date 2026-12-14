@@ -1,9 +1,6 @@
 //! Source-clock aura layers and pose-triggered effects.
 use super::{fx, joint_on_owner_ground, port, state};
-use mhgu_sdk::{
-    monster::context::MonsterContext,
-    weapon::style::particle::{self, Anchor},
-};
+use mhgu_sdk::{monster::context::MonsterContext, particle::Anchor};
 
 // 81B42410 uses a continuous source tick. Advancing past a skipped visual
 // period submits one current particle instead of replaying stale particles.
@@ -26,13 +23,13 @@ pub(super) fn aura(ctx: &MonsterContext<'_>, clip: Option<u16>, delta: f32) {
     // 81B42410: program 243 discharges on two independent source clocks.
     for (period, cue) in [(23, 22), (24, 4)] {
         if due(period) {
-            crate::sound::plus(ctx, cue, ctx.position());
+            crate::sound::plus(ctx, cue, ctx.character().position());
         }
     }
     if !ctx.in_active_area() || (!due(9) && !due(15) && !(special && due(5))) {
         return;
     }
-    let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
+    let Some(parent) = ctx.character().particle_parent() else {
         return;
     };
     let emit = |route, joint, offset| unsafe {
@@ -90,7 +87,7 @@ pub(super) fn visuals(ctx: &MonsterContext<'_>, clip: u16, f: u32) {
         return;
     }
     let joint = |id: i16, route| {
-        if let Some(p) = ctx.joint_position(id as u16) {
+        if let Some(p) = ctx.character().joint_position(id as u16) {
             fx(ctx, route, p, 1.);
         }
     };
@@ -128,7 +125,7 @@ pub(super) fn visuals(ctx: &MonsterContext<'_>, clip: u16, f: u32) {
     {
         fx(ctx, port::FX_1230_21, p, 1.);
     }
-    if let Some(parent) = unsafe { particle::parent(ctx.actor_address()) } {
+    if let Some(parent) = ctx.character().particle_parent() {
         for (due, route) in [
             (periodic(f, 298, 326, 4), port::FX_1231_20),
             (periodic(f, 298, 408, 10), port::FX_1231_21),

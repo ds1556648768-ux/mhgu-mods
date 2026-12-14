@@ -2,19 +2,21 @@
 use crate::{fx, program};
 use alloc::vec::Vec;
 use mhgu_sdk::{
-    combat::collision::hurt::{GroundHold, HurtScene, Monster, MonsterSpawn},
+    character::Character,
+    combat::{
+        collision::hurt::{GroundHold, HurtScene, Monster, MonsterSpawn},
+        melee::{
+            MonsterStrikes, StrikePower, TargetContact, bind_monster_strikes, bind_strike_target,
+        },
+    },
     geometry::Bearing,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
-        Input,
-        action::{
-            self,
-            melee::{MonsterStrikes, StrikePower, TargetContact, bind_monster_strikes, bind_strike_target},
-        },
+        Input, action,
         hud::{MeterLabel, MeterPanel},
-        hunter,
         input::{Pad, PadButton},
-        movement,
         remote::{self, MonsterExchange, MonsterState, PLAYER_COUNT},
         world_contact,
     },
@@ -50,7 +52,7 @@ pub(super) unsafe extern "C" fn camera_yaw(actor: u32) -> i32 {
             .position()
     });
     let Some([x, _, z]) = target else { return -1 };
-    let [px, _, pz] = unsafe { movement::position(actor) };
+    let [px, _, pz] = unsafe { Character::from_raw(actor).expect("live hunter").position() };
     let bearing = Bearing::between_xz((px, pz), (x, z));
     if bearing.distance.is_finite() && bearing.distance > 0. {
         i32::from(bearing.yaw.units())
@@ -678,7 +680,7 @@ impl Meters {
                 if current && unsafe { hunter::is_alive(scene.owner()) } {
                     unsafe {
                         binding.effects.release(scene.owner());
-                        let frame = action::MotionFrame::sample(scene.owner());
+                        let frame = MotionFrame::sample(scene.owner());
                         if !matches!(state, Some(105 | 157))
                             || frame.blend > 0.
                             || frame.frame < 184.

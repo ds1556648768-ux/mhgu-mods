@@ -2,7 +2,7 @@
 use crate::{ActionId, MonsterContext, State, with_state};
 use mhgu_sdk::{
     monster::network::{self, Codec, Words},
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 pub(super) static CODEC: Codec = Codec {

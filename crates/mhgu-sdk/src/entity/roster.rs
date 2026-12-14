@@ -75,7 +75,7 @@ fn sample(actor: Object<'_>, slot: u8) -> Option<Monster> {
     Some(Monster {
         spawn,
         slot,
-        area: context.area(),
+        area: context.character().area(),
         hp,
         max_hp,
         position: context.simulation_position(),

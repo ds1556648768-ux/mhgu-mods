@@ -1,9 +1,9 @@
 //! Frontier blade-polish stacks and their bonus at GU's melee physical-attack lookup.
 use super::{OWNER, Relaxed};
 use core::sync::atomic::AtomicU32;
-use mhgu_sdk::weapon::style::{
-    action::melee,
-    physical::{self, Rule, Scope},
+use mhgu_sdk::{
+    combat::melee,
+    weapon::style::physical::{self, Rule, Scope},
 };
 
 static LEVEL: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];

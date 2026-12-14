@@ -2,17 +2,17 @@
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use crate::{battle, motion};
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, Contact},
-    geometry::Angle,
-    sync::Shared,
-    weapon::style::{
-        action::{
-            self, MotionFrame,
-            melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
-        },
-        movement, particle,
-        sound::Bank,
+    character::Character,
+    combat::{
+        collision::{CachedHitShape, Contact},
+        melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
     },
+    geometry::Angle,
+    hunter::{self, Hunter},
+    motion::MotionFrame,
+    sound::Bank,
+    sync::Shared,
+    weapon::style::{action, movement},
 };
 
 pub const SHAPE_MELEE_1: usize = 0;
@@ -67,11 +67,15 @@ pub unsafe fn preload() {
 }
 
 pub unsafe fn play_weapon_se(actor: u32, cue: u8) {
-    unsafe { WEAPON_SE.play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        WEAPON_SE.play_hunter(hunter, cue);
+    }
 }
 
 pub unsafe fn play_common_se(actor: u32, cue: u8) {
-    unsafe { COMMON_SE.play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        COMMON_SE.play_hunter(hunter, cue);
+    }
 }
 
 // Only the local battle controller submits strikes. Pair adjustments with the
@@ -117,15 +121,15 @@ unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
     let joint = match shape {
         SHAPE_SHOT => 5,
         SHAPE_RISING_SHOT | SHAPE_HEAVY_SHOT => 4,
-        SHAPE_DIVE => return unsafe { particle::joint_position(actor, 2) },
+        SHAPE_DIVE => return unsafe { Character::from_raw(actor) }?.direct_joint_position(2),
         SHAPE_SLAM => {
-            let [x, y, z] = unsafe { movement::position(actor) };
+            let [x, y, z] = unsafe { Character::from_raw(actor) }?.position();
             let (sin, cos) = Angle::from_units(unsafe { movement::yaw(actor) }).sin_cos();
             return Some([x + 100. * sin, y, z + 100. * cos]);
         }
         _ => return None,
     };
-    let pose = unsafe { particle::weapon_joint_pose(actor, joint)? };
+    let pose = unsafe { hunter::weapon_joint_pose(actor, joint)? };
     Some([pose[12], pose[13], pose[14]])
 }
 

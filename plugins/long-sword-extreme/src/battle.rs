@@ -19,16 +19,16 @@ use mhfz_sdk::{
     sprint::{self, STICK_DEADZONE},
 };
 use mhgu_sdk::weapon::controller::ExitReason;
-use mhgu_sdk::weapon::style::{
-    ActionRequest, Input, NATIVE_ACTION, PASS,
-    action::{
-        self, Attack,
-        command::CommandSet,
-        melee::{BLADE_CONTACT_OFFSETS, take_deflection},
+use mhgu_sdk::{
+    combat::melee::{self, BLADE_CONTACT_OFFSETS, take_deflection},
+    motion::MotionFrame,
+    weapon::style::{
+        ActionRequest, Input, NATIVE_ACTION, PASS,
+        action::{self, Attack, command::CommandSet},
+        guard,
+        input::{DeferredAttack, PadButton, attack_chord_with_shoulder},
+        movement::{self, CLIMBS, stamina},
     },
-    guard,
-    input::{DeferredAttack, PadButton, attack_chord_with_shoulder},
-    movement::{self, CLIMBS, stamina},
 };
 
 static TERRAIN_COMMANDS: CommandSet = CommandSet::new(&[]).retaining_native(1, CLIMBS);
@@ -823,7 +823,7 @@ impl Battle {
         }
     }
 
-    unsafe fn dash_ground(&mut self, actor: u32, state: u8, sample: action::MotionFrame, dt: f32) {
+    unsafe fn dash_ground(&mut self, actor: u32, state: u8, sample: MotionFrame, dt: f32) {
         if !matches!(state, 71 | 82) || dt <= 0. {
             return;
         }
@@ -843,7 +843,7 @@ impl Battle {
         &mut self,
         actor: u32,
         step: mhfz_sdk::action::Step,
-        sample: action::MotionFrame,
+        sample: MotionFrame,
         wrapped: bool,
     ) -> bool {
         unsafe {
@@ -878,7 +878,7 @@ impl Battle {
         self.counter_strikes[0] = None;
         self.counter_strikes.rotate_left(1);
         if let Some(row) = program::strike(id) {
-            let frame = unsafe { action::MotionFrame::sample(actor) }.frame;
+            let frame = unsafe { MotionFrame::sample(actor) }.frame;
             let window = HitWindow {
                 delay: 0.,
                 duration: (start + f32::from(row.duration) - frame).max(1.),
@@ -944,7 +944,7 @@ impl Battle {
             if step.op == 2 || read::<u16>(actor, 1204) != self.packed {
                 return;
             }
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             let frame = sample.frame;
             let last = c.time.frame;
             let wrapped = c.time.observe(frame, sample.blend * 0.5);
@@ -987,14 +987,14 @@ impl Battle {
             }
             self.deflected |= take_deflection(actor);
             if self.deflected && self.begin(actor, 3) {
-                action::melee::clear_hitstop(actor);
+                melee::clear_hitstop(actor);
                 return true;
             }
             if let Some(yaw) = self.counter_yaw {
                 movement::set_facing(actor, yaw);
             }
             let c = self.cursor.as_mut().unwrap();
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             let frame = sample.frame;
             let last = c.time.frame;
             let wrapped = c.time.observe(frame, sample.blend * 0.5);
@@ -1267,7 +1267,7 @@ impl Battle {
                 self.clear_action();
             }
             let clip = motion::source_clip(actor, read(actor, 1204));
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             sound::update(&mut self.audio, actor, clip, sample.frame, None);
             if let Some(clip) = clip {
                 fx::motion_events(

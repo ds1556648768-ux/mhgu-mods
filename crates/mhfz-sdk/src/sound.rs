@@ -1,7 +1,9 @@
 //! Trigger cues from the converted Frontier sound timeline.
 use mhgu_sdk::{
+    hunter::Hunter,
     monster::context::MonsterContext,
-    weapon::style::sound::{Bank, random_u32},
+    scene::random_u32,
+    sound::Bank,
 };
 
 #[derive(Clone, Copy)]
@@ -30,9 +32,12 @@ impl Clock {
         first: Option<f32>,
     ) {
         unsafe {
+            let Some(hunter) = Hunter::from_raw(actor) else {
+                return;
+            };
             self.update_with(timeline, clip, frame, first, |bank, cue| {
                 if let Some(bank) = banks.get(usize::from(bank)) {
-                    bank.play(actor, cue);
+                    bank.play_hunter(hunter, cue);
                 }
             });
         }
@@ -183,7 +188,10 @@ pub fn play_monster_event(
     base: &Bank,
     plus: &Bank,
 ) {
-    let position = ctx.joint_position(joint).unwrap_or_else(|| ctx.position());
+    let character = ctx.character();
+    let position = character
+        .joint_position(joint)
+        .unwrap_or_else(|| character.position());
     (if extra { plus } else { base }).play_monster_at(ctx, cue, position);
 }
 

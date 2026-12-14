@@ -1,9 +1,11 @@
 use mhfz_sdk::effects::{self, MotionClock};
 use mhgu_sdk::geometry::Angle;
-use mhgu_sdk::weapon::style::hunter;
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    hunter,
+    motion::MotionFrame,
     particle::{self, Anchor, Bank},
+    scene::camera,
 };
 
 const ROUTES: &[u8] = include_bytes!("../target/assets/routes.bin");
@@ -46,6 +48,9 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         track.clock.seek(clip, from);
         return;
     }
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
     if clip != 1463 {
         track.descent_delay = None;
     }
@@ -67,13 +72,13 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
     );
     if matches!(clip, 1022 | 1023)
         && window.contains(&8.)
-        && unsafe { mhgu_sdk::weapon::style::hunter::local() } == Some(actor)
+        && unsafe { hunter::local() } == Some(actor)
     {
         // 817BFD78 projects each wrist independently, then emits with zero rotation.
         for node in [14, 18] {
             let joint = u32::from(JOINTS[node - 2]);
-            if let Some(mut point) = unsafe { particle::joint_position(actor, joint) } {
-                if let Some((floor, surface)) = unsafe { particle::ground_heights(actor, point) } {
+            if let Some(mut point) = character.direct_joint_position(joint) {
+                if let Some((floor, surface)) = character.ground_heights(point) {
                     point[1] = floor.max(surface.unwrap_or(floor));
                 }
                 unsafe { FX.emit(JUMP_GROUND, Anchor::World(point, 0)) };
@@ -102,7 +107,9 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         // 817BD0F4 attaches type 3 directly. The engine resolves the
         // joint when the generator is created, including during model setup.
         if event.kind == 3 {
-            if let Some(parent) = unsafe { particle::parent(owner) } {
+            if let Some(parent) =
+                unsafe { Character::from_raw(owner).and_then(Character::particle_parent) }
+            {
                 let offset = Some(event.offset);
                 let anchor = if event.mode == 0 {
                     Anchor::JointPose {
@@ -129,7 +136,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
             }
             continue;
         }
-        let (mut point, yaw) = unsafe { particle::world_offset(actor, event.offset) };
+        let (mut point, yaw) = character.model_world_offset(event.offset);
         let mut angles = [0, yaw, 0];
         if event.kind == 6 && event.node == 0 {
             // FSKL node 0 is the scene root. GU logical joint 0 carries
@@ -144,8 +151,9 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
                 }
             }
         } else if joint >= 0 {
-            if let Some(matrix) = unsafe { particle::joint_matrix(owner, joint as u32) } {
-                let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
+            if let Some(pose) = unsafe {
+                Character::from_raw(owner).and_then(|c| c.direct_joint_transform(joint as u32))
+            } {
                 point = particle::transform_offset(&pose, event.offset);
                 if event.mode == 0 {
                     angles = effects::world_pose_angles(&pose);
@@ -164,8 +172,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
         let mut route = usize::from(event.selector);
         let anchor = match event.kind {
             1 => {
-                let Some((floor, water)) =
-                    (unsafe { particle::ground_heights_with_tolerance(actor, point, 60.) })
+                let Some((floor, water)) = character.ground_heights_with_tolerance(point, 60.)
                 else {
                     continue;
                 };
@@ -211,7 +218,7 @@ unsafe fn dragon_pierce(actor: u32, clip: u16, window: &core::ops::Range<f32>) {
     if window.contains(&at) {
         // FZ 81DE2C28 submits the family-101 angle separately from the
         // local emitter rotation. 81F47FFE yaws the source offsets without pitch.
-        let ([px, py, pz], yaw) = unsafe { particle::world_offset(actor, [0., 75., reach]) };
+        let ([px, py, pz], yaw) = unsafe { hunter::world_offset(actor, [0., 75., reach]) };
         let pitch = if air {
             0x1555
         } else {
@@ -231,19 +238,22 @@ unsafe fn dragon_pierce(actor: u32, clip: u16, window: &core::ops::Range<f32>) {
 
 unsafe fn pierce_descent(actor: u32, route: usize, roll: u16) {
     const JOINT: u8 = JOINTS[9 - 2];
-    let Some(parent) = (unsafe { particle::parent(actor) }) else {
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let Some(parent) = character.particle_parent() else {
         return;
     };
     let [pitch, yaw] = if route == PIERCE_DESCENT {
         // 81E6FD80 seeds the provider angles from the hunter.
         unsafe { ((actor + 4072) as *const [u32; 2]).read().map(|angle| angle as u16) }
     } else {
-        let Some(joint) = (unsafe { particle::joint_matrix(actor, u32::from(JOINT)) }) else {
+        let Some(joint) = character.direct_joint_transform(u32::from(JOINT)) else {
             return;
         };
         // 81E70430 takes pitch and yaw from the joint's Z axis on its first
         // update. The provider keeps those angles while the joint position follows.
-        let [x, y, z] = unsafe { ((joint + 32) as *const [f32; 3]).read_unaligned() };
+        let [x, y, z] = [joint[8], joint[9], joint[10]];
         [libm::atan2f(y, libm::hypotf(x, z)), libm::atan2f(x, z)]
             .map(|angle| (angle * (65536. / core::f32::consts::TAU) + 0.5) as i32 as u16)
     };
@@ -270,7 +280,8 @@ pub unsafe fn start_release(actor: u32) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
-    if let Some(parent) = unsafe { particle::parent(actor) } {
+    if let Some(parent) = unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+    {
         unsafe {
             FX.emit(
                 RELEASE_ROUTE,
@@ -289,12 +300,13 @@ pub unsafe fn ground_release(actor: u32, id: u8) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
-    let Some(mut point) = (unsafe { particle::joint_position(actor, u32::from(JOINTS[0])) }) else {
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
         return;
     };
-    let Some((ground, water)) =
-        (unsafe { particle::ground_heights_with_tolerance(actor, point, 300.) })
-    else {
+    let Some(mut point) = character.direct_joint_position(u32::from(JOINTS[0])) else {
+        return;
+    };
+    let Some((ground, water)) = character.ground_heights_with_tolerance(point, 300.) else {
         return;
     };
     point[1] = water.unwrap_or(ground);
@@ -305,7 +317,7 @@ pub unsafe fn ground_release(actor: u32, id: u8) {
         _ => 0,
     };
     let route = RELEASE_ROUTE + 1 + variant + usize::from(water.is_some() && variant != 0) * 3;
-    let yaw = unsafe { ((actor + 4076) as *const u16).read() };
+    let yaw = character.model_yaw();
     unsafe {
         FX.emit(route, Anchor::World(point, yaw));
     }
@@ -326,9 +338,12 @@ pub unsafe fn muzzle(actor: u32, offhand: bool) {
         (9120, 8, 0.)
     };
     let owner = unsafe { *((actor + slot) as *const u32) };
-    if let Some(tip) = unsafe { particle::joint_position(owner, tip) } {
-        let origin = unsafe { mhgu_sdk::weapon::style::movement::position(actor) };
-        let (world, yaw) = unsafe { particle::world_offset(actor, [x, 0., 250.]) };
+    if let Some(tip) =
+        unsafe { Character::from_raw(owner).and_then(|c| c.direct_joint_position(tip)) }
+    {
+        let character = unsafe { Character::from_raw(actor) }.expect("live hunter");
+        let origin = character.position();
+        let (world, yaw) = character.model_world_offset([x, 0., 250.]);
         let position = core::array::from_fn(|i| tip[i] + (world[i] - origin[i]));
         unsafe {
             FX.emit(34, Anchor::World(position, yaw));
@@ -342,14 +357,15 @@ pub unsafe fn charged_wrist(actor: u32) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
-    let Some(matrix) = (unsafe { particle::joint_matrix(actor, u32::from(JOINTS[12])) }) else {
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
         return;
     };
-    let pose = unsafe { (matrix as *const [f32; 16]).read_unaligned() };
+    let Some(pose) = character.direct_joint_transform(u32::from(JOINTS[12])) else {
+        return;
+    };
     let point = particle::transform_offset(&pose, [0., 0., -20.]);
-    let yaw = unsafe { ((actor + 4076) as *const u16).read() };
     unsafe {
-        FX.emit(33, Anchor::World(point, yaw));
+        FX.emit(33, Anchor::World(point, character.model_yaw()));
     }
 }
 
@@ -371,7 +387,8 @@ fn wrist_pair(actor: u32, route: usize) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
-    if let Some(parent) = unsafe { particle::parent(actor) } {
+    if let Some(parent) = unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+    {
         // 81DE2726 takes hunter joints 14/18 for the unrotated pair.
         for source in [14, 18] {
             let joint = i16::from(JOINTS[source - 2]);
@@ -452,7 +469,7 @@ impl DanceLights {
 
 pub fn finishing_yaw() -> u16 {
     // 819374CA uses atan2(-view.z, view.x), in unsigned turn units.
-    unsafe { mhgu_sdk::weapon::style::movement::camera_direction() }.map_or(0, |[x, _, z]| {
+    unsafe { camera::direction() }.map_or(0, |[x, _, z]| {
         (libm::atan2f(-z, x) * 65536. / core::f32::consts::TAU + 0.5) as i32 as u16
     })
 }
@@ -476,9 +493,15 @@ pub fn fist_progress(actor: u32, count: u8) {
     let tier = fist_tier(count);
     let source = if count & 1 == 0 { 14 } else { 18 };
     let joint = JOINTS[source - 2];
-    if let Some(point) = unsafe { particle::joint_position(actor, u32::from(joint)) } {
-        let yaw = unsafe { ((actor + 4076) as *const u16).read() };
-        unsafe { FX.emit(FIST_PROGRESS + tier, Anchor::World(point, yaw)) };
+    if let Some(character) = unsafe { Character::from_raw(actor) }
+        && let Some(point) = character.direct_joint_position(u32::from(joint))
+    {
+        unsafe {
+            FX.emit(
+                FIST_PROGRESS + tier,
+                Anchor::World(point, character.model_yaw()),
+            )
+        };
     }
 }
 
@@ -496,7 +519,8 @@ pub fn piston_flash(actor: u32, side: usize, clip: u8) {
         _ => return,
     };
     let owner = unsafe { ((actor + 9120 + 4 * side as u32) as *const u32).read() };
-    if let Some(parent) = unsafe { particle::parent(owner) } {
+    if let Some(parent) = unsafe { Character::from_raw(owner).and_then(Character::particle_parent) }
+    {
         unsafe {
             FX.emit(
                 PISTON_ROUTE + route,
@@ -601,7 +625,9 @@ impl Charge {
         if self.aura_pending == 0 && self.flash_pending == 0 {
             return;
         }
-        let Some(parent) = (unsafe { particle::parent(actor) }) else {
+        let Some(parent) =
+            (unsafe { Character::from_raw(actor).and_then(Character::particle_parent) })
+        else {
             return;
         };
         let anchor = Anchor::JointPose {

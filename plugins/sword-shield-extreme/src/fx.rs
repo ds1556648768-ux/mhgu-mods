@@ -1,8 +1,10 @@
 use crate::read;
 use mhfz_sdk::effects::{MotionClock, world_pose_angles};
 use mhgu_sdk::geometry::Bearing;
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    hunter,
+    motion::MotionFrame,
     particle::{self, Anchor, Bank},
 };
 
@@ -62,9 +64,10 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 continue;
             }
             if matches!(e.kind, 3 | 7) {
-                if let (Some(parent), Some(route)) =
-                    (particle::parent(model), route(e.bank, e.selector))
-                {
+                if let (Some(parent), Some(route)) = (
+                    Character::from_raw(model).and_then(Character::particle_parent),
+                    route(e.bank, e.selector),
+                ) {
                     let offset = Some(e.offset);
                     let anchor = if e.mode == 3 {
                         // FZ 81FD3B8E follows the hunter's yaw, independently
@@ -95,7 +98,7 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 }
                 continue;
             }
-            let (mut pos, yaw) = particle::world_offset(actor, e.offset);
+            let (mut pos, yaw) = hunter::world_offset(actor, e.offset);
             let mut rot = [0, yaw, 0];
             if joint == -1 && e.kind == 6 && e.mode == 0 {
                 // Root kind 6 mode 0 (817BD590) copies actor + 176 when valid.
@@ -105,10 +108,11 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                     rot = world_pose_angles(&root);
                 }
             } else if joint >= 0 {
-                let Some(matrix) = particle::joint_matrix(model, joint as u32) else {
+                let Some(pose) =
+                    Character::from_raw(model).and_then(|c| c.direct_joint_transform(joint as u32))
+                else {
                     continue;
                 };
-                let pose: [f32; 16] = read(matrix, 0);
                 pos = particle::transform_offset(&pose, e.offset);
                 if e.kind == 4 && e.mode == 2 {
                     // 817BD21C flattens the joint to its heading first.
@@ -126,7 +130,9 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
             }
             let mut wet = false;
             if matches!(e.kind, 1 | 4 | 5) {
-                if let Some((floor, water)) = particle::ground_heights(actor, pos) {
+                if let Some((floor, water)) =
+                    Character::from_raw(actor).and_then(|c| c.ground_heights(pos))
+                {
                     // Kind 4 projects to the floor without switching banks.
                     let water = water.filter(|_| e.kind != 4);
                     wet = water.is_some();

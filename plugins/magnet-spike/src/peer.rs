@@ -7,9 +7,12 @@ use crate::{
 };
 use mhfz_sdk::{action::Cursor, effects::MotionClock};
 use mhgu_sdk::{
+    character::Character,
     combat::collision::hurt::{HurtScene, MonsterSpawn},
+    hunter,
+    motion::MotionFrame,
     weapon::style::{
-        action, hunter,
+        action,
         remote::{self, PeerStates, Roster},
     },
 };
@@ -225,7 +228,7 @@ impl Replay {
         // A received coast pose replaces the launch clip within the same action.
         if self.coast_played {
             if let Some(pose) = unsafe { pose(actor) } {
-                let frame = unsafe { action::MotionFrame::sample(actor) };
+                let frame = unsafe { MotionFrame::sample(actor) };
                 unsafe {
                     sound::sample(&mut self.audio, actor, pose.mode.coast_clip(), frame);
                     fx::motion(
@@ -259,7 +262,10 @@ impl Replay {
         let Some(step) = program::step(state, cursor.time.step) else {
             return;
         };
-        if packed != unsafe { action::packed_motion(actor) } {
+        let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+            return;
+        };
+        if packed != character.packed_motion() {
             if step.clip == 1488 {
                 // GU can replace the peer's layer while its accepted weapon action
                 // is still live. Resume without resetting already consumed events.
@@ -270,7 +276,7 @@ impl Replay {
             }
             return;
         }
-        let sample = unsafe { action::MotionFrame::sample(actor) };
+        let sample = character.motion_frame();
         let media = if step.clip == 1488 {
             motion::finisher_media(sample, &mut self.finisher_media_until)
         } else {
@@ -404,7 +410,7 @@ unsafe extern "C" fn observe(local: u32) {
             if let Some(clip) = unsafe { motion::public_source(actor) } {
                 let replay = saved.get_or_insert_with(Replay::default);
                 replay.cursor = None;
-                let frame = unsafe { action::MotionFrame::sample(actor) };
+                let frame = unsafe { MotionFrame::sample(actor) };
                 unsafe {
                     sound::sample(&mut replay.audio, actor, clip, frame);
                     fx::motion(

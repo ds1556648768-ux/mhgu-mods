@@ -1,7 +1,7 @@
 //! Use GU's ammunition storage and Wyvern Fire timer.
 use crate::{native, program, read, write};
 use alloc::vec::Vec;
-use mhgu_sdk::weapon::style::{action, hunter};
+use mhgu_sdk::{hunter, weapon::style::action};
 
 const AMMO: u32 = 11138;
 const MAX_AMMO: u32 = 11140;

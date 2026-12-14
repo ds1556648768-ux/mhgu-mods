@@ -5,10 +5,10 @@ use crate::{
     read,
 };
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
-use mhgu_sdk::weapon::style::{
-    self,
-    action::{self, MotionFrame},
-    remote,
+use mhgu_sdk::{
+    hunter,
+    motion::MotionFrame,
+    weapon::style::{action, remote},
 };
 
 const PHIAL_LIT: u8 = 1 << 2;
@@ -117,7 +117,7 @@ unsafe extern "C" fn peer_frame(local: u32) {
                     BLADE_KIND[index].store(0, Relaxed);
                 }
                 let Some(battle) = playback else { return };
-                if !mhgu_sdk::weapon::style::hunter::visible_to(actor, local) {
+                if !hunter::visible_to(actor, local) {
                     battle.clear_visuals();
                     return;
                 }
@@ -143,7 +143,7 @@ unsafe extern "C" fn receive(actor: u32, id: u8) {
         let Some(index) = index_of(actor) else {
             return;
         };
-        if style::hunter::equipped_weapon(actor) != Some(WEAPON_ID) {
+        if hunter::equipped_weapon(actor) != Some(WEAPON_ID) {
             return;
         }
         with_peer_battle(actor, index, |battle, replaced| {

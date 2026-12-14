@@ -5,12 +5,14 @@ use crate::weapon::resource;
 use alloc::{boxed::Box, collections::BTreeMap, ffi::CString, vec::Vec};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::{
+    character::Character,
     equipment_effect::{
         EffectTemplate, EquipmentTarget, EquipmentTargetKind, InstanceHandle, ParamField,
         ParamType, ParamView, PartUpdateContext, part_fx,
     },
+    hunter,
+    particle,
     sync::Shared,
-    weapon::style::particle,
 };
 
 const DTI_LMT: u32 = 0x2125210;
@@ -885,7 +887,7 @@ unsafe extern "C" fn particle_preload(handle: InstanceHandle, _actor: u32) {
 unsafe fn build_particle_anchor(cfg: &ParticleConfig, ctx: &PartUpdateContext) -> Option<particle::Anchor> {
     match cfg.anchor {
         AnchorKind::PartJoint => {
-            let parent = unsafe { particle::parent(ctx.part)? };
+            let parent = unsafe { Character::from_raw(ctx.part) }?.particle_parent()?;
             Some(if cfg.joint_pose {
                 particle::Anchor::JointPose {
                     parent,
@@ -901,7 +903,7 @@ unsafe fn build_particle_anchor(cfg: &ParticleConfig, ctx: &PartUpdateContext) -
             })
         }
         AnchorKind::ActorJoint => {
-            let parent = unsafe { particle::parent(ctx.actor)? };
+            let parent = unsafe { Character::from_raw(ctx.actor) }?.particle_parent()?;
             Some(if cfg.joint_pose {
                 particle::Anchor::JointPose {
                     parent,
@@ -918,7 +920,7 @@ unsafe fn build_particle_anchor(cfg: &ParticleConfig, ctx: &PartUpdateContext) -
         }
         AnchorKind::World => {
             let (pos, yaw) =
-                unsafe { particle::world_offset(ctx.actor, cfg.offset.unwrap_or([0.0; 3])) };
+                unsafe { hunter::world_offset(ctx.actor, cfg.offset.unwrap_or([0.0; 3])) };
             Some(particle::Anchor::World(pos, yaw))
         }
     }

@@ -7,22 +7,26 @@ use crate::{
 };
 use alloc::vec::Vec;
 use mhgu_sdk::{
-    combat::collision::{
-        hurt::{HurtScene, MonsterSpawn, Target},
-        scene_frames,
+    character::Character,
+    combat::{
+        collision::{
+            hurt::{HurtScene, MonsterSpawn, Target},
+            scene_frames,
+        },
+        melee::StrikePower,
     },
     geometry::{Angle, Bearing},
+    hunter,
+    scene::camera,
     sync::Shared,
     weapon::style::{
-        Input,
-        action::{self, melee::StrikePower},
+        Input, action,
         hud::{
             GaugePlate, MAX_METER_SEGMENTS, METER_SPRITES, Meter, MeterOverlay, MeterSprite,
             MeterTrack, Signal,
         },
-        hunter,
         input::{Pad, PadButton},
-        movement, particle, remote,
+        movement, remote,
     },
 };
 
@@ -347,7 +351,7 @@ pub(super) unsafe fn begin_bind(actor: u32, late: f32) {
     let area = unsafe { hunter::area(actor) };
     // FZ 81164FDE records the world origin. 811663F2 rotates an 80-unit
     // forward offset by the hunter's yaw when it initializes selector 3.
-    let (center, _) = unsafe { particle::world_offset(actor, [0., 0., 80.]) };
+    let (center, _) = unsafe { hunter::world_offset(actor, [0., 0., 80.]) };
     LOCAL.with(|state| state.select_owner(actor));
     METERS.with(|meters| meters.begin_landing(area, center, late));
 }
@@ -513,7 +517,7 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
             })
             .and_then(|aim| aim.target);
         let offset = match locked_target {
-            Some(point) => unsafe { movement::hud_projection(point) },
+            Some(point) => unsafe { camera::hud_projection(point) },
             None => Some([0.; 2]),
         };
         if let Some([x, y]) = offset.filter(|[x, y]| x.abs() <= 640. && y.abs() <= 360.) {
@@ -605,7 +609,7 @@ impl MarkRange {
             state.select_owner(actor);
             state.mark.as_ref().map(|mark| mark.target)
         })?;
-        let origin = unsafe { movement::position(actor) };
+        let origin = unsafe { Character::from_raw(actor).expect("live hunter").position() };
         let point = unsafe { target.position_for(actor) }?;
         if Self::between(origin, point) != Some(self) {
             return None;
@@ -687,10 +691,13 @@ pub extern "C" fn strike_contact(
 }
 
 pub(super) unsafe fn lock_shot_aim(actor: u32) {
-    let ray = unsafe { movement::camera_center_ray() };
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let ray = unsafe { camera::center_ray() };
     let forward = ray.map_or_else(
         || {
-            let (_, yaw) = unsafe { particle::world_offset(actor, [0.; 3]) };
+            let yaw = character.model_yaw();
             let (sin, cos) = Angle::from_units(yaw).sin_cos();
             [sin, 0., cos]
         },
@@ -701,7 +708,7 @@ pub(super) unsafe fn lock_shot_aim(actor: u32) {
         unsafe { movement::set_facing(actor, bearing.yaw.units()) };
     }
     let target = ray.and_then(|(eye, _)| {
-        let muzzle = unsafe { shot_origin(actor).unwrap_or_else(|| movement::position(actor)) };
+        let muzzle = unsafe { shot_origin(actor) }.unwrap_or_else(|| character.position());
         let scene = unsafe { HurtScene::from_raw(actor) }?;
         let depth = |point: [f32; 3]| {
             (0..3)
@@ -745,9 +752,9 @@ fn offset_shot_origin([x, y, z]: [f32; 3], yaw: u16) -> [f32; 3] {
 }
 
 pub(super) unsafe fn shot_origin(actor: u32) -> Option<[f32; 3]> {
-    let joint = unsafe { particle::joint_position(actor, SHOT_JOINT) }?;
-    let (_, yaw) = unsafe { particle::world_offset(actor, [0.; 3]) };
-    Some(offset_shot_origin(joint, yaw))
+    let character = unsafe { Character::from_raw(actor) }?;
+    let joint = character.direct_joint_position(SHOT_JOINT)?;
+    Some(offset_shot_origin(joint, character.model_yaw()))
 }
 
 pub unsafe fn launch(actor: u32) {
@@ -891,7 +898,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
             None => None,
         };
         state.range = point.and_then(|point| {
-            MarkRange::between(unsafe { movement::position(scene.owner()) }, point)
+            MarkRange::between(scene.hunter().character().position(), point)
         });
         if let Some(repel) = &mut state.repel
             && !unsafe { repel.advance(scene.owner(), scene.area(), frames, point) }

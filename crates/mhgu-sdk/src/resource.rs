@@ -12,14 +12,14 @@ const READY: u32 = 1;
 const FAILED_OR_CANCELED: u32 = 0x50;
 
 #[repr(C)]
-pub(super) struct CachedResource {
+pub(crate) struct CachedResource {
     kind: u32,
     path: &'static CStr,
     pointer: Shared<u32>,
 }
 
 impl CachedResource {
-    pub(super) const fn new(kind: u32, path: &'static CStr) -> Self {
+    pub(crate) const fn new(kind: u32, path: &'static CStr) -> Self {
         Self {
             kind,
             path,
@@ -28,7 +28,7 @@ impl CachedResource {
     }
 
     /// Queue a load or retry a failed request at the next hunt's preparation.
-    pub(super) unsafe fn preload(&self) {
+    pub(crate) unsafe fn preload(&self) {
         let failed = self.pointer.with(|pointer| {
             if unsafe { flags(*pointer) } & FAILED_OR_CANCELED != 0 {
                 core::mem::take(pointer)
@@ -44,12 +44,12 @@ impl CachedResource {
 
     /// Keep lazy loading for callers that had no hunt preparation. A queued
     /// resource is safe to consume only once the native worker marks it ready.
-    pub(super) unsafe fn get(&self) -> Option<u32> {
+    pub(crate) unsafe fn get(&self) -> Option<u32> {
         unsafe { self.request(SYNC) }
     }
 
     /// The HUD can poll continuously while the native texture loads.
-    pub(super) unsafe fn get_async(&self) -> Option<u32> {
+    pub(crate) unsafe fn get_async(&self) -> Option<u32> {
         unsafe { self.request(ASYNC) }
     }
 

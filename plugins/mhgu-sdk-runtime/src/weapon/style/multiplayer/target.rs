@@ -5,11 +5,9 @@ use crate::weapon::{gu, read};
 use core::sync::atomic::Ordering;
 use mhgu_sdk::{
     combat::collision::hurt::{Contact, HurtScene, Monster, MonsterSpawn, Target},
+    hunter,
     service::on_game_thread,
-    weapon::style::{
-        hunter,
-        remote::{self, MonsterCommand, MonsterExchange},
-    },
+    weapon::style::remote::{self, MonsterCommand, MonsterExchange},
 };
 
 const VTABLE: u32 = 0x1741604;

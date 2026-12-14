@@ -1,9 +1,11 @@
 //! FZ aerial actions, integrated by GU's movement and landing.
 use crate::magnet::ATTRACT_LIMIT;
 use mhgu_sdk::{
+    character::Character,
     combat::collision::hurt::Target,
     geometry::Bearing,
-    weapon::style::{action, hunter, movement, particle},
+    hunter,
+    weapon::style::{action, movement},
 };
 
 // FZ 8121FEC2 offsets the flight destination from the raw mark.
@@ -130,7 +132,7 @@ impl Flight {
             direction: [0.; 3],
             velocity: [0.; 3],
             elapsed: 0.,
-            takeoff: unsafe { movement::position(actor) },
+            takeoff: unsafe { Character::from_raw(actor).expect("live hunter").position() },
             takeoff_area: unsafe { hunter::area(actor) },
             airborne_frames: 0.,
             vertical: AxisMotion::new(),
@@ -241,9 +243,10 @@ impl Flight {
             unsafe { movement::displace_vertical(actor, distance) };
             return FlightStep::Airborne;
         }
+        let character = unsafe { Character::from_raw(actor) }.expect("live hunter");
         let start = self.phase == Phase::Windup;
         if start || self.phase == Phase::Guided {
-            let origin = unsafe { movement::position(actor) };
+            let origin = character.position();
             let guidance = self
                 .destination(actor, origin)
                 .filter(|(_, delta)| length(*delta) > STANDOFF && self.elapsed < MAX_GUIDED_FRAMES);
@@ -262,7 +265,7 @@ impl Flight {
                 }
                 // The FZ ground probe starts 90 units above the hunter.
                 // A floor above the current root is not the floor below this flight.
-                if let Some((floor, _)) = unsafe { particle::ground_heights(actor, origin) }
+                if let Some(floor) = character.floor_at(origin)
                     && floor <= origin[1]
                 {
                     let height = (origin[1] - floor).min(90.);
@@ -321,18 +324,17 @@ impl Flight {
             return FlightStep::Landed;
         }
         if self.phase == Phase::Guided {
-            let position = unsafe { movement::position(actor) };
+            let position = character.position();
             let min = self.takeoff[1] - GUIDED_DESCENT_LIMIT;
             let max = self.takeoff[1] + GUIDED_ASCENT_LIMIT;
-            let floor = unsafe { particle::ground_heights(actor, position) }
-                .map(|(floor, _)| floor)
+            let floor = character.floor_at(position)
                 .filter(|&floor| floor > position[1] && floor < position[1] + 90.);
             let height = floor.unwrap_or(position[1]).clamp(min, max);
             unsafe { movement::displace_vertical(actor, height - position[1]) };
         }
         // GU's floor query can keep missing after flying outside a walkable
         // surface. Leave the private action before it can fall indefinitely.
-        let height = unsafe { movement::position(actor) }[1];
+        let height = character.position()[1];
         if !height.is_finite()
             || height < self.takeoff[1] - ATTRACT_LIMIT
             || self.airborne_frames >= MAX_AIRBORNE_FRAMES

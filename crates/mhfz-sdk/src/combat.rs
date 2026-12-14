@@ -89,7 +89,7 @@ impl GuardSuccessProtection {
 pub unsafe fn apply_guard_hitstop(actor: u32, stop_ticks: u8) {
     if stop_ticks != 0 && unsafe { mhgu_sdk::weapon::style::guard::is_monster_contact(actor) } {
         let remaining = unsafe {
-            mhgu_sdk::weapon::style::action::melee::extend_full_hitstop(
+            mhgu_sdk::combat::melee::extend_full_hitstop(
                 actor,
                 f32::from(stop_ticks) * 2.,
             )
@@ -109,7 +109,7 @@ pub const fn attacker_hitstop_frames(source_ticks: u8) -> u8 {
 
 /// Request the SDT duration on contacts where GU applies a stop.
 pub const fn attacker_hitstop(source_ticks: u8) -> u8 {
-    mhgu_sdk::weapon::style::action::hitstop::exact_frames(attacker_hitstop_frames(source_ticks))
+    mhgu_sdk::combat::hitstop::exact_frames(attacker_hitstop_frames(source_ticks))
 }
 
 /// Convert SDT delay and duration to GU contact clock units. 8183F4DE
@@ -145,7 +145,7 @@ pub extern "C" fn deflection(factor: f32) -> mhgu_sdk::weapon::style::rules::Def
 /// The actor must be a live, equipped GU hunter on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn guard_bonus_frames(actor: u32) -> u16 {
-    use mhgu_sdk::weapon::style::hunter::has_skill;
+    use mhgu_sdk::hunter::has_skill;
     if [168, 279, 297]
         .into_iter()
         .any(|id| unsafe { has_skill(actor, id) })
@@ -167,7 +167,7 @@ pub const GU_EVADE_BASE_FRAMES: f32 = 18.;
 /// The actor must be a live, equipped GU hunter on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn evade_bonus_frames(actor: u32) -> f32 {
-    match unsafe { mhgu_sdk::weapon::style::hunter::evasion_level(actor) } {
+    match unsafe { mhgu_sdk::hunter::evasion_level(actor) } {
         2.. => 10.,
         1 => 6.,
         _ => 0.,
@@ -228,10 +228,10 @@ impl EvadeDistance {
     pub unsafe fn apply(
         &self,
         actor: u32,
-        sample: mhgu_sdk::weapon::style::action::MotionFrame,
+        sample: mhgu_sdk::motion::MotionFrame,
         clock: EvadeClock,
     ) {
-        use mhgu_sdk::weapon::style::{hunter, movement};
+        use mhgu_sdk::{hunter, weapon::style::movement};
         if clock != EvadeClock::Common && sample.blend > 0. {
             return;
         }

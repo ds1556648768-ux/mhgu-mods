@@ -95,11 +95,11 @@ unsafe fn camera_request(actor: u32, kind: u8, frames: f32, flags: u32) {
 }
 
 /// A GU rVibration resource with indexed, non-positional controller effects.
-pub struct PadBank(super::resource::CachedResource);
+pub struct PadBank(crate::resource::CachedResource);
 
 impl PadBank {
     pub const fn new(path: &'static core::ffi::CStr) -> Self {
-        Self(super::resource::CachedResource::new(0x2125d8c, path))
+        Self(crate::resource::CachedResource::new(0x2125d8c, path))
     }
 
     /// Queue the resource at hunt setup.

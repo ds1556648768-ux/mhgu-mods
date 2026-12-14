@@ -1,8 +1,11 @@
 //! GU hunter locomotion, terrain transitions and stamina.
 use crate::{
+    character::Character,
     combat::collision::hurt::terrain_between,
     geometry::Angle,
+    hunter,
     memory::{Field, Object, entry, singleton},
+    scene::camera,
     weapon::style::action,
 };
 
@@ -38,22 +41,37 @@ unsafe extern "C" {
 /// The hunter root in world coordinates.
 /// # Safety
 /// The actor must be a live hunter on the game thread.
+#[deprecated(note = "use mhgu_sdk::character::Character::position")]
 pub unsafe fn position(actor: u32) -> [f32; 3] {
-    unsafe { ((actor + 64) as *const [f32; 3]).read() }
+    unsafe {
+        Character::from_raw(actor)
+            .expect("movement::position requires a non-null actor")
+            .position()
+    }
 }
 
 /// Scene delta before the movement-rate multiplier.
 /// # Safety
 /// The actor must be a live hunter on the game thread.
+#[deprecated(note = "use mhgu_sdk::character::Character::scene_frames")]
 pub unsafe fn scene_frames(actor: u32) -> f32 {
-    unsafe { ((actor + 28) as *const f32).read() }
+    unsafe {
+        Character::from_raw(actor)
+            .expect("movement::scene_frames requires a non-null actor")
+            .scene_frames()
+    }
 }
 
 /// Signed height of the root above the hunter's cached floor.
 /// # Safety
 /// The actor must be a live quest hunter on the game thread.
 pub unsafe fn height_above_floor(actor: u32) -> f32 {
-    unsafe { position(actor)[1] - ((actor + 4336) as *const f32).read() }
+    unsafe {
+        let pos = Character::from_raw(actor)
+            .expect("height_above_floor requires a non-null actor")
+            .position();
+        pos[1] - ((actor + 4336) as *const f32).read()
+    }
 }
 
 /// Effective delta used by GU 539F4C, including the hunter's movement rate.
@@ -61,7 +79,9 @@ pub unsafe fn height_above_floor(actor: u32) -> f32 {
 /// The actor must be a live hunter on the game thread.
 pub unsafe fn motion_frames(actor: u32) -> f32 {
     unsafe {
-        let frames = scene_frames(actor);
+        let frames = Character::from_raw(actor)
+            .expect("motion_frames requires a non-null actor")
+            .scene_frames();
         frames * f32::from_bits(mhgu_style_movement_rate(actor))
     }
 }
@@ -283,7 +303,7 @@ pub unsafe fn has_evade_stamina(actor: u32, cost: f32) -> bool {
         if ((actor + 10500) as *const f32).read() > 0. {
             return true;
         }
-        let has_skill = |id| crate::weapon::style::hunter::has_skill(actor, id);
+        let has_skill = |id| hunter::has_skill(actor, id);
         let constitution = if [156, 275, 293].into_iter().any(has_skill) {
             2
         } else if [157, 286, 313].into_iter().any(has_skill) {
@@ -342,7 +362,11 @@ pub unsafe fn grant_body_push_ignore(actor: u32, frames: f32) {
 /// # Safety
 /// The actor must be a live quest hunter on the game thread.
 pub unsafe fn evade_invulnerability_remaining(actor: u32) -> f32 {
-    unsafe { ((actor + EVADE_INVULNERABILITY) as *const f32).read() }
+    unsafe {
+        hunter::Hunter::from_raw(actor)
+            .expect("evade_invulnerability_remaining requires a non-null actor")
+            .evade_invulnerability_remaining()
+    }
 }
 
 /// Replace the remaining time on GU's evade invulnerability clock.
@@ -498,66 +522,31 @@ pub unsafe fn command_stick_yaw(actor: u32) -> Option<u16> {
     }
 }
 
-fn camera_eye_and_view() -> Option<([f32; 3], [f32; 3])> {
-    unsafe {
-        let camera = Object::at(singleton(0x2126504)?.get(Field::at(84)))?;
-        let eye = camera.get::<[f32; 3]>(Field::at(64));
-        let target = camera.get::<[f32; 3]>(Field::at(96));
-        Some((eye, core::array::from_fn(|i| target[i] - eye[i])))
-    }
-}
-
-fn camera_view() -> Option<[f32; 3]> {
-    camera_eye_and_view().map(|(_, view)| view)
-}
-
 /// The active world camera's normalized look direction.
 ///
 /// # Safety
 /// Call on GU's game thread while controlling the local hunter.
+#[deprecated(note = "use mhgu_sdk::scene::camera::direction")]
 pub unsafe fn camera_direction() -> Option<[f32; 3]> {
-    unsafe { camera_center_ray() }.map(|(_, direction)| direction)
+    unsafe { camera::direction() }
 }
 
 /// The active camera's eye and the unit ray through the center of the HUD.
 ///
 /// # Safety
 /// Call on GU's game thread while controlling the local hunter.
+#[deprecated(note = "use mhgu_sdk::scene::camera::center_ray")]
 pub unsafe fn camera_center_ray() -> Option<([f32; 3], [f32; 3])> {
-    let (eye, view) = camera_eye_and_view()?;
-    let length = libm::sqrtf(view.into_iter().map(|x| x * x).sum());
-    (length.is_finite() && length > 0.).then(|| (eye, view.map(|x| x / length)))
+    unsafe { camera::center_ray() }
 }
 
 /// Project a world point to an offset from the center of GU's 1280×720 HUD.
 ///
 /// # Safety
 /// The active quest camera must be accessible on the game thread.
+#[deprecated(note = "use mhgu_sdk::scene::camera::hud_projection")]
 pub unsafe fn hud_projection(point: [f32; 3]) -> Option<[f32; 2]> {
-    let camera = unsafe { Object::at(singleton(0x2126504)?.get(Field::at(84))) }?;
-    let eye = camera.get::<[f32; 3]>(Field::at(64));
-    let target = camera.get::<[f32; 3]>(Field::at(96));
-    let fov = camera.get::<f32>(Field::at(60));
-    let view: [f32; 3] = core::array::from_fn(|i| target[i] - eye[i]);
-    let length = libm::sqrtf(view.into_iter().map(|x| x * x).sum());
-    if !length.is_finite() || length <= 0. {
-        return None;
-    }
-    let forward = view.map(|x| x / length);
-    let horizontal = libm::hypotf(forward[0], forward[2]);
-    if !(fov > 0. && fov < 180.) || horizontal < 0.0001 {
-        return None;
-    }
-    let right = [-forward[2] / horizontal, 0., forward[0] / horizontal];
-    let up = [-right[2] * forward[1], horizontal, right[0] * forward[1]];
-    let dot = |axis: [f32; 3]| (0..3).map(|i| (point[i] - eye[i]) * axis[i]).sum::<f32>();
-    let depth = dot(forward);
-    if depth <= 0. {
-        return None;
-    }
-    let focal = 360. / libm::tanf(0.5 * fov.to_radians());
-    let offset = [focal * dot(right) / depth, -focal * dot(up) / depth];
-    offset.into_iter().all(f32::is_finite).then_some(offset)
+    unsafe { camera::hud_projection(point) }
 }
 
 /// Relative stick direction using the current camera azimuth during a held input.
@@ -573,7 +562,7 @@ pub unsafe fn live_relative_stick_yaw(actor: u32) -> Option<u16> {
         // 2A79CC saves the camera azimuth at +12016 until the held-input
         // lock clears. Replace that term of 27F5D0 without clearing GU's lock.
         let locked_yaw = ((actor + 12016) as *const u16).read();
-        let live_yaw = camera_view().map_or(0, |[x, _, z]| {
+        let live_yaw = camera::view().map_or(0, |[x, _, z]| {
             // Same argument order, scale and truncation as GU 27F5D0.
             (libm::atan2f(x, z) * f32::from_bits(0x4622f983) + 0.5) as i32 as u16
         });

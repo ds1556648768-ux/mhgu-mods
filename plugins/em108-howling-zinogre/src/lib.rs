@@ -92,10 +92,10 @@ unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
         "em108 active: area={} pos={:?} model={} scale={:?} hp={:?}",
-        ctx.area(),
-        ctx.position().map(|v| v as i32),
-        ctx.has_model(),
-        ctx.scale(),
+        ctx.character().area(),
+        ctx.character().position().map(|v| v as i32),
+        ctx.character().has_model(),
+        ctx.character().scale(),
         ctx.health()
     );
 }

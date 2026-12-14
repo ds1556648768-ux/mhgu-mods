@@ -5,9 +5,8 @@ use forge::{
 };
 use mhgu_sdk::{
     monster::hit::{self, HunterDamage},
-    scene::Scene,
+    scene::{Scene, camera},
     sync::Shared,
-    weapon::style::movement,
 };
 
 static NUMBERS: Shared<Numbers> = Shared::new(Numbers::EMPTY);
@@ -26,7 +25,7 @@ extern "C" fn on_damage(hit: &HunterDamage) {
     }
     // Freeze the projection at impact. No engine pointers or camera access on
     // the rendering thread, and turning the camera won't drag the text along.
-    if let Some(offset) = unsafe { movement::hud_projection(hit.position) } {
+    if let Some(offset) = unsafe { camera::hud_projection(hit.position) } {
         NUMBERS.with(|n| {
             n.push(
                 hit.amount,

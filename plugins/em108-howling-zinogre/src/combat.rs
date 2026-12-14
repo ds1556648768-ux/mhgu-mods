@@ -123,8 +123,8 @@ pub(super) fn tick(
         .and_then(port::motion)
         .and_then(|_| port::handoff(action));
     let single_marks = handoff.map_or(marks, |end| &marks[..marks.partition_point(|s| *s <= end)]);
-    let handoff_due =
-        !ctx.entering_action() && handoff.is_some_and(|f| ctx.motion_sample() >= f as f32);
+    let handoff_due = !ctx.entering_action()
+        && handoff.is_some_and(|f| ctx.character().motion_sample() >= f as f32);
     let single = [MotionSegment {
         clip,
         markers: if clip == 182 { &[] } else { single_marks },
@@ -185,7 +185,7 @@ pub(super) fn tick(
     };
     let chained = opening || clip == 156;
     if !ctx.entering_action() {
-        crate::sound::sample(ctx, ctx.motion_sample());
+        crate::sound::sample(ctx, ctx.character().motion_sample());
     }
     let mut started_clip = None;
     let mut completed = false;

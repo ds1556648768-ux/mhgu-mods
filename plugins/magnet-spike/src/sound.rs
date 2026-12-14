@@ -9,14 +9,12 @@ use mhgu_sdk::{
         EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
         ParamType, ParamView, TemplateId,
     },
+    hunter::{ContactSound, Hunter},
+    motion::MotionFrame,
+    particle,
+    sound::Bank,
     sync::Shared,
-    weapon::style::{
-        RegisterError,
-        action::MotionFrame,
-        feedback::PadBank,
-        particle,
-        sound::{Bank, ContactSound, contact},
-    },
+    weapon::style::{RegisterError, feedback::PadBank},
 };
 
 static BANKS: [Bank; 5] = [
@@ -116,23 +114,26 @@ pub(super) unsafe fn sample(clock: &mut MotionClock, actor: u32, clip: u16, samp
     if window.is_empty() {
         return;
     }
+    let Some(hunter) = (unsafe { Hunter::from_raw(actor) }) else {
+        return;
+    };
     unsafe {
         play_events(
             TRACKS,
             clip,
             |frame| window.contains(&frame),
             |bank, cue| match bank {
-                3 => contact(actor, ContactSound::Footstep(cue)),
-                4 if cue == 0 => contact(actor, ContactSound::Armour),
-                4 if cue == 4 => contact(actor, ContactSound::WaistArmour),
+                3 => hunter.play_contact_sound(ContactSound::Footstep(cue)),
+                4 if cue == 0 => hunter.play_contact_sound(ContactSound::Armour),
+                4 if cue == 4 => hunter.play_contact_sound(ContactSound::WaistArmour),
                 2 if cue >= 32 => {
-                    let female = mhgu_sdk::weapon::style::hunter::is_female(actor);
-                    BANKS[3 + usize::from(female)].play(actor, cue);
+                    let female = hunter.is_female();
+                    BANKS[3 + usize::from(female)].play_hunter(hunter, cue);
                 }
                 0..=2 => {
                     override_bank(actor, bank)
                         .unwrap_or(&BANKS[usize::from(bank)])
-                        .play(actor, cue);
+                        .play_hunter(hunter, cue);
                 }
                 _ => {}
             },
@@ -142,55 +143,64 @@ pub(super) unsafe fn sample(clock: &mut MotionClock, actor: u32, clip: u16, samp
 
 pub(super) unsafe fn splash(actor: u32, surface: u16, point: [f32; 3]) {
     // 81F99FA4 calls 81F96370 with unit strength. Class 1 has a separate sound.
+    let Some(hunter) = (unsafe { Hunter::from_raw(actor) }) else {
+        return;
+    };
     if matches!(surface, 0 | 3 | 20) {
-        unsafe { BANKS[1].play_at(actor, 46, point) };
+        BANKS[1].play_hunter_at(hunter, 46, point);
     } else if crate::magnet::scene_tick() & 7 != 0 {
-        unsafe { BANKS[1].play_at(actor, 112, point) };
+        BANKS[1].play_hunter_at(hunter, 112, point);
     }
 }
 
 pub(super) unsafe fn charge(actor: u32) {
     // 812223E6 queues we13 request 7 on reaching the impact charge threshold.
-    unsafe { BANKS[0].play(actor, 7) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, 7);
+    }
 }
 
 pub(super) unsafe fn shot(actor: u32) {
     // 811659F8 plays we13 request 9 when the shot enters the scene.
-    unsafe {
-        if let Some(position) = crate::magnet::shot_origin(actor) {
-            BANKS[0].play_at(actor, 9, position);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        if let Some(position) = unsafe { crate::magnet::shot_origin(actor) } {
+            BANKS[0].play_hunter_at(hunter, 9, position);
         } else {
-            BANKS[0].play(actor, 9);
+            BANKS[0].play_hunter(hunter, 9);
         }
     }
 }
 
 pub(super) unsafe fn shock(actor: u32, point: [f32; 3]) {
     // 8102D1D2 and 8102D1E2 layer the two requests at the first flash.
-    unsafe {
-        BANKS[0].play_at(actor, 23, point);
-        BANKS[0].play_at(actor, 5, point);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter_at(hunter, 23, point);
+        BANKS[0].play_hunter_at(hunter, 5, point);
     }
 }
 
 pub(super) unsafe fn at(actor: u32, cue: u8, point: [f32; 3]) {
-    unsafe { BANKS[0].play_at(actor, cue, point) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter_at(hunter, cue, point);
+    }
 }
 
 pub(super) unsafe fn bind_caster(actor: u32, cue: u8) {
-    unsafe { BANKS[0].play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, cue);
+    }
 }
 
 pub(super) unsafe fn motion_accent(actor: u32, played: &mut bool, joint: u32, offset: [f32; 3]) {
     if core::mem::replace(played, true) {
         return;
     }
-    unsafe {
-        if let Some(matrix) = particle::joint_matrix(actor, joint) {
-            let point = particle::transform_offset(&*(matrix as *const [f32; 16]), offset);
-            BANKS[0].play_at(actor, 13, point);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        if let Some(matrix) = hunter.character().direct_joint_transform(joint) {
+            let point = particle::transform_offset(&matrix, offset);
+            BANKS[0].play_hunter_at(hunter, 13, point);
         } else {
-            BANKS[0].play(actor, 13);
+            BANKS[0].play_hunter(hunter, 13);
         }
     }
 }
@@ -198,12 +208,12 @@ pub(super) unsafe fn motion_accent(actor: u32, played: &mut bool, joint: u32, of
 pub(super) unsafe fn slash_counter(actor: u32, played: &mut bool) {
     // 8102D310 shares 812210B2's per-action latch with ordinary motion FX;
     // the following request 12 always sounds at the wrist.
-    unsafe {
-        motion_accent(actor, played, 8, [30., 0., -70.]);
-        if let Some(point) = particle::joint_position(actor, 8) {
-            BANKS[0].play_at(actor, 12, point);
+    unsafe { motion_accent(actor, played, 8, [30., 0., -70.]) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        if let Some(point) = hunter.character().direct_joint_position(8) {
+            BANKS[0].play_hunter_at(hunter, 12, point);
         } else {
-            BANKS[0].play(actor, 12);
+            BANKS[0].play_hunter(hunter, 12);
         }
     }
 }

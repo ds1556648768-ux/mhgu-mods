@@ -1,6 +1,6 @@
 use crate::program::param;
 use mhfz_sdk::combat::{EvadeClock, EvadeDistance};
-use mhgu_sdk::weapon::style::{action::MotionFrame, movement};
+use mhgu_sdk::{motion::MotionFrame, weapon::style::movement};
 
 // FZ 81ED37F8 and 81ED2E5A integrate once per 30 Hz update. The hunter
 // LMT supplies the takeoff height before the downward velocity takes over.

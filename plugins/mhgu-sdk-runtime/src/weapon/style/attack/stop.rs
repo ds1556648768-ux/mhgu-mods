@@ -3,12 +3,10 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use mhgu_sdk::{
+    combat::hitstop::{self, Mode, Response, Rule},
+    hunter,
     sync::Shared,
-    weapon::style::{
-        action::hitstop::{self, Mode, Response, Rule},
-        hunter,
-        remote::PLAYER_COUNT,
-    },
+    weapon::style::remote::PLAYER_COUNT,
 };
 
 use crate::weapon::{

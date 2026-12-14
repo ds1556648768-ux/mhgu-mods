@@ -23,11 +23,15 @@ mod multiplayer;
 mod physical;
 mod routes;
 mod world_contact;
-use mhgu_sdk::weapon::style::{
-    ActionRequest, PASS, Style, action, hunter, input, part_motion, preload,
-    registry::{self, ServiceV4},
-    remote::Sheathe,
-    rules,
+use mhgu_sdk::{
+    combat::melee,
+    hunter,
+    weapon::style::{
+        ActionRequest, PASS, Style, action, input, part_motion, preload,
+        registry::{self, ServiceV4},
+        remote::Sheathe,
+        rules,
+    },
 };
 pub(crate) use world_contact::expand as expand_world_contact;
 
@@ -59,7 +63,7 @@ pub(super) struct Entry {
     strike_contact: AtomicPtr<()>,
     part_impact: AtomicPtr<()>,
     strike_target: AtomicPtr<()>,
-    monster_strikes: AtomicPtr<action::melee::MonsterStrikes>,
+    monster_strikes: AtomicPtr<melee::MonsterStrikes>,
     world_strike_power: AtomicPtr<()>,
     particle_release: AtomicPtr<()>,
     prepare: AtomicPtr<()>,

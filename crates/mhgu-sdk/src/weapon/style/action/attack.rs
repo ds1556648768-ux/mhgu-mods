@@ -18,7 +18,7 @@ pub struct Attack {
 
 impl Attack {
     /// Retail blade flags (162891C[0]) for weapon damage, element/status and affinity.
-    pub const WEAPON_MODIFIERS: u32 = 7;
+    pub const WEAPON_MODIFIERS: u32 = crate::combat::WEAPON_MODIFIERS;
 
     /// Apply weapon affinity and affinity skills in GU's attack constructor.
     pub const AFFINITY: u32 = 1 << 2;
@@ -84,13 +84,13 @@ impl Attack {
 
     unsafe fn set_attacker_hitstop(&self, actor: u32, factor: u8) {
         let hand = usize::from(self.flags & Self::SECONDARY != 0);
-        let hit = actor + super::melee::BLADE_CONTACT_OFFSETS[hand];
+        let hit = actor + crate::combat::melee::BLADE_CONTACT_OFFSETS[hand];
         let factor = if self.flags & Self::NO_ATTACKER_HITSTOP != 0 {
             0
         } else {
             factor
         };
-        unsafe { ((hit + 108) as *mut u8).write(super::hitstop::contact_value(factor)) };
+        unsafe { ((hit + 108) as *mut u8).write(crate::combat::hitstop::contact_value(factor)) };
     }
 }
 

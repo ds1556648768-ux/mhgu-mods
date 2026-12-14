@@ -1,7 +1,8 @@
 //! GU collision contacts, shape submission and storage, independent of the owner type.
 
+use crate::combat::{WEAPON_MODIFIERS, hitstop, melee::Strike};
+use crate::hunter;
 use crate::memory::{Field, Object, entry, singleton};
-use crate::weapon::style::action::{Attack, melee::Strike};
 use alloc::boxed::Box;
 use core::cell::UnsafeCell;
 
@@ -108,9 +109,9 @@ impl<'a> Contact<'a> {
     /// Run on the game thread with a live quest hunter, an HDP row, and a loaded HTS.
     pub unsafe fn prepare_world_attack(self, actor: u32, row: &[u32; 14], shape: u32) {
         let mut flags = 0x0a00_0428;
-        let mut modifiers = Attack::WEAPON_MODIFIERS;
+        let mut modifiers = WEAPON_MODIFIERS;
         unsafe {
-            if crate::weapon::style::hunter::equipped_weapon(actor) == Some(1) {
+            if hunter::equipped_weapon(actor) == Some(1) {
                 // Match the SnS weapon bit from 2B72D4 and the draw check in 2B7ED8.
                 flags |= 0x800;
                 if *((actor + 10057) as *const u8) & 8 != 0 {
@@ -133,7 +134,7 @@ impl<'a> Contact<'a> {
                 &strike.hdp(),
                 shape.as_raw(),
                 0x0a00_0428,
-                Attack::WEAPON_MODIFIERS & !1,
+                WEAPON_MODIFIERS & !1,
             );
         }
         // The raw 168960 constructor interprets factor 1 as a stock default.
@@ -182,7 +183,7 @@ impl<'a> Contact<'a> {
 
     /// Supply native or imported hitstop after GU initializes the contact.
     pub fn set_attacker_hitstop(self, hitstop: u8) {
-        let value = unsafe { crate::weapon::style::action::hitstop::contact_value(hitstop) };
+        let value = unsafe { hitstop::contact_value(hitstop) };
         self.0.set(CONTACT_HITSTOP, value);
     }
 

@@ -1,6 +1,6 @@
 //! Bank paths and cues specific to Frontier's great sword.
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
+use mhgu_sdk::{hunter::Hunter, sound::Bank, weapon::style::feedback::PadBank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_gs\\blade"),
@@ -19,11 +19,15 @@ pub(super) unsafe fn preload() {
 }
 
 pub(super) unsafe fn play(actor: u32, common: bool, id: u8) {
-    unsafe { BANKS[usize::from(common)].play(actor, id) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[usize::from(common)].play_hunter(hunter, id);
+    }
 }
 
 pub(super) unsafe fn charge(actor: u32, cue: u8) {
-    unsafe { BANKS[2].play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[2].play_hunter(hunter, cue);
+    }
 }
 
 pub(super) unsafe fn update(

@@ -1,10 +1,7 @@
 //! Monster damage submission, attack rate and confirmed hunter hit callbacks.
 
 use super::{MonsterKind, context::MonsterContext};
-use crate::{
-    service,
-    weapon::style::{action, movement},
-};
+use crate::{hunter::Hunter, service};
 use core::marker::PhantomData;
 
 /// Confirmed monster-to-hunter contact record populated by GU `0x178b00`.
@@ -26,8 +23,14 @@ impl<'a> HunterHit<'a> {
         }
     }
 
+    /// Borrow the live quest hunter struck by this hit.
+    pub fn hunter(&self) -> Hunter<'_> {
+        unsafe { Hunter::from_raw(self.hunter) }
+            .expect("HunterHit requires a non-null live hunter")
+    }
+
     pub fn hunter_action(&self) -> (u16, u16) {
-        unsafe { action::current(self.hunter) }
+        self.hunter().current_action()
     }
 
     pub fn is_hunter_airborne(&self) -> bool {
@@ -35,7 +38,7 @@ impl<'a> HunterHit<'a> {
     }
 
     pub fn evade_invulnerability_remaining(&self) -> f32 {
-        unsafe { movement::evade_invulnerability_remaining(self.hunter) }
+        unsafe { self.hunter().evade_invulnerability_remaining() }
     }
 
     /// Active thunderblight tier on the hunter (`0` = none).
@@ -98,11 +101,11 @@ impl<'a> HunterHit<'a> {
     }
 
     pub fn hunter_yaw(&self) -> u16 {
-        unsafe { *((self.hunter + 5280) as *const u16) }
+        self.hunter().target_yaw()
     }
 
     pub fn hunter_position(&self) -> [f32; 3] {
-        unsafe { *((self.hunter + 64) as *const [f32; 3]) }
+        self.hunter().character().position()
     }
 }
 

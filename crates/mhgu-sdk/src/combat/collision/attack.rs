@@ -1,5 +1,8 @@
 //! Read-only monster attack shapes expanded by GU for the current collision pass.
-use crate::memory::{Field, Object, entry};
+use crate::{
+    hunter::Hunter,
+    memory::{Field, Object, entry},
+};
 
 /// The incoming attacks in the local quest hunter's collision pass.
 #[repr(C)]
@@ -22,6 +25,11 @@ impl AttackScene<'_> {
 
     pub fn owner(&self) -> u32 {
         self.hunter.addr()
+    }
+
+    /// Borrow the local quest hunter participating in this collision pass.
+    pub fn hunter(&self) -> Hunter<'_> {
+        Hunter::from_object(self.hunter)
     }
 
     /// Delta of GU's unscaled scene clock, in 60 Hz frames.
@@ -111,7 +119,7 @@ impl AttackScene<'_> {
     }
 
     fn any_active_strike(&self, mut test: impl FnMut(Object<'_>) -> bool) -> bool {
-        let area = self.hunter.get::<u8>(Field::at(4180));
+        let area = self.hunter().area();
         let mut next = self.manager.get(Field::at(8224));
         while let Some(hit) = unsafe { Object::at(next) } {
             next = hit.get(Field::at(44));

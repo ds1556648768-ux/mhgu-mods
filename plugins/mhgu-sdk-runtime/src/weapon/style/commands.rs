@@ -1,18 +1,21 @@
 //! Extend the local hunter's command table at GU's binding point.
 use super::{Entry as StyleEntry, local_entry, routes};
 use core::{cell::UnsafeCell, ptr, sync::atomic::Ordering};
-use mhgu_sdk::weapon::style::{
-    action::{
-        self,
-        command::{
-            CommandSet, KeepNative, MAX_COMMAND_FRAME,
-            native::{
-                self, ATTACK_CHORD, CAPACITY, Command, Entry, Resource, Table, WEAPON_AFTER_COMBO,
-                WEAPON_CONDITION, buffer, table,
+use mhgu_sdk::{
+    character::Character,
+    weapon::style::{
+        action::{
+            self,
+            command::{
+                CommandSet, KeepNative, MAX_COMMAND_FRAME,
+                native::{
+                    self, ATTACK_CHORD, CAPACITY, Command, Entry, Resource, Table,
+                    WEAPON_AFTER_COMBO, WEAPON_CONDITION, buffer, table,
+                },
             },
         },
+        input,
     },
-    input,
 };
 
 const BUFFERED_INPUT: u16 = 0x0fff;
@@ -203,7 +206,9 @@ unsafe fn condition(actor: u32, command: *const Command) -> u32 {
         // GU's timing test can include the upcoming frame. An immediate
         // command still opens and closes on the current animation frame.
         let [_, close, opcode, open] = command.parameters;
-        let sample = action::MotionFrame::sample(actor);
+        let Some(sample) = Character::from_raw(actor).map(Character::motion_frame) else {
+            return 0;
+        };
         let close = close as f32;
         if !(open as f32..close).contains(&sample.frame) {
             return 0;

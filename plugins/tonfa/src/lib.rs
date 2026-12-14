@@ -1,4 +1,5 @@
 //! MHF-Z Extreme Tonfa on GU's registered weapon and action services.
+#![cfg(all(target_arch = "arm", target_endian = "little"))]
 #![no_std]
 
 extern crate alloc;
@@ -17,11 +18,12 @@ mod program;
 mod recovery;
 mod trail;
 
+use mhgu_sdk::archive;
 use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, archive, part_motion, remote, rules},
+    style::{RegisterError, Style, part_motion, remote, rules},
 };
 
 const TYPE: WeaponId = WeaponId::new(17).unwrap();
@@ -114,11 +116,11 @@ fn register() -> Result<(), RegisterError> {
         dependency: None,
     }) || !part_motion::bind(STYLE.id, &motion::PRIMARY)
         || !fx::bind_charge(STYLE.id)
-        || !mhgu_sdk::weapon::style::action::hitstop::bind(STYLE.id, media::contact_stop)
+        || !mhgu_sdk::combat::hitstop::bind(STYLE.id, media::contact_stop)
         || !mhgu_sdk::weapon::style::hud::bind_meter(STYLE.id, gauge::meter)
-        || !mhgu_sdk::weapon::style::action::melee::bind_part_impact(STYLE.id, gauge::impact)
+        || !mhgu_sdk::combat::melee::bind_part_impact(STYLE.id, gauge::impact)
         || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
-        || !mhgu_sdk::weapon::style::action::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
+        || !mhgu_sdk::combat::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
         || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
         || !mhgu_sdk::weapon::style::guard::bind_stance(STYLE.id, RULES.guard_half_angle)

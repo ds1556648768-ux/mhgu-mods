@@ -9,8 +9,8 @@ use core::{
     },
 };
 use mhgu_sdk::{
+    archive::{self, Route},
     service::on_game_thread,
-    weapon::style::archive::{self, Route},
 };
 
 const MISSING: u32 = u32::MAX;

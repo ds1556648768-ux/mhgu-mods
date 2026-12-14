@@ -157,7 +157,7 @@ extern "C" fn send(ctx: &MonsterContext<'_>, words: &Words) -> bool {
         enemy: slot as u8,
         magic: SNAPSHOT,
         species: ctx.kind(),
-        area: ctx.area(),
+        area: ctx.character().area(),
         reserved: 0,
         words: *words,
         padding: [0; 8],
@@ -172,7 +172,7 @@ pub(crate) unsafe fn receive(data: u32, source: u8) -> Option<()> {
         return None;
     }
     let ctx = unsafe { find(data, false) }?;
-    if ctx.kind() != packet.species || ctx.area() != packet.area || ctx.health().0 == 0 {
+    if ctx.kind() != packet.species || ctx.character().area() != packet.area || ctx.health().0 == 0 {
         return None;
     }
     codec(&ctx)?.snapshot?(&ctx, &packet.words);

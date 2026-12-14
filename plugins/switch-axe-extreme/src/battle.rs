@@ -21,10 +21,15 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, Contact},
+    combat::{
+        collision::{CachedHitShape, Contact},
+        melee,
+    },
+    hunter,
+    motion::MotionFrame,
     weapon::style::{
         self, ActionRequest, Input,
-        action::{self, Attack, MotionFrame},
+        action::{self, Attack},
         guard, input as pad, movement,
     },
 };
@@ -108,7 +113,7 @@ static EXPLOSIONS: mhfz_sdk::sync::Shared<[Option<Burst>; 5]> =
     mhfz_sdk::sync::Shared::new([None; 5]);
 unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     unsafe {
-        if hit != actor + action::melee::BLADE_CONTACT_OFFSETS[1] {
+        if hit != actor + melee::BLADE_CONTACT_OFFSETS[1] {
             return 0;
         }
         let shape = read::<u32>(hit, 132);
@@ -155,7 +160,7 @@ unsafe fn strike(
         };
         if burst && let Some((offset, radius)) = program::burst_geometry(id) {
             let index = peer::index_of(actor).map_or(0, |i| i + 1);
-            let (center, _) = style::particle::world_offset(actor, offset);
+            let (center, _) = hunter::world_offset(actor, offset);
             if in_area && matches!(id, 1 | 2) {
                 fx::phial_burst(actor, id, center);
             }
@@ -194,7 +199,7 @@ unsafe fn strike(
             && !program::ignores_deflection(state)
             && OWNER.load(Relaxed) == actor
         {
-            action::melee::first_impact(actor, usize::from(burst), axe_impact);
+            melee::first_impact(actor, usize::from(burst), axe_impact);
         }
         if submitted && !burst {
             let kind = u32::from(!sword_pose) | (u32::from(program::counts_for_discharge(id)) << 1);
@@ -219,13 +224,13 @@ unsafe extern "C" fn axe_impact(actor: u32, hitzone: f32) {
 unsafe fn take_recoil(actor: u32, state: u8) -> Option<u8> {
     unsafe {
         // Consume the contact even when the current action is exempt.
-        if !action::melee::take_deflection(actor) || program::ignores_deflection(state) {
+        if !melee::take_deflection(actor) || program::ignores_deflection(state) {
             return None;
         }
         if read::<u32>(actor, motion::SWORD_POSE) == 0 {
             return Some(program::AXE_RECOIL);
         }
-        (style::hunter::sharpness_grade(actor) < program::LIGHT_SWORD_RECOIL_CUTOFF)
+        (hunter::sharpness_grade(actor) < program::LIGHT_SWORD_RECOIL_CUTOFF)
             .then_some(program::LIGHT_SWORD_RECOIL)
     }
 }
@@ -311,8 +316,8 @@ impl Battle {
     unsafe fn in_visual_area(&self, actor: u32) -> bool {
         !self.peer
             || unsafe {
-                style::hunter::local()
-                    .is_some_and(|local| mhgu_sdk::weapon::style::hunter::visible_to(actor, local))
+                hunter::local()
+                    .is_some_and(|local| hunter::visible_to(actor, local))
             }
     }
 
@@ -849,7 +854,7 @@ impl Battle {
             if let Some(recoil) = take_recoil(actor, state)
                 && self.begin(actor, recoil)
             {
-                action::melee::clear_hitstop(actor);
+                melee::clear_hitstop(actor);
                 return true;
             }
             let c = self.cursor.as_mut().unwrap();
@@ -1562,7 +1567,7 @@ unsafe extern "C" fn hit(actor: u32) {
 
 pub(super) unsafe fn hud_gauges() -> Option<(u16, u16, bool)> {
     let actor = OWNER.load(Relaxed);
-    if actor == 0 || unsafe { style::hunter::local() } != Some(actor) {
+    if actor == 0 || unsafe { hunter::local() } != Some(actor) {
         return None;
     }
     let value = HUD.load(Relaxed);
@@ -1577,7 +1582,7 @@ pub fn install() {
     arts::install();
     motion::install();
     unsafe {
-        action::melee::bind_contact(STYLE_ID, hit);
+        melee::bind_contact(STYLE_ID, hit);
         style::world_contact::bind(STYLE_ID, expand);
     }
     fx::install();

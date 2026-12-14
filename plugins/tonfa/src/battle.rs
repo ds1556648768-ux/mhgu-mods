@@ -8,11 +8,13 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
+    character::Character,
+    combat::melee,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
-        Input, PASS,
-        action::{self, MotionFrame},
-        hunter,
+        Input, PASS, action,
         input::{self, Pad, PadButton},
         movement,
         remote::{self, PeerStates, Roster},
@@ -659,12 +661,15 @@ impl Battle {
         local: bool,
         stroke: Option<crate::controls::Stroke>,
     ) {
+        let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+            return;
+        };
         let press = stroke.and_then(|s| s.time);
         let mut cursor = match self.cursor.take() {
             Some(c)
                 if c.state == id
                     && !unsafe { action::waiting_to_start(actor) }
-                    && unsafe { action::packed_motion(actor) } == self.packed =>
+                    && character.packed_motion() == self.packed =>
             {
                 c
             }
@@ -674,7 +679,7 @@ impl Battle {
             }
         };
         let mut step = program::step(id, cursor.time.step).unwrap();
-        let mut sample = unsafe { MotionFrame::sample(actor) };
+        let mut sample = character.motion_frame();
         self.pistons
             .advance(actor, mhgu_sdk::combat::collision::scene_frames());
         // The first GU dispatch after play or hitstop can be several frames
@@ -771,13 +776,13 @@ impl Battle {
             unsafe { extended_step(actor, id, sample) };
             // 81ED1426 branches to w11:18 on a hard first contact only
             // for this group of ordinary ground punches.
-            if unsafe { action::melee::take_deflection(actor) }
+            if unsafe { melee::take_deflection(actor) }
                 && matches!(id,
                     14..=16 | 20 | 24 | 28 | 30 | 48 | 60 | 61 | 64 | 65 | 71..=74 | 82 | 83
                 )
                 && unsafe { self.enter(actor, 18) }
             {
-                unsafe { action::melee::clear_hitstop(actor) };
+                unsafe { melee::clear_hitstop(actor) };
                 return;
             }
             if self.poise {

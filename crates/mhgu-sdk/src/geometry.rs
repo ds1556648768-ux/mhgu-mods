@@ -46,6 +46,17 @@ impl Bearing {
         }
     }
 }
+
+/// Rotate a local `[x, y, z]` offset by `yaw` (GU +Z forward, +X right) and add it to `origin`.
+pub fn world_offset(origin: [f32; 3], yaw: Angle, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let (sin, cos) = yaw.sin_cos();
+    [
+        origin[0] + cos * x + sin * z,
+        origin[1] + y,
+        origin[2] - sin * x + cos * z,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +79,19 @@ mod tests {
         assert_eq!(b.step_toward(a, 20), a);
         assert_eq!(a.delta_to(a.offset(32768)), i16::MIN);
         assert_eq!(a.step_toward(b, 0), a);
+    }
+
+    #[test]
+    fn world_offset_rotates_around_y() {
+        let origin = [10., 2., -5.];
+        let p0 = world_offset(origin, Angle::from_units(0), [1., 3., 4.]);
+        assert!((p0[0] - 11.).abs() < 1e-5);
+        assert!((p0[1] - 5.).abs() < 1e-5);
+        assert!((p0[2] - -1.).abs() < 1e-5);
+
+        let p90 = world_offset(origin, Angle::from_units(16384), [1., 0., 4.]);
+        assert!((p90[0] - 14.).abs() < 1e-4);
+        assert!((p90[1] - 2.).abs() < 1e-5);
+        assert!((p90[2] - -6.).abs() < 1e-4);
     }
 }

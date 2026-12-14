@@ -17,18 +17,21 @@ use mhfz_sdk::{
     sprint,
 };
 use mhgu_sdk::weapon::controller::ExitReason;
-use mhgu_sdk::weapon::style::{
-    ActionRequest, Input, NATIVE_ACTION, PASS,
-    action::{
-        self, Attack,
-        command::{BufferedCommand, CommandInput, CommandSet},
-        melee::{self, BLADE_CONTACT_OFFSETS},
+use mhgu_sdk::{
+    combat::melee::{self, BLADE_CONTACT_OFFSETS},
+    motion::MotionFrame,
+    weapon::style::{
+        ActionRequest, Input, NATIVE_ACTION, PASS,
+        action::{
+            self, Attack,
+            command::{BufferedCommand, CommandInput, CommandSet},
+        },
+        input::{
+            DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed,
+            attack_chord_with_shoulder, attack_combo_pending,
+        },
+        movement::{self, CLIMBS, stamina},
     },
-    input::{
-        DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed, attack_chord_with_shoulder,
-        attack_combo_pending,
-    },
-    movement::{self, CLIMBS, stamina},
 };
 
 const DRAW_SLASH: u8 = 16;
@@ -604,7 +607,7 @@ impl Battle {
                 return true;
             }
             let cursor = self.cursor.as_mut().unwrap();
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             use mhfz_sdk::combat::{EvadeClock, EvadeDistance as Travel};
             let travel = match step.clip {
                 1426 => Some(Travel::forward(180., 0., 16.)),

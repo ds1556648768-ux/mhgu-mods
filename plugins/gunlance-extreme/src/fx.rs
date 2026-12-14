@@ -1,9 +1,12 @@
 use crate::{native, read};
 use mhfz_sdk::effects::{MotionClock, world_pose_angles, world_pose_angles_inverted};
-use mhgu_sdk::weapon::style::{
-    action::MotionFrame,
+use mhgu_sdk::{
+    character::Character,
+    hunter,
+    motion::MotionFrame,
     particle::{self, Anchor, Bank, TrackedUnits},
-    remote::PLAYER_COUNT,
+    scene::camera,
+    weapon::style::remote::PLAYER_COUNT,
 };
 
 static BANK: Bank = Bank::new(
@@ -134,17 +137,17 @@ pub unsafe fn chamber(actor: u32, inserted: bool) {
 /// FZ type 38 takes a snapshot of hunter node 14, which maps to GU joint 8.
 pub(super) unsafe fn shell_pose(actor: u32) -> [f32; 16] {
     unsafe {
-        if let Some(matrix) = particle::joint_matrix(actor, 8) {
-            return read(matrix, 0);
+        if let Some(matrix) = Character::from_raw(actor).and_then(|c| c.direct_joint_transform(8)) {
+            return matrix;
         }
         // A model change can temporarily leave joint 8 unmapped. Keep the
         // same authored shot, using the held weapon's current basis then.
         if let Some(barrel) = Barrel::equipped(actor)
-            && let Some(weapon_pose) = particle::weapon_joint_pose(actor, barrel.joint as u8)
+            && let Some(weapon_pose) = hunter::weapon_joint_pose(actor, barrel.joint as u8)
         {
             return weapon_pose;
         }
-        let ([x, y, z], yaw) = particle::world_offset(actor, [0.; 3]);
+        let ([x, y, z], yaw) = hunter::world_offset(actor, [0.; 3]);
         let (sin, cos) = mhgu_sdk::geometry::Angle::from_units(yaw).sin_cos();
         [
             cos, 0., -sin, 0., 0., 1., 0., 0., sin, 0., cos, 0., x, y, z, 1.,
@@ -287,7 +290,7 @@ pub unsafe fn vent(actor: u32) {
 
 pub unsafe fn impact(point: [f32; 3]) {
     unsafe {
-        let forward = mhgu_sdk::weapon::style::movement::camera_direction().unwrap_or([0., 0., 1.]);
+        let forward = camera::direction().unwrap_or([0., 0., 1.]);
         let (sin, cos) = mhgu_sdk::geometry::Bearing::between_xz((0., 0.), (forward[0], forward[2])).yaw.sin_cos();
         let right = [cos, 0., -sin];
         let up = [-sin * forward[1], sin * forward[0] + cos * forward[2], -cos * forward[1]];
@@ -319,10 +322,10 @@ pub unsafe fn casings(actor: u32, count: u8) {
         return;
     }
     unsafe {
-        let Some(matrix) = particle::joint_matrix(actor, 8) else {
+        let Some(pose) = Character::from_raw(actor).and_then(|c| c.direct_joint_transform(8))
+        else {
             return;
         };
-        let pose = read(matrix, 0);
         let angles = world_pose_angles(&pose);
         for index in 0..count {
             let offset = [
@@ -401,7 +404,7 @@ impl Barrel {
     unsafe fn equipped(actor: u32) -> Option<Self> {
         unsafe {
             let weapon = read(actor, 9120);
-            let parent = particle::parent(weapon)?;
+            let parent = Character::from_raw(weapon)?.particle_parent()?;
             let model: u32 = read(weapon, 240);
             if model == 0 {
                 return None;
@@ -553,6 +556,9 @@ fn route(bank: u16, selector: u16) -> Option<usize> {
 
 pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: MotionFrame) {
     unsafe {
+        let Some(character) = Character::from_raw(actor) else {
+            return;
+        };
         for event in clock.advance(TRACKS, clip, sample) {
             let joint = match event.node {
                 0 => -1,
@@ -566,12 +572,13 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 _ => continue,
             };
             if matches!(event.kind, 3 | 7) && event.mode == 0 {
+                let model = if event.node == 21 {
+                    Character::from_raw(read(actor, 9120))
+                } else {
+                    Some(character)
+                };
                 if let (Some(parent), Some(route)) = (
-                    particle::parent(if event.node == 21 {
-                        read(actor, 9120)
-                    } else {
-                        actor
-                    }),
+                    model.and_then(Character::particle_parent),
                     route(event.bank, event.selector),
                 ) {
                     BANK.emit(
@@ -585,7 +592,7 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 }
                 continue;
             }
-            let (mut pos, yaw) = particle::world_offset(actor, event.offset);
+            let (mut pos, yaw) = character.model_world_offset(event.offset);
             let mut angles = [
                 0,
                 yaw.wrapping_add(match event.mode {
@@ -596,10 +603,9 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
                 0,
             ];
             if joint >= 0 {
-                let Some(matrix) = particle::joint_matrix(actor, joint as u32) else {
+                let Some(pose) = character.direct_joint_transform(joint as u32) else {
                     continue;
                 };
-                let pose: [f32; 16] = read(matrix, 0);
                 pos = particle::transform_offset(&pose, event.offset);
                 if event.mode == 0 {
                     angles = world_pose_angles(&pose);
@@ -609,7 +615,7 @@ pub unsafe fn update(clock: &mut MotionClock, actor: u32, clip: u16, sample: Mot
             }
             let mut wet = false;
             if matches!(event.kind, 1 | 5) {
-                if let Some((floor, water)) = particle::ground_heights(actor, pos) {
+                if let Some((floor, water)) = character.ground_heights(pos) {
                     wet = water.is_some();
                     pos[1] = water.unwrap_or(floor);
                 } else if event.kind == 1 {

@@ -5,6 +5,8 @@ use mhfz_sdk::{
     motion::{DrawnRoll, MotionBanks},
 };
 use mhgu_sdk::{
+    character::Character,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
         PASS, action,
@@ -230,7 +232,7 @@ fn roar_reaction(motion: u32) -> bool {
 }
 
 pub(super) unsafe fn current_source(actor: u32) -> Option<u16> {
-    unsafe { BANKS.decode(actor, action::packed_motion(actor)) }
+    unsafe { BANKS.decode(actor, Character::from_raw(actor)?.packed_motion()) }
 }
 
 pub(super) unsafe fn public_source(actor: u32) -> Option<u16> {
@@ -342,9 +344,9 @@ pub unsafe fn play_step(
 }
 
 pub(super) fn finisher_media(
-    mut sample: action::MotionFrame,
+    mut sample: MotionFrame,
     played_until: &mut f32,
-) -> action::MotionFrame {
+) -> MotionFrame {
     if sample.blend <= 0. {
         // Preserve the impact on a forward correction and keep it once-only
         // when the engine corrects the same non-looping motion backward.
@@ -363,7 +365,7 @@ pub(super) unsafe fn observe_step(
     actor: u32,
     clip: u16,
     time: &mut Time,
-    sample: action::MotionFrame,
+    sample: MotionFrame,
 ) -> bool {
     // GU 954640 sets bit 2 for clips with a negative LMT loop frame. A
     // backward sample while blending or on a one-shot clip is not a loop.

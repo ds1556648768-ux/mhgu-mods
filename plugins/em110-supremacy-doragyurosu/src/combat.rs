@@ -6,7 +6,8 @@ use mhgu_sdk::{
         context::{AttackChannel::Primary, MonsterContext},
         world::WorldAttack,
     },
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct GroundBolt {
@@ -22,7 +23,7 @@ pub struct GroundBolt {
 }
 
 pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
-    let sample = ctx.motion_sample();
+    let sample = ctx.character().motion_sample();
     let (period, pairs) = match clip {
         119 => (8., 1),
         120 if sample < 46. => (8., 1),
@@ -35,8 +36,7 @@ pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
     {
         return;
     }
-    let Some(parent) = (unsafe { mhgu_sdk::weapon::style::particle::parent(ctx.actor_address()) })
-    else {
+    let Some(parent) = ctx.character().particle_parent() else {
         return;
     };
     for _ in 0..pairs {
@@ -122,7 +122,7 @@ impl GroundBolt {
                 self.start[2] + z * cos - x * sin,
             ];
             let probe = [position[0], position[1] + 500., position[2]];
-            let Some(floor) = ctx.floor_at(probe) else {
+            let Some(floor) = ctx.character().floor_at(probe) else {
                 live = false;
                 break;
             };
@@ -273,7 +273,7 @@ fn attached(ctx: &mut MonsterContext<'_>, row: u16, elapsed: f32) {
 // 81E5A9E0 writes 99 native ticks to shell 47 until the stop gate.
 // The GU channel keeps its original windup and per-hunter hit serial.
 pub fn update_charge(ctx: &mut MonsterContext<'_>, previous: u16, clip: u16) {
-    if clip == 17 || clip == 121 && ctx.motion_sample() < 110. {
+    if clip == 17 || clip == 121 && ctx.character().motion_sample() < 110. {
         ctx.extend_attack_channel(Primary, 198.);
     } else if matches!(previous, 17 | 121 | 124) && previous != clip {
         ctx.close_attack_channel(Primary);
@@ -340,12 +340,12 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             attached(ctx, ATTACK_SHELL_30.0, elapsed);
         }
         (120, 16) if charged => {
-            crate::BASE.play_monster_at(ctx, 60, ctx.position());
-            if let Some(head) = ctx.joint_position(JOINT_51 as u16) {
+            crate::BASE.play_monster(ctx, 60);
+            if let Some(head) = ctx.character().joint_position(JOINT_51 as u16) {
                 crate::BASE.play_monster_at(ctx, 67, head);
             }
         }
-        (120, 20) if charged => crate::BASE.play_monster_at(ctx, 57, ctx.position()),
+        (120, 20) if charged => crate::BASE.play_monster(ctx, 57),
         (120, 46) if !charged => {
             attached(ctx, ATTACK_SHELL_31.0, elapsed);
         }
@@ -434,7 +434,7 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             attached(ctx, ATTACK_SHELL_26.0, elapsed);
         }
         (158, 64) if ctx.in_active_area() => {
-            if let Some(position) = ctx.joint_position(JOINT_54 as u16) {
+            if let Some(position) = ctx.character().joint_position(JOINT_54 as u16) {
                 unsafe { EFFECTS.emit(FX_142_22, Anchor::World(position, ctx.yaw())) };
             }
         }
@@ -473,7 +473,7 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
         }
         (168, 92 | 112) if ctx.in_active_area() => {
             for joint in [JOINT_12, JOINT_22] {
-                if let Some(position) = ctx.joint_position(joint as u16) {
+                if let Some(position) = ctx.character().joint_position(joint as u16) {
                     crate::storm::dust(ctx, at_floor(ctx, position), elapsed);
                 }
             }
@@ -505,7 +505,10 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
 }
 
 pub(super) fn at_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> [f32; 3] {
-    if let Some(y) = ctx.floor_at([position[0], position[1] + 500., position[2]]) {
+    if let Some(y) = ctx
+        .character()
+        .floor_at([position[0], position[1] + 500., position[2]])
+    {
         position[1] = y;
     }
     position
@@ -515,8 +518,7 @@ fn wing_arcs(ctx: &MonsterContext<'_>) {
     if !ctx.in_active_area() {
         return;
     }
-    let Some(parent) = (unsafe { mhgu_sdk::weapon::style::particle::parent(ctx.actor_address()) })
-    else {
+    let Some(parent) = ctx.character().particle_parent() else {
         return;
     };
     for &(joint, offset) in FX_JOINT_GROUPS[5].iter().chain(FX_JOINT_GROUPS[6]) {
@@ -538,7 +540,7 @@ fn wing_arcs(ctx: &MonsterContext<'_>) {
 fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u16, elapsed: f32) {
     let mut position = u16::try_from(joint)
         .ok()
-        .and_then(|joint| ctx.joint_position(joint))
+        .and_then(|joint| ctx.character().joint_position(joint))
         .unwrap_or_else(|| ctx.simulation_position());
     position[1] += height;
     let heading = Angle::from_units(ctx.yaw()).offset(i32::from(yaw));

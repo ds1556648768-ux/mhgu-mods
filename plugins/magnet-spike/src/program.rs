@@ -1,7 +1,8 @@
 use mhfz_sdk::action::{BranchRules, Cursor, Step, Time};
-use mhgu_sdk::weapon::style::action::{
-    Actions, MotionFrame,
-    melee::{DamageKind, MonsterReaction, Strike, StrikePower},
+use mhgu_sdk::{
+    combat::melee::{DamageKind, MonsterReaction, Strike, StrikePower},
+    motion::MotionFrame,
+    weapon::style::action::Actions,
 };
 
 const DATA: &[u8] = include_bytes!("../target/assets/magnet_spike.fmsa");

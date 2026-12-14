@@ -1,11 +1,9 @@
 //! Match native blade contacts to a registered style's deflection window.
 use core::sync::atomic::Ordering;
 use mhgu_sdk::{
+    combat::melee,
     sync::Shared,
-    weapon::style::{
-        action::{self, melee},
-        rules::Deflection,
-    },
+    weapon::style::{action, rules::Deflection},
 };
 
 struct Window {
@@ -191,7 +189,7 @@ unsafe fn ignores_deflection(actor: u32, hit: u32) -> bool {
             || (checks_skills
                 && [87, 303, 278, 296]
                     .into_iter()
-                    .any(|id| mhgu_sdk::weapon::style::hunter::has_skill(actor, id)))
+                    .any(|id| mhgu_sdk::hunter::has_skill(actor, id)))
         {
             return true;
         }

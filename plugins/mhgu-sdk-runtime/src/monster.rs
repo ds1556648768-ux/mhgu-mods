@@ -670,7 +670,7 @@ unsafe fn enemy_update(actor: u32) {
         return;
     };
 
-    let area = ctx.area();
+    let area = ctx.character().area();
     let mut is_new_actor = false;
     let mut area_changed_from = None;
     if let Some((_, prev_area)) = state
@@ -851,7 +851,7 @@ unsafe fn enemy_cmd_tables(actor: u32) -> u32 {
     }
     let stem = if registered {
         format!("em{:03}_{:02}", ctx.kind().base_id(), ctx.kind().sub_id())
-    } else if let Some(stem) = ctx.class_name().and_then(|name| name.strip_prefix('u')) {
+    } else if let Some(stem) = ctx.character().class_name().and_then(|name| name.strip_prefix('u')) {
         stem.to_ascii_lowercase()
     } else {
         return original;

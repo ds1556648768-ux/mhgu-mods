@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::particle::Anchor,
+    particle::Anchor,
 };
 
 const DROP: port::ActionRow = port::EMD[192];
@@ -63,7 +63,7 @@ impl Fan {
                     1000.,
                     fan.origin[2] + distance * cos,
                 ];
-                if let Some(floor) = ctx.floor_at(p) {
+                if let Some(floor) = ctx.character().floor_at(p) {
                     p[1] = floor;
                     ctx.world_attack_at(row.0, p, port::shell_scale(row), 0., late);
                     if late < 2. {
@@ -99,7 +99,7 @@ struct FallingBolt {
 }
 
 fn ground(ctx: &MonsterContext<'_>, mut p: [f32; 3]) -> Option<[f32; 3]> {
-    p[1] = ctx.floor_at(p)?;
+    p[1] = ctx.character().floor_at(p)?;
     Some(p)
 }
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
@@ -240,7 +240,10 @@ impl FallingBolt {
             }
             self.position[1] += self.speed;
             self.speed += DROP.floats[2];
-            let floor = ctx.floor_at(self.position).unwrap_or(ctx.ground_height());
+            let floor = ctx
+                .character()
+                .floor_at(self.position)
+                .unwrap_or(ctx.ground_height());
             if self.position[1] <= floor {
                 self.position[1] = floor;
                 if let Some(id) = self.handle {
@@ -291,7 +294,8 @@ impl Storm {
             return false;
         }
         let keep_wall = clip == Some(191)
-            || (clip == Some(192) && (ctx.entering_action() || ctx.motion_sample() < 20.));
+            || (clip == Some(192)
+                && (ctx.entering_action() || ctx.character().motion_sample() < 20.));
         if keep_wall {
             if !ctx.in_active_area() {
                 self.dome = None;

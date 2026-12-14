@@ -16,7 +16,7 @@ use storm::{Fan, Storm};
 
 use mhgu_sdk::{
     combat::collision::hurt::MonsterSpawn, geometry::Angle, monster::context::MonsterContext,
-    sync::Shared, weapon::style::particle::Anchor,
+    particle::Anchor, sync::Shared,
 };
 
 struct State {
@@ -52,7 +52,7 @@ pub extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
         "em108 created: set={} area={}",
         ctx.spawn().set_id,
-        ctx.area()
+        ctx.character().area()
     );
     ACTORS.with(|actors| {
         for slot in actors {
@@ -76,7 +76,7 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
             *slot = Some(State {
                 actor: ctx.actor_address(),
                 spawn: ctx.spawn(),
-                area: ctx.area(),
+                area: ctx.character().area(),
                 flags: 0,
                 special: false,
                 aftershock: None,
@@ -103,9 +103,9 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
             });
         }
         if let Some(s) = slot
-            && s.area != ctx.area()
+            && s.area != ctx.character().area()
         {
-            s.area = ctx.area();
+            s.area = ctx.character().area();
             s.aim.changed_area();
             s.lights = Default::default();
             s.pulses.clear();
@@ -190,7 +190,7 @@ pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hit: &mhgu_sdk::monster::h
     let protection = hit.evade_invulnerability_remaining();
     forge::log::prelude::info!(
         "em108 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
-        ctx.motion_sample(),
+        ctx.character().motion_sample(),
         hit.hit_serial(),
         hit.hit_power(),
         hit.hit_reaction(),
@@ -268,8 +268,8 @@ pub const fn marked(f: u32) -> bool {
         )
 }
 fn joint_at_simulation_root(ctx: &MonsterContext<'_>, id: i16) -> Option<[f32; 3]> {
-    let mut pos = ctx.joint_position(id as u16)?;
-    let pose = ctx.position();
+    let mut pos = ctx.character().joint_position(id as u16)?;
+    let pose = ctx.character().position();
     let origin = ctx.simulation_position();
     for i in 0..3 {
         pos[i] += origin[i] - pose[i];
@@ -449,6 +449,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                 // 81B43BFA / 81B44C80 / 81B4701E query below the actor,
                 // then add the claw X/Z and clamp the resulting height to zero.
                 p[1] = ctx
+                    .character()
                     .floor_at(ctx.simulation_position())
                     .unwrap_or(0.)
                     .max(0.);
@@ -475,7 +476,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     if matches!((clip, frame), (191, 286 | 360) | (192, 20)) {
         let mut p = ctx.simulation_position();
         p[1] = 500.;
-        p[1] = ctx.floor_at(p).unwrap_or(ctx.ground_height());
+        p[1] = ctx.character().floor_at(p).unwrap_or(ctx.ground_height());
         let (row, effect) = match (clip, frame) {
             (191, 286) => (port::ATTACK_RING_27, port::FX_1233_6),
             (191, 360) => (port::ATTACK_RING_28, port::FX_1233_6),
@@ -530,7 +531,10 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
     let Some((mut storm, mut fans, mut guards, mut pulses)) = state(ctx, |s| {
         let detected = ctx.detected_hunters();
         if !s.logged_combat_clip && detected != s.detected {
-            forge::log::prelude::info!("em108 detected hunters: {detected:#x} area={}", ctx.area());
+            forge::log::prelude::info!(
+                "em108 detected hunters: {detected:#x} area={}",
+                ctx.character().area()
+            );
             s.detected = detected;
         }
         if ctx.emc_table() == 1
@@ -558,7 +562,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             current.slot,
             ctx.emc_table(),
             ctx.emc_state(),
-            ctx.motion_sample()
+            ctx.character().motion_sample()
         );
     }
     if !storm.update(ctx, clip, delta) {
@@ -577,7 +581,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
         *cool = (*cool - delta).max(0.);
         if *cool == 0.
             && ctx.current_action().group != 10
-            && let Some(origin) = ctx.joint_position(port::JOINT_4 as u16)
+            && let Some(origin) = ctx.character().joint_position(port::JOINT_4 as u16)
         {
             for p in ctx.airborne_hunters().into_iter().flatten() {
                 let d: f32 = (0..3)

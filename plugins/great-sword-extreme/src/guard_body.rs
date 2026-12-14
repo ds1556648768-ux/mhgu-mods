@@ -11,8 +11,9 @@ use super::{
 };
 use mhgu_sdk::{
     geometry::Angle,
+    hunter,
     weapon::style::{
-        self, hunter,
+        self,
         remote::{PLAYER_COUNT, Roster},
     },
 };

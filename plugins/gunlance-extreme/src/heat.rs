@@ -1,6 +1,6 @@
 //! Replace stock heat buildup with ignition, retaining Dragon Breath's red tier.
 use crate::{battle, native, program, read, write};
-use mhgu_sdk::{weapon::style::hunter, sync::Shared};
+use mhgu_sdk::{hunter, sync::Shared};
 
 const HEAT: u32 = 13152;
 const HEAT_MAX: u32 = 13156;

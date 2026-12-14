@@ -2,9 +2,13 @@ use mhfz_sdk::{
     action::Step,
     motion::{MotionBanks, play_step},
 };
-use mhgu_sdk::weapon::style::{
-    PASS, action::NO_MOTION,
-    part_motion::{Clip, Motions, OffhandTemplate, Pose, Socket},
+use mhgu_sdk::{
+    character::Character,
+    weapon::style::{
+        PASS,
+        action::NO_MOTION,
+        part_motion::{Clip, Motions, OffhandTemplate, Pose, Socket},
+    },
 };
 
 pub static SHEATHE: mhgu_sdk::weapon::style::remote::Sheathe =
@@ -47,7 +51,7 @@ fn source(request: u32) -> Option<u16> {
     })
 }
 pub unsafe fn current_clip(actor: u32) -> Option<u16> {
-    unsafe { BANKS.decode(actor, mhgu_sdk::weapon::style::action::packed_motion(actor)) }
+    unsafe { BANKS.decode(actor, Character::from_raw(actor)?.packed_motion()) }
 }
 pub extern "C" fn finish_ground_motion(slot: u16, phase: u8, motion: u32) -> bool {
     matches!(
@@ -168,8 +172,8 @@ pub unsafe fn play(actor: u32, step: Step) -> Option<u16> {
     }
 }
 pub unsafe extern "C" fn preload(actor: u32) {
-    if unsafe { mhgu_sdk::weapon::style::hunter::local() } == Some(actor)
-        && unsafe { mhgu_sdk::weapon::style::hunter::is_quest(actor) }
+    if unsafe { mhgu_sdk::hunter::local() } == Some(actor)
+        && unsafe { mhgu_sdk::hunter::is_quest(actor) }
     {
         crate::battle::begin_hunt(actor);
     }

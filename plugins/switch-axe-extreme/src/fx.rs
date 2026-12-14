@@ -7,11 +7,11 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhfz_sdk::effects::{MotionClock, world_pose_angles};
 use mhgu_sdk::{
+    character::Character,
     geometry::Angle,
-    weapon::style::{
-        action::MotionFrame,
-        particle::{self, Anchor, Bank},
-    },
+    hunter,
+    motion::MotionFrame,
+    particle::{self, Anchor, Bank},
 };
 
 const SELECTORS: &[[u8; 4]] = include_bytes!("../target/assets/effects/selectors.bin")
@@ -61,7 +61,7 @@ unsafe fn attached(actor: u32, node: u16, offset: [f32; 3]) -> Option<Anchor> {
         // FZ 8181818A uses 81FD3A54 to sample the joint basis on every update.
         // Motion kind 7 mode 0 and the left-hand cartridge also use the live pose.
         Some(Anchor::JointPose {
-            parent: particle::parent(model)?,
+            parent: Character::from_raw(model)?.particle_parent()?,
             joint,
             offset: Some(offset),
         })
@@ -71,8 +71,7 @@ unsafe fn attached(actor: u32, node: u16, offset: [f32; 3]) -> Option<Anchor> {
 unsafe fn matrix(actor: u32, node: u16) -> Option<[f32; 16]> {
     unsafe {
         let (model, joint) = attachment(actor, node)?;
-        let ptr = particle::joint_matrix(model, joint as u32)?;
-        Some(crate::read(ptr, 0))
+        Character::from_raw(model)?.direct_joint_transform(joint as u32)
     }
 }
 
@@ -101,7 +100,7 @@ pub unsafe fn update(
 ) {
     for event in clock.advance(EVENTS, clip, sample) {
         unsafe {
-            let (mut pos, yaw) = particle::world_offset(actor, event.offset);
+            let (mut pos, yaw) = hunter::world_offset(actor, event.offset);
             let mut rotation = [0, yaw, 0];
             if event.node != 0 {
                 let Some(pose) = matrix(actor, u16::from(event.node)) else {
@@ -115,7 +114,9 @@ pub unsafe fn update(
             let mut bank = event.bank;
             let mut wet = false;
             if matches!(event.kind, 1 | 5) {
-                let Some((floor, water)) = particle::ground_heights(actor, pos) else {
+                let Some((floor, water)) =
+                    Character::from_raw(actor).and_then(|c| c.ground_heights(pos))
+                else {
                     continue;
                 };
                 wet = water.is_some();
@@ -256,7 +257,7 @@ pub unsafe fn charged_swing(
             // GU 11A7F5C reads equipped property 27. FZ 824F0978 orders the
             // four style banks by the equipped Frontier phial type.
             let bank = Phial::equipped(actor).bank;
-            let (position, yaw) = particle::world_offset(actor, offset);
+            let (position, yaw) = hunter::world_offset(actor, offset);
             emit(
                 bank,
                 if sword { 31 } else { 13 },
@@ -267,7 +268,7 @@ pub unsafe fn charged_swing(
                 },
             );
             if sword {
-                let (pos, yaw) = particle::world_offset(actor, [0.; 3]);
+                let (pos, yaw) = hunter::world_offset(actor, [0.; 3]);
                 emit(bank, if i == 0 { 27 } else { 26 }, Anchor::World(pos, yaw));
             }
         }
@@ -451,7 +452,7 @@ impl Visuals {
         rotation: Option<i16>,
     ) {
         unsafe {
-            let (mut pos, yaw) = particle::world_offset(self.actor, offset);
+            let (mut pos, yaw) = hunter::world_offset(self.actor, offset);
             let mut angles = [0, yaw, 0];
             if node != 0 {
                 let Some(pose) = matrix(self.actor, node) else {
@@ -468,7 +469,7 @@ impl Visuals {
     }
 
     fn swing(&self, bank: u16, selector: u16, offset: [f32; 3], pitch_roll: [f32; 2], scale: f32) {
-        let (position, yaw) = unsafe { particle::world_offset(self.actor, offset) };
+        let (position, yaw) = unsafe { hunter::world_offset(self.actor, offset) };
         self.spawn(
             bank,
             selector,
@@ -483,8 +484,9 @@ impl Visuals {
 
     fn ground(&self, selector: u16, offset: [f32; 3]) {
         unsafe {
-            let (pos, yaw) = particle::world_offset(self.actor, offset);
-            let wet = particle::ground_heights(self.actor, pos)
+            let (pos, yaw) = hunter::world_offset(self.actor, offset);
+            let wet = Character::from_raw(self.actor)
+                .and_then(|c| c.ground_heights(pos))
                 .and_then(|(_, water)| water)
                 .is_some_and(|water| water - pos[1] > -0.5);
             self.spawn(

@@ -1,8 +1,11 @@
 //! Long-sword state and persistent contacts for each receiving hunter.
 use crate::battle::Battle;
-use mhgu_sdk::weapon::style::{
-    action, hunter,
-    remote::{PLAYER_COUNT, PeerStates, Playback, Roster},
+use mhgu_sdk::{
+    hunter,
+    weapon::style::{
+        action,
+        remote::{PLAYER_COUNT, PeerStates, Playback, Roster},
+    },
 };
 
 pub(super) static PLAYBACK: Playback = Playback {

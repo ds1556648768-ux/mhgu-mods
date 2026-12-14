@@ -5,16 +5,20 @@ use core::{
 };
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
 use mhgu_sdk::{
+    combat::{
+        collision::CachedHitShape,
+        hitstop::{self, Mode, Response},
+        melee::{DamageKind, MonsterReaction, Strike, StrikePower},
+    },
     equipment_effect::{
         EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
         ParamType, ParamView, TemplateId,
     },
+    hunter::{ContactSound, Hunter},
+    motion::MotionFrame,
+    sound::Bank,
     sync::Shared,
-    weapon::style::{
-        RegisterError,
-        action::MotionFrame,
-        sound::{Bank, ContactSound, contact},
-    },
+    weapon::style::RegisterError,
 };
 
 static BANKS: [Bank; 5] = [
@@ -120,6 +124,9 @@ pub(super) unsafe fn sample(
     if window.is_empty() {
         return;
     }
+    let Some(hunter) = (unsafe { Hunter::from_raw(actor) }) else {
+        return;
+    };
     unsafe {
         play_events(
             TRACKS,
@@ -128,30 +135,24 @@ pub(super) unsafe fn sample(
             |bank, cue| match bank {
                 5 if form != 0 => {}
                 6 if form != 2 => {}
-                3 => contact(actor, ContactSound::Footstep(cue)),
-                4 if cue == 0 => contact(actor, ContactSound::Armour),
-                4 if cue == 4 => contact(actor, ContactSound::WaistArmour),
+                3 => hunter.play_contact_sound(ContactSound::Footstep(cue)),
+                4 if cue == 0 => hunter.play_contact_sound(ContactSound::Armour),
+                4 if cue == 4 => hunter.play_contact_sound(ContactSound::WaistArmour),
                 2 if cue >= 32 => {
-                    let female = mhgu_sdk::weapon::style::hunter::is_female(actor);
-                    BANKS[3 + usize::from(female)].play(actor, cue);
+                    let female = hunter.is_female();
+                    BANKS[3 + usize::from(female)].play_hunter(hunter, cue);
                 }
                 2 | 5 | 6 => {
                     override_bank(actor, 2)
                         .unwrap_or(&BANKS[2])
-                        .play(actor, cue);
+                        .play_hunter(hunter, cue);
                 }
-                0..=1 => BANKS[usize::from(bank)].play(actor, cue),
+                0..=1 => BANKS[usize::from(bank)].play_hunter(hunter, cue),
                 _ => {}
             },
         )
     };
 }
-
-use mhgu_sdk::{
-    combat::collision::CachedHitShape,
-    weapon::style::action::hitstop::{self, Mode, Response},
-    weapon::style::action::melee::{DamageKind, MonsterReaction, Strike, StrikePower},
-};
 
 static SHAPES: [CachedHitShape; 11] = [
     CachedHitShape::new(cr"player\hit\frontier_tf\melee_1"),
@@ -255,27 +256,30 @@ pub fn pierce_sound(burst: bool, point: [f32; 3]) {
 
 pub fn flush_pierce(actor: u32) {
     for (i, point) in PIERCE.with(core::mem::take).into_iter().enumerate() {
-        if actor != 0
-            && let Some(point) = point
+        if let Some(point) = point
+            && let Some(hunter) = unsafe { Hunter::from_raw(actor) }
         {
-            unsafe { BANKS[0].play_at(actor, 15 + i as u8, point) };
+            BANKS[0].play_hunter_at(hunter, 15 + i as u8, point);
         }
     }
 }
 
 /// Gameplay requests sent to we11.snd by FZ 818DD2DC.
 pub unsafe fn blade(actor: u32, cue: u8) {
-    unsafe { BANKS[0].play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, cue);
+    }
 }
 
 /// FZ 81DE28B4 plays one weapon cue and one camera preset on detonation.
 pub unsafe fn finishing_burst(caster: u32, tier: usize, at: Option<[f32; 3]>) {
-    unsafe {
+    if let Some(hunter) = unsafe { Hunter::from_raw(caster) } {
+        let cue = 24 + tier as u8;
         if let Some(point) = at {
-            BANKS[0].play_at(caster, 24 + tier as u8, point);
+            BANKS[0].play_hunter_at(hunter, cue, point);
         } else {
-            blade(caster, 24 + tier as u8);
+            BANKS[0].play_hunter(hunter, cue);
         }
-        mhfz_sdk::feedback::camera(caster, crate::program::param(1544) & 255);
     }
+    unsafe { mhfz_sdk::feedback::camera(caster, crate::program::param(1544) & 255) };
 }

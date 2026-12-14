@@ -1,12 +1,12 @@
 use crate::{program, sound};
 use mhfz_sdk::action::Cursor;
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, HitShape},
-    weapon::style::action::{
-        self,
+    combat::{
+        collision::{CachedHitShape, HitShape},
         hitstop::{self, Mode, Response},
         melee::{DamageKind, MonsterReaction, Strike, StrikePower},
     },
+    weapon::style::action,
 };
 
 static MELEE: [CachedHitShape; 8] = [

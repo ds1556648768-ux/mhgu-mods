@@ -1,7 +1,7 @@
 //! Explicit positional sound requests from the variant's Vita callbacks.
 use crate::port;
 use mhfz_sdk::sound::{MonsterAudio, play_monster_events, play_random};
-use mhgu_sdk::{monster::context::MonsterContext, weapon::style::sound::Bank};
+use mhgu_sdk::{monster::context::MonsterContext, sound::Bank};
 
 static BASE: Bank = Bank::new(port::SOUND_BASE);
 static PLUS: Bank = Bank::new(port::SOUND_PLUS);
@@ -59,13 +59,13 @@ pub(super) fn pose(ctx: &MonsterContext<'_>, clip: u16, frame: u32, special: boo
         (180, 102) => (16, Some(port::JOINT_9)),
         _ => return,
     };
-    let mut p = ctx.position();
+    let mut p = ctx.character().position();
     if let Some(joint) = joint {
-        let Some(point) = ctx.joint_position(joint as u16) else {
+        let Some(point) = ctx.character().joint_position(joint as u16) else {
             return;
         };
         p = point;
-        p[1] = ctx.floor_at(p).unwrap_or(ctx.ground_height());
+        p[1] = ctx.character().floor_at(p).unwrap_or(ctx.ground_height());
     }
     plus(ctx, cue, p);
 }

@@ -1,8 +1,8 @@
 use crate::program::{self, param};
 use mhgu_sdk::{
+    combat::melee::PartContact,
     sync::Shared,
     weapon::style::{
-        action::melee::PartContact,
         hud::{GaugePlate, METER_SPRITES, Meter, MeterSprite, MeterTrack, Signal},
         movement,
     },

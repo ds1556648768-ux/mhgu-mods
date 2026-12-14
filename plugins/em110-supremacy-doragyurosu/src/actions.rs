@@ -6,7 +6,7 @@ use mhgu_sdk::{
         ActionId,
         context::{MonsterContext, MotionSegment},
     },
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 pub(super) const fn clip(number: u16) -> MotionSegment<'static> {
@@ -213,7 +213,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
 // 817333AA is half-open. Integrate the part of the update inside each gate
 // so a large scene step ending beyond it cannot apply a whole extra turn.
 pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
-    let sample = ctx.motion_sample();
+    let sample = ctx.character().motion_sample();
     let previous = with_state(ctx, |s| {
         s.motion.elapsed += frames;
         core::mem::replace(&mut s.motion.previous_sample, sample)

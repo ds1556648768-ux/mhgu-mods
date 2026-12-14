@@ -25,7 +25,7 @@
 
 ### 独立武器与装备实例
 
-在 `weapon::registry::when_ready` 的初始化回调中调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`。风格的 `weapon` 填类型的 `style_key()`。同一类型共用风格，每件装备有自己的名称、模型和等级。购买和生产类别显示 `weapon_name` 与 `Weapon.icon`。`style::hunter::uses_primary_model` 可按已绑定的主手模型选择反馈，也适用于队友。
+在 `weapon::registry::when_ready` 的初始化回调中调用 `register(&WEAPON, &STYLE, weapon_name, style_name, description)`。风格的 `weapon` 填类型的 `style_key()`。同一类型共用风格，每件装备有自己的名称、模型和等级。购买和生产类别显示 `weapon_name` 与 `Weapon.icon`。[`hunter::uses_primary_model`](../src/hunter.rs) 可按已绑定的主手模型选择反馈，也适用于队友。
 
 自定义图标通过 `register_icon(slot, texture)` 把 128–255 的全局槽位绑定到一张独立的 64×64 GU TEX。路径相对于 `nativeNX`，使用 GU 反斜杠且省略 `.tex`。同一类型的装备均继承 `Weapon.icon`，运行时按各自的稀有度应用 GU 颜色。原生图集槽位仍可直接使用。
 

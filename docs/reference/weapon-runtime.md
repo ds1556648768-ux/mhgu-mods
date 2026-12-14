@@ -72,7 +72,7 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 | 音效 | 挥刀随当前动作时间线触发，蓄力、格挡等事件按动作程序触发。命中和弹刀用 GU 的碰撞结果播公共音效。逐个核对发射方向、阶段及同时和逐发模式的请求次数。沿成品 SRQR、SBKR 解码 ADPCM 验证有效信号，并检查循环重复触发和动作打断后的清理。 |
 | HUD | 原版狩技继续使用 GU 的槽位和结算。扩展武器可用 [`hud::bind_meter`](../../crates/mhgu-sdk/src/weapon/style/hud.rs) 为 GU 任务 HUD 提供分段槽和距离提示，SDK 负责图元和任务状态显示条件。原作有专属图稿时，使用 `MeterSprite` 提供图集帧、锚点和缩放。复用武器专用 HUD 时，新资源放在独立路径，从当前猎人的风格状态取得进度。可参考[双剑 HUD](../../plugins/dual-blades-extreme/src/hud.rs)的火焰槽与刃打层数。 |
 
-独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `melee::bind_part_impact` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
+独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `combat::melee::bind_part_impact` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
 
 ## 动作特效与材质
 
@@ -80,7 +80,7 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 - 转换器按 FZ 局部 X、Y、Z 顺序生成可旋转的模型粒子。世界粒子用 `world_pose_angles` 将取样姿势拆成 GU 所需的角度，随武器移动的效果启用 PEL 的关节旋转。测试时至少对比两个猎人朝向，分别看发射位置、刀身是否移动、角度是否跟随和当前关节是否可用。见[斩斧挥斩和挂点](../../plugins/switch-axe-extreme/src/fx.rs)和[双剑刀光](../../plugins/dual-blades-extreme/src/fx.rs)。
 - 模型切换对照 [Vita 与 GU 逐帧回放](../../tools/tests/verify_frontier_mesh_tracks.py)。先构建大剑、穿龙棍与斩斧。核对源表时要区分倍率、末帧、延迟和运动原点。同一条换模轨在每个可见帧只能有一个有效模型。
 - 亮度按粒子层核对颜色、源 Alpha、MRL 技法、混合及叠加次数。大剑蓄力和升段闪光的 m66 层使用 t3 图集的原始 Alpha 和源 Alpha 加法混合。FZ HD 的 `113CEC2B` 和 `113D3354` 读取短、宽定义的淡化阈值。主通道中，GU `C90B50` 从绘制上下文 +480 指向的目标表 +640 取得深度图。将阈值乘以 `5000 − 7` 后取最近整数作为第八个参数，绑定 `tDepthMap`、`FPrimitiveTransparencyVolume` 和 `CBMaterial.fTransparencyVolume`。场景没有深度图时，普通软粒子以两次深度测试近似，按混合方式拆分 Alpha。Vita `81F4E4C2` 与 `81F4FF30` 根据粒子定义的标志 `0x20` 禁止写深度。雾另取网格 FMOD 第 8 号字。GU 在主通道按层设置 `0x1000`，令 `BD3C2C` 关闭雾。对无体积淡化、禁止写深度且 Alpha 为 255 的粒子，若当前分类会触发 `DSZTestWrite`，仅在该次提交临时切换至透明分类 17，返回时恢复。检查淡化时也要逐层对比颜色和混合。注册器在模型粒子绘制结束时恢复 GU 绘制状态。见[大剑材质回放](../../plugins/great-sword-extreme/tests/verify_native_material.py)、[FZ 模型适配](../../crates/mhfz-sdk/src/effects/model.rs)和[GU 绘制转接](../../plugins/mhgu-sdk-runtime/src/weapon/style/effect.rs)。
-- 持续效果按动作和猎人槽跟踪，取样型世界效果保留发射时姿势。收刀、受击、换区和名册更换时分别核对退出回调。粒子由 GU 先释放时，通过释放回调移除保存的句柄。见[粒子接口](../../crates/mhgu-sdk/src/weapon/style/particle.rs)。
+- 持续效果按动作和猎人槽跟踪，取样型世界效果保留发射时姿势。收刀、受击、换区和名册更换时分别核对退出回调。粒子由 GU 先释放时，通过释放回调移除保存的句柄。见[粒子接口](../../crates/mhgu-sdk/src/particle.rs)。
 
 ## 公共动作
 

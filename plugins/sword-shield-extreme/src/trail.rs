@@ -1,11 +1,11 @@
 //! FZ 81F89FAC type 1 samples the sword wrist for eight ticks on the returning slash.
-use crate::{fx, read};
+use crate::fx;
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhfz_sdk::{
     sync::Shared,
     trail::{self, Blade, Sample},
 };
-use mhgu_sdk::weapon::style::{action::melee, particle, remote::PLAYER_COUNT};
+use mhgu_sdk::{character::Character, combat::melee, weapon::style::remote::PLAYER_COUNT};
 
 const SPAN: f32 = f32::from_le_bytes(*include_bytes!("../target/assets/effects/trail_span.bin"));
 static VERSION: AtomicU32 = AtomicU32::new(0);
@@ -61,11 +61,13 @@ impl History {
         }
         self.next_pose -= dt;
         if self.next_pose <= 0. {
-            let Some(matrix) = (unsafe { particle::joint_matrix(actor, 8) }) else {
+            let Some(matrix) =
+                (unsafe { Character::from_raw(actor).and_then(|c| c.direct_joint_transform(8)) })
+            else {
                 return;
             };
             let tip = unsafe { melee::equipped_tip(actor, 0, 8) }.unwrap_or(14. + SPAN);
-            let Some(blade) = Blade::from_pose(&unsafe { read(matrix, 0) }, 14., tip) else {
+            let Some(blade) = Blade::from_pose(&matrix, 14., tip) else {
                 return;
             };
             if self.past[0].length == 0. {

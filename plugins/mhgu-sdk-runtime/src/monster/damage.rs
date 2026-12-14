@@ -4,10 +4,10 @@ use crate::gu::{gu, read};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
+    hunter,
     monster::hit::{self, HunterDamage, HunterDamageFn, HunterDamageService},
     service::on_game_thread,
     sync::Shared,
-    weapon::style::hunter,
 };
 
 struct Roll {

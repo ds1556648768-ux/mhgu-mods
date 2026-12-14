@@ -1,10 +1,19 @@
 use super::{Location, MONSTER_CAPACITY, Quest, QuestRank, Scene, Snapshot, rank};
 use crate::{
     entity::roster,
-    memory::{Field, Object, singleton},
+    memory::{Field, Object, entry, singleton},
     service,
 };
 use core::mem::MaybeUninit;
+
+/// Draw from GU's scene random source at `0x27C8F8` (distinct from particle RNG `0xB91E68`).
+///
+/// # Safety
+/// Must run on GU's game thread after initialization.
+pub unsafe fn random_u32() -> u32 {
+    let draw: unsafe extern "C" fn() -> u32 = unsafe { core::mem::transmute(entry(0x27c8f8)) };
+    unsafe { draw() }
+}
 
 const SERVICE: service::Endpoint<Service> = service::Endpoint::new(c"mhgu::SceneV1", *b"SCN1");
 

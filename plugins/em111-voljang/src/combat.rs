@@ -239,7 +239,7 @@ impl Events {
         angle: i16,
         count: i32,
     ) {
-        if let Some(mut p) = ctx.joint_position(bone) {
+        if let Some(mut p) = ctx.character().joint_position(bone) {
             // 109 uses the full ±30° for F before quantizing the shell yaw.
             let d = if self.clip == 109 && angle != 0 {
                 let [x, _, z] = forward_vec(ctx.yaw(), distance);
@@ -262,7 +262,7 @@ impl Events {
         }
     }
     fn fireball(&self, ctx: &mut MonsterContext<'_>, bone: u16, pitch: i16, yaw: i16) {
-        if let Some(p) = ctx.joint_position(bone) {
+        if let Some(p) = ctx.character().joint_position(bone) {
             for id in [5, 6] {
                 self.send(ctx, id, p, Some((pitch, yaw)), 0, 0.);
             }
@@ -307,7 +307,7 @@ impl Events {
             }
         }
         if state.sound == 0 {
-            BASE.play_monster_at(ctx, 39, ctx.position());
+            BASE.play_monster(ctx, 39);
             state.sound = 60;
         } else {
             state.sound -= 1;
@@ -339,7 +339,7 @@ impl Events {
         }
         if self.area {
             match (self.clip, f) {
-                (86, 58) if self.rage => BASE.play_monster_at(ctx, 15, ctx.position()),
+                (86, 58) if self.rage => BASE.play_monster(ctx, 15),
                 (137, 108 | 136) => self.plume(ctx, -200.),
                 (139, 117) => self.plume(ctx, -300.),
                 _ => {}
@@ -386,7 +386,10 @@ impl Events {
             (107, 152) if self.area => self.floor(ctx, 60, 0, [0.; 3], 0.),
             (107, 158) if self.area => self.floor(ctx, 76, 1, [0.; 3], 15.),
             (108, 62) => {
-                if let (Some(a), Some(b)) = (ctx.joint_position(9), ctx.joint_position(14)) {
+                if let (Some(a), Some(b)) = (
+                    ctx.character().joint_position(9),
+                    ctx.character().joint_position(14),
+                ) {
                     self.send(
                         ctx,
                         53,

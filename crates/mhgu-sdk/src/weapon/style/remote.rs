@@ -1,5 +1,5 @@
 //! Playback of a peer's accepted private weapon action on the game thread.
-use super::hunter;
+use crate::hunter;
 use crate::combat::collision::hurt::{MonsterSpawn, Target};
 use crate::service;
 use core::{

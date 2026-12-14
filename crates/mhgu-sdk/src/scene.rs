@@ -113,6 +113,8 @@ fn rank(value: u8) -> Option<QuestRank> {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod camera;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub use runtime::{finish_startup, publish, when_ready};
+pub use runtime::{finish_startup, publish, random_u32, when_ready};

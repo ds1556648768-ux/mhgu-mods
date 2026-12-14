@@ -1,5 +1,5 @@
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
+use mhgu_sdk::{hunter::Hunter, sound::Bank, weapon::style::feedback::PadBank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_db\\blade"),
@@ -18,7 +18,9 @@ pub(super) unsafe fn preload() {
 }
 
 pub(super) unsafe fn sharpen(actor: u32) {
-    unsafe { BANKS[0].play(actor, 1) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, 1);
+    }
 }
 
 pub(super) unsafe fn update(

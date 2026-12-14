@@ -3,8 +3,8 @@ use crate::port::EFFECTS;
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::{
+    particle::{self, Anchor},
     sync::Shared,
-    weapon::style::particle::{self, Anchor},
 };
 
 static LIVE: Shared<BTreeMap<u32, u32>> = Shared::new(BTreeMap::new());

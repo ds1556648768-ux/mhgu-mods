@@ -3,9 +3,7 @@ use super::{ACTORS, OwnedEffect, fx, port, state};
 use alloc::vec::Vec;
 use mhfz_sdk::effects::{ChildClock, ChildEmitter};
 use mhgu_sdk::monster::world::WorldAttack;
-use mhgu_sdk::{
-    geometry::Angle, monster::context::MonsterContext, weapon::style::particle::Anchor,
-};
+use mhgu_sdk::{geometry::Angle, monster::context::MonsterContext, particle::Anchor};
 
 const PAIR_INTERVAL: i16 = port::EMD[193].shorts[0];
 const _: () = assert!(PAIR_INTERVAL > 0);
@@ -38,6 +36,7 @@ impl Shot {
         while self.remainder >= 2. {
             if self.ticks_left == 0
                 || ctx
+                    .character()
                     .floor_at(self.position)
                     .is_some_and(|y| self.position[1] < y)
             {
@@ -103,10 +102,11 @@ fn scatter(ctx: &MonsterContext<'_>, late: f32) {
     if !ctx.in_active_area() {
         return;
     }
-    let Some(mut origin) = ctx.joint_position(port::JOINT_1 as u16) else {
+    let Some(mut origin) = ctx.character().joint_position(port::JOINT_1 as u16) else {
         return;
     };
     origin[1] = ctx
+        .character()
         .floor_at([origin[0], 1000., origin[2]])
         .unwrap_or(ctx.ground_height())
         + 150.;
@@ -195,13 +195,13 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
     // owner's action or clip on mode bits 2 and 4 respectively.
     let delta = mhgu_sdk::combat::collision::scene_frames();
     let dead = ctx.health().0 == 0;
-    if ctx.area() == area && ctx.in_active_area() {
+    if ctx.character().area() == area && ctx.in_active_area() {
         bugs.clouds
             .retain_mut(|cloud| cloud.death == dead && cloud.advance(ctx, delta));
     } else {
         bugs.clouds.clear();
     }
-    if dead || ctx.area() != area {
+    if dead || ctx.character().area() != area {
         for shot in bugs.shots {
             if let Some(id) = shot.contact {
                 ctx.cancel_world_attack(id);
@@ -283,11 +283,12 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
     } else {
         port::JOINT_4
     };
-    let Some(mut origin) = ctx.joint_position(joint as u16) else {
+    let Some(mut origin) = ctx.character().joint_position(joint as u16) else {
         return;
     };
     if clip != 151 {
         origin[1] = ctx
+            .character()
             .floor_at([origin[0], 1000., origin[2]])
             .unwrap_or(ctx.ground_height())
             + 150.;

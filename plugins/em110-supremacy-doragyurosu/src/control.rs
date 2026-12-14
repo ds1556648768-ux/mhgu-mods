@@ -44,9 +44,9 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         (entry, s.audio.clip, s.control.duration)
     });
     if !entry {
-        crate::play_clip_audio(ctx, ctx.motion_sample());
+        crate::play_clip_audio(ctx, ctx.character().motion_sample());
     }
-    let ended = !entry && ctx.motion_ended();
+    let ended = !entry && ctx.character().motion_ended();
     let expired = ctx.ailment_frames() <= 0.;
     let next = if entry {
         first

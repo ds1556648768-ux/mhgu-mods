@@ -1,10 +1,9 @@
 use super::{METERS, program};
 use mhgu_sdk::{
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
-    weapon::{
-        controller::CameraLens,
-        style::{action, hunter},
-    },
+    weapon::{controller::CameraLens, style::action},
 };
 
 #[derive(Clone, Copy)]
@@ -48,7 +47,7 @@ pub(crate) unsafe extern "C" fn camera_lens(actor: u32, elapsed: f32, lens: &mut
             Phase::Hold
         }
         Some(105 | 157) => {
-            let motion = unsafe { action::MotionFrame::sample(actor) };
+            let motion = unsafe { MotionFrame::sample(actor) };
             let frame = if motion.blend <= 0. && !unsafe { action::waiting_to_start(actor) } {
                 motion.frame * 0.5
             } else {

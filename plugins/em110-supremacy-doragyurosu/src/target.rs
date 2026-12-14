@@ -3,7 +3,7 @@ use crate::with_state;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 const SIGHT_SCORE: f32 = 10000.;

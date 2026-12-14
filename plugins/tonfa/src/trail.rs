@@ -4,11 +4,9 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhfz_sdk::trail::{self, Blade, Sample};
 use mhgu_sdk::{
+    character::Character,
+    particle::{self, Anchor},
     sync::Shared,
-    weapon::style::{
-        movement,
-        particle::{self, Anchor},
-    },
 };
 
 const SPANS: &[u8; 8] = include_bytes!("../target/assets/trail_spans.bin");
@@ -68,10 +66,9 @@ unsafe fn pose(actor: u32, channel: usize) -> Option<Blade> {
         2 => (actor, 15, 16),
         _ => (actor, 18, 19),
     };
-    let joint = unsafe { particle::joint_matrix(owner, base) }?;
-    let tip = unsafe { particle::joint_matrix(owner, tip) }?;
-    let joint = unsafe { (joint as *const [f32; 16]).read_unaligned() };
-    let end = unsafe { ((tip + 48) as *const [f32; 3]).read_unaligned() };
+    let character = unsafe { Character::from_raw(owner) }?;
+    let joint = character.direct_joint_transform(base)?;
+    let end = character.direct_joint_position(tip)?;
     if !joint.iter().chain(&end).all(|v| v.is_finite()) {
         return None;
     }
@@ -205,7 +202,10 @@ impl Trails {
                 unsafe {
                     crate::fx::FX.emit_tracked(
                         ROOT_ROUTE + slot,
-                        Anchor::World(movement::position(actor), 0),
+                        Anchor::World(
+                            Character::from_raw(actor).expect("live hunter").position(),
+                            0,
+                        ),
                         |unit| UNITS.with(|units| units.push((slot, unit))),
                     )
                 };

@@ -4,7 +4,34 @@
 mod program;
 
 use mhfz_sdk::action::{BranchRules, Cursor, Time};
+use mhgu_sdk::motion::MotionFrame;
 use std::io::{self, BufRead};
+
+#[cfg(test)]
+#[test]
+fn motion_end_completes_brake_but_keeps_sprint_open() {
+    let pose = MotionFrame {
+        frame: 9.,
+        next: 10.,
+        end: 10.,
+        restart: 0.,
+        blend: 0.,
+        ended: false,
+    };
+    let brake = program::step(program::BRAKE, 0).unwrap();
+    let sprint = program::step(program::SPRINT, 0).unwrap();
+    assert!(!brake.complete(Time::default(), pose, false));
+    for end in [
+        MotionFrame {
+            ended: true,
+            ..pose
+        },
+        MotionFrame { frame: 10., ..pose },
+    ] {
+        assert!(brake.complete(Time::default(), end, false));
+        assert!(!sprint.complete(Time::default(), end, false));
+    }
+}
 
 fn main() {
     let data = include_bytes!("../target/assets/tonfa.ftfa");
@@ -33,7 +60,6 @@ fn main() {
             continue;
         }
         if let [3, id, index, boundary, cycle, frame, blend, finished] = values[..] {
-            use mhgu_sdk::weapon::style::action::MotionFrame;
             let wrapped = boundary == 2;
             let pose = MotionFrame {
                 frame: frame.into(),

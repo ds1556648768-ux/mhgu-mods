@@ -19,8 +19,8 @@ use mhgu_sdk::{
             notes::{MonsterNote, NoteText, NoteUnlock},
         },
     },
+    sound::Bank,
     sync::Shared,
-    weapon::style::sound::Bank,
 };
 
 mod actions;
@@ -474,7 +474,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
     // Run 81095CAA frame spawns, continuous rage flame loop C, motion effects, and shell physics.
     if ctx.health().0 > 0 && action.group != 11 {
-        let sample = ctx.motion_sample();
+        let sample = ctx.character().motion_sample();
         combat::update(ctx, action, clip, sample, frames, speed);
     } else {
         combat::clear_all(ctx);
@@ -503,7 +503,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
             ctx.restart_motion_sequence();
         }
         if !first {
-            play_clip_audio(ctx, ctx.motion_sample());
+            play_clip_audio(ctx, ctx.character().motion_sample());
         }
         if air_death {
             actions::tick_air_fall(ctx, frames, true, |ctx| ctx.finish_slain_motion());
@@ -525,7 +525,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
     }
 
     if !ctx.entering_action() {
-        play_clip_audio(ctx, ctx.motion_sample());
+        play_clip_audio(ctx, ctx.character().motion_sample());
     }
 
     // Group 10 slot 7: Part Stagger / Hindleg Topple / Air Fall (`810919C8` reaction 12).
@@ -574,7 +574,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
             let stage = with_state(ctx, |s| s.motion.stage);
             match stage {
                 0 => {
-                    if ctx.motion_ended() {
+                    if ctx.character().motion_ended() {
                         with_state(ctx, |s| {
                             s.motion.stage = 1;
                             s.reaction_hold = 360.0; // 180 Vita ticks
@@ -590,12 +590,12 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                     if expired {
                         with_state(ctx, |s| s.motion.stage = 2);
                         start_clip(ctx, rise_clip, 0);
-                    } else if ctx.motion_ended() {
+                    } else if ctx.character().motion_ended() {
                         start_clip(ctx, loop_clip, 0);
                     }
                 }
                 _ => {
-                    if ctx.motion_ended() {
+                    if ctx.character().motion_ended() {
                         advance(ctx);
                     }
                 }

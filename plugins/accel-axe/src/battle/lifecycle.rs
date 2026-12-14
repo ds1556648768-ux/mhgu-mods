@@ -4,6 +4,7 @@ use super::{
     BattleState, BufferedInput, INIT, LOCAL, Ordering, RAW_PAD, RawPad, SNAP_LOCAL_ACTOR, action,
     fx, gauge, hunter, media, motion, sync_local_snap,
 };
+use mhgu_sdk::character::Character;
 
 #[derive(Clone, Copy)]
 pub(super) struct ActionCursor {
@@ -42,7 +43,9 @@ impl ActionCursor {
     }
 
     pub unsafe fn owns(&self, actor: u32, id: u8) -> bool {
-        self.id == id && self.packed == Some(unsafe { action::packed_motion(actor) })
+        self.id == id
+            && unsafe { Character::from_raw(actor) }
+                .is_some_and(|c| self.packed == Some(c.packed_motion()))
     }
 }
 

@@ -4,10 +4,8 @@ use crate::{combat::at_floor, port::*, with_state};
 use mhgu_sdk::{
     geometry::Bearing,
     monster::context::MonsterContext,
-    weapon::style::{
-        particle::{self, Anchor},
-        sound::random_u32,
-    },
+    particle::{self, Anchor},
+    scene::random_u32,
 };
 
 #[derive(Default)]
@@ -18,7 +16,7 @@ pub struct Effects {
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
     let rows = motion_effects(clip);
-    let sample = ctx.motion_sample();
+    let sample = ctx.character().motion_sample();
     let (due, burst) = with_state(ctx, |s| {
         let state = &mut s.effects;
         if ctx.entering_action() {
@@ -44,7 +42,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
         } = *row;
         let anchor = if flags & 2 != 0 {
             // 81F4D5BC keeps sampling the joint for these short definitions.
-            let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
+            let Some(parent) = ctx.character().particle_parent() else {
                 continue;
             };
             Anchor::Joint {
@@ -53,7 +51,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
                 offset: Some(offset),
             }
         } else {
-            let Some(m) = ctx.joint_transform(joint) else {
+            let Some(m) = ctx.character().joint_transform(joint) else {
                 continue;
             };
             let mut pos = particle::transform_offset(&m, offset);
@@ -155,7 +153,7 @@ impl Burst {
             }
             _ => {}
         }
-        let Some(pos) = ctx.joint_position(JOINT_24 as u16) else {
+        let Some(pos) = ctx.character().joint_position(JOINT_24 as u16) else {
             return;
         };
         match tick {

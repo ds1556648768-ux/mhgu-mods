@@ -1,13 +1,12 @@
 //! Frontier effects played by GU's native particle manager.
 use crate::read;
 use mhfz_sdk::effects::MotionClock;
-use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::{
+    character::Character,
     geometry::Angle,
-    weapon::style::{
-        action::MotionFrame,
-        particle::{self, Anchor, Bank, TrackedUnits},
-    },
+    hunter,
+    motion::MotionFrame,
+    particle::{self, Anchor, Bank, TrackedUnits},
 };
 mod trail;
 
@@ -97,6 +96,9 @@ impl Effects {
             return;
         }
         unsafe {
+            let Some(character) = Character::from_raw(actor) else {
+                return;
+            };
             for e in self.motion.advance(MOTION_ROWS, clip, sample) {
                 match (e.kind, e.bank) {
                     // Each swing window has paired type-2 and type-1 rows.
@@ -121,10 +123,10 @@ impl Effects {
                         let (route, position) = match (e.bank, e.selector, e.node) {
                             (4002, 2, 0) => (TRUE_DEMON_BURST, read(actor, 64)),
                             (4021, 0, 10) => {
-                                let Some(matrix) = particle::joint_matrix(actor, 2) else {
+                                let Some(position) = character.direct_joint_position(2) else {
                                     continue;
                                 };
-                                (EXTREME_DEMON_BURST, read(matrix, 48))
+                                (EXTREME_DEMON_BURST, position)
                             }
                             _ => continue,
                         };
@@ -136,7 +138,7 @@ impl Effects {
                             10 => 2,
                             _ => continue,
                         };
-                        if let Some(parent) = particle::parent(actor) {
+                        if let Some(parent) = character.particle_parent() {
                             // FZ 817BD0F4 follows joint position, with hunter yaw
                             // from 81FD3B8E or a quarter turn added by 81FD3BC4.
                             let yaw = read::<u16>(actor, 4076);
@@ -165,8 +167,8 @@ impl Effects {
                         } else {
                             continue;
                         };
-                        let (mut position, yaw) = particle::world_offset(actor, e.offset);
-                        if let Some((floor, water)) = particle::ground_heights(actor, position) {
+                        let (mut position, yaw) = character.model_world_offset(e.offset);
+                        if let Some((floor, water)) = character.ground_heights(position) {
                             position[1] = water.unwrap_or(floor);
                             // FZ 817BD21C rebuilds ground orientation from the
                             // root's projected forward X. 817BCBE8 negates it
@@ -184,7 +186,7 @@ impl Effects {
                         }
                     }
                     (7, 4021) => {
-                        if let Some(parent) = particle::parent(actor) {
+                        if let Some(parent) = character.particle_parent() {
                             let yaw = read(actor, 4076);
                             // FZ 817BC960 follows the root with a local offset.
                             // 817BCA7C uses its negated forward X as yaw in radians.
@@ -235,7 +237,8 @@ impl Effects {
             (usize::from(phase == 2), usize::from(phase >= 2))
         };
         unsafe {
-            let Some(parent) = particle::parent(actor) else {
+            let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent)
+            else {
                 return;
             };
             for (hand, joint) in BLADE_JOINTS.into_iter().enumerate() {
@@ -271,10 +274,12 @@ impl Effects {
             return;
         }
         unsafe {
-            if let Some(matrix) = particle::joint_matrix(actor, u32::from(BLADE_JOINTS[0])) {
+            if let Some(position) = Character::from_raw(actor)
+                .and_then(|c| c.direct_joint_position(u32::from(BLADE_JOINTS[0])))
+            {
                 self.bank().emit(
                     SHARPEN_SPARK + (particle::random_u32() % 3) as usize,
-                    Anchor::World(read(matrix, 48), read(actor, 4076)),
+                    Anchor::World(position, read(actor, 4076)),
                 );
             }
         }
@@ -290,7 +295,10 @@ impl Effects {
             return;
         }
         unsafe {
-            let Some(parent) = particle::parent(actor) else { return };
+            let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent)
+            else {
+                return;
+            };
             // FZ type 18 alternates nodes 14/18 over its four subparticles
             // and repeats the 0..14 timeline while the blade polish is live.
             for (joint, mask) in BLADE_JOINTS.into_iter().zip([0b0101, 0b1010]) {
@@ -316,7 +324,7 @@ pub(super) unsafe fn evade(actor: u32) {
     }
     unsafe {
         // FZ 811EE130 follows the scene root with an offset in its local pose.
-        if let Some(parent) = particle::parent(actor) {
+        if let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent) {
             PARTICLES.emit(
                 0,
                 Anchor::JointYaw {

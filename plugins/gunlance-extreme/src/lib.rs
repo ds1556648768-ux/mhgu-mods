@@ -49,7 +49,7 @@ unsafe fn write<T: Copy>(actor: u32, offset: u32, value: T) {
 
 #[cfg(target_arch = "arm")]
 unsafe fn active(actor: u32) -> bool {
-    use mhgu_sdk::weapon::style::{hunter, selected};
+    use mhgu_sdk::{hunter, weapon::style::selected};
     unsafe {
         hunter::local() == Some(actor)
             && hunter::is_quest(actor)

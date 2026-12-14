@@ -1,10 +1,14 @@
 //! Motion banks, encode/decode routing, weapon socket attachment, directional roll, and wg15 nozzle gimmick.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
-use mhgu_sdk::weapon::style::{
-    PASS,
-    action::{self, NO_MOTION},
+use mhgu_sdk::{
+    character::Character,
     hunter,
-    part_motion::{Clip, Motions, Pose, Socket},
+    motion::MotionFrame,
+    weapon::style::{
+        PASS,
+        action::{self, NO_MOTION},
+        part_motion::{Clip, Motions, Pose, Socket},
+    },
 };
 use mhxr_sdk::motion::{DrawnRoll, MotionBanks, PRIVATE};
 
@@ -67,7 +71,7 @@ pub extern "C" fn finish_ground_motion(slot: u16, phase: u8, motion: u32) -> boo
 }
 
 pub unsafe fn current_clip(actor: u32) -> Option<u16> {
-    unsafe { BANKS.decode(actor, action::packed_motion(actor)) }
+    unsafe { BANKS.decode(actor, Character::from_raw(actor)?.packed_motion()) }
 }
 
 /// wg15 weapon hatch/nozzle clip:
@@ -126,7 +130,7 @@ fn nlerp4(a: [f32; 4], mut b: [f32; 4], t: f32) -> [f32; 4] {
 }
 
 /// The visual socket and live HTS must change hands on the same body frame.
-pub fn right_hand(clip: u16, mf: action::MotionFrame) -> bool {
+pub fn right_hand(clip: u16, mf: MotionFrame) -> bool {
     mf.blend <= 0.0
         && match clip {
             1402 => (36.0..SWEEP_CATCH).contains(&mf.frame),
@@ -154,7 +158,7 @@ extern "C" fn socket(pose: Pose, _part_frame: f32, _part_blend: f32) -> Socket {
     const O_RIGHT: [f32; 3] = [-3.0, -2.0, -7.0];
     const Q_RIGHT: [f32; 4] = [-0.212631, 0.212631, -0.674380, 0.674380];
 
-    let mf = unsafe { action::MotionFrame::sample(pose.actor) };
+    let mf = unsafe { MotionFrame::sample(pose.actor) };
     // Always sample the EXACT rendered body playhead (`mf.frame`, actor + 1280) that GU uses to pose
     // the hunter skeleton — using `mf.next` jumped 2 frames early before the hands actually met on `1402`!
     let live_frame = mf.frame;

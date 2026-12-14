@@ -7,9 +7,12 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
 };
-use mhgu_sdk::weapon::style::{
-    action, hunter,
-    remote::{self, Sheathe},
+use mhgu_sdk::{
+    hunter,
+    weapon::style::{
+        action,
+        remote::{self, Sheathe},
+    },
 };
 
 mod position;

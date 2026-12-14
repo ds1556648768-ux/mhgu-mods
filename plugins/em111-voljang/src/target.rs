@@ -3,7 +3,7 @@ use crate::with_state;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 // 82573BA0 perception row 0: outer 5000, upper +1000, lower -1200, half-angle 0x2AAB (~60 deg).

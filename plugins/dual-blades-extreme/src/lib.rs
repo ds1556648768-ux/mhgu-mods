@@ -53,7 +53,7 @@ fn local_actor() -> Option<u32> {
         return None;
     }
     unsafe {
-        let actor = mhgu_sdk::weapon::style::hunter::local()?;
+        let actor = mhgu_sdk::hunter::local()?;
         (read::<u32>(actor, 0) == forge::mem::text_addr() + 0x174f2b4).then_some(actor)
     }
 }

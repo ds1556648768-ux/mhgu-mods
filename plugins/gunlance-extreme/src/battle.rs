@@ -12,13 +12,15 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
+    combat::melee,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::{
         Element,
         style::{
             ActionRequest, Input, NATIVE_ACTION, PASS,
-            action::{self, Attack, MotionFrame, command::CommandSet, melee},
-            hunter,
+            action::{self, Attack, command::CommandSet},
             input::{
                 DeferredAttack, Pad, PadButton, attack_buttons_pressed, attack_chord_pressed,
                 attack_chord_with_shoulder, attack_combo_pending,

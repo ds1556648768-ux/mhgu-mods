@@ -1,5 +1,5 @@
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
+use mhgu_sdk::{hunter::Hunter, sound::Bank, weapon::style::feedback::PadBank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_ls\\blade"),
@@ -28,22 +28,30 @@ pub(super) unsafe fn update(
 }
 
 pub(super) unsafe fn blade(actor: u32, cue: u8) {
-    unsafe { BANKS[0].play(actor, cue) }
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, cue);
+    }
 }
 pub(super) unsafe fn blade_at(actor: u32, cue: u8, position: [f32; 3]) {
-    unsafe { BANKS[0].play_at(actor, cue, position) }
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter_at(hunter, cue, position);
+    }
 }
 
 pub(super) unsafe fn common(actor: u32, cue: u8) {
-    unsafe { BANKS[1].play(actor, cue) }
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[1].play_hunter(hunter, cue);
+    }
 }
 
 pub(super) unsafe fn weapon(actor: u32, cue: u8) {
-    unsafe { BANKS[2].play(actor, cue) }
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[2].play_hunter(hunter, cue);
+    }
 }
 
 pub(super) unsafe fn release(actor: u32, tier: u8, position: [f32; 3]) {
-    unsafe {
-        BANKS[0].play_at(actor, 10 + tier, position);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter_at(hunter, 10 + tier, position);
     }
 }

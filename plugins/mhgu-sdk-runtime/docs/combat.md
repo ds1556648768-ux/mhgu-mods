@@ -18,7 +18,7 @@
 
 在选中并已注册控制器的风格中，同次采样的实体面键优先于触屏特殊攻击。SDK 在 GU `27EBBC` 清除冲突的队列项 79，GU `27CA28` 继续解析实体特殊攻击键和单独的触屏输入。普通风格沿用 GU 的输入优先级。[穿龙棍输入回放](../../tonfa/tests/verify_port.py)
 
-刀身判定可使用 [first_impact](../../../crates/mhgu-sdk/src/weapon/style/action/melee.rs) 登记一次本地怪物接触回调，取得 GU 结算的有效肉质。运行时按猎人、左右刀身、当前动作和本次判定序号匹配，重交判定或退出动作时释放该次监听。
+刀身判定可使用 [first_impact](../../../crates/mhgu-sdk/src/combat/melee.rs) 登记一次本地怪物接触回调，取得 GU 结算的有效肉质。运行时按猎人、左右刀身、当前动作和本次判定序号匹配，重交判定或退出动作时释放该次监听。
 
 内容插件可通过 [StyleRulesV4](../../../crates/mhgu-sdk/src/weapon/style/rules.rs) 登记格挡半角、公共动作结束条件、弹刀与状态栏技能适用性回调（覆盖 GU `4D0788`）。技能页按所查看装备的风格调用此回调，GU 复制装备到状态页时保留已登记的技能显示规则。
 

@@ -3,7 +3,7 @@ use super::{gu, guild, inventory, profile, resource, set};
 use crate::weapon::records;
 use core::sync::atomic::{AtomicU16, Ordering};
 use mhgu_sdk::weapon::EquipmentModel;
-use mhgu_sdk::weapon::style::hunter;
+use mhgu_sdk::{character::Character, hunter};
 
 mod part_motion;
 mod parts;
@@ -289,7 +289,9 @@ unsafe fn hit_joint(actor: u32, joint: i32) -> u32 {
         if part == 0 || read(part + 48) != actor || read(part + 240) == 0 {
             return 0;
         }
-        mhgu_sdk::weapon::style::particle::joint_matrix(part, joint as u32 & 0xff).unwrap_or(0)
+        Character::from_raw(part)
+            .and_then(|c| c.direct_joint_matrix_addr(joint as u32 & 0xff))
+            .unwrap_or(0)
     }
 }
 

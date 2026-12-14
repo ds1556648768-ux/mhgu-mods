@@ -10,6 +10,8 @@ doctest = false
 
 [dependencies]
 libm = "0.2"
-mhgu-forge = "1.5.0"
 mhgu-sdk = { path = "../../crates/mhgu-sdk" }
 mhfz-sdk = { path = "../../crates/mhfz-sdk" }
+
+[target.'cfg(all(target_arch = "arm", target_endian = "little"))'.dependencies]
+mhgu-forge = "1.5.0"

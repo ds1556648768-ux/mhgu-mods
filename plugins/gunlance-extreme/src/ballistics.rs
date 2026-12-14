@@ -2,11 +2,15 @@
 use crate::{WEAPON, native, program, read, shell};
 use alloc::vec::Vec;
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
+    combat::{
+        collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
+        melee,
+    },
+    hunter, particle,
     sync::Shared,
     weapon::{
         Element,
-        style::{action::melee, hunter, particle, remote::Roster, world_contact},
+        style::{remote::Roster, world_contact},
     },
 };
 

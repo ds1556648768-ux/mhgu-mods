@@ -1,5 +1,5 @@
 use mhfz_sdk::sound::Clock;
-use mhgu_sdk::weapon::style::{feedback::PadBank, sound::Bank};
+use mhgu_sdk::{hunter::Hunter, sound::Bank, weapon::style::feedback::PadBank};
 
 static BANKS: [Bank; 3] = [
     Bank::new(c"sound\\se\\pl\\frontier_sa\\blade"),
@@ -28,18 +28,20 @@ pub(super) unsafe fn update(
 }
 
 pub unsafe fn sheathe(actor: u32) {
-    unsafe {
-        BANKS[0].play(actor, 2);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter(hunter, 2);
     }
 }
 
 pub(super) unsafe fn effect(actor: u32, bank: usize, cue: u8) {
-    unsafe { BANKS[bank].play(actor, cue) };
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[bank].play_hunter(hunter, cue);
+    }
 }
 
 pub(super) unsafe fn phial_burst(actor: u32, cue: u8, center: [f32; 3]) {
-    unsafe {
-        BANKS[0].play_at(actor, 1, center);
-        BANKS[1].play_at(actor, cue, center);
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        BANKS[0].play_hunter_at(hunter, 1, center);
+        BANKS[1].play_hunter_at(hunter, cue, center);
     }
 }

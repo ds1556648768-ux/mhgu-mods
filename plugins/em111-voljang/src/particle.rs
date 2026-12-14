@@ -5,8 +5,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
+    particle::{self, Anchor},
     sync::Shared,
-    weapon::style::particle::{self, Anchor},
 };
 
 static LIVE: Shared<BTreeMap<u32, u32>> = Shared::new(BTreeMap::new());
@@ -97,7 +97,7 @@ pub fn emit_joint(
     if !ctx.in_active_area() {
         return;
     }
-    if let Some(parent) = unsafe { particle::parent(ctx.actor_address()) } {
+    if let Some(parent) = ctx.character().particle_parent() {
         unsafe {
             EFFECTS.emit(
                 route,
@@ -113,7 +113,8 @@ pub fn emit_joint(
 
 /// Probe the floor below `pos + (0, lift, 0)` (Vita `ground200` uses `lift = 200.0`).
 pub fn ground_y(ctx: &MonsterContext<'_>, pos: [f32; 3], lift: f32) -> f32 {
-    ctx.floor_at([pos[0], pos[1] + lift, pos[2]])
+    ctx.character()
+        .floor_at([pos[0], pos[1] + lift, pos[2]])
         .unwrap_or_else(|| ctx.ground_height())
 }
 
@@ -127,13 +128,13 @@ pub fn joint_world_offset(
     joint: u16,
     local: [f32; 3],
 ) -> Option<[f32; 3]> {
-    let m = ctx.joint_transform(joint)?;
+    let m = ctx.character().joint_transform(joint)?;
     Some(particle::transform_offset(&m, local))
 }
 
 /// Vita `8116F644`: derive `[pitch, yaw, 0]` from bone matrix forward axis `(m[8], m[9], m[10])`.
 pub fn joint_forward_angles(ctx: &MonsterContext<'_>, joint: u16) -> Option<[u16; 3]> {
-    let m = ctx.joint_transform(joint)?;
+    let m = ctx.character().joint_transform(joint)?;
     let dir = Bearing::between_xz((0.0, 0.0), (m[8], m[10]));
     let pitch = Bearing::between_xz((0.0, 0.0), (-m[9], dir.distance)).yaw;
     Some([pitch.units(), dir.yaw.units(), 0])

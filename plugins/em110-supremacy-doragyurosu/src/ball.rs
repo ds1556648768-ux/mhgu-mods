@@ -5,7 +5,8 @@ use crate::{BASE, port::*};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct Ball {
@@ -25,7 +26,7 @@ impl Ball {
             return;
         }
         let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
-        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.joint_position(joint as u16));
+        let claws = [JOINT_12, JOINT_22].map(|joint| ctx.character().joint_position(joint as u16));
         for position in claws.into_iter().flatten() {
             let floor = crate::combat::at_floor(ctx, position);
             unsafe { EFFECTS.emit(FX_COMMON_BALL_LAUNCH, Anchor::World(floor, 0)) };
@@ -116,7 +117,7 @@ impl Ball {
                 self.launch[1] + vertical * p_cos - depth * p_sin,
                 self.launch[2] + forward * y_cos,
             ];
-            if let Some(floor) = ctx.floor_at(position)
+            if let Some(floor) = ctx.character().floor_at(position)
                 && position[1] < floor
             {
                 position[1] = floor;

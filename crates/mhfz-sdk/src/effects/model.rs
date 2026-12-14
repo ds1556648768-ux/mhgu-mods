@@ -1,7 +1,7 @@
 //! Adapt Frontier model-particle draws to GU 1.4.
 
 use core::ffi::c_void;
-use mhgu_sdk::weapon::style::particle::{self, DrawModel, ModelRenderer};
+use mhgu_sdk::particle::{self, DrawModel, ModelRenderer};
 
 #[path = "wide.rs"]
 mod wide;

@@ -1,10 +1,14 @@
 use crate::native;
 use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
 use mhgu_sdk::equipment_effect::part_fx;
-use mhgu_sdk::weapon::style::{
-    PASS, action, hunter,
-    input::{Pad, PadButton, attack_chord_held, attack_chord_with_shoulder},
-    movement,
+use mhgu_sdk::{
+    hunter,
+    motion::MotionFrame,
+    weapon::style::{
+        PASS, action,
+        input::{Pad, PadButton, attack_chord_held, attack_chord_with_shoulder},
+        movement,
+    },
 };
 
 const PRIVATE: u32 = 0x1_0000;
@@ -109,7 +113,7 @@ unsafe fn reload_fold(actor: u32) -> Option<f32> {
         {
             return None;
         }
-        let sample = action::MotionFrame::sample(actor);
+        let sample = MotionFrame::sample(actor);
         if sample.blend > 0. { return None; }
         let keys = if clip == 1404 { &HINGES[..120] } else { &HINGES[120..] };
         let (mut start, mut from) = (0., 0.);
@@ -178,7 +182,7 @@ unsafe fn guard_entry(actor: u32, variant: u32) -> u32 {
 
 pub(super) unsafe fn finish_guard_raise(actor: u32) {
     unsafe {
-        if action::MotionFrame::sample(actor).complete()
+        if MotionFrame::sample(actor).complete()
             && source(actor, crate::read(actor, 1204)) == Some(RAISE_SHIELD)
         {
             play(actor, GUARD_POSE, 0, 2);

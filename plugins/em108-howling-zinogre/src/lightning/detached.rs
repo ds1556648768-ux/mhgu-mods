@@ -37,7 +37,7 @@ pub(crate) const fn marked(frame: u32) -> bool {
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, elapsed: f32) {
     let root = || ctx.simulation_position();
     let joint = |bone: i16| {
-        let mut p = ctx.joint_position(bone as u16)?;
+        let mut p = ctx.character().joint_position(bone as u16)?;
         // Each callback reads actor+1800; it does not raycast at the joint.
         p[1] = ctx.ground_height();
         Some(p)

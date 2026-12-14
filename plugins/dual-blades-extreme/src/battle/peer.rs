@@ -92,7 +92,7 @@ impl Battle {
             let Some(step) = program::step(state, cursor.time.step) else {
                 return;
             };
-            let sample = action::MotionFrame::sample(actor);
+            let sample = MotionFrame::sample(actor);
             let wrapped = cursor.time.observe(sample.frame, sample.blend * 0.5);
             let finished = if step.op == 3 && step.until != 0 {
                 step.reached_frame(sample.frame)
@@ -128,7 +128,7 @@ unsafe extern "C" fn observe(local: u32) {
                 drawn,
                 current.0 == action::GROUP && !matches!(custom, Some(SPRINT | BRAKE)),
             );
-            let visible = drawn && mhgu_sdk::weapon::style::hunter::visible_to(actor, local);
+            let visible = drawn && mhgu_sdk::hunter::visible_to(actor, local);
             b.effects.sharpen_glint(
                 actor,
                 visible && b.polish.active(),

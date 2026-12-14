@@ -15,11 +15,13 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
+    combat::melee,
+    hunter,
+    motion::MotionFrame,
     sync::Shared,
     weapon::style::{
         self, ActionRequest, Input, NATIVE_ACTION, PASS,
-        action::{self, MotionFrame, command::CommandSet, melee},
-        hunter,
+        action::{self, command::CommandSet},
         input::{DeferredAttack, PadButton},
         movement,
         remote::{self, PeerStates, Roster},

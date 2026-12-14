@@ -1,8 +1,8 @@
 use crate::port;
 use alloc::vec::Vec;
 use mhgu_sdk::{
+    particle::{self, Anchor},
     sync::Shared,
-    weapon::style::particle::{self, Anchor},
 };
 
 struct UnitScratch {

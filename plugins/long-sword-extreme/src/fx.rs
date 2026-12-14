@@ -4,13 +4,12 @@ use crate::{
     read,
 };
 use mhfz_sdk::effects::{self, MotionEvent};
-use mhgu_sdk::weapon::style::hunter;
 use mhgu_sdk::{
+    character::Character,
     geometry::Angle,
-    weapon::style::{
-        action,
-        particle::{self, Anchor, Bank, TrackedUnits},
-    },
+    hunter,
+    particle::{self, Anchor, Bank, TrackedUnits},
+    weapon::style::action,
 };
 
 static PARTICLES: Bank = Bank::new(c"effect\\frontier_ls\\particles", ROUTES);
@@ -96,10 +95,13 @@ impl DashCharge {
         }
         unsafe {
             // Do not start the attached emitters with GU's unmapped-joint root fallback.
-            if particle::joint_matrix(actor, 8).is_none() {
+            let Some(character) = Character::from_raw(actor) else {
+                return;
+            };
+            if character.direct_joint_matrix_addr(8).is_none() {
                 return;
             }
-            let Some(parent) = particle::parent(actor) else {
+            let Some(parent) = character.particle_parent() else {
                 return;
             };
             let units = &DASH_CHARGE_UNITS[self.slot.0];
@@ -149,7 +151,9 @@ impl DashSlash {
         if !unsafe { hunter::in_displayed_area(actor) } {
             return;
         }
-        if let Some(parent) = unsafe { particle::parent(actor) } {
+        if let Some(parent) =
+            unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+        {
             unsafe {
                 DASH_SLASH_UNITS[self.slot.0].emit_layers(
                     &PARTICLES,
@@ -232,7 +236,8 @@ impl Stab {
                 ];
                 Anchor::RotatedWorld(pos, [pitch, yaw, 0])
             } else {
-                let Some(parent) = particle::parent(actor) else {
+                let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent)
+                else {
                     return;
                 };
                 // Clips 1428/1429 keep the right wrist (8). Match FZ 81FD41C0 (a8 = 1):
@@ -298,7 +303,8 @@ pub(super) unsafe fn joint(actor: u32, joint: i16, route: usize) {
     if !unsafe { hunter::in_displayed_area(actor) } {
         return;
     }
-    if let Some(parent) = unsafe { particle::parent(actor) } {
+    if let Some(parent) = unsafe { Character::from_raw(actor).and_then(Character::particle_parent) }
+    {
         unsafe {
             PARTICLES.emit(
                 route,
@@ -362,7 +368,8 @@ pub(super) unsafe fn dash_ground(actor: u32, charged: bool, sound_due: bool) -> 
             read(actor, 68),
             z + 120. * sin - 40. * cos,
         ];
-        let Some((_, water)) = particle::ground_heights(actor, pos) else {
+        let Some((_, water)) = Character::from_raw(actor).and_then(|c| c.ground_heights(pos))
+        else {
             return false;
         };
         if water.is_some_and(|surface| surface >= pos[1] - 18.) {
@@ -377,7 +384,7 @@ pub(super) unsafe fn dash_ground(actor: u32, charged: bool, sound_due: bool) -> 
 }
 
 pub(super) unsafe fn bone(actor: u32, id: u32) -> Option<[f32; 16]> {
-    unsafe { particle::joint_matrix(actor, id).map(|matrix| read(matrix, 0)) }
+    unsafe { Character::from_raw(actor) }?.direct_joint_transform(id)
 }
 
 unsafe fn forward_anchor(actor: u32, height: f32, distance: f32) -> Anchor {
@@ -404,7 +411,7 @@ pub(super) unsafe fn discharge(actor: u32, tier: usize, yaw: u16) {
             y,
             hand[2] + cos * crate::program::DISCHARGE_REACH,
         ];
-        if let Some((_, Some(h))) = particle::ground_heights(actor, pos) {
+        if let Some((_, Some(h))) = Character::from_raw(actor).and_then(|c| c.ground_heights(pos)) {
             if y - 18. <= h {
                 pos[1] = h + 5.;
             }
@@ -424,7 +431,7 @@ pub(super) unsafe fn motion_events(
     slot: Slot,
     trail: &mut crate::trail::History,
     clip: u16,
-    sample: mhgu_sdk::weapon::style::action::MotionFrame,
+    sample: mhgu_sdk::motion::MotionFrame,
 ) {
     const ROWS: &[[u8; 18]] = include_bytes!("../target/assets/effects/motion_fx.bin")
         .as_chunks::<18>()
@@ -463,7 +470,10 @@ unsafe fn motion_event(
             trail.swing(slot, actor, 2. * (f32::from(selector) + 2.));
             return;
         }
-        let yaw = read::<u16>(actor, 4076);
+        let Some(character) = Character::from_raw(actor) else {
+            return;
+        };
+        let yaw = character.model_yaw();
         // w07 nodes 5, 8 and 10 map to the left leg, right leg and weapon-side hand.
         let joint_id = match node {
             0 => None,
@@ -473,7 +483,7 @@ unsafe fn motion_event(
             _ => return,
         };
         if kind == 3 {
-            if let Some(parent) = particle::parent(actor) {
+            if let Some(parent) = character.particle_parent() {
                 PARTICLES.emit(
                     15 + usize::from(selector),
                     Anchor::JointPose {
@@ -486,7 +496,7 @@ unsafe fn motion_event(
             return;
         }
         let (mut position, rotation) = if let Some(joint_id) = joint_id {
-            let Some(m) = bone(actor, joint_id) else {
+            let Some(m) = character.direct_joint_transform(joint_id) else {
                 return;
             };
             (
@@ -498,7 +508,7 @@ unsafe fn motion_event(
                 },
             )
         } else {
-            let (position, _) = particle::world_offset(actor, offset);
+            let (position, _) = character.model_world_offset(offset);
             (
                 position,
                 [
@@ -514,7 +524,7 @@ unsafe fn motion_event(
         };
         let mut wet = false;
         if matches!(kind, 1 | 5) {
-            if let Some((floor, water)) = particle::ground_heights(actor, position) {
+            if let Some((floor, water)) = character.ground_heights(position) {
                 position[1] = water.unwrap_or(floor);
                 wet = water.is_some();
             } else if kind == 1 {
@@ -615,7 +625,7 @@ pub(super) unsafe fn spirit_full(actor: u32) {
         return;
     }
     unsafe {
-        if let Some(parent) = particle::parent(actor) {
+        if let Some(parent) = Character::from_raw(actor).and_then(Character::particle_parent) {
             let anchor = Anchor::Joint {
                 parent,
                 joint: 2,

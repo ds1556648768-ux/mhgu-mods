@@ -3,10 +3,8 @@ use super::Subscribers;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     combat::collision::{attack::AttackScene, hurt::HurtScene},
-    weapon::style::{
-        hunter,
-        world_contact::{self, AttackPass, CutPriority, Expand, HurtObserver, HurtPass},
-    },
+    hunter,
+    weapon::style::world_contact::{self, AttackPass, CutPriority, Expand, HurtObserver, HurtPass},
 };
 
 static SERVICE: world_contact::Service = world_contact::Service(bind);

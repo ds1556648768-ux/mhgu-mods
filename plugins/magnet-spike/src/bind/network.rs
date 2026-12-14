@@ -1,9 +1,11 @@
 use super::{BIND_DURATION, Contest, Meter, program};
 use alloc::vec::Vec;
 use mhgu_sdk::{
+    character::Character,
     combat::collision::hurt::{GroundHold, HurtScene, MonsterSpawn},
+    hunter,
     weapon::style::{
-        action, hunter, movement,
+        action, movement,
         remote::{self, MonsterCommand, MonsterExchange, PLAYER_COUNT, Roster},
     },
 };
@@ -430,7 +432,11 @@ impl Network {
                     .iter()
                     .any(|meter| meter.spawn == request.ticket.spawn && meter.ready());
                 // The position packet can follow the landing action as well.
-                let origin = unsafe { movement::position(peer.actor) };
+                let origin = unsafe {
+                    Character::from_raw(peer.actor)
+                        .expect("live hunter")
+                        .position()
+                };
                 let distance_squared = origin
                     .into_iter()
                     .zip(request.center)

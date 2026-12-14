@@ -75,7 +75,7 @@ pub(super) unsafe fn emit(
                 Some(0..=2 | 5..=18 | 29..=32 | 37..=39 | 54..=58 | 64 | 68 | 69)
             ) {
                 let impact = if source == 247 { counter_impact } else { blade_impact };
-                mhgu_sdk::weapon::style::action::melee::first_impact(player, 0, impact);
+                mhgu_sdk::combat::melee::first_impact(player, 0, impact);
             }
         }
         shape_override

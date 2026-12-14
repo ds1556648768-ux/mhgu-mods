@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::{context::MonsterContext, world::WorldAttack},
-    weapon::style::{particle::Anchor, sound::random_u32},
+    particle::Anchor,
+    scene::random_u32,
 };
 
 pub struct Beam {
@@ -49,7 +50,7 @@ impl Beam {
         if !ctx.in_active_area() || elapsed >= 2. * life as f32 {
             return;
         }
-        let Some(origin) = ctx.joint_position(joint as u16) else {
+        let Some(origin) = ctx.character().joint_position(joint as u16) else {
             return;
         };
         let mut beam = Self {
@@ -89,7 +90,8 @@ impl Beam {
         route: usize,
     ) {
         let yaw = if self.clip == 156 {
-            ctx.joint_transform(self.joint)
+            ctx.character()
+                .joint_transform(self.joint)
                 .filter(|m| m[8] * m[8] + m[10] * m[10] > f32::EPSILON)
                 .map(|m| Bearing::between_xz((0., 0.), (m[8], m[10])).yaw)
                 .unwrap_or_else(|| Angle::from_units(ctx.yaw()))
@@ -166,7 +168,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
         beam.cancel(ctx);
         return;
     }
-    let Some(origin) = ctx.joint_position(beam.joint) else {
+    let Some(origin) = ctx.character().joint_position(beam.joint) else {
         beam.cancel(ctx);
         return;
     };

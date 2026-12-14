@@ -818,7 +818,7 @@ unsafe fn sample_actor_state(actor: u32) -> (u8, bool, u32, bool) {
     let role: u8 = unsafe { read(actor + 5064) };
     let vtable: u32 = unsafe { read(actor) };
     let is_quest = if vtable != 0 && unsafe { read::<u32>(vtable + 20) } != 0 {
-        unsafe { mhgu_sdk::weapon::style::hunter::is_quest(actor) }
+        unsafe { mhgu_sdk::hunter::is_quest(actor) }
     } else {
         false
     };

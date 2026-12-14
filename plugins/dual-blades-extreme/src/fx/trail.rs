@@ -6,12 +6,12 @@ use mhfz_sdk::{
     sync::Shared,
     trail::{self, Blade, Sample},
 };
-use mhgu_sdk::weapon::style::{action::melee, particle};
+use mhgu_sdk::{character::Character, combat::melee};
 unsafe fn sample_blade(actor: u32, hand: usize, joint: u8) -> Option<Blade> {
     unsafe {
         let tip_z = melee::equipped_tip(actor, hand, joint)?;
-        let matrix = particle::joint_matrix(actor, u32::from(joint))?;
-        Blade::from_pose(&read(matrix, 0), 15., tip_z)
+        let matrix = Character::from_raw(actor)?.direct_joint_transform(u32::from(joint))?;
+        Blade::from_pose(&matrix, 15., tip_z)
     }
 }
 

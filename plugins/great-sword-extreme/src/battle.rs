@@ -15,15 +15,22 @@ use mhfz_sdk::{
     sprint,
 };
 use mhgu_sdk::weapon::controller::ExitReason;
-use mhgu_sdk::weapon::style::{
-    ActionRequest, Input, NATIVE_ACTION, PASS, action,
-    action::{
-        MotionFrame,
-        command::{BufferedCommand, CommandInput, CommandSet, MAX_COMMAND_FRAME},
+use mhgu_sdk::{
+    combat::melee,
+    motion::MotionFrame,
+    weapon::style::{
+        ActionRequest, Input, NATIVE_ACTION, PASS,
+        action::{
+            self,
+            command::{BufferedCommand, CommandInput, CommandSet, MAX_COMMAND_FRAME},
+        },
+        guard,
+        input::{
+            Buttons, PadButton, attack_chord_pressed, attack_chord_with_shoulder,
+            attack_combo_pending,
+        },
+        movement,
     },
-    guard,
-    input::{Buttons, PadButton, attack_chord_pressed, attack_chord_with_shoulder, attack_combo_pending},
-    movement,
 };
 pub(super) const DASH: u8 = 200;
 const DASH_SLOT: u16 = action::slot(DASH);
@@ -204,8 +211,8 @@ pub(super) unsafe fn local(p: u32) -> bool {
         if p == 0 || read::<u32>(p, 0) != forge::mem::text_addr() + 0x1749a88 {
             return false;
         }
-        mhgu_sdk::weapon::style::hunter::local() == Some(p)
-            && mhgu_sdk::weapon::style::hunter::equipped_weapon(p) == Some(0)
+        mhgu_sdk::hunter::local() == Some(p)
+            && mhgu_sdk::hunter::equipped_weapon(p) == Some(0)
             && mhgu_sdk::weapon::style::selected(0) == Some(crate::STYLE_ID)
     }
 }
@@ -682,10 +689,10 @@ impl Battle {
     ) -> bool {
         unsafe {
             let state = self.cursor.state;
-            self.deflected |= action::melee::take_deflection(p);
+            self.deflected |= melee::take_deflection(p);
             if self.deflected && action::transition_to(p, action::GROUP, action::slot(DEFLECTION)) {
                 self.level = 0;
-                action::melee::clear_hitstop(p);
+                melee::clear_hitstop(p);
                 self.begin(p, DEFLECTION);
                 return true;
             }

@@ -7,7 +7,7 @@ use mhgu_sdk::{
     combat::collision::scene_frames,
     geometry::Bearing,
     monster::context::MonsterContext,
-    weapon::style::particle::{self, Anchor},
+    particle::{self, Anchor},
 };
 
 #[derive(Default)]
@@ -34,8 +34,8 @@ impl Light {
             let mut parent = None;
             self.children
                 .advance(delta, self.tracks, self.lifetime, |child| {
-                    let Some(parent) = *parent
-                        .get_or_insert_with(|| unsafe { particle::parent(ctx.actor_address()) })
+                    let Some(parent) =
+                        *parent.get_or_insert_with(|| ctx.character().particle_parent())
                     else {
                         return;
                     };
@@ -110,7 +110,7 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
         if !(first..end).contains(&stamp) {
             return;
         }
-        let Some(parent) = (unsafe { particle::parent(ctx.actor_address()) }) else {
+        let Some(parent) = ctx.character().particle_parent() else {
             return;
         };
         let anchor = Anchor::Joint {
@@ -207,6 +207,7 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
                 && let Some(mut p) = super::joint_at_simulation_root(ctx, JOINT_26)
             {
                 p[1] = ctx
+                    .character()
                     .floor_at(ctx.simulation_position())
                     .unwrap_or_else(|| ctx.ground_height());
                 super::fx(ctx, route, p, 1.);
@@ -219,7 +220,7 @@ pub(crate) fn sample_lights(ctx: &MonsterContext<'_>, frame: f32) {
 
 fn anchor(ctx: &MonsterContext<'_>, row: &MotionEffect) -> Option<Anchor> {
     if row.flags & 2 != 0 {
-        let parent = unsafe { particle::parent(ctx.actor_address()) }?;
+        let parent = ctx.character().particle_parent()?;
         return Some(Anchor::Joint {
             parent,
             joint: row.joint as i16,
@@ -230,10 +231,13 @@ fn anchor(ctx: &MonsterContext<'_>, row: &MotionEffect) -> Option<Anchor> {
         let [x, _, z] = ctx.simulation_position();
         return Some(Anchor::World([x, ctx.ground_height(), z], 0));
     }
-    let m = ctx.joint_transform(row.joint)?;
+    let m = ctx.character().joint_transform(row.joint)?;
     let mut pos = particle::transform_offset(&m, row.offset);
     if row.flags & 8 != 0 {
-        pos[1] = ctx.floor_at(pos).unwrap_or_else(|| ctx.ground_height());
+        pos[1] = ctx
+            .character()
+            .floor_at(pos)
+            .unwrap_or_else(|| ctx.ground_height());
     }
     // 0x80 derives direction from the joint's forward axis at birth.
     let dir = Bearing::between_xz((0., 0.), (m[8], m[10]));

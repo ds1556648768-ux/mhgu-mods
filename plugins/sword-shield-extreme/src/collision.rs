@@ -6,7 +6,8 @@ use mhfz_sdk::combat::{HitWindow, attacker_hitstop};
 use mhgu_sdk::{
     combat::collision::{CachedHitShape, ContactPool},
     geometry::Angle,
-    weapon::style::{action::Attack, particle, remote::PLAYER_COUNT},
+    hunter,
+    weapon::style::{action::Attack, remote::PLAYER_COUNT},
 };
 
 const SPRINT_SLASH_FINISH_HIT: u16 = 221;
@@ -83,7 +84,7 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         if shield {
             mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(actor, &attack, row.stun, hitstop);
         } else if attack.submit_with_hitstop(actor, hitstop) && aerial_finisher {
-            mhgu_sdk::weapon::style::action::melee::first_impact(actor, 0, finisher_impact);
+            mhgu_sdk::combat::melee::first_impact(actor, 0, finisher_impact);
         }
     }
 }
@@ -133,7 +134,7 @@ pub unsafe fn launch_art(actor: u32, index: usize, tier: u32, power: u16) {
 
 unsafe fn spawn(actor: u32, index: usize, power: u16, ring_reach: Option<f32>) {
     unsafe {
-        let (origin, yaw) = particle::world_offset(actor, [0., program::WAVE_HEIGHT, 0.]);
+        let (origin, yaw) = hunter::world_offset(actor, [0., program::WAVE_HEIGHT, 0.]);
         let shape = if let Some(reach) = ring_reach {
             fx::round_force(origin, reach);
             &RING_SHAPE

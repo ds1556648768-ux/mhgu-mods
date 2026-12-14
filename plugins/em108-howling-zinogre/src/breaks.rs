@@ -53,7 +53,7 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId) {
         // 81B36BF2 clears the flag on the 108 -> 112 transition. The
         // species' control sequence owns this cursor, not GU's action phase.
         (10, 69) => match sound::active_clip(ctx) {
-            Some(108) => !ctx.motion_ended(),
+            Some(108) => !ctx.character().motion_ended(),
             Some(112) => false,
             _ => true,
         },

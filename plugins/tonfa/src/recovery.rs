@@ -1,4 +1,4 @@
-use mhgu_sdk::weapon::style::{action, movement};
+use mhgu_sdk::{character::Character, weapon::style::movement};
 
 // FZ 81804996 / 818052F6 and the other fixed-air callers pass (26, 26)
 // to 81ECF2A8 after a 16-tick lockout. GU uses two motion units per FZ tick.
@@ -55,7 +55,8 @@ impl Recovery {
             let vtable = (actor as *const *const usize).read();
             let motion: unsafe extern "C" fn(u32, u16) -> u32 =
                 core::mem::transmute(vtable.add(192 / 4).read());
-            let clip = motion(actor, action::packed_motion(actor));
+            let character = Character::from_raw(actor).expect("live hunter");
+            let clip = motion(actor, character.packed_motion());
             if phase == 2 {
                 if short {
                     // FZ 81813A2A keeps (26, 26) after touchdown. Its
@@ -63,14 +64,14 @@ impl Recovery {
                     return ready
                         && clip == 48
                         && ((actor + 11988) as *const u8).read() != 0
-                        && action::MotionFrame::sample(actor).frame < 20.;
+                        && character.motion_sample() < 20.;
                 }
                 // FZ 817CD4E6 keeps motions 206/209 eligible for their first
                 // 26 ticks. GU 2BA82C and 2BBC1C play 1006/1009 on touchdown.
                 return matches!((slot, clip), (4 | 8 | 67, 1006) | (5, 1009))
-                    && action::MotionFrame::sample(actor).frame < 52.;
+                    && character.motion_sample() < 52.;
             }
-            let height = movement::position(actor)[1] - ((actor + 4336) as *const f32).read();
+            let height = character.position()[1] - ((actor + 4336) as *const f32).read();
             if height <= 0. || ((actor + 9477) as *const u8).read() != 2 {
                 return false;
             }

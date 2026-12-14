@@ -12,8 +12,10 @@ mod motion_bank;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub use motion_bank::MotionBanks;
 pub mod command;
+#[deprecated(note = "use mhgu_sdk::combat::hitstop")]
 pub mod hitstop;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::combat::melee")]
 pub mod melee;
 
 pub const GROUP: u16 = 16;
@@ -35,39 +37,8 @@ pub const fn custom_id(group: u16, slot: u16) -> Option<u8> {
     }
 }
 
-/// Timing of the hunter's currently playing motion layer.
-#[derive(Clone, Copy)]
-pub struct MotionFrame {
-    pub frame: f32,
-    /// The layer's next playhead after sampling `frame` (GU 951A80).
-    pub next: f32,
-    pub end: f32,
-    pub restart: f32,
-    pub blend: f32,
-    pub ended: bool,
-}
-
-impl MotionFrame {
-    /// # Safety
-    /// The actor must be a live GU hunter.
-    #[cfg(all(target_arch = "arm", target_endian = "little"))]
-    pub unsafe fn sample(actor: u32) -> Self {
-        unsafe {
-            Self {
-                frame: ((actor + 1280) as *const f32).read(),
-                next: ((actor + 1276) as *const f32).read(),
-                end: ((actor + 1284) as *const f32).read(),
-                restart: ((actor + 1288) as *const f32).read(),
-                blend: ((actor + 1268) as *const f32).read(),
-                ended: ((actor + 1206) as *const u8).read() & 4 != 0,
-            }
-        }
-    }
-
-    pub fn complete(self) -> bool {
-        self.ended || (self.end > 0. && self.frame >= self.end)
-    }
-}
+#[deprecated(note = "use mhgu_sdk::motion::MotionFrame")]
+pub use crate::motion::MotionFrame;
 
 /// Whether GU just accepted this action and its dispatcher has yet to run.
 ///
@@ -99,8 +70,13 @@ pub unsafe fn forced(actor: u32) -> bool {
 /// # Safety
 /// The actor must be a live GU hunter on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use mhgu_sdk::character::Character::packed_motion")]
 pub unsafe fn packed_motion(actor: u32) -> u16 {
-    unsafe { ((actor + 1204) as *const u16).read() }
+    unsafe {
+        crate::character::Character::from_raw(actor)
+            .expect("packed_motion requires a non-null actor")
+            .packed_motion()
+    }
 }
 
 /// Set the hunter's base animation rate. GU 29BF34 combines it with hitstop
@@ -161,10 +137,9 @@ impl ChargeSkill {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn current(actor: u32) -> (u16, u16) {
     unsafe {
-        (
-            ((actor + 9478) as *const u16).read(),
-            ((actor + 9482) as *const u16).read(),
-        )
+        crate::hunter::Hunter::from_raw(actor)
+            .expect("action::current requires a non-null actor")
+            .current_action()
     }
 }
 
@@ -517,7 +492,7 @@ pub unsafe fn accept_custom_start(actor: u32, id: u8) -> bool {
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn activate_hunter_art(actor: u32) -> bool {
     unsafe {
-        if super::hunter::is_restrained(actor) {
+        if crate::hunter::is_restrained(actor) {
             return false;
         }
         // 2A8B34 checks queued slot 0..2 or commands 64..66. 285EE8

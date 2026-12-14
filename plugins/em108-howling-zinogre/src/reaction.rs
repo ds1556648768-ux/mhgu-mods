@@ -107,15 +107,15 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         }
         return true;
     }
-    sound::sample(ctx, ctx.motion_sample());
+    sound::sample(ctx, ctx.character().motion_sample());
     // The wake-up and paralysis recovery paths play 112 outside the
     // combat EMC. They still dispatch 81B4386C at sample 66.
-    if state.clip == 112 && !state.roar_fired && ctx.motion_sample() >= 66. {
+    if state.clip == 112 && !state.roar_fired && ctx.character().motion_sample() >= 66. {
         state.roar_fired = true;
         lightning::with_reaction(ctx, |s| s.control = Some(state));
-        crate::combat::body_marker(ctx, 112, 66, ctx.motion_sample());
+        crate::combat::body_marker(ctx, 112, 66, ctx.character().motion_sample());
     }
-    let ended = ctx.motion_ended();
+    let ended = ctx.character().motion_ended();
     let change = |ctx: &mut MonsterContext<'_>, next| {
         ctx.request_action(ActionId::new(10, next), TransitionMode::Interrupt);
     };
@@ -263,7 +263,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     };
     let first = |clip| if matches!(clip, 100 | 101) { 7 } else { 0 };
     if !ctx.entering_action() {
-        sound::sample(ctx, ctx.motion_sample());
+        sound::sample(ctx, ctx.character().motion_sample());
     }
     if let Some(initial) = track.first() {
         ctx.tick_motion_sequence_with(

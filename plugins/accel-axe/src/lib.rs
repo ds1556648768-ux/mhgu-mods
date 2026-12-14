@@ -13,8 +13,9 @@ use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     controller::HunterController,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, action::melee, archive, guard, hud, part_motion, remote, rules, world_contact},
+    style::{RegisterError, Style, guard, hud, part_motion, remote, rules, world_contact},
 };
+use mhgu_sdk::{archive, combat::melee};
 
 const TYPE: WeaponId = WeaponId::new(18).unwrap();
 const STYLE_ID: u32 = 18;

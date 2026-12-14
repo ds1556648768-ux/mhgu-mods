@@ -382,7 +382,7 @@ fn owner_is_live(owner: u32, spawn: MonsterSpawn, area: u8) -> bool {
     // AI handoff leaves the same actor and its local hit history in play.
     crate::entity::roster::slot_of(owner).is_some()
         && unsafe { MonsterContext::from_raw(owner) }
-            .is_some_and(|c| c.spawn() == spawn && c.area() == area && c.health().0 > 0)
+            .is_some_and(|c| c.spawn() == spawn && c.character().area() == area && c.health().0 > 0)
 }
 
 unsafe extern "C" fn create(actor: u32, attack: &WorldAttack) -> u32 {
@@ -433,7 +433,7 @@ fn spawn_contact(actor: u32, row: u16, elapsed: f32, world: Option<(&WorldAttack
         Geometry::Attached(count)
     };
     SLOTS.with(|slots| {
-        let index = allocate_slot(slots, next_id(), ctx.spawn(), ctx.area(), geometry);
+        let index = allocate_slot(slots, next_id(), ctx.spawn(), ctx.character().area(), geometry);
         let s = &mut slots[index];
         let hit = s.storage.iter().next().unwrap();
         let init: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32, u32) =

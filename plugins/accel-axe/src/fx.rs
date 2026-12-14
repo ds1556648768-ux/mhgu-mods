@@ -1,6 +1,10 @@
 //! Native MHXR Accel Axe VFX playback (`effect\xr_ax\particles` PEL and EFLs).
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
-use mhgu_sdk::weapon::style::particle::{self, Anchor, Bank, TrackedUnits};
+use mhgu_sdk::{
+    character::Character,
+    hunter,
+    particle::{Anchor, Bank, TrackedUnits},
+};
 
 // Both files come from the same converter pass as the PEL.
 include!("../target/assets/routes.rs");
@@ -24,9 +28,9 @@ pub unsafe fn preload() {
 unsafe fn resolve_anchor(actor: u32, route: Route) -> Option<Anchor> {
     let (parent, resolved_joint) = match route {
         Route::BurnerNormal | Route::BurnerFullAccel => {
-            (unsafe { particle::weapon_parent(actor)? }, 0)
+            (unsafe { hunter::weapon_parent(actor)? }, 0)
         }
-        _ => (unsafe { particle::parent(actor)? }, -1),
+        _ => (unsafe { Character::from_raw(actor)?.particle_parent()? }, -1),
     };
     Some(Anchor::JointPose {
         parent,

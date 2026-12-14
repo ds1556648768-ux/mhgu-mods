@@ -42,11 +42,11 @@
 
 ## 资源与渲染
 
-内容可用 `archive::bind` 登记资源命名空间、私有 ARC 和可选依赖。首次匹配请求时，通过 GU `BCAD18` 依次载入已登记的依赖及私有 ARC，并持有缓存引用。GU `B39F58` 按注册归档的目录顺序加载。其他请求沿用原生资源加载。[打包回归](../../../tools/tests/verify_packed_release.py)
+内容可用 [`archive::bind`](../../../crates/mhgu-sdk/src/archive.rs) 登记资源命名空间、私有 ARC 和可选依赖。首次匹配请求时，通过 GU `BCAD18` 依次载入已登记的依赖及私有 ARC，并持有缓存引用。GU `B39F58` 按注册归档的目录顺序加载。其他请求沿用原生资源加载。[打包回归](../../../tools/tests/verify_packed_release.py)
 
 极之型武器使用同一个[预读入口](../../../crates/mhgu-sdk/src/weapon/style/preload.rs)。GU `29B7D4` 完成任务初始化后，注册器只调用本地猎人当前风格的预读回调。男女模型共用的三组动作库和私有命中形状同步准备，供入场后的首次攻击使用。PEL、SRQR 和 HUD TEX 交给 GU 资源加载线程，原生资源标记完成后才能使用。动作库在实际播放时绑定到猎人。
 
-内容插件可通过 [ParticleModelV1](../../../crates/mhgu-sdk/src/weapon/style/particle.rs) 登记模型粒子绘制回调。SDK 在有匹配 `ModelRenderer` 时按 GU 渲染流程合批：跳过粒子链表为空的生成器（`generator + 176 == 0`），并在 GU `C06E4C`（单线程）、`96AFCC` 与 `BA62A8`（任务队列）绘制循环内对连续命中同一 `ModelRenderer` 的纯匹配 `uEffectUnit` 仅在首尾各执行一次全量状态保存与恢复（`87A7AC`/`87B778`，状态栈满时改用每上下文槽复用的堆缓冲），以及派发粒子释放回调。
+内容插件可通过 [ParticleModelV1](../../../crates/mhgu-sdk/src/particle.rs) 登记模型粒子绘制回调。SDK 在有匹配 `ModelRenderer` 时按 GU 渲染流程合批：跳过粒子链表为空的生成器（`generator + 176 == 0`），并在 GU `C06E4C`（单线程）、`96AFCC` 与 `BA62A8`（任务队列）绘制循环内对连续命中同一 `ModelRenderer` 的纯匹配 `uEffectUnit` 仅在首尾各执行一次全量状态保存与恢复（`87A7AC`/`87B778`，状态栈满时改用每上下文槽复用的堆缓冲），以及派发粒子释放回调。
 
 没有登记任何 `ModelRenderer` 时直接沿用 GU 原生入口，不产生批处理开销。当前 `HunterController` 可通过 `allow_effect` 在 GU `282624` 决定是否生成猎人原生随身特效。没有匹配回调时交给 GU。
 

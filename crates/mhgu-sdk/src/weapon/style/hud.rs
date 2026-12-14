@@ -1,5 +1,5 @@
 //! Native GU weapon-gauge backing sprites and segmented meters.
-use super::resource::CachedResource;
+use crate::resource::CachedResource;
 use crate::service;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU32, Ordering};

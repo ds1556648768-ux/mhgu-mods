@@ -68,7 +68,7 @@ unsafe fn information_input(panel: u32) -> u32 {
 }
 
 unsafe fn local_hunter() -> u32 {
-    unsafe { mhgu_sdk::weapon::style::hunter::local() }.unwrap_or(0)
+    unsafe { mhgu_sdk::hunter::local() }.unwrap_or(0)
 }
 
 pub(super) fn install(base: u32) {

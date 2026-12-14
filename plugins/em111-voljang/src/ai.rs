@@ -6,7 +6,7 @@ use crate::{
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
-    weapon::style::sound::random_u32,
+    scene::random_u32,
 };
 
 #[derive(Default)]

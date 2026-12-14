@@ -2,11 +2,13 @@
 use crate::{STYLE, fx::Route, magnet, motion, peer, program};
 use alloc::vec::Vec;
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, Contact, ContactPool, scene_frames},
+    combat::{
+        collision::{CachedHitShape, Contact, ContactPool, scene_frames},
+        melee::{self, Strike, StrikePower},
+    },
+    hunter,
     sync::Shared,
     weapon::style::{
-        action::melee::{self, Strike, StrikePower},
-        hunter, particle,
         remote::{self, Roster},
         world_contact,
     },
@@ -102,7 +104,7 @@ impl Sequence {
             .filter(|entry| entry.0 <= self.age)
         {
             self.next += 1;
-            let (point, yaw) = unsafe { particle::world_offset(self.owner, offset) };
+            let (point, yaw) = unsafe { hunter::world_offset(self.owner, offset) };
             unsafe {
                 match event {
                     Event::Opening(route) => {

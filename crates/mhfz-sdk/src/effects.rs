@@ -9,9 +9,11 @@ mod fade;
 pub mod model;
 pub use children::{ChildClock, ChildEmitter};
 
-use mhgu_sdk::weapon::style::action::MotionFrame;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-use mhgu_sdk::weapon::style::particle::{Anchor, ground_heights, world_offset};
+use mhgu_sdk::character::Character;
+use mhgu_sdk::motion::MotionFrame;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+use mhgu_sdk::particle::{self, Anchor, Bank};
 
 pub struct MotionEvent {
     pub frame: f32,
@@ -118,13 +120,11 @@ fn half(data: &[u8], at: usize) -> u16 {
 /// Call on the game thread with a live hunter and a matching particle bank.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn sharpen(
-    bank: &mhgu_sdk::weapon::style::particle::Bank,
+    bank: &Bank,
     actor: u32,
     window: &core::ops::Range<f32>,
     sparks: usize,
 ) {
-    use mhgu_sdk::weapon::style::particle;
-
     // Sound 72 marks the four whetstone strokes. FZ emits family 21
     // at 274 through 817BEDEC (413) or the MOT event (1210).
     let strokes = [100., 146., 192., 240.];
@@ -132,7 +132,10 @@ pub unsafe fn sharpen(
     if !finish && !strokes.iter().any(|frame| window.contains(frame)) {
         return;
     }
-    let Some(position) = (unsafe { particle::joint_position(actor, 8) }) else {
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
+    let Some(position) = character.direct_joint_position(8) else {
         return;
     };
     let yaw = unsafe { mhgu_sdk::weapon::style::movement::yaw(actor) };
@@ -150,10 +153,12 @@ pub unsafe fn sharpen(
 /// # Safety
 /// Call on the game thread with a live hunter.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub unsafe fn sword_flash(bank: &mhgu_sdk::weapon::style::particle::Bank, actor: u32, first: usize) {
-    use mhgu_sdk::weapon::style::particle;
+pub unsafe fn sword_flash(bank: &Bank, actor: u32, first: usize) {
+    let Some(character) = (unsafe { Character::from_raw(actor) }) else {
+        return;
+    };
     unsafe {
-        if let Some(parent) = particle::parent(actor) {
+        if let Some(parent) = character.particle_parent() {
             bank.emit(
                 first,
                 Anchor::Joint {
@@ -163,10 +168,9 @@ pub unsafe fn sword_flash(bank: &mhgu_sdk::weapon::style::particle::Bank, actor:
                 },
             );
         }
-        let Some(matrix) = particle::joint_matrix(actor, 2) else {
+        let Some(point) = character.direct_joint_position(2) else {
             return;
         };
-        let point = ((matrix + 48) as *const [f32; 3]).read_unaligned();
         for i in 0..3 {
             let angles = core::array::from_fn(|_| particle::random_u32() as u16);
             let sign = ((particle::random_u32() >> 12) & 1) as usize;
@@ -175,10 +179,9 @@ pub unsafe fn sword_flash(bank: &mhgu_sdk::weapon::style::particle::Bank, actor:
                 Anchor::RotatedWorld(point, angles),
             );
         }
-        let floor = ground_heights(actor, point).map_or_else(
-            || mhgu_sdk::weapon::style::movement::position(actor)[1],
-            |(height, _)| height,
-        );
+        let floor = character
+            .floor_at(point)
+            .unwrap_or_else(|| character.position()[1]);
         let yaw = mhgu_sdk::weapon::style::movement::yaw(actor);
         bank.emit(first + 1, Anchor::World([point[0], floor, point[2]], yaw));
     }
@@ -249,17 +252,16 @@ pub fn world_pose_angles_inverted(pose: &[f32; 16]) -> [u16; 3] {
 /// # Safety
 /// The actor must be a live GU hunter on the game thread.
 pub unsafe fn motion_ground(actor: u32, e: &MotionEvent) -> Option<(Anchor, bool)> {
-    unsafe {
-        let (mut pos, yaw) = world_offset(actor, e.offset);
-        let (floor, water) = ground_heights(actor, pos)?;
-        pos[1] = water.unwrap_or(floor);
-        let yaw = if e.mode == 4 {
-            yaw.wrapping_add(0x4000)
-        } else {
-            yaw
-        };
-        Some((Anchor::World(pos, yaw), water.is_some()))
-    }
+    let character = unsafe { Character::from_raw(actor) }?;
+    let (mut pos, yaw) = character.model_world_offset(e.offset);
+    let (floor, water) = character.ground_heights(pos)?;
+    pos[1] = water.unwrap_or(floor);
+    let yaw = if e.mode == 4 {
+        yaw.wrapping_add(0x4000)
+    } else {
+        yaw
+    };
+    Some((Anchor::World(pos, yaw), water.is_some()))
 }
 
 #[cfg(test)]

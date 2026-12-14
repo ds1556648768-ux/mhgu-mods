@@ -14,11 +14,10 @@ use mhgu_sdk::{
         hit,
         species::{SpeciesDefinition, SpeciesIcon, SpeciesName},
     },
+    particle::Anchor,
+    scene::random_u32,
+    sound::Bank,
     sync::Shared,
-    weapon::style::{
-        particle::Anchor,
-        sound::{Bank, random_u32},
-    },
 };
 
 mod actions;
@@ -272,7 +271,7 @@ fn choose(ctx: &mut MonsterContext<'_>) {
 
 fn effect(ctx: &MonsterContext<'_>, route: usize) {
     if ctx.in_active_area() {
-        unsafe { port::EFFECTS.emit(route, Anchor::World(ctx.position(), ctx.yaw())) };
+        unsafe { port::EFFECTS.emit(route, Anchor::World(ctx.character().position(), ctx.yaw())) };
     }
 }
 
@@ -350,12 +349,12 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
         (first, previous, remaining)
     });
     if first {
-        BASE.play_monster_at(ctx, 66, ctx.position());
+        BASE.play_monster(ctx, 66);
         effect(ctx, port::FX_142_26);
     }
     for (stamp, cue) in [(90., 64), (60., 65), (30., 63), (0., 59), (0., 53)] {
         if previous > stamp && remaining <= stamp {
-            BASE.play_monster_at(ctx, cue, ctx.position());
+            BASE.play_monster(ctx, cue);
         }
     }
     if remaining == 0. {
@@ -429,7 +428,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     let previous = with_state(ctx, |s| s.audio.clip);
     // The legacy 8168D562 handoff reads the world pose of joint 1.
     let attack_heading = if ctx.locally_owned() && carries_attack_heading(previous) {
-        ctx.joint_transform(1).and_then(|m| {
+        ctx.character().joint_transform(1).and_then(|m| {
             let (x, z) = (m[8], m[10]);
             (x.is_finite() && z.is_finite() && (x * x + z * z) > f32::EPSILON)
                 .then(|| Bearing::between_xz((0., 0.), (x, z)).yaw)
@@ -505,18 +504,18 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
             ctx.restart_motion_sequence();
         }
         if with_state(ctx, |s| s.air_death) {
-            play_clip_audio(ctx, ctx.motion_sample());
+            play_clip_audio(ctx, ctx.character().motion_sample());
             flight::death(ctx, frames);
             return;
         }
-        play_clip_audio(ctx, ctx.motion_sample());
+        play_clip_audio(ctx, ctx.character().motion_sample());
         ctx.tick_motion_sequence_with(0, actions::DEATH, begin_clip, combat::tick, |ctx| {
             ctx.finish_slain_motion()
         });
         return;
     }
     if !ctx.entering_action() && action != WAKE_WAIT && !control::handles(action) {
-        play_clip_audio(ctx, ctx.motion_sample());
+        play_clip_audio(ctx, ctx.character().motion_sample());
     }
     // 81D61ACE invokes 8169B0D6 for 4:28 even if collapse began calm.
     if matches!(action, WAKE_WAIT | WAKE) && !with_state(ctx, |s| s.awake) {
@@ -537,13 +536,13 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
     if action == ActionId::new(3, 131 + 40) {
         if ctx.entering_action() {
-            BASE.play_monster_at(ctx, 56, ctx.position());
-            BASE.play_monster_at(ctx, 62, ctx.position());
+            BASE.play_monster(ctx, 56);
+            BASE.play_monster(ctx, 62);
         } else {
             let elapsed = with_state(ctx, |s| s.motion.charge_elapsed);
             for (stamp, cue) in [(84., 62), (128., 65)] {
                 if elapsed < stamp && elapsed + frames >= stamp {
-                    BASE.play_monster_at(ctx, cue, ctx.position());
+                    BASE.play_monster(ctx, cue);
                 }
             }
             with_state(ctx, |s| s.motion.charge_elapsed += frames);
@@ -593,7 +592,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if let Some((before, frames, charge, aura)) = phase {
         // Vita 81D4E4DE keeps at least 1000 native ticks while the awake flag is set.
         ctx.extend_enrage(AWAKE_RAGE_MIN);
-        let position = ctx.position();
+        let position = ctx.character().position();
         let crosses = |period: f32| (before % period) + frames >= period;
         if crosses(150.) {
             PLUS.play_monster_at(ctx, 12, position);
@@ -623,7 +622,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         }
         if let Some(count) = aura
             && ctx.in_active_area()
-            && let Some(joint) = ctx.joint_position(port::JOINT_2 as u16)
+            && let Some(joint) = ctx.character().joint_position(port::JOINT_2 as u16)
         {
             let anchor = Anchor::World(joint, ctx.yaw());
             let route = match charge {
@@ -679,7 +678,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         let segments = if let [first, middle, last] = track {
             held = [first.clip, middle.clip, last.clip].map(actions::clip);
             let wait = with_state(ctx, |s| {
-                if matches!(clip, 70 | 75) && ctx.motion_ended() {
+                if matches!(clip, 70 | 75) && ctx.character().motion_ended() {
                     s.reaction_hold = (s.reaction_hold - frames).max(0.);
                 }
                 s.reaction_hold > 0.
@@ -714,7 +713,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
                     194 => Some(37),
                     _ => None,
                 } {
-                    BASE.play_monster_at(ctx, cue, ctx.position());
+                    BASE.play_monster(ctx, cue);
                 }
             },
             advance,
@@ -766,13 +765,13 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
             actions::steer(ctx, clip, frames, speed);
             if clip == 51
                 && matches!(slot, 15 | 19)
-                && ctx.motion_sample() >= if slot == 15 { 30. } else { 10. }
+                && ctx.character().motion_sample() >= if slot == 15 { 30. } else { 10. }
             {
                 advance(ctx);
                 return;
             }
             if matches!(clip, 119 | 143)
-                && ctx.motion_ended()
+                && ctx.character().motion_ended()
                 && with_state(ctx, |s| {
                     s.motion.hold = (s.motion.hold - frames).max(0.);
                     s.motion.hold > 0.
@@ -798,7 +797,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         && actions::decode(action) == Some((15, 0))
         && !with_state(ctx, |s| s.motion.approach_ready)
     {
-        if ctx.motion_ended() {
+        if ctx.character().motion_ended() {
             begin_clip(ctx, 17);
             ctx.play_clip(17, 0);
         }
