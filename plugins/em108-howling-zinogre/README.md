@@ -16,7 +16,7 @@
 
 ## 任务与登记
 
-[物种配置](port.toml) · [任务与主报酬](quest.json) · [剥取](gathering.json) · [插件入口](src/lib.rs)
+[物种配置](port.toml) · [任务与主报酬](quest.json) · [部位破坏报酬](rewards.json) · [剥取](gathering.json) · [插件入口](src/lib.rs)
 
 源物种 146 的变种 11 在 GU 注册为 `em057_11`（`0x0B39`），使用公共大型怪底座和独立资源。目录名 `em108` 沿用旧称。任务使用地图 70，沿用天廻龙模板的开放条件和补给。下位、上位分组为 `[0, 0, 0]`，G 位为 `[0, 0, 1]`。三档均无支线目标，主报酬与[剥取](#任务结算物品)使用 GU 普通雷狼龙素材。
 
@@ -48,7 +48,7 @@ python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 ## 任务结算物品
 
-三个讨伐任务共用 [quest.json](quest.json) 的主报酬和 [gathering.json](gathering.json) 的本体、断尾剥取。全部使用 GU 已有的普通雷狼龙素材，可与原有物品叠加。**主报酬首格固定为重壳**，后续每格按下表独立抽选。每格或每次剥取获得一件，第二报酬栏和支线报酬为空。
+三个讨伐任务共用 [quest.json](quest.json) 的主报酬、[rewards.json](rewards.json) 的部位破坏报酬和 [gathering.json](gathering.json) 的本体、断尾剥取。全部使用 GU 已有的普通雷狼龙素材，可与原有物品叠加。**主报酬首格固定为重壳**，后续每格按下表独立抽选。部位破坏由主控个体在头/角（槽 1）、背（槽 2）、前爪（槽 3，左右共用）成立时经 `report_part_break_reward` 上报，三档任务共用 GU G 级雷狼龙破坏报酬表（分发为 `table/monster_reward/howling_zinogre.json`）。每格或每次剥取获得一件，第二报酬栏和支线报酬为空。
 
 | 雷狼龙素材 | GU ID | 主报酬后续每格 | 本体每剥（3 次） | 断尾（1 次） |
 | --- | ---: | ---: | ---: | ---: |

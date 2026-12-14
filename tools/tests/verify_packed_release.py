@@ -141,7 +141,8 @@ def verify_payloads(
         files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
-                 "table/quest/howling_zinogre.json"}
+                 "table/quest/howling_zinogre.json",
+                 "table/monster_reward/howling_zinogre.json"}
         verify_monster_effects(destination, HOWLING_ZINOGRE, "em057_11", {1230: 31, 1231: 43, 1232: 14, 1233: 16})
         for quest in ("11000001", "11000002", "11000003"):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
@@ -158,6 +159,7 @@ def verify_payloads(
             "GUI/frontier/species/em110_09.tex", "enemy/em110_09/main.emc",
             "table/quest/supremacy_doragyurosu.json",
             "table/item/supremacy_doragyurosu.json",
+            "table/monster_reward/supremacy_doragyurosu.json",
         }
         verify_monster_effects(destination, SUPREMACY_DORAGYUROSU, "em110_09",
                                {142: 28, 164: 27, 360: 19, 510: 35, 511: 20, 512: 14, 3504: 26, 3505: 24})

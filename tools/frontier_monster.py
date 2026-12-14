@@ -25,6 +25,36 @@ def material_ids(raw):
     return ids
 
 
+def reward_manifest(raw, species, ids):
+    doc = json.loads(raw)
+    rows = doc["rewards"] if isinstance(doc, dict) else doc
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("rewards.json must contain a non-empty rewards list")
+    seen_ranks = set()
+    for row in rows:
+        sp = row["species"]
+        packed = (sp["sub"] << 8) | sp["base"] if isinstance(sp, dict) else sp
+        if packed != species:
+            raise ValueError(f"rewards.json species {packed} does not match {species}")
+        rank = row["rank"]
+        if type(rank) is not int or not 0 <= rank <= 4 or rank in seen_ranks:
+            raise ValueError(f"invalid or duplicate reward rank {rank}")
+        seen_ranks.add(rank)
+        groups = row["groups"]
+        if not groups or len(groups) > 18:
+            raise ValueError(f"invalid reward group count for rank {rank}")
+        for group in groups:
+            entries = group["entries"]
+            if not entries or sum(e["weight"] for e in entries) != 100:
+                raise ValueError(f"reward group {group['condition']} weights must sum to 100")
+            for entry in entries:
+                item = entry["item"]
+                if not (1 <= item <= 2990 or item in ids):
+                    raise ValueError(f"unknown reward item ID {item}")
+                if entry["quantity"] <= 0:
+                    raise ValueError(f"invalid reward quantity {entry['quantity']}")
+
+
 def quest_data(config, species, icon, map_id, ids):
     if set(config) != {"quests", "main_rewards"} or not config["quests"]:
         raise ValueError("quest.json requires quests and main_rewards")
@@ -80,6 +110,11 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
             raw = materials.read_bytes()
             ids = material_ids(raw)
             emit(native, f"table/item/{name}.json", raw)
+        rewards = root / "rewards.json"
+        if rewards.exists():
+            raw = rewards.read_bytes()
+            reward_manifest(raw, species, ids)
+            emit(native, f"table/monster_reward/{name}.json", raw)
         quests, manifest = quest_data(
             json.loads((root / "quest.json").read_bytes()), species, 10000 + source, map_id, ids
         )

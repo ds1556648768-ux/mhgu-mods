@@ -251,6 +251,12 @@ def package(
                     if item["id"] in registered_items:
                         raise ValueError(f"Conflicting monster material ID {item['id']} in {plugin}")
                     registered_items.add(item["id"])
+            rewards = PLUGINS / plugin / "rewards.json"
+            reward_table_path = source / f"table/monster_reward/{manifest}.json"
+            pub_rewards = reward_table_path.read_bytes() if reward_table_path.is_file() else None
+            exp_rewards = rewards.read_bytes() if rewards.is_file() else None
+            if pub_rewards != exp_rewards:
+                raise ValueError(f"Rebuild {plugin} to update its monster reward manifest")
             if any((source / "loc/arc/stage/map_com").glob("*.arc")):
                 raise ValueError(f"Rebuild {plugin} to remove bundled map resources")
             for file in source.rglob("*"):

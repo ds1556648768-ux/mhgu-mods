@@ -15,6 +15,16 @@ const BREAKS: [(usize, i16, u16); 8] = {
     out
 };
 
+// Map actor+2908 break bits onto GU's five part-break reward slots:
+// 1: head/horn, 2: back/spine, 3: wing membranes (L/R), 4: wing tips (L/R), 5: sub-tails/claws (L/R).
+const REWARD_SLOTS: [(u8, u16); 5] = [
+    (1, 0x002),
+    (2, 0x004),
+    (3, 0x008 | 0x010),
+    (4, 0x020 | 0x040),
+    (5, 0x080 | 0x100),
+];
+
 pub(super) fn apply(ctx: &mut MonsterContext<'_>, phase: u8, broken: u16) {
     for &(group, phases, required, forbidden) in BODY_GROUPS {
         let visible =
@@ -39,6 +49,13 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId) {
         let hits = counts[part].max(ctx.part_break_state(part as u8));
         if i16::from(hits) >= threshold {
             broken |= bit;
+        }
+    }
+    if ctx.locally_owned() {
+        for (slot, bits) in REWARD_SLOTS {
+            if broken & bits != 0 {
+                ctx.report_part_break_reward(slot);
+            }
         }
     }
     apply(ctx, phase, broken);

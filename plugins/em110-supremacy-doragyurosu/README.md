@@ -16,7 +16,7 @@ MHGU Switch 1.4 的独立大型怪物 `em110_09`，源为 MHF-Z 物种 95、任�
 
 [materials.json](materials.json) 直接定义 16 项素材的固定 ID、属性及日文、简中、繁中和英文文本。已有存档继续使用原编号。
 
-[gathering.json](gathering.json) 定义本体三剥和断尾一剥，[quest.json](quest.json) 定义主报酬。顺序、数量和权重保留既有版本的配置。主报酬首格固定为鲜烈的沸血，后续各格按权重抽选。第二报酬栏和支线报酬为空。详见[断尾与任务结算](docs/research.md#断尾与任务结算)。
+[gathering.json](gathering.json) 定义本体三剥和断尾一剥，[quest.json](quest.json) 定义主报酬，[rewards.json](rewards.json) 定义三档任务共用的五组部位破坏报酬（头/角、背/棘、翼膜、翼尖、副尾/脚爪，打包至 `table/monster_reward/supremacy_doragyurosu.json`，由主控个体在对应破坏阈值达成时经 `report_part_break_reward(1..=5)` 上报）。顺序、数量和权重保留既有版本的配置。主报酬首格固定为鲜烈的沸血，后续各格按权重抽选。第二报酬栏和支线报酬为空。详见[断尾与任务结算](docs/research.md#断尾与任务结算)。
 
 ## 战斗阶段
 
