@@ -4,12 +4,14 @@
 
 ## 地图与任务清单
 
-[地图服务](../src/stage.rs)（`STG2`）在首次登记自定义地图（28–99）时安装对应入口。按 `(map_id, area_id, is_night)` 合成原生路径，夜晚缺少专用资源时回退到白天。[地图回放](../tests/verify_stage.py)验证登记及原版回退。
+[地图服务](../src/stage.rs)（`STG2` / `STU1`）在首次登记自定义地图（28–99）时安装对应入口，并在登记舞台帧回调（`StageUpdateV1`）时按需挂接 `sStage` 更新入口，仅在当前地图匹配时调用对应回调。按 `(map_id, area_id, is_night)` 合成原生路径，夜晚缺少专用资源时回退到白天。[地图回放](../tests/verify_stage.py)验证登记及原版回退。
+
+GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `44455 / 46275`，加上 `65 × 载体编号 + 5 × 区域编号 + 槽号`。只查登记地图自己的 SDL，夜晚缺失时回退白天，缺少对应槽或区域越界时返回空。未登记地图仍走原版表。
 
 | 地图入口 | 检查项 |
 | --- | --- |
 | `0x3A30F4`、`0x3BD2A8`、`0x3AD988` | 任务地图编号与出生区 |
-| `0x15339C`、`0x152960` | ARC 路径和共享资源。覆盖碰撞、模型、光照、区域信息、小地图、采集、环境特效与区域关联表 `53872`（`relation\m{m:02}\m{m:02}a{a:02}`） |
+| `0x15339C`、`0x152960` | ARC 路径和共享资源。覆盖碰撞、模型、光照、可选区域场景 `-a00..-a04`、区域信息、小地图、采集、环境特效与区域关联表 `53872`（`relation\m{m:02}\m{m:02}a{a:02}`） |
 | `0x61225C`、`0x613170`、`0x6135FC`、`0x614778` | 任务板的地图名与底图。行绘制入口由 `quest/board.rs` 共享 |
 
 [任务服务](../src/quest/mod.rs)（`QST4`）扫描 `app:/nativeNX/table/quest/**/*.json`。清单与 C ABI 均拒绝登记低于 10000000 的任务 ID，解锁查询对这些 ID 保持原生行为。
@@ -87,9 +89,15 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 - 检查循环计数、`script.local_value`、实例脚本变量、状态参数、下一站与最终目的区不同的路线，以及物种和主目标查询计数。
 - 比较 40%、40.5% 和 41% 体力分支、物种 1 的查询与变体、原生和替换表的槽 127 动作改写，以及源代码无效时的资源回退。
 
+### 动态采集点
+
+[采集服务](../src/gather.rs)发布 `mhgu::GatherNodeV1`（`GTN1`），多个 NRO 共享 128 个槽位的 64 位代次。只有首次有效的创建请求才挂接 GU 分配 `31B6E0`、移除 `31AAF4`、槽位重置 `3186D4` 与效果释放 `319408`。释放效果时检查占用位，仍在使用的节点保留原代次。所有入口继续执行原函数。
+
+GU 的内联分配、整池重建 `31A4F4`、释放 `31A198` 都会逐槽调用 `3186D4`。两个析构入口 `31A154` 和 `31A26C` 先清空单例，因此重置时按已记录的池地址处理。查询代次时还会检查当前单例、池地址、槽位对齐与占用位。[严格内存回放](../tests/verify_bgm_and_query.py)覆盖两种加载顺序、原生编号回绕、独立 NRO 和整池清理。
+
 ### 派发顺序与回退
 
-[怪物模块](../src/monster.rs)发布 `mhgu::MonsterBehaviorV1`、`mhgu::MonsterHunterHit` 与 `mhgu::MonsterDamageV1`。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
+[怪物模块](../src/monster.rs)发布 `mhgu::MonsterBehaviorV1`、`mhgu::MonsterQueryV1`（`MHQ1`，EMC `0x6F` 物种查询 `vtable[133]`）、`mhgu::MonsterDestroyV1`（`MHD1`，`0xC9D98` 析构前回调）、`mhgu::MonsterHunterHit` 与 `mhgu::MonsterDamageV1`；音频模块另发布 `mhgu::BattleBgmV1`（`BBG1`，按需挂接 `0x4E60D4` 为已登记物种绑定私有 `.stqr` 与阶段选曲，见[BGM、查询与析构回放](../tests/verify_bgm_and_query.py)）。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
 
 | GU 入口 | 执行顺序 |
 | --- | --- |
@@ -97,7 +105,8 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 | `AD7B4` → `ADB3C` 模拟帧 | 每个有效帧只调用一次。按实例跟踪出生和换区。控制端执行 `on_think`，各端执行 `on_action_tick`，随后控制端按 `actor+29437` 匹配 `state N` 的 `Think` 入口 |
 | `82F80` EMC | 对已登记 `EmcOverlay` 的怪物克隆并替换 `rEnemyCmd` 表指针（`actor+29428`），解释原生流中的 `0xA8` 条件块和 `0xA9` 效应 |
 | `99DB8`、`178B00` | 部位阈值重置和按物种登记的猎人命中确认 |
-| `C9D98` 析构 | 清理实例跟踪与绑定记录 |
+| `CC154` 动作接收 | [可选的动作包校验](network.md#大型怪动作与状态)在 GU 写入姿态或重置阶段前执行，未登记时保留原生派发 |
+| `C9D98` 析构 | 先通知 `MonsterDestroyV1` 订阅者并清理世界攻击，再调用原版析构并清理实例跟踪与绑定记录 |
 
 联机物种可用[大型怪动作与状态](network.md#大型怪动作与状态)在切招前传递分支参数，在动作期间同步持续变化的状态。
 

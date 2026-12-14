@@ -1,0 +1,341 @@
+use mh4u_resource::{arc, audio, effect, emc, etd, lmd, model, mrl, opus, sbc, sdl, sound, tex};
+use std::{fs, path::PathBuf};
+
+fn mh4u_root() -> PathBuf {
+    if let Ok(p) = std::env::var("MH4U_DAT") {
+        let path = PathBuf::from(p);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../game_resources/mh4u")
+}
+
+#[test]
+fn parses_all_speartip_crag_and_dalamadur_resources() {
+    let root = mh4u_root();
+    if !root.join("data/em024.arc").is_file() {
+        eprintln!("skipping local MH4U asset test (MH4U_DAT not present)");
+        return;
+    }
+
+    let arc_paths = [
+        "loc/data/m08.arc",
+        "loc/data/m08a00.arc",
+        "loc/data/m08a01.arc",
+        "eng/data/m08_map.arc",
+        "eng/data/m08a00_map.arc",
+        "eng/data/m08a01_map.arc",
+        "data/em024.arc",
+        "data/em083.arc",
+    ];
+
+    let mut tex_count = 0usize;
+    let mut mod_count = 0usize;
+    let mut mrl_count = 0usize;
+    let mut sbc_count = 0usize;
+    let mut sdl_count = 0usize;
+    let mut emc_count = 0usize;
+    let mut wave_count = 0usize;
+
+    for rel in arc_paths {
+        let assets = arc::read_arc(&root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        for a in &assets {
+            match a.kind {
+                arc::TEXTURE => {
+                    let t = tex::decode(&a.data)
+                        .unwrap_or_else(|e| panic!("{rel} TEX {}: {e}", a.name));
+                    assert_eq!(t.face_rgba.len(), usize::from(t.faces));
+                    assert_eq!(
+                        t.face_rgba[0].len(),
+                        (t.width as usize) * (t.height as usize) * 4
+                    );
+                    tex_count += 1;
+                }
+                arc::MODEL => {
+                    let m = model::ModFile::parse(&a.data)
+                        .unwrap_or_else(|e| panic!("{rel} MOD {}: {e}", a.name));
+                    assert!(!m.meshes.is_empty(), "{rel} MOD {} empty", a.name);
+                    if a.name == r"enemy\em024\mod\em024" {
+                        assert_eq!(m.bones.len(), 56);
+                        assert_eq!(m.meshes.len(), 51);
+                        assert_eq!(m.material_names.len(), 8);
+                        let uv = m.meshes[0].vertices[0].uv;
+                        assert_eq!(uv.to_array(), [0.11199951, 0.59643555]);
+                    }
+                    if a.name == r"stage\m08d\m08a01d\m08a01d" {
+                        assert_eq!(m.group_ids, vec![0, 51, 52]);
+                        let v = &m.meshes[0].vertices[0];
+                        assert_eq!(v.uv.to_array(), [4.4335938, -1.6132813]);
+                        assert_eq!(v.color, [69, 70, 73, 255]);
+                    }
+                    if a.name == r"stage\m08d\m08a01d\m08a01d-k02\m08a01d-k02" {
+                        assert_eq!(m.group_ids, vec![0, 50]);
+                    }
+                    mod_count += 1;
+                }
+                arc::MATERIAL => {
+                    let mr = mrl::MrlFile::parse(&a.data)
+                        .unwrap_or_else(|e| panic!("{rel} MRL {}: {e}", a.name));
+                    assert!(!mr.materials.is_empty(), "{rel} MRL {} empty", a.name);
+                    if a.name == r"stage\m08d\m08a01d\m08a01d" {
+                        assert_eq!(mr.materials[8].uv_scroll.map(|u| u.duration), Some(3000));
+                    }
+                    mrl_count += 1;
+                }
+                arc::COLLISION => {
+                    let s = sbc::SbcFile::parse(&a.data)
+                        .unwrap_or_else(|e| panic!("{rel} SBC {}: {e}", a.name));
+                    let gu = s
+                        .to_gu_sbc()
+                        .unwrap_or_else(|e| panic!("{rel} SBC->GU {}: {e}", a.name));
+                    assert!(gu.starts_with(b"SBC\xff"));
+                    sbc_count += 1;
+                }
+                arc::SCHEDULER => {
+                    let gu = sdl::convert_v21_to_v22(&a.data, |s| s.replace("m08", "m60"))
+                        .unwrap_or_else(|e| panic!("{rel} SDL {}: {e}", a.name));
+                    assert!(gu.starts_with(b"SDL\0\x16\0"));
+                    if a.name == r"stage\m08d\m08a01d\sdl\m08a01d-k00" {
+                        // Verify mpModel resource-path preserves 0x58a15856 rModel prefix and rewritten path.
+                        let needle = [
+                            0x56, 0x58, 0xa1, 0x58,
+                        ];
+                        let pos = gu.windows(4).position(|w| w == needle).expect("rModel hash in SDL v22");
+                        let path = std::str::from_utf8(
+                            &gu[pos + 4..gu[pos + 4..].iter().position(|&b| b == 0).unwrap() + pos + 4],
+                        )
+                        .unwrap();
+                        assert_eq!(path, r"stage\m60d\m60a01d\m60a01d-k00\m60a01d-k00");
+                    }
+                    sdl_count += 1;
+                }
+                arc::ENEMY_CMD => {
+                    let e = emc::EmcFile::parse(&a.data)
+                        .unwrap_or_else(|err| panic!("{rel} EMC {}: {err}", a.name));
+                    assert_eq!(e.tables.len(), 23);
+                    let gu = e
+                        .encode_gu()
+                        .unwrap_or_else(|err| panic!("{rel} EMC->GU {}: {err}", a.name));
+                    assert_eq!(u32::from_le_bytes(gu[8..12].try_into().unwrap()), 21);
+                    emc_count += 1;
+                }
+                arc::SOUND_WAVE => {
+                    let gu = audio::madp_to_gu_switch_adpcm(&a.data)
+                        .unwrap_or_else(|e| panic!("{rel} MADP {}: {e}", a.name));
+                    assert_eq!(&gu[..8], &[2, 0, 0, 0, 1, 0, 0, 1]);
+                    wave_count += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    assert_eq!(tex_count, 95);
+    assert!(mod_count >= 25);
+    assert!(mrl_count >= 25);
+    assert_eq!(sbc_count, 8);
+    assert!(sdl_count >= 15);
+    assert_eq!(emc_count, 3);
+    assert_eq!(wave_count, 197);
+
+    // Verify all 5 MCA BGM / ambient streams decode cleanly.
+    for mca in [
+        "sound/bgm/stage/wav/bgm_em024.mca",
+        "sound/bgm/stage/wav/bgm_em024_2.mca",
+        "sound/bgm/str_map/m08/wav/m08_a00d.mca",
+        "sound/bgm/str_map/m08/wav/m08_a01d.mca",
+    ] {
+        let raw = fs::read(root.join(mca)).unwrap();
+        let pcm = audio::decode_madp_pcm(&raw).unwrap_or_else(|e| panic!("{mca}: {e}"));
+        assert_eq!(pcm.channels, 2);
+        assert_eq!(pcm.sample_rate, 32728);
+        assert_eq!(pcm.samples.len(), (pcm.sample_count as usize) * 2);
+        assert!(pcm.loop_end > pcm.loop_start);
+    }
+
+    // Verify LMD parsing on core_common.arc.
+    let core = arc::read_arc(&root.join("eng/data/core_common.arc")).unwrap();
+    let maps = lmd::parse(&arc::find_asset(&core, r"eng\msg\common\mapName_eng", arc::LMD).unwrap().data).unwrap();
+    assert_eq!(maps[7], "S. Crag");
+    let monsters = lmd::parse(&arc::find_asset(&core, r"eng\msg\emName_eng", arc::LMD).unwrap().data).unwrap();
+    assert_eq!(monsters[24], "Dalamadur");
+    assert_eq!(monsters[83], "Dalamadur");
+
+    // Verify 3DS PICA200 RGBA4444 icon sheet decoding (`cmn_micon_BM_MQ_NOMIP`).
+    let micon = tex::decode(
+        &arc::find_asset(&core, r"eng\lyt\common\texture\cmn_micon_BM_MQ_NOMIP", arc::TEXTURE)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!((micon.width, micon.height, micon.format), (512, 512, tex::FMT_RGBA4444));
+    // Dalamadur head icon sits at cell (row=10, col=2) -> x=72..108, y=360..396.
+    let micon_rgba = micon.rgba();
+    let head_opaque = (360..396usize)
+        .flat_map(|y| (72..108usize).map(move |x| micon_rgba[(y * 512 + x) * 4 + 3]))
+        .filter(|&a| a > 0)
+        .count();
+    assert!(head_opaque > 400, "expected opaque Dalamadur icon pixels, got {head_opaque}");
+
+    // Verify em024 & em083 ETD/EMD parsing and GU BDD/HDE/HTS/DTT encoding.
+    let em_data = arc::read_arc(&root.join("data/em_data.arc")).unwrap();
+    let e24_etd = etd::EtdFile::parse(
+        &arc::find_asset(&em_data, r"enemy\em024\data\em024", etd::ETD_KIND)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!(e24_etd.base_hp, 17600);
+    assert_eq!(e24_etd.attacks.len(), 69);
+    assert_eq!(e24_etd.shape_groups.len(), 26);
+    assert_eq!(e24_etd.hitzones_normal[0].values[..3], [67, 67, 50]);
+    assert_eq!(e24_etd.hitzones_alt[1].values[..3], [80, 80, 90]);
+    let hde = e24_etd.encode_gu_hde().unwrap();
+    assert_eq!(hde.len(), 16 + 69 * 32);
+    let hts = e24_etd.encode_gu_hts().unwrap();
+    assert!(hts.starts_with(b"HTS\0"));
+    let dtt = e24_etd.encode_gu_dtt(None, Some((7, 1000)), Some((180, 120, 900, 500))).unwrap();
+    assert!(dtt.starts_with(b"DTT\0"));
+
+    let e24_emd = etd::EmdFile::parse(
+        &arc::find_asset(&em_data, r"enemy\em024\data\em024", etd::EMD_KIND)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!(e24_emd.body.len(), 61);
+    assert_eq!(e24_emd.camera_body.len(), 34);
+    assert_eq!(e24_emd.surface_sets.len(), 3);
+    assert_eq!(e24_emd.surface_sets[0].len(), 0);
+    assert_eq!(e24_emd.surface_sets[1].len(), 34);
+    assert_eq!(e24_emd.surface_sets[2].len(), 28);
+    let e24_sbcs = e24_emd.encode_bone_surface_sbcs(1).unwrap();
+    assert_eq!(
+        e24_sbcs.iter().map(|&(b, _)| b).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4, 5]
+    );
+    for (_, sbc_bytes) in &e24_sbcs {
+        assert!(sbc_bytes.starts_with(b"SBC\xff"));
+    }
+    let bdd = e24_emd.encode_gu_bdd().unwrap();
+    assert_eq!(bdd.len(), 16 + 62 * 44);
+
+    let e83_etd = etd::EtdFile::parse(
+        &arc::find_asset(&em_data, r"enemy\em083\data\em083", etd::ETD_KIND)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!(e83_etd.attacks.len(), 23);
+    assert_eq!(e83_etd.shape_groups.len(), 10);
+    let e83_emd = etd::EmdFile::parse(
+        &arc::find_asset(&em_data, r"enemy\em083\data\em083", etd::EMD_KIND)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
+    assert_eq!(e83_emd.surface_sets.len(), 2);
+    assert_eq!(e83_emd.surface_sets[1].len(), 7);
+    let e83_sbcs = e83_emd.encode_bone_surface_sbcs(1).unwrap();
+    assert_eq!(
+        e83_sbcs.iter().map(|&(b, _)| b).collect::<Vec<_>>(),
+        vec![140, 141, 142]
+    );
+
+    // Verify em024_cmd 0x46 folding (361B -> 284B for normal species 24, 207B for sub 110).
+    let em024_arc = arc::read_arc(&root.join("data/em024.arc")).unwrap();
+    let e24_cmd_raw = &arc::find_asset(&em024_arc, r"enemy\em024\data\em024_cmd", arc::ENEMY_CMD)
+        .unwrap()
+        .data;
+    let mut e24_emc = emc::EmcFile::parse(e24_cmd_raw).unwrap();
+    assert_eq!(e24_emc.tables[0][0].len(), 361);
+    assert_eq!(e24_emc.fold_species_checks(24).unwrap(), 7);
+    assert_eq!(e24_emc.tables[0][0].len(), 284);
+    let mut e24_sub = emc::EmcFile::parse(e24_cmd_raw).unwrap();
+    assert_eq!(e24_sub.fold_species_checks(110).unwrap(), 7);
+    assert_eq!(e24_sub.tables[0][0].len(), 207);
+
+    // Verify SNDB -> SBKR, SREQ -> SRQR, MSS -> MSS lossless conversion on em024.arc.
+    let sndb_raw = &arc::find_asset(&em024_arc, r"sound\se\em\em024\snd_em024", sound::MH4U_SNDB_KIND)
+        .unwrap()
+        .data;
+    let (sbkr, waves) = sound::sndb_to_gu_sbkr(sndb_raw, |w| w.replace("em024", "em090_00")).unwrap();
+    assert!(sbkr.starts_with(b"SBKR\x04\0\0\0"));
+    assert_eq!(waves.len(), 73);
+    let sreq_raw = &arc::find_asset(&em024_arc, r"sound\se\em\em024\snd_em024", sound::MH4U_SREQ_KIND)
+        .unwrap()
+        .data;
+    let srqr = sound::sreq_to_gu_srqr(
+        sreq_raw,
+        r"sound\se\em\em090_00\snd_em090_00",
+        sound::GU_CUSTOM_CUE_OFFSET,
+    )
+    .unwrap();
+    assert!(srqr.starts_with(b"SRQR\x05\0\0\0"));
+    let mss_raw = &arc::find_asset(&em024_arc, r"sound\call\em\em024", sound::MH4U_MSS_KIND)
+        .unwrap()
+        .data;
+    let gu_mss = sound::mss_to_gu_mss(mss_raw, sound::GU_CUSTOM_CUE_OFFSET).unwrap();
+    assert_eq!(&gu_mss[..8], &[b'M', b'S', b'S', 0, 0x15, 0x10, 0x13, 0x20]);
+
+    // Verify MEF v9 (70 defs) + LMT event group 2 (312 spans) + 23 EFL conversions.
+    let mut mef_defs = Vec::new();
+    for name in [r"effect\mef\em\em024_0", r"effect\mef\em\em024_1"] {
+        mef_defs.extend(
+            effect::parse_mef(&arc::find_asset(&em024_arc, name, effect::MEF_KIND).unwrap().data)
+                .unwrap(),
+        );
+    }
+    assert_eq!(mef_defs.len(), 70);
+    let mut spans = Vec::new();
+    for (bank, name) in [
+        (0u8, r"enemy\em024\mot\em024_0"),
+        (2u8, r"enemy\em024\mot\em024_2"),
+        (3u8, r"enemy\em024\mot\em024_3"),
+    ] {
+        spans.extend(
+            effect::extract_lmt_effect_spans(
+                &arc::find_asset(&em024_arc, name, arc::MOTION_LIST).unwrap().data,
+                bank,
+            )
+            .unwrap(),
+        );
+    }
+    assert_eq!(spans.len(), 312);
+    let efl_count = em024_arc
+        .iter()
+        .filter(|a| a.kind == effect::EFL_KIND)
+        .map(|a| {
+            let (gu, _) = effect::efl_4u_to_gu(&a.data, |_| None).unwrap();
+            assert_eq!(u32::from_le_bytes(gu[4..8].try_into().unwrap()), effect::GU_EFL_VERSION);
+        })
+        .count();
+    assert_eq!(efl_count, 23);
+
+    // Verify battle STQR v8 builder against local GU bgm_bt.stqr if available.
+    let bgm_bt = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../game_resources/mhgu/nativeNX/sound/bgm/battle/bgm_bt.stqr");
+    if bgm_bt.is_file() {
+        let tpl = fs::read(&bgm_bt).unwrap();
+        let dummy = opus::SwitchOpusMeta {
+            data_size: 0x10000,
+            total_samples: 480000,
+            channels: 2,
+            sample_rate: 48000,
+            loop_start: 48000,
+            loop_end: 480000,
+        };
+        let stqr = opus::build_battle_stqr_v8(
+            &tpl,
+            &[
+                (1, r"sound\bgm\em\wav\bgm_em090_p1", dummy),
+                (2, r"sound\bgm\em\wav\bgm_em090_p2", dummy),
+            ],
+        )
+        .unwrap();
+        assert!(stqr.starts_with(b"STQR\x08\0\0\0"));
+        assert_eq!(u32::from_le_bytes(stqr[8..12].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(stqr[12..16].try_into().unwrap()), 2);
+    }
+}

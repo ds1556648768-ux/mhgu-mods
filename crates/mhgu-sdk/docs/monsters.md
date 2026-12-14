@@ -48,14 +48,18 @@
 | 拦截动作和生命周期 | `BehaviorHooks` 提供 `on_spawn`、`on_think`、`on_action_request`、`on_action_tick`、`on_event`。事件含 `Spawned`、`AreaChanged` 和 `PartThresholdCrossed` |
 | 匹配声明式规则 | `BehaviorProfile` 按 `trigger.group` 建索引，条数没有固定上限 |
 | 使用编译后的规则 | [BehaviorProgram](../src/monster/program.rs) 提供 32 位寄存器字节码与解释器 |
-| 保留 GU 原生 EMC 执行 | [EmcOverlay](../src/monster/emc.rs) 可嵌入 `0xA8` 谓词块和 `0xA9` 效应指令 |
+| 保留 GU 原生 EMC 执行 | [EmcOverlay](../src/monster/emc.rs) 可嵌入 `0xA8` 谓词块和 `0xA9` 效应指令；[behavior::register_emc_query](../src/monster/behavior.rs)（`MHQ1`）为自定义大型怪注册 EMC `0x6F` 物种查询（`vtable[133]`） |
+| 监听怪物析构 | [behavior::observe_destroy](../src/monster/behavior.rs)（`MHD1`）在 GU `0xC9D98` 销毁怪物前于游戏线程通知内容释放动态碰撞与采集句柄 |
 | 修改猎人命中反应与异常积蓄 | [hit::register](../src/monster/hit.rs) |
+| 物种自定义战斗 BGM | [sound::bgm::register](../src/sound.rs)（`BBG1`）为指定大型怪绑定私有 `rSoundStreamRequest`（`.stqr`）与按阶段选曲回调，未登记或返回 `NO_OVERRIDE` 时走 GU 原生路径 |
 
 扩展规则时使用 `register_predicate`（`PredicateId`）、`register_effect`（`EffectId`）或 `register_middleware`（`EngineMiddleware`）。游戏线程可用 `upsert_hooks`、`upsert_profile`、`upsert_program`、`upsert_emc_overlay`、`upsert_predicate`、`upsert_effect` 替换登记项。卸载用对应的 `unregister_*`。
 
 ### 播放片段与开关攻击
 
 `MonsterContext::tick_motion_action(clip, first_frame)` 从指定 GU LMT 采样帧播放。`tick_motion_action_with` 向插件传入有序标记和当前姿势帧。每次进入动作时，已跨过的标记各执行一次。动作结束后由本地模拟拥有者通知 EMC 续行。
+
+GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入同一动作。自行维护阶段的插件可在 `on_action_tick` 调用 `MonsterContext::take_action_entry()`，仅在游标为零时返回 `true` 并将它推进到 1。使用 SDK 动作序列时由序列函数自行推进游标。请求回调发生在 GU 决定是否切换之前。
 
 用 `play_clip` 切片。`set_motion_speed(speed)` 通过 GU `B0870` 同步更新 `status+920`、`actor+1292` 和 `actor+1612`。同一动作的多段 LMT 可交给 `tick_motion_sequence`。每段使用自己的采样帧，`transition` 指定切换帧，末段结束后续行。
 
@@ -75,6 +79,8 @@
 ### 联机动作与物种状态
 
 使用 `CommonLarge` 的物种登记成功后可调用 [network::register](../src/monster/network.rs)，按完整物种号登记常驻 `Codec`。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
+
+需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `network::register_checked` 登记 `CheckedCodec`（`MRC1`）。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
 
 `MonsterContext::network_controller()` 返回关联任务个体的控制成员。需要联机广播的动作使用 `TransitionMode::Normal` 或 `Interrupt`。GU 的 `Force` 不发送动作包。动作中变化的状态可由控制端调用 `network::send` 提交独立快照，接收端通过可选的 `snapshot` 回调消费。内容负责定义序号、校验数值、拒绝过期快照和定期补发。无匹配登记时保持原生处理。见[传输与过滤](../../../plugins/mhgu-sdk-runtime/docs/network.md#大型怪动作与状态)。
 
@@ -114,6 +120,12 @@
 
 物种可通过 `direction::register(kind, rows)` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 
+### 动态碰撞面与动态采集点
+
+- **动态 `rCollision` 碰撞面**（[dynamic_collision.rs](../src/monster/world/dynamic_collision.rs)）：`CollisionResource` + `DynamicCollisionHandle` 封装 GU `sCollision`（`0x21270E0`：`0xC47F68` / `0xC47DC8` / `0xC47DEC` / `0xC473C0` / `0xC482A0`），支持为巨型怪物按区域注册可攀爬/可站立的动态地面或墙体 `SBC\xff` 并逐帧提交 4×4 骨骼矩阵。句柄记录管理器、槽位、拥有者、资源与区域。用 `is_live_in(area)` 检查是否仍可复用。先调用 `set_enabled(true)` 再提交矩阵，`set_matrix` 仅在 GU 成功入队时返回真。提交失败时应禁用旧碰撞面。内容插件须在 `behavior::observe_destroy` 回调及死亡时主动调用 `unregister`。
+- **动态采集 / 采矿点**（[gather.rs](../src/monster/world/gather.rs)）：`GatherNodeHandle` + `GatherNodeSpec` + `GatherDropRow` 封装 GU `sItemGather`（`0x1889EC0`：`0x31B6E0` / `0x3191A0` / `0x319358` / `0x319554` / `0x31ABAC` / `0x31B16C` / `0x31AAF4`），校验游戏线程、区域槽范围（`< 13`）、节点池指针及掉落表终止符 `GatherDropRow::END`。`spawn_attached` 借用活体 `&MonsterContext` 接入 GU 模式 1（跟随逻辑骨原点，不带局部偏移）；需要带骨骼局部偏移的节点可使用 `spawn` 配合 `Character::joint_transform` 与 `set_position` 逐帧更新。
+  采集句柄依赖运行时 `mhgu::GatherNodeV1`（`GTN1`）。服务缺失时创建返回 `None`。各插件共享同一份槽位代次，GU 移除、重置或复用槽位后旧句柄失效，即使 15 位编号、掉落表和采集上限都相同也无法修改或注销新节点。
+
 ## 怪物异常与受制反应
 
 `monster::ailments` 提供按完整物种编号登记的 `MAI1` 服务。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
@@ -132,6 +144,6 @@
 
 ## 地图注册服务
 
-`stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。
+`stage` 模块通过版本化服务 `mhgu::Stage`（`STG2`）向内容插件开放自定义地图注册，并通过 `mhgu::StageUpdateV1`（`STU1`、`StageManager::set_tick`）支持为指定自定义地图登记按帧舞台同步回调；同时暴露 GU 原生 `sStage`（`0x18977A0`）地形绘制组与可破坏物件辅助函数（`set_area_draw_group`、`area_draw_group`、`koware_is_broken`、`koware_is_triggered`、`trigger_koware`、`set_koware_draw_group`）。GU 原版地图占用 `0..=27`（`id + 100` 表示夜晚变体），内容插件可通过 `stage::when_ready` 获取 `StageManager` 并直接注册 `28..=99` 的独立 `MapId`、区域数 `area_count`（`1..=13`）及九语言本地化地图名称，无需指定原版模板地图或资源重定向表；任务数据 `questData.ext`（`+20` 字节）可直接写入该 `MapId`（或 `id + 100` 夜晚变体）。
 
 宿主机离线场景资源编解码（`SBC\xff` 碰撞、`SIS\0`、`rAreaInfo`、`rSetItemData`、静态场景 `MOD`/`MRL`）位于 [mhgu-resource](../../mhgu-resource/src/lib.rs)，边境古迹转换示例见 [mhfz-stage-port](../../../tools/mhfz-stage-port/README.md)。未注册任何自定义地图或当前任务使用原版地图时，所有入口均走 GU 原生路径。

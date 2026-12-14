@@ -246,6 +246,57 @@ impl<'a> Hunter<'a> {
         }
     }
 
+    /// Whether a quest hunter currently has Cool Drink active (`actor + 10304 & 0x200`, GU `269338`).
+    ///
+    /// # Safety
+    /// Requires a live `uPlayerQuest`.
+    pub unsafe fn has_cool_drink(self) -> bool {
+        self.0.object().get::<u32>(Field::at(10304)) & 0x200 != 0
+    }
+
+    /// Whether a quest hunter currently has GU's generic temperature-protection flag (`actor + 10328 & 0x100`, GU `26941C`).
+    ///
+    /// # Safety
+    /// Requires a live `uPlayerQuest`.
+    pub unsafe fn has_temperature_protection(self) -> bool {
+        self.0.object().get::<u32>(Field::at(10328)) & 0x100 != 0
+    }
+
+    /// Whether a quest hunter has GU's environmental heat immunity (Heat Cancel / Tropic Hunter /
+    /// compound heat-immunity armor skills `16`, `21`, `324` or temperature protection flag; GU `2A5344`/`2A6B4C`).
+    ///
+    /// # Safety
+    /// Requires a live, equipped `uPlayerQuest`.
+    pub unsafe fn has_heat_immunity(self) -> bool {
+        unsafe {
+            self.has_temperature_protection()
+                || self.has_skill(16)
+                || self.has_skill(21)
+                || self.has_skill(324)
+        }
+    }
+
+    /// Whether a quest hunter has Heat Surge (GU skill `17`, halves heat tick interval).
+    ///
+    /// # Safety
+    /// Requires a live, equipped `uPlayerQuest`.
+    pub unsafe fn has_heat_surge(self) -> bool {
+        unsafe { self.has_skill(17) }
+    }
+
+    /// Apply environmental/heat health loss (`0x2F4930(hunter, -amount)`) without triggering a hit reaction.
+    ///
+    /// # Safety
+    /// Requires a live `uPlayerQuest` on GU's game thread.
+    pub unsafe fn deal_environment_damage(self, amount: i32) {
+        if amount <= 0 {
+            return;
+        }
+        let apply: unsafe extern "C" fn(u32, i32) =
+            unsafe { core::mem::transmute(entry(0x2f4930)) };
+        unsafe { apply(self.actor_address(), -amount) };
+    }
+
     /// Borrow the hunter's primary weapon part (`uPlayerBase + 9120`, a `uPlWeapon` derived from `uFestaChar`).
     pub fn primary_weapon_part(self) -> Option<Character<'a>> {
         let addr = self.0.object().get(PRIMARY_WEAPON_PART);

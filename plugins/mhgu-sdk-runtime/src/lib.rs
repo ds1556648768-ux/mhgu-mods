@@ -1,7 +1,11 @@
 #![cfg_attr(all(target_arch = "arm", target_endian = "little"), no_std)]
 extern crate alloc;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod bgm;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod equipment;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod gather;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod ground_hold;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -48,6 +52,8 @@ mod entry {
         ground_hold::install(base);
         crate::quest::install();
         crate::stage::install();
+        crate::bgm::install();
+        crate::gather::install();
         crate::species::install();
         monster::install(base);
         crate::monster_rewards::install();

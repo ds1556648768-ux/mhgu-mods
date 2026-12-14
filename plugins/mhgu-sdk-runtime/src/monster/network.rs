@@ -5,28 +5,60 @@ use mhgu_sdk::{
     monster::{
         ActionId, MonsterKind,
         context::MonsterContext,
-        network::{self, Codec, Service, Words},
+        network::{self, CheckedCodec, CheckedService, Codec, Service, Words},
     },
     scene::MONSTER_CAPACITY,
     service::on_game_thread,
     sync::Shared,
 };
 
-static CODECS: Shared<BTreeMap<MonsterKind, &'static Codec>> = Shared::new(BTreeMap::new());
+#[derive(Clone, Copy)]
+enum Registered {
+    Native(&'static Codec),
+    Checked(&'static CheckedCodec),
+}
+
+impl Registered {
+    fn snapshot(self) -> Option<extern "C" fn(&MonsterContext<'_>, &Words)> {
+        match self {
+            Self::Native(c) => c.snapshot,
+            Self::Checked(c) => c.snapshot,
+        }
+    }
+}
+
+static CODECS: Shared<BTreeMap<MonsterKind, Registered>> = Shared::new(BTreeMap::new());
 const ACTION_TAG: u16 = u16::from_le_bytes(*b"R1");
 pub(crate) const SNAPSHOT: u32 = u32::from_le_bytes(*b"MRS1");
 
 pub(super) fn install() {
-    let _ = unsafe { network::publish(&Service { register, send }) };
+    unsafe {
+        network::publish(&Service { register, send });
+        network::publish_checked(&CheckedService(register_checked));
+    }
 }
 
 extern "C" fn register(kind: MonsterKind, codec: &'static Codec) -> bool {
-    on_game_thread()
-        && crate::species::common_large(kind)
-        && CODECS.with(|codecs| core::ptr::eq(*codecs.entry(kind).or_insert(codec), codec))
+    register_codec(kind, Registered::Native(codec))
 }
 
-fn codec(ctx: &MonsterContext<'_>) -> Option<&'static Codec> {
+extern "C" fn register_checked(kind: MonsterKind, codec: &'static CheckedCodec) -> bool {
+    register_codec(kind, Registered::Checked(codec))
+}
+
+fn register_codec(kind: MonsterKind, codec: Registered) -> bool {
+    on_game_thread()
+        && crate::species::common_large(kind)
+        && CODECS.with(
+            |codecs| match (*codecs.entry(kind).or_insert(codec), codec) {
+                (Registered::Native(a), Registered::Native(b)) => core::ptr::eq(a, b),
+                (Registered::Checked(a), Registered::Checked(b)) => core::ptr::eq(a, b),
+                _ => false,
+            },
+        )
+}
+
+fn codec(ctx: &MonsterContext<'_>) -> Option<Registered> {
     CODECS.with(|codecs| codecs.get(&ctx.kind()).copied())
 }
 
@@ -66,7 +98,11 @@ pub(crate) unsafe fn pack_action(packet: u32, data: u32) {
     };
     let Some(codec) = codec(&ctx) else { return };
     let mut words = Words::default();
-    (codec.pack)(&ctx, unsafe { action(data) }, &mut words);
+    let pack = match codec {
+        Registered::Native(c) => c.pack,
+        Registered::Checked(c) => c.pack,
+    };
+    pack(&ctx, unsafe { action(data) }, &mut words);
     unsafe {
         set(packet, 152, ACTION_TAG);
         set(packet, 154, words);
@@ -74,14 +110,19 @@ pub(crate) unsafe fn pack_action(packet: u32, data: u32) {
 }
 
 // The shared CC154 hook has already matched set, revision and controller.
-pub(crate) unsafe fn unpack_action(actor: u32, data: u32) {
+pub(crate) unsafe fn unpack_action(actor: u32, data: u32) -> bool {
     if unsafe { read::<u16>(data, 134) } == ACTION_TAG
         && let Some(ctx) = unsafe { MonsterContext::from_raw(actor) }
         && let Some(codec) = codec(&ctx)
     {
         let words: Words = unsafe { read(data, 136) };
-        (codec.unpack)(&ctx, unsafe { action(data) }, &words);
+        let action = unsafe { action(data) };
+        match codec {
+            Registered::Native(c) => (c.unpack)(&ctx, action, &words),
+            Registered::Checked(c) => return (c.unpack)(&ctx, action, &words),
+        }
     }
+    true
 }
 
 pub(crate) unsafe fn local_member() -> u8 {
@@ -130,7 +171,7 @@ extern "C" fn send(ctx: &MonsterContext<'_>, words: &Words) -> bool {
     if !on_game_thread()
         || !ctx.locally_owned()
         || ctx.health().0 == 0
-        || codec(ctx).and_then(|c| c.snapshot).is_none()
+        || codec(ctx).and_then(Registered::snapshot).is_none()
     {
         return false;
     }
@@ -172,9 +213,10 @@ pub(crate) unsafe fn receive(data: u32, source: u8) -> Option<()> {
         return None;
     }
     let ctx = unsafe { find(data, false) }?;
-    if ctx.kind() != packet.species || ctx.character().area() != packet.area || ctx.health().0 == 0 {
+    if ctx.kind() != packet.species || ctx.character().area() != packet.area || ctx.health().0 == 0
+    {
         return None;
     }
-    codec(&ctx)?.snapshot?(&ctx, &packet.words);
+    codec(&ctx)?.snapshot()?(&ctx, &packet.words);
     Some(())
 }

@@ -251,6 +251,66 @@ impl BehaviorRegistry {
     }
 }
 
+/// Callback invoked when GU's EMC interpreter evaluates opcode `0x6F` (`vtable[133]`)
+/// on a registered custom monster species.
+pub type EmcQueryFn = extern "C" fn(ctx: &MonsterContext<'_>, selector: u8) -> i32;
+
+const QUERY_SERVICE: service::Endpoint<QueryServiceV1> =
+    service::Endpoint::new(c"mhgu::MonsterQueryV1", *b"MHQ1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct QueryServiceV1 {
+    pub register: unsafe extern "C" fn(MonsterKind, EmcQueryFn) -> bool,
+}
+
+/// # Safety
+/// Provider only, published once during Forge initialization.
+#[doc(hidden)]
+pub unsafe fn publish_query(api: &'static QueryServiceV1) -> bool {
+    unsafe { QUERY_SERVICE.publish(api) }
+}
+
+/// Register a species-specific EMC `0x6F` query handler (`vtable[133]`) on GU's game thread.
+///
+/// Re-registering the exact same `(kind, callback)` pair is idempotent.
+pub fn register_emc_query(kind: MonsterKind, query: EmcQueryFn) -> bool {
+    if !kind.is_valid_large() {
+        return false;
+    }
+    unsafe { QUERY_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| unsafe { (api.register)(kind, query) })
+}
+
+/// Callback invoked on GU's game thread immediately before GU destroys a monster actor (`0xC9D98`).
+pub type MonsterDestroyFn = extern "C" fn(actor: u32);
+
+const DESTROY_SERVICE: service::Endpoint<DestroyServiceV1> =
+    service::Endpoint::new(c"mhgu::MonsterDestroyV1", *b"MHD1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct DestroyServiceV1 {
+    pub register: unsafe extern "C" fn(MonsterDestroyFn) -> bool,
+}
+
+/// # Safety
+/// Provider only, published once during Forge initialization.
+#[doc(hidden)]
+pub unsafe fn publish_destroy(api: &'static DestroyServiceV1) -> bool {
+    unsafe { DESTROY_SERVICE.publish(api) }
+}
+
+/// Subscribe a game-thread observer invoked immediately before GU destroys a monster actor.
+///
+/// Content plugins retaining dynamic collision, gather, or per-actor handles should subscribe
+/// here to release native resources on quest exit, abandon, cart, or despawn.
+/// Re-registering the same callback is idempotent.
+pub fn observe_destroy(callback: MonsterDestroyFn) -> bool {
+    unsafe { DESTROY_SERVICE.find_on_game_thread() }
+        .is_some_and(|api| unsafe { (api.register)(callback) })
+}
+
 const fn map_status(code: u32) -> Result<(), RegisterError> {
     match code {
         0 => Ok(()),

@@ -9,7 +9,13 @@ use crate::{
 };
 use alloc::vec::Vec;
 
+mod dynamic_collision;
+mod gather;
 mod sweep;
+pub use dynamic_collision::{CollisionResource, DynamicCollisionHandle, DynamicCollisionKind};
+#[doc(hidden)]
+pub use gather::{GatherNodeService, publish_gather};
+pub use gather::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec};
 pub use sweep::{WorldCapsuleSweep, WorldShellAttack};
 #[doc(hidden)]
 pub use sweep::{finish_sweeps, prepare_sweeps, sweep_monster_reaction};

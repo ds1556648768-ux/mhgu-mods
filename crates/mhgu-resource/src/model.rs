@@ -375,10 +375,229 @@ pub fn encode_layered_skin(
     Ok(out)
 }
 
+/// Skinned draw mesh tagged with an explicit GU draw group ID (`0..512`, e.g. sparse part-break
+/// groups `[0..13, 15..25, 100..108]`).
+pub struct GroupedSkinMesh {
+    pub group_id: u16,
+    pub mesh: MeshGroup,
+}
+
+/// Encode a skinned GU `MOD 0xD4` preserving arbitrary sparse draw group IDs (`0..512`).
+pub fn encode_skinned_grouped(
+    joints: &[Bone],
+    objects: &[GroupedSkinMesh],
+    material_names: &[String],
+    logical: &[u8],
+    layers: &SkinLayers,
+) -> Result<Vec<u8>> {
+    ensure!(joints.len() == logical.len(), "missing logical joint IDs");
+    let mut remap = [255u8; 256];
+    for (i, &id) in logical.iter().enumerate() {
+        ensure!(
+            id != 255 && remap[usize::from(id)] == 255,
+            "duplicate or invalid logical joint"
+        );
+        remap[usize::from(id)] = i.try_into()?;
+    }
+    ensure!(
+        !joints.is_empty() && joints.len() <= 255,
+        "MOD needs 1..=255 bone records"
+    );
+    let materials = material_names.len();
+    ensure!(
+        materials <= 4096,
+        "too many materials for a 12-bit MOD index"
+    );
+    ensure!(!objects.is_empty(), "expected at least one skinned draw");
+
+    let mut bounds = Bounds::default();
+    let mut group_bounds: BTreeMap<u16, Bounds> = BTreeMap::new();
+    for g in objects {
+        ensure!(g.group_id < 512, "invalid skinned draw group {}", g.group_id);
+        ensure!(
+            !g.mesh.vertices.is_empty() && g.mesh.vertices.len() <= u16::MAX as usize,
+            "vertex count does not fit a MOD draw"
+        );
+        let gb = group_bounds.entry(g.group_id).or_default();
+        for v in &g.mesh.vertices {
+            gb.add(v.position);
+            bounds.add(v.position);
+        }
+    }
+    let group_count = group_bounds.len();
+    let mut groups = Vec::with_capacity(32 * group_count);
+    for (id, gb) in group_bounds {
+        groups.u32(u32::from(id));
+        groups.extend([0; 12]);
+        groups.floats(gb.sphere());
+    }
+
+    let side = (bounds.hi - bounds.lo).max_element();
+    let side = if side == 0. { 1. } else { side };
+    let dequant =
+        Mat4::from_scale_rotation_translation(Vec3::splat(side), glam::Quat::IDENTITY, bounds.lo);
+    let mut vb = vec![];
+    let mut ib = vec![];
+    let mut meshes = vec![];
+    let mut envs = vec![];
+    let mut vertex_count = 0;
+    let mut furthest = vec![0f32; joints.len()];
+
+    for (obj_idx, gm) in objects.iter().enumerate() {
+        let o = &gm.mesh;
+        let stream = u32::try_from(vb.len())?;
+        let colors = layers.colors.get(&obj_idx);
+        ensure!(
+            colors.is_none_or(|c| c.len() == o.vertices.len()),
+            "skinned color count mismatch"
+        );
+        let (stride, layout) = if colors.is_some() {
+            (32, 0x77d87024)
+        } else {
+            (28, 0x14d40022)
+        };
+        vertex_count += o.vertices.len();
+        for (i, v) in o.vertices.iter().enumerate() {
+            row(v, bounds, side, &mut vb);
+            if let Some(colors) = colors {
+                vb.extend(colors[i]);
+            }
+        }
+        for (&mat, indices) in &o.strips {
+            ensure!(
+                (mat as usize) < materials,
+                "MOD material {mat} not in material table"
+            );
+            let start = u32::try_from(ib.len() / 2)?;
+            let mut used = BTreeMap::<u8, Bounds>::new();
+            let mut nweights = 0;
+            let mut min = u16::MAX;
+            let mut max = 0;
+            for &i in indices {
+                ib.u16(i);
+                if i == u16::MAX {
+                    continue;
+                }
+                min = min.min(i);
+                max = max.max(i);
+                let v = o
+                    .vertices
+                    .get(i as usize)
+                    .context("strip index outside MOD vertices")?;
+                let active = v.weights.iter().filter(|&&w| w > 0.).count();
+                nweights = nweights.max(active);
+                for (&b, &w) in v.bones.iter().zip(&v.weights) {
+                    if w <= 0. {
+                        continue;
+                    }
+                    ensure!(
+                        (b as usize) < joints.len(),
+                        "vertex refers to missing MOD bone {b}"
+                    );
+                    used.entry(b).or_default().add(v.position);
+                    let bi = b as usize;
+                    furthest[bi] =
+                        furthest[bi].max(v.position.distance(joints[bi].world.w_axis.truncate()));
+                }
+            }
+            ib.u16(u16::MAX);
+            let mesh_id = u16::try_from(meshes.len() / 48 + 1)?;
+            meshes.u16(0xefff);
+            meshes.u16(o.vertices.len() as u16);
+            for x in [
+                0xff00_0000 | (mat << 12) | u32::from(gm.group_id),
+                1 | ((nweights.max(3) as u32) << 3)
+                    | (u32::from(*layers.sort_keys.get(&mat).unwrap_or(&0)) << 8)
+                    | (stride << 16)
+                    | (4 << 24),
+                0,
+                stream,
+                layout,
+                start,
+                u32::try_from(indices.len())?,
+                0,
+            ] {
+                meshes.u32(x);
+            }
+            meshes.extend([0, u8::try_from(used.len())?]);
+            meshes.u16(mesh_id);
+            meshes.u16(min);
+            meshes.u16(max);
+            meshes.u32(0);
+            for (bone, b) in used {
+                envelope(&mut envs, bone, b);
+            }
+        }
+    }
+
+    let mut bones = vec![];
+    for (i, b) in joints.iter().enumerate() {
+        bones.extend([logical[i], b.parent.unwrap_or(255), i as u8, 0]);
+        let p = b.local.w_axis.truncate();
+        bones.floats([furthest[i], p.length(), p.x, p.y, p.z]);
+    }
+    for b in joints {
+        bones.floats(b.local.to_cols_array());
+    }
+    for b in joints {
+        bones.floats((b.world.inverse() * dequant).to_cols_array());
+    }
+    bones.extend(remap);
+    let mut names = vec![];
+    for s in material_names {
+        let mut name = [0; 128];
+        ensure!(
+            s.len() < 128 && !s.as_bytes().contains(&0),
+            "material name cannot fit the 128-byte MOD field"
+        );
+        name[..s.len()].copy_from_slice(s.as_bytes());
+        names.extend(name);
+    }
+    let mut out = b"MOD\0".to_vec();
+    out.u16(0xd4);
+    out.u16(joints.len() as u16);
+    out.u16(u16::try_from(meshes.len() / 48)?);
+    out.u16(materials as u16);
+    for n in [vertex_count, ib.len() / 2, 0, vb.len(), 0, group_count] {
+        out.u32(u32::try_from(n)?);
+    }
+    let mut pos = 0x84usize;
+    for size in [
+        bones.len(),
+        groups.len(),
+        names.len(),
+        meshes.len() + envs.len(),
+        vb.len(),
+        ib.len(),
+        0,
+    ] {
+        out.u32(u32::try_from(pos)?);
+        pos += size;
+    }
+    out.floats(bounds.sphere());
+    bounds.write(&mut out);
+    for v in [1000, 3000, 0x80000001, 0, u32::try_from(envs.len() / 144)?] {
+        out.u32(v);
+    }
+    for block in [bones, groups, names, meshes, envs, vb, ib] {
+        out.extend(block);
+    }
+    Ok(out)
+}
+
 /// Unskinned prop, using the existing 28-byte prop vertex declaration.
 pub fn static_prop(o: &MeshGroup, names: &[String]) -> Result<Vec<u8>> {
+    static_prop_parts(&o.vertices, &single_group(o), names)
+}
+
+/// Unskinned prop supporting explicit (possibly sparse, e.g. `[0, 100]`) draw group IDs.
+pub fn static_prop_parts(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+) -> Result<Vec<u8>> {
     let mut vb = Vec::new();
-    for v in &o.vertices {
+    for v in vertices {
         vb.floats(v.position.to_array());
         for x in v.normal.extend(0.).to_array() {
             vb.push((x.clamp(-1., 1.) * 127.).round() as i8 as u8);
@@ -388,7 +607,7 @@ pub fn static_prop(o: &MeshGroup, names: &[String]) -> Result<Vec<u8>> {
             vb.u16(f16::from_f32(x).to_bits());
         }
     }
-    static_model(&o.vertices, &single_group(o), names, vb, StaticDraw::PROP)
+    static_model_inner(vertices, parts, names, vb, StaticDraw::PROP, true)
 }
 
 /// GU's model particles with vertex colour use IANonSkinBC, as in cm153_000.
@@ -426,6 +645,26 @@ pub fn static_colored_parts(
     names: &[String],
     colors: Option<&[[f32; 4]]>,
 ) -> Result<Vec<u8>> {
+    static_colored_parts_inner(vertices, parts, names, colors, false)
+}
+
+/// Encode model particle draws preserving sparse draw group IDs.
+pub fn static_colored_parts_grouped(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+    colors: Option<&[[f32; 4]]>,
+) -> Result<Vec<u8>> {
+    static_colored_parts_inner(vertices, parts, names, colors, true)
+}
+
+fn static_colored_parts_inner(
+    vertices: &[Vertex],
+    parts: &[StaticPart<'_>],
+    names: &[String],
+    colors: Option<&[[f32; 4]]>,
+    allow_sparse_groups: bool,
+) -> Result<Vec<u8>> {
     ensure!(
         colors.is_none_or(|c| c.len() == vertices.len()),
         "effect vertex color count mismatch"
@@ -446,7 +685,7 @@ pub fn static_colored_parts(
         vb.extend([r, g, b].map(|c| (127. * c.clamp(0., 1.)).round() as u8));
         vb.push((255. * a.clamp(0., 1.)).round() as u8);
     }
-    static_model(vertices, parts, names, vb, StaticDraw::EFFECT)
+    static_model_inner(vertices, parts, names, vb, StaticDraw::EFFECT, allow_sparse_groups)
 }
 
 /// Model-space static stage vertex (`IANonSkinBC`, 24 bytes).
@@ -502,8 +741,32 @@ pub fn static_stage(objects: &[MeshGroup], names: &[String]) -> Result<Vec<u8>> 
     static_stage_colored(&colored, names)
 }
 
+/// Static stage draw group with an explicit GU `PartsDisp` group ID (`0..=4095`).
+pub struct GroupedStageMesh {
+    pub group_id: u16,
+    pub mesh: StageMeshGroup,
+}
+
 /// Encode unskinned stage meshes with per-vertex RGBA colors and opaque/transparent pass flags.
 pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Result<Vec<u8>> {
+    let grouped: Vec<(u16, &StageMeshGroup)> = objects.iter().map(|o| (0u16, o)).collect();
+    encode_static_stage_grouped(&grouped, names)
+}
+
+/// Encode unskinned stage meshes preserving sparse GU draw group IDs (e.g. `0, 50, 51, 52`).
+pub fn static_stage_colored_grouped(
+    objects: &[GroupedStageMesh],
+    names: &[String],
+) -> Result<Vec<u8>> {
+    let grouped: Vec<(u16, &StageMeshGroup)> =
+        objects.iter().map(|g| (g.group_id, &g.mesh)).collect();
+    encode_static_stage_grouped(&grouped, names)
+}
+
+fn encode_static_stage_grouped(
+    objects: &[(u16, &StageMeshGroup)],
+    names: &[String],
+) -> Result<Vec<u8>> {
     ensure!(
         !objects.is_empty(),
         "expected at least one stage draw group"
@@ -513,6 +776,7 @@ pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Res
         "too many materials for a 12-bit MOD index"
     );
     let mut b = Bounds::default();
+    let mut group_bounds: BTreeMap<u16, Bounds> = BTreeMap::new();
     let mut vb = Vec::new();
     let mut meshes = Vec::new();
     let mut ib = Vec::new();
@@ -520,14 +784,20 @@ pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Res
     let mut total_verts = 0usize;
     let mut mesh_count = 0usize;
     let mut trans_rank = 0u32;
-    for o in objects {
+    for &(group_id, o) in objects {
+        ensure!(
+            group_id < 4096,
+            "stage MOD group {group_id} exceeds 12-bit limit"
+        );
         ensure!(
             !o.vertices.is_empty() && o.vertices.len() <= u16::MAX as usize,
             "stage group vertex count does not fit a MOD draw"
         );
         let stream = u32::try_from(vb.len())?;
+        let gb = group_bounds.entry(group_id).or_default();
         for v in &o.vertices {
             b.add(v.position);
+            gb.add(v.position);
             vb.floats(v.position.to_array());
             let [x, y, z] = v
                 .normal
@@ -568,7 +838,7 @@ pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Res
             meshes.u16(fmt.mesh_flags);
             meshes.u16(o.vertices.len().try_into()?);
             for n in [
-                0xff00_0000 | material << 12,
+                0xff00_0000 | (material << 12) | u32::from(group_id),
                 draw_word,
                 0,
                 stream,
@@ -591,8 +861,17 @@ pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Res
             envelope(&mut env, 255, mb);
         }
     }
-    let mut groups = vec![0; 16];
-    groups.floats(b.sphere());
+    let group_count = group_bounds.len();
+    let mut groups = Vec::with_capacity(32 * group_count);
+    for (gid, gb) in group_bounds {
+        groups.u32(u32::from(gid));
+        groups.extend([0; 12]);
+        groups.floats(if group_count == 1 {
+            b.sphere()
+        } else {
+            gb.sphere()
+        });
+    }
     let mut materials = Vec::with_capacity(128 * names.len());
     for name in names {
         let mut row = [0; 128];
@@ -608,7 +887,7 @@ pub fn static_stage_colored(objects: &[StageMeshGroup], names: &[String]) -> Res
     out.u16(0);
     out.u16(mesh_count.try_into()?);
     out.u16(names.len().try_into()?);
-    for v in [total_verts, ib.len() / 2, 0, vb.len(), 0, 1] {
+    for v in [total_verts, ib.len() / 2, 0, vb.len(), 0, group_count] {
         out.u32(v.try_into()?);
     }
     out.u32(0);
@@ -672,12 +951,13 @@ impl StaticDraw {
     };
 }
 
-fn static_model(
+fn static_model_inner(
     vertices: &[Vertex],
     parts: &[StaticPart<'_>],
     names: &[String],
     vb: Vec<u8>,
     format: StaticDraw,
+    allow_sparse_groups: bool,
 ) -> Result<Vec<u8>> {
     let mut b = Bounds::default();
     for v in vertices {
@@ -743,7 +1023,7 @@ fn static_model(
     let mut groups = Vec::with_capacity(32 * group_count);
     for (index, (id, group)) in bounds.into_iter().enumerate() {
         ensure!(
-            usize::from(id) == index,
+            allow_sparse_groups || usize::from(id) == index,
             "missing static draw group {index}"
         );
         groups.u32(u32::from(id));
@@ -784,4 +1064,141 @@ fn static_model(
         out.extend(data);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tri(x0: f32) -> StageMeshGroup {
+        StageMeshGroup {
+            vertices: vec![
+                StageVertex {
+                    position: Vec3::new(x0, 0.0, 0.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::new(0.0, 0.0),
+                    color: StageVertex::NEUTRAL_COLOR,
+                },
+                StageVertex {
+                    position: Vec3::new(x0 + 10.0, 0.0, 0.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::new(1.0, 0.0),
+                    color: StageVertex::NEUTRAL_COLOR,
+                },
+                StageVertex {
+                    position: Vec3::new(x0, 0.0, 10.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::new(0.0, 1.0),
+                    color: StageVertex::NEUTRAL_COLOR,
+                },
+            ],
+            strips: BTreeMap::from([(0u32, vec![0, 1, 2])]),
+            transparent: false,
+        }
+    }
+
+    #[test]
+    fn static_stage_colored_grouped_preserves_sparse_group_ids() {
+        let names = vec!["mat0".to_string()];
+        let single_a = static_stage_colored(&[tri(0.0)], &names).unwrap();
+        let single_b = static_stage_colored_grouped(
+            &[GroupedStageMesh {
+                group_id: 0,
+                mesh: tri(0.0),
+            }],
+            &names,
+        )
+        .unwrap();
+        assert_eq!(single_a, single_b);
+
+        let sparse = static_stage_colored_grouped(
+            &[
+                GroupedStageMesh {
+                    group_id: 0,
+                    mesh: tri(0.0),
+                },
+                GroupedStageMesh {
+                    group_id: 51,
+                    mesh: tri(100.0),
+                },
+                GroupedStageMesh {
+                    group_id: 52,
+                    mesh: tri(200.0),
+                },
+            ],
+            &names,
+        )
+        .unwrap();
+        let u32_at = |o: usize| u32::from_le_bytes(sparse[o..o + 4].try_into().unwrap());
+        assert_eq!(&sparse[..4], b"MOD\0");
+        assert_eq!(u32_at(0x20), 3);
+        let group_off = u32_at(0x28) as usize;
+        let mesh_off = u32_at(0x30) as usize;
+        let gids: Vec<u32> = (0..3).map(|i| u32_at(group_off + i * 32)).collect();
+        assert_eq!(gids, vec![0, 51, 52]);
+        let mgids: Vec<u32> = (0..3).map(|i| u32_at(mesh_off + i * 48 + 4) & 0xfff).collect();
+        assert_eq!(mgids, vec![0, 51, 52]);
+    }
+
+    #[test]
+    fn encode_skinned_grouped_preserves_sparse_part_break_groups() {
+        let joint = Bone {
+            parent: None,
+            local: Mat4::IDENTITY,
+            world: Mat4::IDENTITY,
+        };
+        let make_mesh = |x0: f32| MeshGroup {
+            vertices: vec![
+                Vertex {
+                    position: Vec3::new(x0, 0.0, 0.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::ZERO,
+                    tangent: Vec3::X,
+                    bitangent: Vec3::Z,
+                    bones: [0, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                },
+                Vertex {
+                    position: Vec3::new(x0 + 10.0, 0.0, 0.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::X,
+                    tangent: Vec3::X,
+                    bitangent: Vec3::Z,
+                    bones: [0, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                },
+                Vertex {
+                    position: Vec3::new(x0, 0.0, 10.0),
+                    normal: Vec3::Y,
+                    uv: Vec2::Y,
+                    tangent: Vec3::X,
+                    bitangent: Vec3::Z,
+                    bones: [0, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                },
+            ],
+            strips: BTreeMap::from([(0u32, vec![0, 1, 2])]),
+        };
+        let names = vec!["mat0".to_string()];
+        let out = encode_skinned_grouped(
+            &[joint],
+            &[
+                GroupedSkinMesh { group_id: 0, mesh: make_mesh(0.0) },
+                GroupedSkinMesh { group_id: 15, mesh: make_mesh(20.0) },
+                GroupedSkinMesh { group_id: 100, mesh: make_mesh(40.0) },
+            ],
+            &names,
+            &[200],
+            &SkinLayers::default(),
+        )
+        .unwrap();
+        let u32_at = |o: usize| u32::from_le_bytes(out[o..o + 4].try_into().unwrap());
+        assert_eq!(u32_at(0x20), 3);
+        let group_off = u32_at(0x28) as usize;
+        let mesh_off = u32_at(0x30) as usize;
+        let gids: Vec<u32> = (0..3).map(|i| u32_at(group_off + i * 32)).collect();
+        assert_eq!(gids, vec![0, 15, 100]);
+        let mgids: Vec<u32> = (0..3).map(|i| u32_at(mesh_off + i * 48 + 4) & 0xfff).collect();
+        assert_eq!(mgids, vec![0, 15, 100]);
+    }
 }

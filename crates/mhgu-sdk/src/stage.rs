@@ -85,8 +85,130 @@ mod runtime {
         pub is_registered: extern "C" fn(MapId) -> bool,
     }
 
+    #[repr(C)]
+    #[doc(hidden)]
+    pub struct UpdateService {
+        pub set_tick: unsafe extern "C" fn(MapId, Option<extern "C" fn(u8)>) -> i32,
+    }
+
     const SERVICE: crate::service::Endpoint<Service> =
         crate::service::Endpoint::new(c"mhgu::Stage", *b"STG2");
+    const UPDATE_SERVICE: crate::service::Endpoint<UpdateService> =
+        crate::service::Endpoint::new(c"mhgu::StageUpdateV1", *b"STU1");
+
+    /// Native `sStage` singleton (`0x18977A0`) pointer on GU's game thread.
+    unsafe fn stage_singleton() -> Option<u32> {
+        if !crate::service::on_game_thread() {
+            return None;
+        }
+        let stage = unsafe { (crate::memory::entry(0x18977a0) as *const u32).read_unaligned() };
+        (stage != 0).then_some(stage)
+    }
+
+    /// Active area's terrain `uStage` (`uBaseModel`) pointer at `sStage + 412`.
+    unsafe fn active_area_model() -> Option<u32> {
+        let stage = unsafe { stage_singleton() }?;
+        let model = unsafe { ((stage + 412) as *const u32).read_unaligned() };
+        (model != 0).then_some(model)
+    }
+
+    /// Maximum draw group index supported by GU's `uBaseModel::PartsDisp` (`0..512`).
+    pub const MAX_DRAW_GROUPS: u16 = 512;
+
+    /// Set draw-group visibility on the currently loaded stage terrain model (`uBaseModel::PartsDisp`, `0x8907C0`).
+    /// Returns `true` when an active terrain model exists and `group < 512`.
+    pub fn set_area_draw_group(group: u16, visible: bool) -> bool {
+        if group >= MAX_DRAW_GROUPS {
+            return false;
+        }
+        let Some(model) = (unsafe { active_area_model() }) else {
+            return false;
+        };
+        let set_parts: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(crate::memory::entry(0x8907c0)) };
+        unsafe { set_parts(model, u32::from(visible), u32::from(group)) };
+        true
+    }
+
+    /// Query draw-group visibility on the currently loaded stage terrain model (`0x89079C`).
+    pub fn area_draw_group(group: u16) -> Option<bool> {
+        if group >= MAX_DRAW_GROUPS {
+            return None;
+        }
+        let model = unsafe { active_area_model() }?;
+        let get_parts: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x89079c)) };
+        Some(unsafe { get_parts(model, u32::from(group)) } != 0)
+    }
+
+    /// Native `sStage::findKowareObj` (`0x500E9C`) lookup for a stage destructible `(area, id)`.
+    unsafe fn find_koware(stage: u32, area: u8, id: u8) -> u32 {
+        let find: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x500e9c)) };
+        unsafe { find(stage, u32::from(area), u32::from(id)) }
+    }
+
+    /// Report whether stage destructible `(area, id)` has reached a broken state (`0x4FFFD4`).
+    pub fn koware_is_broken(area: u8, id: u8) -> bool {
+        let Some(stage) = (unsafe { stage_singleton() }) else {
+            return false;
+        };
+        let is_broken: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x4fffd4)) };
+        unsafe { is_broken(stage, u32::from(area), u32::from(id)) != 0 }
+    }
+
+    /// Report whether stage destructible `(area, id)` has been triggered (breaking or broken, `0x501104`).
+    pub fn koware_is_triggered(area: u8, id: u8) -> bool {
+        let Some(stage) = (unsafe { stage_singleton() }) else {
+            return false;
+        };
+        let is_triggered: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x501104)) };
+        unsafe { is_triggered(stage, u32::from(area), u32::from(id)) != 0 }
+    }
+
+    /// Trigger destruction of stage destructible `(area, id)` via GU's native `sStage` handler (`0x501EC0`),
+    /// playing its SDL animation, collision group swap, and multiplayer sync packet.
+    /// Returns `true` when the destructible exists on the active stage.
+    pub fn trigger_koware(area: u8, id: u8) -> bool {
+        let Some(stage) = (unsafe { stage_singleton() }) else {
+            return false;
+        };
+        if unsafe { find_koware(stage, area, id) } == 0 {
+            return false;
+        }
+        let trigger: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x501ec0)) };
+        unsafe { trigger(stage, u32::from(area), u32::from(id), 0, 0) };
+        true
+    }
+
+    /// Set draw-group visibility on all `uKowareModel` instances attached to stage destructible `(area, id)`.
+    pub fn set_koware_draw_group(area: u8, id: u8, group: u16, visible: bool) -> bool {
+        if group >= MAX_DRAW_GROUPS {
+            return false;
+        }
+        let Some(stage) = (unsafe { stage_singleton() }) else {
+            return false;
+        };
+        let koware = unsafe { find_koware(stage, area, id) };
+        if koware == 0 {
+            return false;
+        }
+        let set_parts: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(crate::memory::entry(0x8907c0)) };
+        let mut model = unsafe { ((koware + 340) as *const u32).read_unaligned() };
+        let mut updated = false;
+        let mut guard = 0u32;
+        while model != 0 && guard < 16 {
+            unsafe { set_parts(model, u32::from(visible), u32::from(group)) };
+            updated = true;
+            model = unsafe { ((model + 4160) as *const u32).read_unaligned() };
+            guard += 1;
+        }
+        updated
+    }
 
     crate::service::startup_queue!(
         SERVICE,
@@ -142,11 +264,33 @@ mod runtime {
         pub fn is_registered(&self, id: MapId) -> bool {
             (self.0.is_registered)(id)
         }
+
+        /// Register (or clear) a per-frame game-thread callback invoked while registered custom
+        /// stage `id` is active in a quest. The callback receives the currently displayed area ID.
+        pub fn set_tick(
+            &self,
+            id: MapId,
+            tick: Option<extern "C" fn(u8)>,
+        ) -> Result<(), Error> {
+            let Some(update) = (unsafe { UPDATE_SERVICE.find_on_game_thread() }) else {
+                return Err(Error::ServiceUnavailable);
+            };
+            match unsafe { (update.set_tick)(id, tick) } {
+                0 => Ok(()),
+                2 => Err(Error::InvalidRegistration),
+                _ => Err(Error::ServiceUnavailable),
+            }
+        }
     }
 
     #[doc(hidden)]
     pub unsafe fn publish(api: &'static Service) -> bool {
         unsafe { SERVICE.publish(api) }
+    }
+
+    #[doc(hidden)]
+    pub unsafe fn publish_update(api: &'static UpdateService) -> bool {
+        unsafe { UPDATE_SERVICE.publish(api) }
     }
 }
 

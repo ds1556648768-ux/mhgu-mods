@@ -51,7 +51,17 @@ impl Bank {
     /// the actor's area and copies the world position when it accepts the cue.
     pub fn play_monster_at(&self, ctx: &MonsterContext<'_>, id: u8, position: [f32; 3]) {
         // 4EFB98 queues the same owned world-position proof in group 8.
-        unsafe { self.queue_at(MONSTER_GROUP, ctx.actor_address(), id, position) };
+        unsafe { self.queue_at_cue(MONSTER_GROUP, ctx.actor_address(), u16::from(id), position) };
+    }
+
+    /// Queue a monster-owned cue (`4096 + id`) supporting private banks with > 255 cues.
+    pub fn play_monster_cue(&self, ctx: &MonsterContext<'_>, id: u16) {
+        self.play_monster_cue_at(ctx, id, ctx.character().position());
+    }
+
+    /// Queue a monster-owned cue (`4096 + id`) at an explicit world position.
+    pub fn play_monster_cue_at(&self, ctx: &MonsterContext<'_>, id: u16, position: [f32; 3]) {
+        unsafe { self.queue_at_cue(MONSTER_GROUP, ctx.actor_address(), id, position) };
     }
 
     /// Queue a request using a raw hunter pointer as the positional audio owner.
@@ -77,6 +87,10 @@ impl Bank {
     }
 
     unsafe fn queue_at(&self, group: u32, actor: u32, id: u8, position: [f32; 3]) {
+        unsafe { self.queue_at_cue(group, actor, u16::from(id), position) };
+    }
+
+    unsafe fn queue_at_cue(&self, group: u32, actor: u32, id: u16, position: [f32; 3]) {
         let Some(engine) = (unsafe { audio_engine() }) else {
             return;
         };
@@ -84,6 +98,58 @@ impl Bank {
             return;
         };
         unsafe { queue_with_engine(engine, group, actor, resource, id, position) };
+    }
+}
+
+/// Generic GU-native battle BGM registration for custom species (`mhgu::BattleBgmV1`).
+///
+/// Uses GU's native `sSoundControl` selection hook (`0x4E60D4`) and the unused quest
+/// stream bank slot 4 (`+6800`) to play tracks from a private `rSoundStreamRequest`
+/// (`STQR v8`) without modifying retail `bgm_bt.stqr`. When unregistered or when the
+/// callback returns [`bgm::NO_OVERRIDE`], GU's native battle BGM selection runs untouched.
+pub mod bgm {
+    use crate::{monster::MonsterKind, service};
+    use core::ffi::{CStr, c_char};
+
+    /// Return from [`BattleBgmSelectFn`] to decline overriding GU's native BGM selection.
+    pub const NO_OVERRIDE: u32 = u32::MAX;
+
+    /// Callback invoked on GU's game thread when resolving battle BGM for a registered
+    /// species individual (`set_id` from `sSoundControl` candidate `+6`).
+    ///
+    /// Return a valid track ID within the registered `STQR v8` resource, or [`NO_OVERRIDE`].
+    pub type BattleBgmSelectFn = extern "C" fn(set_id: u16) -> u32;
+
+    const SERVICE: service::Endpoint<ServiceV1> =
+        service::Endpoint::new(c"mhgu::BattleBgmV1", *b"BBG1");
+
+    #[doc(hidden)]
+    #[repr(C)]
+    pub struct ServiceV1 {
+        pub register: unsafe extern "C" fn(MonsterKind, *const c_char, BattleBgmSelectFn) -> bool,
+    }
+
+    /// # Safety
+    /// Provider only, published once during Forge initialization.
+    #[doc(hidden)]
+    pub unsafe fn publish(api: &'static ServiceV1) -> bool {
+        unsafe { SERVICE.publish(api) }
+    }
+
+    /// Register a private `rSoundStreamRequest` (`STQR v8`, extensionless path) and
+    /// track selector for a large-monster species on GU's game thread.
+    ///
+    /// Re-registering the exact same `(kind, stqr_path, select)` is idempotent.
+    pub fn register(kind: MonsterKind, stqr_path: &'static CStr, select: BattleBgmSelectFn) -> bool {
+        if !kind.is_valid_large() {
+            return false;
+        }
+        let bytes = stqr_path.to_bytes();
+        if bytes.is_empty() || bytes.len() >= 64 || !bytes.is_ascii() || bytes.contains(&b'/') {
+            return false;
+        }
+        unsafe { SERVICE.find_on_game_thread() }
+            .is_some_and(|api| unsafe { (api.register)(kind, stqr_path.as_ptr(), select) })
     }
 }
 
@@ -106,7 +172,7 @@ pub(crate) unsafe fn queue_resource_at(
     if resource == 0 {
         return;
     }
-    unsafe { queue_with_engine(engine, group, actor, resource, id, position) };
+    unsafe { queue_with_engine(engine, group, actor, resource, u16::from(id), position) };
 }
 
 unsafe fn queue_with_engine(
@@ -114,7 +180,7 @@ unsafe fn queue_with_engine(
     group: u32,
     actor: u32,
     resource: u32,
-    id: u8,
+    id: u16,
     position: [f32; 3],
 ) {
     unsafe {

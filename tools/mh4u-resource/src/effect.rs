@@ -1,0 +1,277 @@
+//! MH4U `EFL 0x30111104` -> GU `EFL 0x20120306`, `MEF v9`, LMT effect span extractor, and GU `PEL v15` encoder.
+use crate::{f32_le, i16_le, u16_le, u32_le};
+use anyhow::{Result, ensure};
+use std::collections::BTreeSet;
+
+pub const MH4U_EFL_VERSION: u32 = 0x3011_1104;
+pub const GU_EFL_VERSION: u32 = 0x2012_0306;
+pub const EFL_KIND: u32 = 0x6d5a_e854;
+pub const MEF_KIND: u32 = 0x148b_6f89;
+pub const GU_PEL_KIND: u32 = 0x5a52_5c16;
+pub const EAN_KIND: u32 = 0x4e39_7417;
+
+/// Dependency path extracted from an MH4U `EFL` generator block.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EflDep {
+    Model(String),
+    Texture(String),
+    Ean(String),
+}
+
+fn read_fixed_cstr(buf: &[u8], off: usize, max_len: usize) -> Option<String> {
+    let slice = buf.get(off..off + max_len)?;
+    let end = slice.iter().position(|&b| b == 0).unwrap_or(max_len);
+    if end == 0 {
+        return None;
+    }
+    std::str::from_utf8(&slice[..end])
+        .ok()
+        .filter(|s| s.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+        .map(ToOwned::to_owned)
+}
+
+fn write_fixed_cstr(buf: &mut [u8], off: usize, max_len: usize, text: &str) -> Result<()> {
+    let bytes = text.as_bytes();
+    ensure!(
+        bytes.len() < max_len,
+        "rewritten EFL path too long ({} >= {max_len}): {text}",
+        bytes.len()
+    );
+    buf[off..off + max_len].fill(0);
+    buf[off..off + bytes.len()].copy_from_slice(bytes);
+    Ok(())
+}
+
+/// Convert MH4U `EFL 0x30111104` to GU `EFL 0x20120306`, rewriting internal MOD/TEX/EAN paths
+/// and returning `(gu_efl_bytes, referenced_original_dependencies)`.
+pub fn efl_4u_to_gu(
+    data: &[u8],
+    mut rewrite_dep: impl FnMut(&EflDep) -> Option<String>,
+) -> Result<(Vec<u8>, BTreeSet<EflDep>)> {
+    ensure!(
+        data.len() >= 48 && &data[..4] == b"EFL\0" && u32_le(data, 4)? == MH4U_EFL_VERSION,
+        "expected MH4U EFL 0x30111104 header"
+    );
+    let body_size = u32_le(data, 8)? as usize;
+    ensure!(48 + body_size == data.len(), "EFL body size mismatch");
+    let gen_count = usize::from(u16_le(data, 16)?);
+    ensure!(48 + gen_count * 16 <= data.len(), "truncated EFL generator directory");
+
+    let mut out = data.to_vec();
+    out[4..8].copy_from_slice(&GU_EFL_VERSION.to_le_bytes());
+
+    let mut deps = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    for i in 0..gen_count {
+        let dir = 48 + i * 16;
+        let word1 = u32_le(data, dir + 4)?;
+        let kind = word1 & 0xFF;
+        let payload_rel = (word1 >> 8) as usize;
+        let payload_abs = 48 + payload_rel;
+        if !visited.insert((kind, payload_abs)) {
+            continue;
+        }
+        match kind {
+            0 | 1 => {
+                // Sprite / ribbon generators: TEX at +112..176, EAN at +304..368.
+                if payload_abs + 176 <= data.len()
+                    && let Some(tex) = read_fixed_cstr(data, payload_abs + 112, 64)
+                {
+                    let dep = EflDep::Texture(tex);
+                    if let Some(new_path) = rewrite_dep(&dep) {
+                        write_fixed_cstr(&mut out, payload_abs + 112, 64, &new_path)?;
+                    }
+                    deps.insert(dep);
+                }
+                if payload_abs + 368 <= data.len()
+                    && let Some(ean) = read_fixed_cstr(data, payload_abs + 304, 64)
+                {
+                    let dep = EflDep::Ean(ean);
+                    if let Some(new_path) = rewrite_dep(&dep) {
+                        write_fixed_cstr(&mut out, payload_abs + 304, 64, &new_path)?;
+                    }
+                    deps.insert(dep);
+                }
+            }
+            5 => {
+                // Model particle generator: MOD path at +80..144.
+                if payload_abs + 144 <= data.len()
+                    && let Some(model) = read_fixed_cstr(data, payload_abs + 80, 64)
+                {
+                    let dep = EflDep::Model(model);
+                    if let Some(new_path) = rewrite_dep(&dep) {
+                        write_fixed_cstr(&mut out, payload_abs + 80, 64, &new_path)?;
+                    }
+                    deps.insert(dep);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((out, deps))
+}
+
+/// Convert MH4U `EAN 0x20100924` to GU `EAN 0x20120224` (preserving table body when layout matches).
+pub fn ean_4u_to_gu(data: &[u8]) -> Result<Vec<u8>> {
+    ensure!(data.len() >= 16 && &data[..4] == b"EAN\0", "expected EAN\\0 header");
+    let mut out = data.to_vec();
+    out[4..8].copy_from_slice(&0x2012_0224u32.to_le_bytes());
+    Ok(out)
+}
+
+/// Parsed 72-byte `MEF v9` effect trigger definition (verified against MH4U `0x398FBC`).
+#[derive(Clone, Copy, Debug)]
+pub struct MefDef {
+    pub key: u16,
+    pub gate: u8,
+    pub mode: u8,
+    pub aux: u8,
+    pub kind: u8,
+    pub bank: u16,
+    pub efl_id: u16,
+    pub joint: i16,
+    pub flags: u32,
+    pub layer: i32,
+    pub offset: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
+    ensure!(
+        data.len() >= 12 && &data[..4] == b"MEF\0" && u32_le(data, 4)? == 9,
+        "expected MH4U MEF v9 header"
+    );
+    let count = u32_le(data, 8)? as usize;
+    ensure!(12 + count * 72 == data.len(), "MEF record size mismatch");
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let o = 12 + i * 72;
+        out.push(MefDef {
+            gate: data[o],
+            mode: data[o + 1],
+            aux: data[o + 2],
+            kind: data[o + 3],
+            key: u16_le(data, o + 4)?,
+            bank: u16_le(data, o + 6)?,
+            efl_id: u16_le(data, o + 8)?,
+            joint: i16_le(data, o + 10)?,
+            flags: u32_le(data, o + 12)?,
+            layer: u32_le(data, o + 16)? as i32,
+            offset: [f32_le(data, o + 24)?, f32_le(data, o + 28)?, f32_le(data, o + 32)?],
+            rotation: [f32_le(data, o + 40)?, f32_le(data, o + 44)?, f32_le(data, o + 48)?],
+            scale: [f32_le(data, o + 56)?, f32_le(data, o + 60)?, f32_le(data, o + 64)?],
+        });
+    }
+    Ok(out)
+}
+
+/// Active effect frame span extracted from LMT v67 event group 2.
+#[derive(Clone, Copy, Debug)]
+pub struct LmtEffectSpan {
+    /// Packed motion ID (`(bank << 8) | slot`, matching GU `play_clip`!).
+    pub clip_id: u16,
+    /// MSS/MEF decimal key (`bank * 1000 + slot`).
+    pub motion_key: u16,
+    pub start_frame: u16,
+    pub end_frame: u16,
+    pub mef_key: u16,
+    pub bit: u8,
+}
+
+pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+    ensure!(lmt.len() >= 8 && &lmt[..4] == b"LMT\0", "expected LMT\\0 header");
+    let clip_count = usize::from(u16_le(lmt, 6)?);
+    ensure!(8 + clip_count * 4 <= lmt.len(), "truncated LMT clip directory");
+    let mut out = Vec::new();
+    for slot in 0..clip_count {
+        let clip_off = u32_le(lmt, 8 + slot * 4)? as usize;
+        if clip_off == 0 {
+            continue;
+        }
+        ensure!(clip_off + 56 <= lmt.len(), "truncated LMT clip {slot}");
+        let events_off = u32_le(lmt, clip_off + 52)? as usize;
+        let g = events_off + 2 * 72;
+        ensure!(g + 72 <= lmt.len(), "truncated LMT clip {slot} event group 2");
+        let seg_count = u32_le(lmt, g + 64)? as usize;
+        let seg_off = u32_le(lmt, g + 68)? as usize;
+        ensure!(seg_off + seg_count * 8 <= lmt.len(), "truncated LMT clip {slot} segments");
+
+        let mut active: [Option<usize>; 32] = [None; 32];
+        let mut last_mask = 0u32;
+        let mut frame = 0u32;
+        for j in 0..=seg_count {
+            let (mask, dur) = if j < seg_count {
+                (u32_le(lmt, seg_off + j * 8)?, u32_le(lmt, seg_off + j * 8 + 4)?)
+            } else {
+                (0, 0)
+            };
+            let diff = mask ^ last_mask;
+            for bit in 0..32usize {
+                if (diff >> bit) & 1 != 0 {
+                    if (mask >> bit) & 1 != 0 {
+                        let mef_key = u16_le(lmt, g + 2 * bit)?;
+                        let idx = out.len();
+                        out.push(LmtEffectSpan {
+                            clip_id: (u16::from(bank) << 8) | (slot as u16),
+                            motion_key: u16::from(bank) * 1000 + (slot as u16),
+                            start_frame: frame.min(u32::from(u16::MAX)) as u16,
+                            end_frame: 0,
+                            mef_key,
+                            bit: bit as u8,
+                        });
+                        active[bit] = Some(idx);
+                    } else if let Some(idx) = active[bit].take() {
+                        out[idx].end_frame = frame.min(u32::from(u16::MAX)) as u16;
+                    }
+                }
+            }
+            frame = frame.saturating_add(dur);
+            last_mask = mask;
+        }
+    }
+    Ok(out)
+}
+
+/// One route entry in a GU `PEL v15` (`rProofEffectList`) particle bank.
+#[derive(Clone, Debug)]
+pub struct PelEntry {
+    pub efl_path: String,
+    pub index: u16,
+    pub offset: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+    pub generator_mask: u32,
+}
+
+/// Encode GU `PEL\0` v15 (`0x5a525c16`) consumable directly by `mhgu_sdk::particle::Bank`.
+pub fn encode_gu_pel(entries: &[PelEntry]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"PEL\0");
+    out.extend_from_slice(&15u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes()); // group 0 count = 0
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes()); // group 1 count
+    for entry in entries {
+        let bytes = entry.efl_path.as_bytes();
+        ensure!(bytes.len() <= 255, "PEL efl path too long: {}", entry.efl_path);
+        out.push(bytes.len() as u8);
+        out.extend_from_slice(bytes);
+        out.push(0); // empty script string
+        let mut params = [0u8; 160];
+        for (k, &v) in entry.offset.iter().enumerate() {
+            params[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (k, &v) in entry.rotation.iter().enumerate() {
+            params[16 + k * 4..20 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for (k, &v) in entry.scale.iter().enumerate() {
+            params[32 + k * 4..36 + k * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        params[48..50].copy_from_slice(&entry.index.to_le_bytes());
+        params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
+        params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
+        out.extend_from_slice(&params);
+    }
+    out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0
+    Ok(out)
+}

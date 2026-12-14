@@ -31,6 +31,10 @@ HOWLING_ZINOGRE = "em108-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
 VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
+MH4U_MONSTERS_FOLDER = "6-mh4u-monsters"
+MH4U_MAPS_FOLDER = "7-mh4u-maps"
+DALAMADUR = "em090-dalamadur"
+MH4U_MAPS = "mh4u-maps"
 WEAPONS = {
     "great-sword": "gs",
     "dual-blades": "db",
@@ -167,6 +171,7 @@ def package(
     *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_frontier_maps=False, include_utilities=False,
+    include_dalamadur=False, include_mh4u_maps=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     standalone = {SDK_FOLDER: SDK}
@@ -227,11 +232,13 @@ def package(
             shutil.copy2(source, dst)
         native = Path("romfs/nativeNX")
         monsters_nx = release / MONSTERS_FOLDER / native
+        mh4u_monsters_nx = release / MH4U_MONSTERS_FOLDER / native
         registered_items = set()
-        for enabled, plugin, manifest in (
-            (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre"),
-            (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu"),
-            (include_voljang, VOLJANG, "voljang"),
+        for enabled, plugin, manifest, target_nx in (
+            (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre", monsters_nx),
+            (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu", monsters_nx),
+            (include_voljang, VOLJANG, "voljang", monsters_nx),
+            (include_dalamadur, DALAMADUR, "dalamadur", mh4u_monsters_nx),
         ):
             if not enabled:
                 continue
@@ -263,7 +270,7 @@ def package(
                 if not file.is_file() or file.name == ".DS_Store" or file.name.startswith("._"):
                     continue
                 relative = file.relative_to(source)
-                dst = monsters_nx / relative
+                dst = target_nx / relative
                 if dst.exists():
                     if dst.read_bytes() != file.read_bytes():
                         raise ValueError(f"Conflicting monster resources at {relative}")
@@ -276,6 +283,13 @@ def package(
                 if not (source / required).is_file():
                     raise ValueError(f"Build {FRONTIER_MAPS} before assembling the release (missing {required})")
             shutil.copytree(source, release / MAPS_FOLDER / native,
+                            ignore=shutil.ignore_patterns(".DS_Store", "._*"))
+        if include_mh4u_maps:
+            source = PLUGINS / MH4U_MAPS / "dist" / MH4U_MAPS / native
+            for required in ("plugins/mh4u_maps.nro", "loc/arc/stage/map_com/m60.arc"):
+                if not (source / required).is_file():
+                    raise ValueError(f"Build {MH4U_MAPS} before assembling the release (missing {required})")
+            shutil.copytree(source, release / MH4U_MAPS_FOLDER / native,
                             ignore=shutil.ignore_patterns(".DS_Store", "._*"))
         previous = Path(staging) / "previous"
         if destination.exists():
@@ -335,6 +349,11 @@ if __name__ == "__main__":
                         help="include Voljang and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
                         help="include the independent Frontier map pack")
+    parser.add_argument("--include-dalamadur", action="store_true",
+                        help="include MH4U Dalamadur (em090_00 + em091_00) and its three Hub quests "
+                             "(add --include-mh4u-maps to bundle Speartip Crag m60)")
+    parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true",
+                        help="include the independent MH4U map pack (Speartip Crag m60)")
     parser.add_argument(
         "--7z", nargs="?", const="", default=None, dest="archive", metavar="PATH",
         help="also compress the release into a .7z archive (defaults to dist/mhgu边境-YYYYMMDDHHMM.7z)",
@@ -349,6 +368,8 @@ if __name__ == "__main__":
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_voljang=args.include_voljang,
         include_frontier_maps=args.include_frontier_maps,
+        include_dalamadur=args.include_dalamadur,
+        include_mh4u_maps=args.include_mh4u_maps,
     )
     print(release)
     if args.archive is not None:

@@ -1,0 +1,12 @@
+[package]
+name = "mh4u-resource"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+crc32fast = "1"
+flate2 = "1"
+glam = "0.33"
+mhgu-resource = { path = "../../crates/mhgu-resource" }

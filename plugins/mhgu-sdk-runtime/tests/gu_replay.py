@@ -1,9 +1,15 @@
 """Shared ARM32 GU replay harness with in-memory Forge savedata."""
 
+import os
+import shutil
 import struct
+import subprocess
 from pathlib import Path
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn import (
+    UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
+    UC_MEM_WRITE, UC_MODE_ARM, UC_PROT_EXEC, Uc,
+)
 from unicorn import arm_const as arm
 
 SDK_NRO = Path(__file__).resolve().parents[1] / "dist/mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro"
@@ -13,7 +19,36 @@ STOP, STACK, HEAP = 0x7780000, 0x77FF000, 0x7200000
 QUEST, PLAYER, MANAGER = 0x7010000, 0x7020000, 0x7030000
 
 
+def build_probe(directory, crate_name, source):
+    """Build a freestanding ARM32 SDK client with the runtime's target and lockfile."""
+    runtime = Path(__file__).resolve().parents[1]
+    root = runtime.parents[1]
+    for name in (".cargo", "link", "rust-toolchain.toml", "armv7a-none-eabi.json", "build.rs"):
+        (directory / name).symlink_to(runtime / name)
+    shutil.copyfile(runtime / "Cargo.lock", directory / "Cargo.lock")
+    (directory / "Cargo.toml").write_text(f"""
+[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+path = "probe.rs"
+
+[dependencies]
+mhgu-sdk = {{ path = "{(root / 'crates/mhgu-sdk').as_posix()}" }}
+mhgu-forge = "1.5.0"
+""")
+    (directory / "probe.rs").write_text(source)
+    subprocess.run(["cargo", "forge", "build", "--release"], cwd=directory, check=True,
+                   env={**os.environ, "CARGO_NET_OFFLINE": "true"})
+    return directory / f"{crate_name.replace('-', '_')}.nro"
+
+
 class Game:
+    strict_low_memory = False
+
     # Tests may add GU entries whose first ARM instruction is PC-independent.
     inline_hooks = {0x27EBBC, 0x50B64, 0x152960, 0x4A858, 0x3D7E90, 0x3A75C8, 0x3A3178, 0x56EF50, 0x592FE0, 0x593514, 0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC, 0x6E8558, 0x6F1AE8}
     grid_hooks = {0x2875C0, 0x288D10, 0x143390, 0x1437E0, 0x143A14, 0x14426C, 0x144DAC, 0x144F94,
@@ -36,6 +71,13 @@ class Game:
             if typ == 1:
                 c.mem_map(va, (mem + 4095) & ~4095)
                 c.mem_write(va, elf[off : off + size])
+        if self.strict_low_memory:
+            # GU is linked at zero in the replay. Keep real instructions (e.g.
+            # 0x288) executable, but never use their bytes as null-object data.
+            # Permissions prevent stores from corrupting code. Watch the
+            # accesses too: Unicorn can cache a read after a previous fault.
+            c.mem_protect(0, 0x10000, UC_PROT_EXEC)
+            c.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self._low_access, begin=0, end=0xFFFF)
         c.mem_map(0x7000000, 0x800000)
         c.reg_write(
             arm.UC_ARM_REG_C1_C0_2, c.reg_read(arm.UC_ARM_REG_C1_C0_2) | 0xF00000
@@ -186,8 +228,14 @@ class Game:
         self.cpu.mem_write(ret, bytes(24))
         return ret
 
+    def _low_access(self, cpu, access, address, size, value, user):
+        op = "write" if access == UC_MEM_WRITE else "read"
+        self._fault = f"low-address {op} at {address:#x} ({size} bytes), "
+        cpu.emu_stop()
+
     def run(self, pc, *args, until=STOP, count=4500000):
         c = self.cpu
+        self._fault = ""
         c.reg_write(arm.UC_ARM_REG_SP, STACK)
         c.reg_write(arm.UC_ARM_REG_LR, STOP)
         for r, x in zip(REGS, args):
@@ -196,9 +244,12 @@ class Game:
             self.put(STACK + 4 * i, x)
         try:
             c.emu_start(pc, until, count=count)
+            if self._fault:
+                raise RuntimeError("protected GU memory access")
         except Exception as e:
             raise RuntimeError(
-                f"guest {pc:#x}, PC={c.reg_read(arm.UC_ARM_REG_PC):#x} LR={c.reg_read(arm.UC_ARM_REG_LR):#x}"
+                f"{self._fault}guest {pc:#x}, PC={c.reg_read(arm.UC_ARM_REG_PC):#x} "
+                f"LR={c.reg_read(arm.UC_ARM_REG_LR):#x}"
             ) from e
         end = c.reg_read(arm.UC_ARM_REG_PC)
         assert end == until, hex(end)
@@ -535,3 +586,9 @@ class Game:
                         )
                     self.put(base + dest, imports[name])
         return ex
+
+
+class StrictGame(Game):
+    """GU replay with the low 64 KiB protected against ARM data reads and writes."""
+
+    strict_low_memory = True

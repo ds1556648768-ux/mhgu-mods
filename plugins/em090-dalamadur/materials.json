@@ -1,0 +1,403 @@
+{
+  "items": [
+    {
+      "id": 40677,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 4600,
+      "buy_price": 46000,
+      "icon_type": 9,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の鋼皮",
+        "eng": "Dalamadur Steel",
+        "chT": "蛇王龍的鋼皮",
+        "chS": "蛇王龙的钢皮"
+      },
+      "description": {
+        "jpn": "数ある鱗の中でも王と称される硬皮。\n並の刃は悉く弾き返すほど硬く、\n極上の武具を生み出す。",
+        "eng": "The king of all scales;\ncan stop the sharpest blade.\nMakes tremendous equipment.",
+        "chT": "被譽為群鱗之王的堅硬鋼皮。\n足以彈開最鋒利的刀刃，\n能鍛造出絕世武具。",
+        "chS": "被誉为群鳞之王的坚硬钢皮。\n足以弹开最锋利的刀刃，\n能锻造出绝世武具。"
+      }
+    },
+    {
+      "id": 40678,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 4400,
+      "buy_price": 44000,
+      "icon_type": 9,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の尾鱗",
+        "eng": "Dalam Tail Scale",
+        "chT": "蛇王龍的尾鱗",
+        "chS": "蛇王龙的尾鳞"
+      },
+      "description": {
+        "jpn": "硬質ながらしなやかな尾の鱗。\n関節を護る柔軟な防具の素材として\n重宝される。",
+        "eng": "A hard yet pliant scale. Use\nit to make supple armor that\nprotects vulnerable joints.",
+        "chT": "堅硬卻不失柔韌的尾部鱗片。\n可用於打造保護關節的柔軟防具。",
+        "chS": "坚硬却不失柔韧的尾部鳞片。\n可用于打造保护关节的柔软防具。"
+      }
+    },
+    {
+      "id": 40679,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 6200,
+      "buy_price": 62000,
+      "icon_type": 22,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇王龍の睨眼",
+        "eng": "Dalamadur Gazer",
+        "chT": "蛇王龍的睨眼",
+        "chS": "蛇王龙的睨眼"
+      },
+      "description": {
+        "jpn": "万物を射抜く蛇王龍の眼。\n覚悟の足りぬ職人が触れれば\n心を砕かれてしまうという。",
+        "eng": "An eye that sees through all\nand would destroy the very\nheart of an unready artisan.",
+        "chT": "洞穿萬物的蛇王龍之眼。\n據說缺乏覺悟的工匠若直視它，\n心神便會被徹底擊碎。",
+        "chS": "洞穿万物的蛇王龙之眼。\n据说缺乏觉悟的工匠若直视它，\n心神便会被彻底击碎。"
+      }
+    },
+    {
+      "id": 40680,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 5600,
+      "buy_price": 56000,
+      "icon_type": 12,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の胸殻",
+        "eng": "Dalamadur Pectus",
+        "chT": "蛇王龍的胸殼",
+        "chS": "蛇王龙的胸壳"
+      },
+      "description": {
+        "jpn": "金剛石にも匹敵する巨躯の中でも\n最も硬い胸部の甲殻。不壊と称される。",
+        "eng": "The hardest part of a body\nthat is already as hard as\ndiamonds. Indestructible.",
+        "chT": "在堅如金剛的巨軀之中\n最為堅硬的胸部甲殼。\n號稱堅不可摧。",
+        "chS": "在坚如金刚的巨躯之中\n最为坚硬的胸部甲壳。\n号称坚不可摧。"
+      }
+    },
+    {
+      "id": 40681,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 9,
+      "icon_color": 6,
+      "name": {
+        "jpn": "蛇王龍の剣鱗",
+        "eng": "Dalamadur Glaive",
+        "chT": "蛇王龍的劍鱗",
+        "chS": "蛇王龙的剑鳞"
+      },
+      "description": {
+        "jpn": "山をも切り裂く刃と化した特異な鱗。\n無数の剣を纏うがごとき威容を誇る。",
+        "eng": "A unique scale that renders\nits owner's body an army of\nmountain-rending swords.",
+        "chT": "化作裂山利刃的奇特鱗片。\n令蛇王龍之軀猶如遍布千劍的軍勢。",
+        "chS": "化作裂山利刃的奇特鳞片。\n令蛇王龙之躯犹如遍布千剑的军势。"
+      }
+    },
+    {
+      "id": 40682,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 5400,
+      "buy_price": 54000,
+      "icon_type": 10,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の鉤爪",
+        "eng": "Dalamadur Talon",
+        "chT": "蛇王龍的鉤爪",
+        "chS": "蛇王龙的钩爪"
+      },
+      "description": {
+        "jpn": "大地を抉り尽くす恐るべき鉤爪。\n振るわれた後には何も残らぬという。",
+        "eng": "A fearsome talon that gouges\ninto the earth so viciously\nthat nothing remains.",
+        "chT": "足以撕裂大地的駭人鉤爪。\n所過之處寸草不留。",
+        "chS": "足以撕裂大地的骇人钩爪。\n所过之处寸草不留。"
+      }
+    },
+    {
+      "id": 40683,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 5200,
+      "buy_price": 52000,
+      "icon_type": 12,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の尾殻",
+        "eng": "Dalam Tail Shell",
+        "chT": "蛇王龍的尾殼",
+        "chS": "蛇王龙的尾壳"
+      },
+      "description": {
+        "jpn": "天地を揺るがす鞭のような尾を覆う殻。\n凄まじい質量と硬度を誇る。",
+        "eng": "The shell of a lash-like\ntail that shakes heaven and\nthe human world alike.",
+        "chT": "覆蓋在撼動天地的鞭狀巨尾上的甲殼。",
+        "chS": "覆盖在撼动天地的鞭状巨尾上的甲壳。"
+      }
+    },
+    {
+      "id": 40684,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 5800,
+      "buy_price": 58000,
+      "icon_type": 9,
+      "icon_color": 6,
+      "name": {
+        "jpn": "蛇王龍の扇刃",
+        "eng": "Dalamadur Fanblade",
+        "chT": "蛇王龍的扇刃",
+        "chS": "蛇王龙的扇刃"
+      },
+      "description": {
+        "jpn": "蛇王龍の背で最も発達した剣鱗。\n振るえば大地すら悲鳴を上げる。",
+        "eng": "The most developed glaive on\nthe Dalamadur's back.\nMakes the very earth scream.",
+        "chT": "蛇王龍背部最為發達的巨大劍鱗。\n揮動時連大地都會發出哀鳴。",
+        "chS": "蛇王龙背部最为发达的巨大剑鳞。\n挥动时连大地都会发出哀鸣。"
+      }
+    },
+    {
+      "id": 40685,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 3800,
+      "buy_price": 38000,
+      "icon_type": 14,
+      "icon_color": 0,
+      "name": {
+        "jpn": "渦巻骨",
+        "eng": "Vortex Bone",
+        "chT": "渦卷骨",
+        "chS": "涡卷骨"
+      },
+      "description": {
+        "jpn": "幾重にも捻じれた蛇王龍の螺旋骨。\n計り知れぬ強度へと鍛えられている。",
+        "eng": "A twisted, spiral bone from\nthe Dalamadur tempered to\nincalculable strength.",
+        "chT": "蛇王龍扭曲盤旋的螺旋骨。\n歷經千錘百鍊，具備難以估量的強度。",
+        "chS": "蛇王龙扭曲盘旋的螺旋骨。\n历经千锤百炼，具备难以估量的强度。"
+      }
+    },
+    {
+      "id": 40686,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 12000,
+      "buy_price": 120000,
+      "icon_type": 22,
+      "icon_color": 6,
+      "name": {
+        "jpn": "天剣の龍玉",
+        "eng": "Skyblade Gem",
+        "chT": "天劍的龍玉",
+        "chS": "天剑的龙玉"
+      },
+      "description": {
+        "jpn": "終末の時、蛇王龍の命より新たな星を\n生み出すと伝わる神秘の宝玉。",
+        "eng": "A gem that forms a new star\nfrom the great snake's life\nforce at the apocalypse.",
+        "chT": "相傳於終末之際，能以蛇王龍之命\n孕育出新星的神秘寶玉。",
+        "chS": "相传于终末之际，能以蛇王龙之命\n孕育出新星的神秘宝玉。"
+      }
+    },
+    {
+      "id": 40687,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 6500,
+      "buy_price": 65000,
+      "icon_type": 13,
+      "icon_color": 6,
+      "name": {
+        "jpn": "凶星の破片",
+        "eng": "Shattered Omen",
+        "chT": "凶星的碎片",
+        "chS": "凶星的碎片"
+      },
+      "description": {
+        "jpn": "蛇王龍の呼び声に応じて降り落ちた\n星のかけら。加工は極めて困難。",
+        "eng": "A piece of a star that fell\nat the Dalamadur's behest.\nChallenging to forge with.",
+        "chT": "應蛇王龍之召喚墜落而下的星辰碎片。\n極難進行鍛造加工。",
+        "chS": "应蛇王龙之召唤坠落而下的星辰碎片。\n极难进行锻造加工。"
+      }
+    },
+    {
+      "id": 41369,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 7600,
+      "buy_price": 76000,
+      "icon_type": 9,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の厚鋼皮",
+        "eng": "Dalamadur Steel+",
+        "chT": "蛇王龍的厚鋼皮",
+        "chS": "蛇王龙的厚钢皮"
+      },
+      "description": {
+        "jpn": "王の名に相応しい重厚な鋼皮。\n強靭さと柔軟さを併せ持ち、\n獲物を容易く屠る。",
+        "eng": "A thick, kingly scale that\nis strong and pliant enough\nto make short work of prey.",
+        "chT": "無愧於王者之名的厚重鋼皮。\n兼具強韌與柔順，\n能輕易制伏獵物。",
+        "chS": "无愧于王者之名的厚重钢皮。\n兼具强韧与柔顺，\n能轻易制伏猎物。"
+      }
+    },
+    {
+      "id": 41370,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 7800,
+      "buy_price": 78000,
+      "icon_type": 9,
+      "icon_color": 6,
+      "name": {
+        "jpn": "蛇王龍の厚剣鱗",
+        "eng": "Dalamadur Glaive+",
+        "chT": "蛇王龍的厚劍鱗",
+        "chS": "蛇王龙的厚剑鳞"
+      },
+      "description": {
+        "jpn": "蛇王龍が這うだけで山々を切り崩す、\n無数の鉤状剣鱗の中でも特に厚い一枚。",
+        "eng": "One of many hooked scales\nthat tear down mountains as\nthe Dalamadur slithers by.",
+        "chT": "蛇王龍僅憑爬行便能削平群山的\n眾多鉤狀劍鱗中尤為厚重的一片。",
+        "chS": "蛇王龙仅凭爬行便能削平群山的\n众多钩状剑鳞中尤为厚重的一片。"
+      }
+    },
+    {
+      "id": 41371,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 8600,
+      "buy_price": 86000,
+      "icon_type": 12,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の重胸殻",
+        "eng": "Dalamadur Pectus+",
+        "chT": "蛇王龍的重胸殼",
+        "chS": "蛇王龙的重胸壳"
+      },
+      "description": {
+        "jpn": "不穏な鳴動を響かせる重厚な鱗甲。\n近づくもの全てを引き裂かんと待ち構える。",
+        "eng": "A scaly plate that rumbles\nominously, waiting to shred\nall within reach.",
+        "chT": "發出不祥轟鳴的厚重鱗甲，\n彷彿隨時準備撕碎一切接近之物。",
+        "chS": "发出不祥轰鸣的厚重鳞甲，\n仿佛随时准备撕碎一切接近之物。"
+      }
+    },
+    {
+      "id": 41372,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 8400,
+      "buy_price": 84000,
+      "icon_type": 10,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の剛鉤爪",
+        "eng": "Dalamadur Ripper",
+        "chT": "蛇王龍的剛鉤爪",
+        "chS": "蛇王龙的刚钩爪"
+      },
+      "description": {
+        "jpn": "生殺与奪を握る鉤爪。\nあるいは「生の後に死を」もたらす\n絶対の凶刃。",
+        "eng": "A hooked claw that has life\nand death in its grasp -- or\nperhaps \"life, then death.\"",
+        "chT": "掌管生殺大權的剛猛鉤爪——\n或者更確切地說，是「生而後死」。",
+        "chS": "掌管生杀大权的刚猛钩爪——\n或者更确切地说，是“生而后死”。"
+      }
+    },
+    {
+      "id": 41373,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 9000,
+      "buy_price": 90000,
+      "icon_type": 9,
+      "icon_color": 6,
+      "name": {
+        "jpn": "蛇王龍の大扇刃",
+        "eng": "Dalamadur Fanblade+",
+        "chT": "蛇王龍的大扇刃",
+        "chS": "蛇王龙的大扇刃"
+      },
+      "description": {
+        "jpn": "かつて大地の脈動すら断ち切ったと\n伝わる、ひときわ巨大な一対の扇刃。",
+        "eng": "An especially large pair of\nfanblades that once cut the\nearth's very veins.",
+        "chT": "據傳曾斬斷大地龍脈的\n極為巨大的一對扇刃。",
+        "chS": "据传曾斩断大地龙脉的\n极为巨大的一对扇刃。"
+      }
+    },
+    {
+      "id": 41374,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 7400,
+      "buy_price": 74000,
+      "icon_type": 9,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の厚尾鱗",
+        "eng": "Dalam Tail Scale+",
+        "chT": "蛇王龍的厚尾鱗",
+        "chS": "蛇王龙的厚尾鳞"
+      },
+      "description": {
+        "jpn": "大気すら切り裂く密に重なった厚鱗。\n武具の性能を飛躍的に高める。",
+        "eng": "A thick, densely packed\nscale that shreds the air.\nGreatly improves equipment.",
+        "chT": "足以撕裂空氣的緻密厚鱗，\n能大幅提升武具的性能。",
+        "chS": "足以撕裂空气的致密厚鳞，\n能大幅提升武具的性能。"
+      }
+    },
+    {
+      "id": 41375,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 8200,
+      "buy_price": 82000,
+      "icon_type": 12,
+      "icon_color": 3,
+      "name": {
+        "jpn": "蛇王龍の重尾殻",
+        "eng": "Dalam Tail Shell+",
+        "chT": "蛇王龍的重尾殼",
+        "chS": "蛇王龙的重尾壳"
+      },
+      "description": {
+        "jpn": "巨大な鋏を思わせる尾の重殻。\n死神の刃のように獲物の前に立ち塞がる。",
+        "eng": "A shell that resembles giant\nshears; it rises before prey\nlike the Reaper's blade.",
+        "chT": "形似巨剪的厚重尾殼，\n如死神之刃般屹立於獵物眼前。",
+        "chS": "形似巨剪的厚重尾壳，\n如死神之刃般屹立于猎物眼前。"
+      }
+    },
+    {
+      "id": 41376,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 24000,
+      "buy_price": 240000,
+      "icon_type": 22,
+      "icon_color": 6,
+      "name": {
+        "jpn": "天剣の龍神玉",
+        "eng": "Skyblade Drgnsphire",
+        "chT": "天劍的龍神玉",
+        "chS": "天剑的龙神玉"
+      },
+      "description": {
+        "jpn": "世界を再鋳する神玉。\n血より海を、肉より陸を、骨より森を\n生み出すと謳われる。",
+        "eng": "A gem to reforge the world:\nfrom blood, the sea; flesh,\nthe land; bone, the wood.",
+        "chT": "足以重鑄世界的龍神玉。\n相傳其血化海，其肉成陸，其骨生林。",
+        "chS": "足以重铸世界的龙神玉。\n相传其血化海，其肉成陆，其骨生林。"
+      }
+    }
+  ]
+}

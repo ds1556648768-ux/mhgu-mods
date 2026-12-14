@@ -1,0 +1,185 @@
+//! MH4U 3DS `MRL\0` v0x20 parser.
+use crate::{cstr_at, f32_le, u32_le};
+use anyhow::{Result, ensure};
+
+pub const TEX_SLOT_ALBEDO: u32 = 0xcd06_f1a0;
+pub const TEX_SLOT_NORMAL: u32 = 0x2266_01a2;
+
+pub const BS_SOLID: u32 = 0x62b2_d09e;
+pub const BS_BLEND_ALPHA: u32 = 0x23ba_f0a0;
+pub const BS_ADD_ALPHA: u32 = 0xd3b1_d0a5;
+pub const DS_ZTEST_WRITE: u32 = 0xb813_90d2;
+
+#[derive(Clone, Debug)]
+pub struct MrlTexture {
+    pub kind: u32,
+    pub path: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MrlUvScroll {
+    pub duration: u32,
+    pub start_uv: [f32; 2],
+    pub end_uv: [f32; 2],
+}
+
+#[derive(Clone, Debug)]
+pub struct MrlMaterial {
+    pub class_hash: u32,
+    pub name_crc: u32,
+    pub blend_state: u32,
+    pub depth_state: u32,
+    pub raster_state: u32,
+    pub flags: u32,
+    /// 0-based texture index into `MrlFile::textures` for Albedo (`0xCD06F1A0`).
+    pub albedo_tex: Option<usize>,
+    /// 0-based texture index into `MrlFile::textures` for Normal (`0x226601A2`).
+    pub normal_tex: Option<usize>,
+    /// All `(slot_hash, tex_index)` texture bindings in order.
+    pub bindings: Vec<(u32, usize)>,
+    pub uv_scroll: Option<MrlUvScroll>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MrlFile {
+    pub textures: Vec<MrlTexture>,
+    pub materials: Vec<MrlMaterial>,
+}
+
+fn parse_uv_scroll(anim: &[u8]) -> Option<MrlUvScroll> {
+    if anim.len() < 88 {
+        return None;
+    }
+    let duration = u32_le(anim, 8).ok()?;
+    let track_hdr = u32_le(anim, 36).ok()?;
+    let key_count = (track_hdr >> 8) & 0xff;
+    let interp = (track_hdr >> 4) & 0xf;
+    let target = u32_le(anim, 40).ok()?;
+    // Linear 2-key UV scroll (`target` low byte 0x01, interp == 1, 2 keys)
+    if duration == 0 || key_count != 2 || interp != 1 || (target & 0xff) != 0x01 {
+        return None;
+    }
+    let u0 = f32_le(anim, 48).ok()?;
+    let v0 = f32_le(anim, 52).ok()?;
+    let u1 = f32_le(anim, 72).ok()?;
+    let v1 = f32_le(anim, 76).ok()?;
+    if (u1 - u0).abs() < 1e-4 && (v1 - v0).abs() < 1e-4 {
+        return None;
+    }
+    Some(MrlUvScroll {
+        duration,
+        start_uv: [u0, v0],
+        end_uv: [u1, v1],
+    })
+}
+
+impl MrlFile {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        ensure!(
+            data.len() >= 28 && &data[..4] == b"MRL\0",
+            "expected MH4U MRL\\0 header"
+        );
+        let version = u32_le(data, 4)?;
+        ensure!(
+            version == 0x20,
+            "expected MH4U MRL version 0x20, got 0x{version:x}"
+        );
+        let mat_count = u32_le(data, 8)? as usize;
+        let tex_count = u32_le(data, 12)? as usize;
+        let tex_off = u32_le(data, 20)? as usize;
+        let mat_off = u32_le(data, 24)? as usize;
+        ensure!(
+            tex_off + tex_count * 76 <= data.len(),
+            "truncated MRL texture table"
+        );
+        ensure!(
+            mat_off + mat_count * 60 <= data.len(),
+            "truncated MRL material table"
+        );
+
+        let mut textures = Vec::with_capacity(tex_count);
+        for i in 0..tex_count {
+            let row = tex_off + i * 76;
+            let kind = u32_le(data, row)?;
+            let path = if kind == 0 {
+                String::new()
+            } else {
+                cstr_at(&data[row + 12..row + 76], 0)?
+            };
+            textures.push(MrlTexture { kind, path });
+        }
+
+        let mut materials = Vec::with_capacity(mat_count);
+        for i in 0..mat_count {
+            let row = mat_off + i * 60;
+            let class_hash = u32_le(data, row)?;
+            let name_crc = u32_le(data, row + 4)?;
+            let param_size = u32_le(data, row + 8)? as usize;
+            let blend_state = u32_le(data, row + 12)?;
+            let depth_state = u32_le(data, row + 16)?;
+            let raster_state = u32_le(data, row + 20)?;
+            let param_count = (u32_le(data, row + 24)? & 0xfff) as usize;
+            let flags = u32_le(data, row + 28)?;
+            let anim_size = u32_le(data, row + 48)? as usize;
+            let param_off = u32_le(data, row + 52)? as usize;
+            let anim_off = u32_le(data, row + 56)? as usize;
+
+            ensure!(
+                param_off + param_size <= data.len(),
+                "truncated MRL material {i} parameter block"
+            );
+            let mut bindings = Vec::new();
+            let mut albedo_tex = None;
+            let mut normal_tex = None;
+            for p in 0..param_count {
+                let poff = param_off + p * 12;
+                if poff + 12 > param_off + param_size {
+                    break;
+                }
+                let kind = u32_le(data, poff)?;
+                if (kind & 0xf) == 3 {
+                    let tex_one_based = u32_le(data, poff + 4)? as usize;
+                    let slot_hash = u32_le(data, poff + 8)?;
+                    if tex_one_based > 0 && tex_one_based <= tex_count {
+                        let idx = tex_one_based - 1;
+                        bindings.push((slot_hash, idx));
+                        if slot_hash == TEX_SLOT_ALBEDO && albedo_tex.is_none() {
+                            albedo_tex = Some(idx);
+                        } else if slot_hash == TEX_SLOT_NORMAL && normal_tex.is_none() {
+                            normal_tex = Some(idx);
+                        }
+                    }
+                }
+            }
+            let uv_scroll = if anim_size > 0 && anim_off + anim_size <= data.len() {
+                parse_uv_scroll(&data[anim_off..anim_off + anim_size])
+            } else {
+                None
+            };
+
+            materials.push(MrlMaterial {
+                class_hash,
+                name_crc,
+                blend_state,
+                depth_state,
+                raster_state,
+                flags,
+                albedo_tex,
+                normal_tex,
+                bindings,
+                uv_scroll,
+            });
+        }
+
+        Ok(Self {
+            textures,
+            materials,
+        })
+    }
+
+    /// Find material row matching an ASCII MOD material name (`~crc32(name)`).
+    pub fn find_by_name(&self, name: &str) -> Option<&MrlMaterial> {
+        let crc = !crc32fast::hash(name.as_bytes());
+        self.materials.iter().find(|m| m.name_crc == crc)
+    }
+}

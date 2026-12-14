@@ -27,7 +27,7 @@ def find_service(g: Game, name: bytes, magic: bytes) -> int:
 def main():
     elf = (ROOT / "mhgu/main.elf").read_bytes()
     g = Game(elf)
-    g.inline_hooks |= {0x3A30F4, 0x3BD2A8, 0x3AD988, 0x15339C, 0x4FE9C0, 0x61225C, 0x613170, 0x6135FC, 0x614778}
+    g.inline_hooks |= {0x3A30F4, 0x3BD2A8, 0x3AD988, 0x15339C, 0x4FE9C0, 0x518C08, 0x61225C, 0x613170, 0x6135FC, 0x614778}
 
     ex = g.load(SDK_NRO, 0x6000000)
     g.run(ex["forge_onLoad"], MANAGER)
@@ -36,6 +36,8 @@ def main():
     svc = find_service(g, b"mhgu::Stage", b"STG2")
     fn_register = g.get(svc)
     fn_is_registered = g.get(svc + 4)
+    upd_svc = find_service(g, b"mhgu::StageUpdateV1", b"STU1")
+    fn_set_tick = g.get(upd_svc)
 
     # Set up a quest descriptor and sResource cache stub.
     desc = g.alloc(256)
@@ -80,6 +82,8 @@ def main():
     assert g.run(0x3A30F4, QUEST) == 16
     assert g.run(fn_is_registered, 28) == 0
     assert g.run(0x152960, 0, 41722) == SENTINEL_NATIVE
+    native_passthrough.add((path_hash(r"stage\m16d\m16a01d\sdl\m16a01d-a00"), 0x4C0DB839))
+    assert g.run(0x152960, 0, 44455 + 65 * 16 + 5) == SENTINEL_NATIVE
 
     # 2. Invalid registrations are rejected with code 2.
     bad = g.alloc(64)
@@ -120,7 +124,7 @@ def main():
 
     # 4. Active quest on custom map 28:
     #    - 0x152960 synthesizes m28 paths directly from key without override tables
-    #    - extra prop SDLs (44453..48095) are suppressed to 0
+    #    - optional scene schedulers resolve only within the custom map
     #    - night variant (128) falls back cleanly to m28d when m28n is absent
     g.cpu.mem_write(desc + 16, bytes([28]))
     assert g.run(0x152960, 0, 41513 + 13 * 16 + 1) == SENTINEL_M28_G00
@@ -131,6 +135,10 @@ def main():
     assert g.run(0x152960, 0, 54711 + 10 * 16) == SENTINEL_M28_IPL
     assert g.run(0x152960, 0, 54712 + 10 * 16) == SENTINEL_M28_IPL
     assert g.run(0x152960, 0, 45496) == 0
+    scene = (path_hash(r"stage\m28d\m28a01d\sdl\m28a01d-a04"), 0x4C0DB839)
+    resources[scene] = 0x51D10004
+    assert g.run(0x152960, 0, 44455 + 65 * 16 + 5 + 4) == resources[scene]
+    assert g.run(0x152960, 0, 44455 + 65 * 16 + 10) == 0
     # Spawn area: normal -> 0 (camp), secret (2) -> 1 (arena).
     g.cpu.mem_write(desc + 17, bytes([0]))
     assert g.run(0x3AD988, 0, desc) == 0
@@ -140,6 +148,9 @@ def main():
     # Night variant (128) resolves via day fallback.
     g.cpu.mem_write(desc + 16, bytes([128]))
     assert g.run(0x152960, 0, 51371 + 13 * 16 + 1) == SENTINEL_M28_MOD
+    assert g.run(0x152960, 0, 46275 + 65 * 16 + 5 + 4) == resources[scene]
+    resources[(path_hash(r"stage\m28n\m28a01n\sdl\m28a01n-a04"), 0x4C0DB839)] = 0x51D10005
+    assert g.run(0x152960, 0, 46275 + 65 * 16 + 5 + 4) == 0x51D10005
 
     # Multi-area custom map 29 (4 areas): area 3 resolves, area 4 is suppressed.
     g.cpu.mem_write(desc + 16, bytes([29]))
@@ -244,6 +255,38 @@ def main():
     g.run(0x31A4F4, item_mgr, count=500000)
     for buf, n in heap_allocs:
         assert bytes(g.cpu.mem_read(buf + n, 16)) == poison
+
+    # StageUpdateV1 (STU1): unregistered / native IDs rejected; tick only fires for registered
+    # custom map when active and falls back cleanly to GU native uStage::move otherwise.
+    tick_cb = g.alloc(4)
+    tick_areas = []
+    g.stub(tick_cb, lambda area, *_: tick_areas.append(area & 0xFF) or 0)
+    assert g.run(fn_set_tick, 16, tick_cb) == 2  # native ID rejected
+    assert g.run(fn_set_tick, 99, tick_cb) == 2  # unregistered custom ID rejected
+    assert g.run(fn_set_tick, 28, tick_cb) == 0
+
+    g.stub(0x890A0C, lambda *_: 0)
+    sys_obj = g.alloc(256)
+    g.put(0x188CA48, sys_obj)
+    g.put(sys_obj + 28, 5)  # quest mode
+    g.cpu.mem_write(sys_obj + 73, bytes([1]))  # active area = 1
+    unit = g.alloc(512)
+
+    g.cpu.mem_write(desc + 16, bytes([16]))  # native map: callback must not fire
+    g.run(0x518C08, unit)
+    assert tick_areas == []
+
+    g.cpu.mem_write(desc + 16, bytes([29]))  # other custom map without tick: must not fire
+    g.run(0x518C08, unit)
+    assert tick_areas == []
+
+    g.cpu.mem_write(desc + 16, bytes([28]))  # matching custom map: fires with area=1
+    g.run(0x518C08, unit)
+    assert tick_areas == [1]
+
+    assert g.run(fn_set_tick, 28, 0) == 0  # clear tick callback
+    g.run(0x518C08, unit)
+    assert tick_areas == [1]
 
     print("verify_stage: OK")
 

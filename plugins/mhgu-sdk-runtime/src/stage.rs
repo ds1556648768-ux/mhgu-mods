@@ -13,8 +13,10 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use mhgu_sdk::{
+    scene::Scene,
     stage::{
-        LANGUAGE_SLOTS, MAX_STAGE_AREAS, MapId, Service, StageRegistration, path_hash,
+        LANGUAGE_SLOTS, MAX_STAGE_AREAS, MapId, Service, StageRegistration, UpdateService,
+        path_hash,
     },
     sync::Shared,
 };
@@ -43,8 +45,10 @@ impl StageEntry {
 }
 
 static STAGES: Shared<BTreeMap<u8, StageEntry>> = Shared::new(BTreeMap::new());
+static STAGE_TICKS: Shared<BTreeMap<u8, extern "C" fn(u8)>> = Shared::new(BTreeMap::new());
 static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 static ARC_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+static TICK_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn install_arc_path_hook() {
     if !ARC_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
@@ -278,7 +282,26 @@ fn resolve_stage_key(
         }, a as u8);
     }
 
-    // Suppress carrier-specific extra prop SDLs (`-a01`..`-a04`, etc.).
+    // 4FE4C0 asks for five optional area schedulers after the lighting pass.
+    // Look only in the registered map, never borrow a carrier's scene objects.
+    for base in [44455u32, 46275] {
+        let start = base + 65 * c;
+        if (start..start + 65).contains(&key) {
+            let area = (key - start) / 5;
+            if area >= ac {
+                return StageLookup::Suppress;
+            }
+            let slot = (key - start) % 5;
+            let hash = |t: char| hash_fmt(|b| {
+                write!(b, "stage\\m{id:02}{t}\\m{id:02}a{area:02}{t}\\sdl\\m{id:02}a{area:02}{t}-a{slot:02}")
+            });
+            return StageLookup::Asset {
+                kind: 0x4c0db839,
+                crc: hash(tod),
+                day_fallback_crc: night.then(|| hash('d')),
+            };
+        }
+    }
     if (44453..48095).contains(&key) {
         return StageLookup::Suppress;
     }
@@ -745,13 +768,49 @@ extern "C" fn is_registered(id: MapId) -> bool {
     mhgu_sdk::service::on_game_thread() && STAGES.with(|stages| stages.contains_key(&id.get()))
 }
 
+#[forge::hook(offset = 0x518c08)]
+unsafe fn stage_unit_move(unit: u32) -> u32 {
+    let ret = original!(unit);
+    if let Some((id, _, _, _)) = active_custom_map()
+        && let Some(tick) = STAGE_TICKS.with(|ticks| ticks.get(&id).copied())
+        && let Some(area) = Scene::active_area()
+    {
+        tick(area);
+    }
+    ret
+}
+
+unsafe extern "C" fn set_tick(id: MapId, tick: Option<extern "C" fn(u8)>) -> i32 {
+    if !mhgu_sdk::service::on_game_thread() || !id.is_custom() {
+        return 2;
+    }
+    let exists = STAGES.with(|stages| stages.contains_key(&id.get()));
+    if !exists {
+        return 2;
+    }
+    STAGE_TICKS.with(|ticks| {
+        if let Some(cb) = tick {
+            ticks.insert(id.get(), cb);
+        } else {
+            ticks.remove(&id.get());
+        }
+    });
+    if tick.is_some() && !TICK_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+        forge::install_hook!(forge::mem::text_addr(), stage_unit_move);
+    }
+    0
+}
+
 static SERVICE: Service = Service {
     register,
     is_registered,
 };
 
+static UPDATE_SERVICE: UpdateService = UpdateService { set_tick };
+
 pub(crate) fn install() {
     unsafe {
         mhgu_sdk::stage::publish(&SERVICE);
+        mhgu_sdk::stage::publish_update(&UPDATE_SERVICE);
     }
 }

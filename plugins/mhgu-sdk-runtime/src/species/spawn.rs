@@ -70,6 +70,9 @@ impl SpeciesActor {
         methods.push(ptr::from_ref(&*descriptor) as u32);
         methods.extend_from_slice(unsafe { core::slice::from_raw_parts(source.sub(2), slots + 2) });
         methods[3 + 5] = get_dti as *const () as u32;
+        if slots > 133 {
+            methods[3 + 133] = emc_query as *const () as u32;
+        }
         descriptor.actor_table = methods.leak()[3..].as_ptr() as usize;
         let mt_methods = Box::leak(Box::new([
             0,
@@ -108,6 +111,16 @@ impl SpeciesActor {
 
 unsafe extern "C" fn get_dti(actor: *const *const u32) -> *const Descriptor {
     unsafe { *(*actor).sub(3) as *const Descriptor }
+}
+
+unsafe extern "C" fn emc_query(actor: *const *const u32, selector: u32) -> i32 {
+    if let Some(value) = crate::monster::dispatch_emc_query(actor as u32, selector) {
+        return value;
+    }
+    let desc = unsafe { &*get_dti(actor) };
+    let parent_fn: unsafe extern "C" fn(*const *const u32, u32) -> i32 =
+        unsafe { core::mem::transmute(*((desc.parent_actor_table as *const u32).add(133))) };
+    unsafe { parent_fn(actor, selector) }
 }
 unsafe extern "C" fn create(dti: *const u32) -> *mut c_void {
     let species = unsafe { &*dti.cast::<Descriptor>() };

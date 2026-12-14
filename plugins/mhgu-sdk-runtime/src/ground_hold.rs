@@ -132,8 +132,10 @@ unsafe fn receive_monster_action(actor: u32, data: u32, member: u32) -> u32 {
         if read::<u8>(actor, 29728) != 0 || !sync_action(actor, data) {
             return original!(actor, data, member);
         }
-        if member == u32::from(read::<u8>(data, 1)) {
-            crate::monster::network::unpack_action(actor, data);
+        if member == u32::from(read::<u8>(data, 1))
+            && !crate::monster::network::unpack_action(actor, data)
+        {
+            return 0;
         }
         end_ground_hold_replica(actor);
         let frames = read::<u32>(data, 112) >> HOLD_SHIFT;

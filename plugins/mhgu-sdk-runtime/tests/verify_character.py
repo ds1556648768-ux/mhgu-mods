@@ -1,14 +1,11 @@
 """Build an isolated ARM32 consumer and compare GU character APIs with their legacy shims."""
-import os
 from pathlib import Path
-import shutil
 import struct
-import subprocess
 import tempfile
 
 from unicorn.arm_const import UC_ARM_REG_SP
 
-from gu_replay import Game, MANAGER
+from gu_replay import Game, MANAGER, build_probe
 
 RUNTIME = Path(__file__).resolve().parents[1]
 ROOT = RUNTIME.parents[1]
@@ -199,27 +196,7 @@ pub unsafe extern "C" fn audio(player: u32, enemy: u32) -> u32 {
 
 
 def build(directory):
-    for name in (".cargo", "link", "rust-toolchain.toml", "armv7a-none-eabi.json", "build.rs"):
-        (directory / name).symlink_to(RUNTIME / name)
-    shutil.copyfile(RUNTIME / "Cargo.lock", directory / "Cargo.lock")
-    (directory / "Cargo.toml").write_text(f"""
-[package]
-name = "character-probe"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-crate-type = ["cdylib"]
-path = "probe.rs"
-
-[dependencies]
-mhgu-sdk = {{ path = "{(ROOT / 'crates/mhgu-sdk').as_posix()}" }}
-mhgu-forge = "1.5.0"
-""")
-    (directory / "probe.rs").write_text(PROBE)
-    subprocess.run(["cargo", "forge", "build", "--release"], cwd=directory, check=True,
-                   env={**os.environ, "CARGO_NET_OFFLINE": "true"})
-    return directory / "character_probe.nro"
+    return build_probe(directory, "character-probe", PROBE)
 
 
 def callback(game, fn):

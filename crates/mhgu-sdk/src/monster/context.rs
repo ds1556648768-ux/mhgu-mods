@@ -194,12 +194,24 @@ impl<'a> MonsterContext<'a> {
         (self.status.get::<u8>(Field::at(23755)) >> 3) & 7
     }
 
+    /// Persistent broken-parts bitmask stored at `status + 948` (set by GU `0xA3C94`).
+    pub fn broken_parts_mask(&self) -> u16 {
+        self.status.get(Field::at(948))
+    }
+
     /// Set species-defined bits in GU's persistent broken-parts mask (A3C94).
     pub fn mark_broken_parts(&mut self, mask: u16) {
         if self.status.get::<u16>(Field::at(948)) & mask != mask {
             let mark: unsafe extern "C" fn(u32, u16) =
                 unsafe { core::mem::transmute(entry(0xa3c94)) };
             unsafe { mark(self.actor.addr(), mask) };
+        }
+    }
+
+    /// Synchronize a part stagger/break count byte (`status + 956 + 12 * part`) on the simulation owner.
+    pub fn set_part_break_state(&mut self, part: u8, count: u8) {
+        if self.locally_owned() && part < 8 {
+            self.status.set(Field::at(956 + 12 * usize::from(part)), count);
         }
     }
 
@@ -327,6 +339,16 @@ impl<'a> MonsterContext<'a> {
 
     pub fn entering_action(&self) -> bool {
         self.status.get::<u8>(Field::at(417)) == 0
+    }
+
+    /// Consume GU's entry phase once for a custom action with its own cursor.
+    /// Motion sequence helpers already consume this phase themselves.
+    pub fn take_action_entry(&mut self) -> bool {
+        if !self.entering_action() {
+            return false;
+        }
+        self.status.set(Field::at(417), 1u8);
+        true
     }
 
     /// Current position in GU's simulation status before visual offsets.
@@ -921,6 +943,48 @@ impl<'a> MonsterContext<'a> {
         let current = self.status.get(HEALTH).max(0) as u32;
         let max = self.status.get(MAX_HEALTH).max(0) as u32;
         (current, max)
+    }
+
+    /// Write the monster's live HP (`status + 880`) clamped to `0..=max_hp` on the simulation owner.
+    pub fn set_health(&mut self, hp: u32) {
+        if !self.locally_owned() {
+            return;
+        }
+        let max = self.status.get(MAX_HEALTH).max(0) as u32;
+        let clamped = if max > 0 { hp.min(max) } else { hp };
+        self.status.set(HEALTH, clamped as i32);
+    }
+
+    /// Restore all hitzone slots to their default DTT rows (`0xBABF4`).
+    pub fn reset_hit_zones(&mut self) {
+        if self.actor.get::<u32>(Field::at(30188)) == 0 {
+            return;
+        }
+        let reset: unsafe extern "C" fn(u32) = unsafe { core::mem::transmute(entry(0xbabf4)) };
+        unsafe { reset(self.actor.addr()) };
+    }
+
+    /// Redirect a single hitzone `slot` (`0..8`) to alternate DTT row `alt_row` (`0..8`) via `0xBABB8`.
+    pub fn set_hit_zone(&mut self, slot: u8, alt_row: u8) {
+        if slot >= 8 || alt_row >= 8 || self.actor.get::<u32>(Field::at(30188)) == 0 {
+            return;
+        }
+        let select: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0xbabb8)) };
+        unsafe { select(self.actor.addr(), u32::from(slot), u32::from(alt_row)) };
+    }
+
+    /// Check GU's native rage flag (`0x81744`: `actor+5129 & 0x40 == 0 && status+1304 == 1`,
+    /// used by Challenger skills `0x694D0` and EMC opcode `0x1C`).
+    pub fn is_native_enraged(&self) -> bool {
+        self.actor.get::<u8>(Field::at(5129)) & 0x40 == 0 && self.status.get(FATIGUED_STATE) == 1
+    }
+
+    /// Set GU's native rage flag byte (`status + 1304`) on the simulation owner.
+    pub fn set_native_enraged(&mut self, enraged: bool) {
+        if self.locally_owned() {
+            self.status.set(FATIGUED_STATE, u8::from(enraged));
+        }
     }
 
     pub fn health_ratio(&self) -> f32 {

@@ -1,0 +1,11 @@
+[package]
+name = "mh4u-stage-port"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+mh4u-resource = { path = "../mh4u-resource" }
+mhgu-resource = { path = "../../crates/mhgu-resource" }

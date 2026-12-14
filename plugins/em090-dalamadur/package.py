@@ -1,0 +1,22 @@
+"""Build the Dalamadur (em090_00 + em091_00) overlay from MH4U and MHGU data."""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parents[1] / "tools"))
+from mh4u_monster import package_monster
+
+TITLES = {
+    "chS": ("蛇王龙", "讨伐一头蛇王龙"),
+    "chT": ("蛇王龍", "討伐一頭蛇王龍"),
+    "eng": ("Dalamadur", "Slay a Dalamadur"),
+    "fre": ("Dalamadur", "Terrasser un Dalamadur"),
+    "ger": ("Dalamadur", "Erlege einen Dalamadur"),
+    "ita": ("Dalamadur", "Uccidi un Dalamadur"),
+    "spa": ("Dalamadur", "Abate a un Dalamadur"),
+}
+
+
+if __name__ == "__main__":
+    package_monster(ROOT, TITLES, map_id=60, spawn=(0.0, 0.0, 0.0), client="公会会长")

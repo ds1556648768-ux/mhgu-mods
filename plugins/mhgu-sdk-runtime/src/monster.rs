@@ -10,7 +10,11 @@ use mhgu_monster_dsl::{Error, em};
 use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
-        behavior::{BehaviorHooks, EffectFn, EngineMiddleware, PredicateFn, ServiceV1, publish},
+        behavior::{
+            BehaviorHooks, DestroyServiceV1, EffectFn, EmcQueryFn, EngineMiddleware,
+            MonsterDestroyFn, PredicateFn, QueryServiceV1, ServiceV1, publish, publish_destroy,
+            publish_query,
+        },
         context::MonsterContext,
         emc::{EXT_EFFECT_OP, EXT_PRED_OP, EmcOverlay, skip_ext_pred_branch},
         hit::{self, AttackRateBonusFn, DamageCreditFn, DamageQueuedFn, HunterHit, HunterHitFn},
@@ -1014,6 +1018,10 @@ unsafe fn emc_interpret(actor: u32, mode: u32, out_status: *mut u32) -> u32 {
 #[forge::hook(offset = 0xc9d98)]
 unsafe fn enemy_dtor(actor: u32) -> i32 {
     if on_game_thread() {
+        let observers = DESTROY_OBSERVERS.with(|list| list.clone());
+        for cb in observers {
+            cb(actor);
+        }
         unsafe { mhgu_sdk::monster::world::retire(actor) };
     }
     let result = original!(actor);
@@ -1251,11 +1259,59 @@ static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
     register_attack_bonus,
 };
 
+static EMC_QUERIES: Shared<BTreeMap<MonsterKind, EmcQueryFn>> = Shared::new(BTreeMap::new());
+
+unsafe extern "C" fn register_emc_query_entry(kind: MonsterKind, query: EmcQueryFn) -> bool {
+    if !on_game_thread() || !kind.is_valid_large() {
+        return false;
+    }
+    EMC_QUERIES.with(|map| match map.get(&kind) {
+        Some(existing) => *existing as usize == query as usize,
+        None => {
+            map.insert(kind, query);
+            true
+        }
+    })
+}
+
+pub(crate) fn dispatch_emc_query(actor: u32, selector: u32) -> Option<i32> {
+    if !on_game_thread() {
+        return None;
+    }
+    let ctx = unsafe { MonsterContext::from_raw(actor) }?;
+    let handler = EMC_QUERIES.with(|map| map.get(&ctx.kind()).copied())?;
+    Some(handler(&ctx, selector as u8))
+}
+
+static QUERY_SERVICE: QueryServiceV1 = QueryServiceV1 {
+    register: register_emc_query_entry,
+};
+
+static DESTROY_OBSERVERS: Shared<Vec<MonsterDestroyFn>> = Shared::new(Vec::new());
+
+unsafe extern "C" fn register_destroy_observer(callback: MonsterDestroyFn) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    DESTROY_OBSERVERS.with(|list| {
+        if !list.iter().any(|existing| *existing as usize == callback as usize) {
+            list.push(callback);
+        }
+    });
+    true
+}
+
+static DESTROY_SERVICE: DestroyServiceV1 = DestroyServiceV1 {
+    register: register_destroy_observer,
+};
+
 pub(super) fn install(base: u32) {
     crate::monster_ailments::publish();
     damage::publish();
     network::install();
     let _ = unsafe { publish(&SERVICE) };
+    let _ = unsafe { publish_query(&QUERY_SERVICE) };
+    let _ = unsafe { publish_destroy(&DESTROY_SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
     let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };
     forge::install_hook!(base, action_dispatch);

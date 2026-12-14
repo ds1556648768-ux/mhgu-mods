@@ -1,0 +1,108 @@
+{
+  "main_rewards": [
+    {"item": 41369, "quantity": 1, "weight": 22},
+    {"item": 41374, "quantity": 1, "weight": 18},
+    {"item": 41370, "quantity": 1, "weight": 14},
+    {"item": 40685, "quantity": 2, "weight": 14},
+    {"item": 41375, "quantity": 1, "weight": 8},
+    {"item": 41372, "quantity": 1, "weight": 8},
+    {"item": 40679, "quantity": 1, "weight": 6},
+    {"item": 40686, "quantity": 1, "weight": 6},
+    {"item": 41376, "quantity": 1, "weight": 4}
+  ],
+  "quests": [
+    {
+      "quest_id": 14000001,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": [90, 91],
+      "required_map": 60,
+      "icons": [14024],
+      "hp_rank": 43,
+      "stat_increase": 3,
+      "titles": {
+        "chS": ["高难度：千剑之凶兆", "讨伐一头蛇王龙", "盘踞于千剑山之巅的巨大古龙苏醒了。\n讨伐蛇王龙，阻止灾难降临。"],
+        "chT": ["高難度：千劍之凶兆", "討伐一頭蛇王龍", "盤踞於千劍山之巔的巨大古龍甦醒了。\n討伐蛇王龍，阻止災難降臨。"],
+        "eng": ["Advanced: Speartip Menace", "Slay a Dalamadur", "The colossal Elder Dragon atop Speartip Crag\nhas awakened. Slay the Dalamadur!"],
+        "fre": ["Avancé : Menace de la pointe", "Terrasser un Dalamadur", "Le dragon ancien colossal du Pic de la Lance\ns'est éveillé. Terrassez le Dalamadur !"],
+        "ger": ["Erweitert: Speerspitzen-Plage", "Erlege einen Dalamadur", "Der kolossale Drachenälteste auf dem\nSpeerspitzen-Fels ist erwacht. Erlege ihn!"],
+        "ita": ["Avanzata: Minaccia della punta", "Uccidi un Dalamadur", "Il colossale drago anziano in cima al Picco\ndella Lancia si è risvegliato. Uccidilo!"],
+        "spa": ["Avanzada: Amenaza en la cima", "Abate a un Dalamadur", "El colosal dragón anciano de la Cima de la\nLanza ha despertado. ¡Abátelo!"]
+      },
+      "main_rewards": [
+        {"item": 40677, "quantity": 1, "weight": 27},
+        {"item": 40678, "quantity": 1, "weight": 21},
+        {"item": 40681, "quantity": 1, "weight": 12},
+        {"item": 40685, "quantity": 1, "weight": 30},
+        {"item": 442, "quantity": 1, "weight": 8},
+        {"item": 40686, "quantity": 1, "weight": 2}
+      ]
+    },
+    {
+      "quest_id": 14000002,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": [90, 91],
+      "required_map": 60,
+      "icons": [14024],
+      "hp_rank": 49,
+      "stat_increase": 6,
+      "titles": {
+        "chS": ["高难度：千剑山脉的霸主", "讨伐一头蛇王龙", "千剑山再次传来震动大地的咆哮。\n前往山巅，讨伐更为凶猛的蛇王龙。"],
+        "chT": ["高難度：千劍山脈的霸主", "討伐一頭蛇王龍", "千劍山再次傳來震動大地的咆哮。\n前往山巔，討伐更為兇猛的蛇王龍。"],
+        "eng": ["Advanced: Here to Eternity", "Slay a Dalamadur", "An earth-shaking roar echoes from Speartip Crag\nonce more. Slay this fiercer Dalamadur!"],
+        "fre": ["Avancé : Vers l'éternité", "Terrasser un Dalamadur", "Un rugissement ébranle de nouveau le Pic de la\nLance. Terrassez ce Dalamadur féroce !"],
+        "ger": ["Erweitert: Bis in die Ewigkeit", "Erlege einen Dalamadur", "Ein gewaltiges Brüllen erschüttert den\nSpeerspitzen-Fels. Erlege diesen Dalamadur!"],
+        "ita": ["Avanzata: Verso l'eternità", "Uccidi un Dalamadur", "Un ruggito scuote di nuovo il Picco della\nLancia. Abbatti questo Dalamadur feroce!"],
+        "spa": ["Avanzada: Hacia la eternidad", "Abate a un Dalamadur", "Un rugido sacude de nuevo la Cima de la\nLanza. ¡Abate a este Dalamadur feroz!"]
+      },
+      "main_rewards": [
+        {"item": 40677, "quantity": 1, "weight": 20},
+        {"item": 40678, "quantity": 1, "weight": 18},
+        {"item": 40681, "quantity": 1, "weight": 14},
+        {"item": 40685, "quantity": 1, "weight": 16},
+        {"item": 40685, "quantity": 2, "weight": 8},
+        {"item": 40683, "quantity": 1, "weight": 8},
+        {"item": 40682, "quantity": 1, "weight": 8},
+        {"item": 40679, "quantity": 1, "weight": 4},
+        {"item": 40686, "quantity": 1, "weight": 4}
+      ]
+    },
+    {
+      "quest_id": 14000003,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [0, 0, 1],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": [90, 91],
+      "required_map": 60,
+      "icons": [14024],
+      "hp_rank": 80,
+      "titles": {
+        "chS": ["千剑山之王", "讨伐一头蛇王龙", "唯有经历无数死斗的G级猎人方可踏足千剑山。\n正面迎击缠绕群峰的蛇王龙吧！"],
+        "chT": ["千劍山之王", "討伐一頭蛇王龍", "唯有經歷無數死鬥的G級獵人方可踏足千劍山。\n正面迎擊纏繞群峰的蛇王龍吧！"],
+        "eng": ["The Speartip's King", "Slay a Dalamadur", "Only seasoned G-Rank hunters may climb Speartip\nCrag to confront the towering Dalamadur!"],
+        "fre": ["Le roi de la pointe", "Terrasser un Dalamadur", "Seuls les chasseurs de rang G aguerris peuvent\naffronter le Dalamadur au Pic de la Lance !"],
+        "ger": ["König der Speerspitze", "Erlege einen Dalamadur", "Nur erfahrene G-Rang-Jäger können dem\nDalamadur auf dem Speerspitzen-Fels trotzen!"],
+        "ita": ["Il re della punta", "Uccidi un Dalamadur", "Solo i cacciatori di grado G più esperti\npossono sfidare il Dalamadur sul picco!"],
+        "spa": ["El rey de la cima", "Abate a un Dalamadur", "¡Solo los cazadores de rango G más curtidos\npueden enfrentarse al Dalamadur en la cima!"]
+      }
+    }
+  ]
+}

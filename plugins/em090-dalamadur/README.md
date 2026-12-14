@@ -1,0 +1,54 @@
+# 蛇王龙（MH4U `em024` + `em083` → GU `em090_00` + `em091_00`）
+
+[插件索引](../README.md) · [原版调查](docs/research.md) · [验收记录](docs/validation.md) · [千剑山地图](../mh4u-maps/README.md) · [编号约定](../../docs/content-ids.md)
+
+将 MH4U 超巨大古龙 **蛇王龙（ダラ・アマデュラ / Dalamadur）** 移植到 MHGU 1.4，沿用 MH4U 的双实体结构。
+
+- **本体 `em090_00`**（物种 ID `90`，图标 `14024`，对应 MH4U `uEm024`）
+- **后半身 / 可断尾 `em091_00`**（物种 ID `91`，图标 `14083`，对应 MH4U `uEm083`）
+- **专用场地**：千剑山 `m60`（由独立插件 [`mh4u-maps`](../mh4u-maps/README.md) 提供）
+
+## 特性与机制
+
+- **双实体联动**：本体与后半身共享同一 HP 池、怒气蓄积与三态姿态机（姿态 `0 / 1 / 2` 六条有向转场 `2:0..5`）；致死许可严格遵循原版 `0x773174`（仅在姿态 `2` 且三处地形均破坏时允许 HP 归零，双方同步播放 749 帧死亡动作 `829` / `929`）。
+- **三次场地破坏与双段 BGM**：尾部 `7:60`（第 1238 帧）触发 `k01` 破坏并切换第二阶段专属 BGM（`bgm_em090_00.stqr` 曲目 `1 → 2`）；尾部 `7:61`（第 810 帧）触发 `k02`；本体 `7:62`（第 1082 帧）触发 `k03` 终极坍塌，并与 `mh4u-maps` 的绘制组 `50 / 51 / 52` 实时联动。
+- **动态可攀爬身躯**：按逻辑骨拆分 8 份动态 `rCollision`（本体骨 `1..5`，尾部骨 `140..142`），盘柱姿态下，后半身沿用本体根骨的位移与旋转，蛇背可站立区域随骨骼移动。俯冲等动作会暂时关闭这些碰撞面。头骨 `5` 攀爬面与头部采矿点在破头一次后解锁。
+- **核心招式与环境机制**：
+  - 横扫极光（`LMT 576` 第 248 帧，长 12000 / 半径 800，第 380 帧威力从 120 升至 150，第二方向会转身并抬升）与多段俯冲横扫连招（`7:80..85`）。
+  - 9 种模式陨石雨（含模式 3 的 7200 帧冷却、6 张原版 XZ 落点表与 1800 帧限时可采矿凶星残骸，产出 *凶星的碎片* `40687` 与 GU 原生矿石）。
+  - 苍蓝烈焰热伤害光环（怒态骨 `4` / `LMT 3,516` 骨 `101`，22 帧/11 帧扣血，遵守耐暑与猫饭防暑免疫）。
+  - 完整部位破坏（头、双爪、胸、背、后半身、尾壳、断尾）、动态肉质切换、过热发光组（`24 / 25 / 108`）、19 项 MH4U 专属素材（`40677..40687`、`41369..41376`）、本体 4 次 / 后半身 4 次 / 断尾 1 次剥取、头部 2 次采矿与部位破坏报酬。
+- **三项集会所 / 酒馆讨伐任务**：
+  - `14000001`（上位 ★7，《高难度：千剑之凶兆》 / *Advanced: Speartip Menace*，随 `10701` 解锁）
+  - `14000002`（上位 ★7，《高难度：千剑山脉的霸主》 / *Advanced: Here to Eternity*，随 `10701` 解锁）
+  - `14000003`（G★4，《千剑山之王》 / *The Speartip's King*，随 `11408` 解锁）
+
+## 构建与安装
+
+先设置 `MHGU_ROMFS`（GU 1.4 原版 RomFS）和 `MH4U_DAT`（MH4U 3DS 解包 RomFS 根目录），在仓库根目录执行：
+
+```sh
+python3 plugins/mhgu-sdk-runtime/package.py
+python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
+python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
+```
+
+联机各端需同时更新蛇王龙、千剑山和 SDK 运行时，使用 `GTN1` 采集点代次与 `MRC1` 动作包校验。单独测试时同时启用 `0-mhgu-sdk`、`plugins/mh4u-maps/dist/mh4u-maps/` 和 `plugins/em090-dalamadur/dist/em090-dalamadur/`。
+
+整合包组装请使用：
+
+```sh
+python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
+```
+
+这会分别生成独立模组目录 `6-mh4u-monsters/` 与 `7-mh4u-maps/`（未启用 `7-mh4u-maps/` 时，蛇王龙的三项任务因 `required_map: 60` 自动保持锁定）。
+
+## 验证
+
+```sh
+cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml
+python3 -m unittest tools/tests/test_mh4u_monster.py tools/tests/test_package_release.py
+.venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_bgm_and_query.py
+.venv/bin/python3 plugins/mh4u-maps/tests/verify_m60.py
+.venv/bin/python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
+```

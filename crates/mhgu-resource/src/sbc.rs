@@ -542,7 +542,8 @@ pub fn build_sbc_groups(
             out.extend_from_slice(&0xffffu16.to_le_bytes());
             out.extend_from_slice(&0xffffu16.to_le_bytes());
             out.extend_from_slice(&0xffffu16.to_le_bytes());
-            out.extend_from_slice(&0u16.to_le_bytes());
+            // GU filters pairs by StageAttr before testing their individual faces.
+            out.extend_from_slice(&obj.stage_indices[i as usize].to_le_bytes());
         }
     }
 
@@ -739,6 +740,12 @@ mod tests {
         assert_eq!(dec.faces[0].stage_index, 0);
         assert_eq!(dec.faces[1].stage_index, 1);
         assert_eq!(dec.faces[2].stage_index, 2);
+        // This fixture has one object with one 10-byte pair per triangle.
+        let grid = sbc.windows(4).position(|w| w == b"grco").unwrap();
+        let pairs = &sbc[grid - tris.len() * 10..grid];
+        for (pair, tri) in pairs.chunks_exact(10).zip(&tris) {
+            assert_eq!(u16_at(pair, 8).unwrap(), tri.stage_index);
+        }
         // Ensure unconditional permanent bit (`0x0200_0000`, NOT Sanctuary's `0x0200_0004`).
         assert_eq!(GROUND_STAGE[0], 0x0200_0000);
         assert!(dec.grid_dims.is_some());

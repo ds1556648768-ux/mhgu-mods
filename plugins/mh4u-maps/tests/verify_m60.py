@@ -1,0 +1,305 @@
+"""Offline ARM32 replay test for mh4u-maps (Speartip Crag m60) and its draw-group sync."""
+
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
+sys.path.insert(0, str(ROOT / "tools"))
+from frontier_quest import members
+from gu_replay import MANAGER, QUEST, SDK_NRO, Game
+
+MH4U_MAPS_DIST = ROOT / "plugins/mh4u-maps/dist/mh4u-maps/romfs/nativeNX"
+MH4U_MAPS_NRO = MH4U_MAPS_DIST / "plugins/mh4u_maps.nro"
+
+
+def path_hash(text: str) -> int:
+    return zlib.crc32(text.encode("ascii")) ^ 0xFFFFFFFF
+
+
+def find_service(g: Game, name: bytes, magic: bytes) -> int:
+    s = g.alloc(len(name) + 1)
+    g.cpu.mem_write(s, name + b"\0")
+    h = g.run(0x7CBDB4, s, 0xFFFFFFFF) & 0x7FFFFFFF
+    entry = g.run(0x7AEF68, h)
+    assert entry != 0, f"service {name!r} not published"
+    assert g.get(entry + 32) == int.from_bytes(magic, "little"), "service magic mismatch"
+    return g.get(entry + 36)
+
+
+def test_load_order(elf: bytes, sdk_first: bool) -> Game:
+    g = Game(elf)
+    g.inline_hooks |= {
+        0x3A30F4,
+        0x3BD2A8,
+        0x3AD988,
+        0x15339C,
+        0x4FE9C0,
+        0x518C08,
+        0x61225C,
+        0x613170,
+        0x6135FC,
+        0x614778,
+    }
+    if sdk_first:
+        ex_sdk = g.load(SDK_NRO, 0x6000000)
+        ex_map = g.load(MH4U_MAPS_NRO, 0x6800000)
+        order = [ex_sdk, ex_map]
+    else:
+        ex_map = g.load(MH4U_MAPS_NRO, 0x6000000)
+        ex_sdk = g.load(SDK_NRO, 0x6800000)
+        order = [ex_map, ex_sdk]
+
+    for ex in order:
+        g.run(ex["forge_onLoad"], MANAGER)
+    for ex in order:
+        g.run(ex["forge_onInit"], MANAGER)
+
+    svc = find_service(g, b"mhgu::Stage", b"STG2")
+    fn_is_registered = g.get(svc + 4)
+    assert g.run(fn_is_registered, 60) == 1, f"m60 not registered (sdk_first={sdk_first})"
+    assert g.run(fn_is_registered, 61) == 0
+    return g
+
+
+def verify_camp_wall(data: bytes):
+    # GU filters wall candidates by the pair's StageAttr before testing faces.
+    top, grid, objects, rows, pairs, faces, vertices = struct.unpack_from("<IIHHIII", data, 8)
+    assert (top, grid, objects) == (0, 2, 1)
+    bvh = 84 + objects * 80 + pairs * 28
+    assert data[bvh:bvh + 4] == b"BVHC"
+    nodes, = struct.unpack_from("<I", data, bvh + 48)
+    face_base = bvh + 64 + nodes * 112
+    stage_base = face_base + faces * 32 + vertices * 16
+    pair_base = stage_base + rows * 32
+    climb = set()
+    for i in range(pairs):
+        first, second, row = struct.unpack_from("<HH4xH", data, pair_base + i * 10)
+        assert row < rows
+        attr = struct.unpack_from("<3I", data, stage_base + row * 32)
+        for face in (first, second):
+            if face == 0xFFFF:
+                continue
+            assert face < faces
+            expected, = struct.unpack_from("<H", data, face_base + face * 32 + 18)
+            assert row == expected, f"camp wall pair {i} uses row {row}, face {face} uses {expected}"
+            if attr[2] & 8:
+                assert attr == (0x02000001, 10, 0x408)
+                climb.add(face)
+    assert len(climb) == 4, climb
+
+
+def verify_scene_assets(resources):
+    # Check the *value offsets* used by GU, not just strings surviving in SDL.
+    scenes = ((("a00", "a01", "a02"), ("a03", "a04", "a05"), ("a06",)),
+              (("a00", "a01"), ("sky",)))
+    for area, slots in enumerate(scenes):
+        tag = f"m60a{area:02}d"
+        base = rf"stage\m60d\{tag}"
+        arc = MH4U_MAPS_DIST / f"arc/stage/m60d/a{area:02}.arc"
+        entries = {(n, k): u for n, k, _, _, u in members(arc.read_bytes())}
+        for slot, targets in enumerate(slots):
+            name = rf"{base}\sdl\{tag}-a{slot:02}"
+            data = entries[name, 0x4C0DB839]()
+            assert data[:6] == b"SDL\0\x16\0"
+            count, = struct.unpack_from("<H", data, 6)
+            strings, = struct.unpack_from("<I", data, 20)
+            models = set()
+            draw = None
+            for i in range(count):
+                off = 24 + 32 * i
+                kind, prop, keys = struct.unpack_from("<BBH", data, off)
+                if targets == ("sky",):
+                    label, = struct.unpack_from("<I", data, off + 8)
+                    if data[strings + label:].startswith(b"Draw\0"):
+                        assert (kind, prop, keys) == (11, 3, 1)
+                        draw = data[struct.unpack_from("<I", data, off + 28)[0]]
+                if (kind, prop) != (13, 128):
+                    continue
+                values, = struct.unpack_from("<I", data, off + 28)
+                for j in range(keys):
+                    pos, = struct.unpack_from("<I", data, values + 4 * j)
+                    start = strings + pos
+                    resource, = struct.unpack_from("<I", data, start)
+                    assert resource == 0x58A15856
+                    model = data[start + 4:].split(b"\0", 1)[0].decode("ascii")
+                    assert (model, resource) in entries and (model, 0x2749C8A8) in entries
+                    models.add(model)
+            if targets == ("sky",):
+                assert draw == 1
+            assert models == {rf"{base}\{tag}-{target}" for target in targets}, models
+            resources[path_hash(name), 0x4C0DB839] = 0x60020000 + area * 5 + slot
+        if area == 1:
+            sky = entries[rf"{base}\{tag}-sky", 0x2749C8A8]()
+            tex = rf"{base}\{tag}_sky05_BM"
+            assert tex.encode("ascii") + b"\0" in sky
+            assert entries[tex, 0x241F5DEB]()[:4] == b"TEX\0"
+
+
+def main():
+    assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; run plugins/mh4u-maps/package.py first"
+    elf = (ROOT / "mhgu/main.elf").read_bytes()
+
+    # Verify both plugin load orders register m60 cleanly.
+    test_load_order(elf, sdk_first=False)
+    g = test_load_order(elf, sdk_first=True)
+
+    # Set up quest descriptor and sResource cache stub.
+    desc = g.alloc(256)
+    g.put(QUEST + 164, desc)
+    g.cpu.mem_write(desc + 16, bytes([60]))
+    assert g.run(0x3A30F4, QUEST) == 16, "m60 should map to 2-area carrier slot 16"
+
+    cache, vtbl, lookup = g.alloc(4), g.alloc(64), g.alloc(4)
+    g.put(0x2126A64, cache)
+    g.put(cache, vtbl)
+    g.put(vtbl + 56, lookup)
+
+    resources = {
+        (path_hash(r"stage\m60d\m60a01d\m60a01d"), 0x58A15856): 0x60010001,
+        (path_hash(r"stage\m60d\m60a01d\sdl\m60a01d-k01"), 0x4C0DB839): 0x60010011,
+        (path_hash(r"stage\m60d\m60a01d\sdl\m60a01d-k02"), 0x4C0DB839): 0x60010012,
+        (path_hash(r"stage\m60d\m60a01d\sdl\m60a01d-k03"), 0x4C0DB839): 0x60010013,
+        (path_hash(r"table\stage\kowareObjData\m60d"), 0x02DD067F): 0x60010020,
+    }
+    verify_scene_assets(resources)
+    g.stub(lookup, lambda _c, _l, h, k: resources.get((h, k), 0))
+
+    # Area 1 terrain MOD, k01/k02/k03 SDLs, and kowareObjData lookup on m60 day & night fallback (160).
+    for raw_map in (60, 160):
+        g.cpu.mem_write(desc + 16, bytes([raw_map]))
+        scene_base = (44455 if raw_map == 60 else 46275) + 65 * 16
+        for area, slots in enumerate((3, 2)):
+            for slot in range(5):
+                index = area * 5 + slot
+                expected = 0x60020000 + index if slot < slots else 0
+                assert g.run(0x152960, 0, scene_base + index) == expected
+        assert g.run(0x152960, 0, 51007 + 13 * 16 + 1) == 0x60010001
+        assert g.run(0x152960, 0, 48095 + 52 * 16 + 4) == 0x60010011  # area 1 k01
+        assert g.run(0x152960, 0, 48095 + 52 * 16 + 5) == 0x60010012  # area 1 k02
+        assert g.run(0x152960, 0, 48095 + 52 * 16 + 6) == 0x60010013  # area 1 k03
+        assert g.run(0x152960, 0, 54244 + 16) == 0x60010020
+
+    # Verify packaged m60.arc IPS/IPL load cleanly through GU native loaders with poison guards.
+    arc_path = MH4U_MAPS_DIST / "loc/arc/stage/map_com/m60.arc"
+    arc_bytes = arc_path.read_bytes()
+    cnt, = struct.unpack_from("<H", arc_bytes, 6)
+    extracted = {}
+    camp_wall = None
+    for idx in range(cnt):
+        raw = arc_bytes[12 + 80 * idx : 12 + 80 * (idx + 1)]
+        ename = raw[:64].split(b"\0", 1)[0].decode("latin1")
+        ekind, csz, _, eoff = struct.unpack_from("<4I", raw, 64)
+        if ename == r"stage\m60d\m60a00d\collision\m60a00d-a-w00":
+            camp_wall = zlib.decompress(arc_bytes[eoff : eoff + csz])
+        if ename in (r"stage\m60d\m60d", r"stage\m60d\m60d_g"):
+            extracted[ekind] = zlib.decompress(arc_bytes[eoff : eoff + csz])
+    assert camp_wall is not None
+    verify_camp_wall(camp_wall)
+    ips_bytes, ipl_bytes = extracted[0x52776AB1], extracted[0x25FD693F]
+
+    stream_data = {"buf": b"", "pos": 0}
+    heap_allocs = []
+    heap_obj, heap_vtbl, heap_alloc_fn = g.alloc(4), g.alloc(64), g.alloc(4)
+    g.put(heap_obj, heap_vtbl)
+    g.put(heap_vtbl + 28, heap_alloc_fn)
+    poison = struct.pack("<4I", 0x1B2FD8A0, 0x1B2FD8A0, 0x1B2FD8A0, 0x1B2FD8A0)
+
+    def fake_alloc(_self, n, _align, *_):
+        buf = g.alloc(n + 16)
+        g.cpu.mem_write(buf, poison * ((n + 15) // 16))
+        g.cpu.mem_write(buf + n, poison)
+        heap_allocs.append((buf, n))
+        return buf
+
+    g.stub(heap_alloc_fn, fake_alloc)
+    g.stub(0x7AA47C, lambda *_: heap_obj)
+    g.stub(0x8260D4, lambda r, *_: stream_data.__setitem__("pos", 0) or r)
+    g.stub(
+        0x82710C,
+        lambda _r, dst, n, *_: (
+            g.cpu.mem_write(dst, stream_data["buf"][stream_data["pos"] : stream_data["pos"] + n])
+            or stream_data.__setitem__("pos", stream_data["pos"] + n)
+            or n
+        ),
+    )
+    g.stub(0x826130, lambda *_: 0)
+    g.stub(0x13EFD7C, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
+
+    ips_obj, ipl_obj, item_mgr, nodes = g.alloc(256), g.alloc(256), g.alloc(256), g.alloc(128 * 128)
+    for k in range(128):
+        g.run(0x3185F8, nodes + k * 128)
+    g.put(item_mgr + 36, nodes)
+    g.put(item_mgr + 28, ips_obj)
+    g.put(item_mgr + 32, ipl_obj)
+
+    stream_data["buf"] = ips_bytes
+    assert g.run(0x319900, ips_obj, g.alloc(16)) == 1
+    stream_data["buf"] = ipl_bytes
+    assert g.run(0x319D74, ipl_obj, g.alloc(16)) == 1
+    g.run(0x31A4F4, item_mgr, count=500000)
+    for buf, n in heap_allocs:
+        assert bytes(g.cpu.mem_read(buf + n, 16)) == poison
+
+    # Verify Speartip Crag dynamic draw-group sync (groups 50, 51, 52 <-> k02, k03) via uStage::move.
+    g.stub(0x890A0C, lambda *_: 0)
+    sys_obj = g.alloc(256)
+    g.put(0x188CA48, sys_obj)
+    g.put(sys_obj + 28, 5)  # quest mode
+    g.cpu.mem_write(sys_obj + 73, bytes([1]))  # area 1
+
+    stage_obj = g.alloc(1024)
+    area_model = g.alloc(512)
+    g.cpu.mem_write(area_model + 272, b"\xff" * 64)  # GU sub_518C40 initializes all 512 groups ON
+    g.put(0x18977A0, stage_obj)
+    g.put(stage_obj + 412, area_model)
+    g.put(stage_obj + 636, 3)
+
+    kowares = []
+    for i, mid in enumerate((1, 2, 3)):
+        k = g.alloc(512)
+        g.cpu.mem_write(k + 386, bytes([1]))    # area = 1
+        g.cpu.mem_write(k + 388, bytes([0]))    # status = 0 (intact)
+        g.cpu.mem_write(k + 392, bytes([mid]))  # mId
+        if mid == 3:
+            k_model = g.alloc(4200)
+            g.cpu.mem_write(k_model + 272, b"\xff" * 64)
+            g.put(k_model + 4160, 0)
+            g.put(k + 340, k_model)
+        g.put(stage_obj + 540 + 4 * i, k)
+        kowares.append(k)
+
+    k3_model = g.get(kowares[2] + 340)
+
+    def grp(model: int, gid: int) -> bool:
+        word = g.get(model + 272 + 4 * (gid >> 5))
+        return bool((word >> (gid & 31)) & 1)
+
+    g.cpu.mem_write(desc + 16, bytes([60]))
+    # State 0: k02 intact, k03 intact -> k3 group 50 OFF, arena group 51 ON, arena group 52 OFF.
+    g.run(0x518C08, area_model)
+    assert grp(k3_model, 50) is False
+    assert grp(area_model, 51) is True
+    assert grp(area_model, 52) is False
+
+    # State 1: k02 broken (status=6), k03 intact -> k3 group 50 ON, arena 51 ON, arena 52 OFF.
+    g.cpu.mem_write(kowares[1] + 388, bytes([6]))
+    g.run(0x518C08, area_model)
+    assert grp(k3_model, 50) is True
+    assert grp(area_model, 51) is True
+    assert grp(area_model, 52) is False
+
+    # State 2: k03 broken (status=6) -> k3 group 50 ON, arena 51 OFF, arena 52 ON.
+    g.cpu.mem_write(kowares[2] + 388, bytes([6]))
+    g.run(0x518C08, area_model)
+    assert grp(k3_model, 50) is True
+    assert grp(area_model, 51) is False
+    assert grp(area_model, 52) is True
+
+    print("verify_m60: OK")
+
+
+if __name__ == "__main__":
+    main()
