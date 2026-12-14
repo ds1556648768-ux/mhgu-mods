@@ -129,4 +129,4 @@ JSON 版本 1 包含 `slot` 和 `data`。`weapons` 按 GU 武器编号记录风�
 
 `inventory.instances` 按实例 ID 记录装备定义编号与强化级别，`inventory.decorations` 按实例 ID 保存已镶嵌的装饰品，空记录省略。`inventory.equipped` 记录当前实例，`inventory.sets` 按组合槽保存实例 ID 和原版组合指纹。
 
-`guild_card` 保存装备快照、武器类型使用次数和与原版日记条目关联的扩展资料，`species_records` 保存自定义物种与变种狩猎记录，`custom_items` 和 `custom_pouch` 分别保存道具箱和随身袋中扩展道具的 `(slot, item_id, count)` 侧车记录。缺少该字段时从空白记录开始。旧的 `custom_weapons` 启用标记会被忽略。
+`guild_card` 保存装备快照、武器类型使用次数和与原版日记条目关联的扩展资料，`species_records` 保存自定义物种与变种狩猎记录，`custom_items` 和 `custom_pouch` 分别保存道具箱和随身袋中扩展道具的 `(slot, item_id, count)` 侧车记录，`quest_flags` 按自定义任务 ID（`>= 10000000`）保存完成、已读与扩展标志位（3 位掩码，避免溢出原版 `sSaveData + 1068` 的 2048 位定长位图）。缺少该字段时从空白记录开始。旧的 `custom_weapons` 启用标记会被忽略。

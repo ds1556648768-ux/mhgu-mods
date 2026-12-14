@@ -11,6 +11,10 @@
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod board;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod capacity;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod flags;
 pub mod manifest;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -59,7 +63,7 @@ mod runtime {
         MANIFEST_QUESTS.with(|map| map.get(&quest_id).map(ParsedQuest::synthetic_class_id))
     }
 
-    fn manifest_category_star(quest_id: u32) -> Option<(QuestCategory, u8)> {
+    pub(super) fn manifest_category_star(quest_id: u32) -> Option<(QuestCategory, u8)> {
         if !is_valid_custom_quest_id(quest_id) {
             return None;
         }
@@ -144,7 +148,6 @@ mod runtime {
             forge::install_hook!(base, is_training_weapon);
             forge::install_hook!(base, is_prowler_2);
             forge::install_hook!(base, quest_ext_gmd_ref);
-            forge::install_hook!(base, insert_counter_quest);
             forge::install_hook!(base, post_quest);
             forge::install_hook!(base, join_posted_quest);
             forge::install_hook!(base, load_dlc_arena_hunter_preset);
@@ -425,137 +428,6 @@ mod runtime {
         let load_fn: unsafe extern "C" fn(u32, u32, *const c_char, u32) -> u32 =
             unsafe { core::mem::transmute(*((vtbl + 48) as *const u32)) };
         unsafe { load_fn(res_mgr, dti, fixed.as_ptr(), 1) }
-    }
-
-    // Append `quest_id` to a counter star/category bucket (`0..=23`) if not already present.
-    unsafe fn append_counter_bucket(mgr: u32, bucket: u32, quest_id: u32) -> u32 {
-        if bucket > 23 {
-            return bucket;
-        }
-        let table = unsafe { *((mgr + 52) as *const u32) };
-        if table == 0 {
-            return 0;
-        }
-        let base = forge::mem::text_addr();
-        let lang_mgr = unsafe { *((base + 0x188ca48) as *const u32) };
-        if lang_mgr == 0 {
-            return table;
-        }
-        let lobby = unsafe { *((lang_mgr + 76) as *const i8) };
-        if lobby > 7 {
-            return table;
-        }
-        let row = unsafe { *((base + 0x159f0b0 + 4 * (lobby as u32)) as *const u32) };
-        let slot_idx = unsafe { *((base + 0x1753ff4 + 24 * row + bucket) as *const i8) };
-        if slot_idx < 0 {
-            return table;
-        }
-        let buf = table.wrapping_add(396u32.wrapping_mul(slot_idx as i16 as u32));
-        if buf == 0 {
-            return 0;
-        }
-        let count_ptr = (mgr + 56 + 2 * bucket) as *mut u16;
-        let count = unsafe { *count_ptr } as u32;
-        if count > 0x62 {
-            return buf;
-        }
-        for i in 0..count {
-            if unsafe { *((buf + 4 * i) as *const u32) } == quest_id {
-                return buf;
-            }
-        }
-        unsafe {
-            *((buf + 4 * count) as *mut u32) = quest_id;
-            let next = count as u16 + 1;
-            *count_ptr = next;
-            next as u32
-        }
-    }
-
-    // `sub_3BB318` inserts a quest into counter star/category buckets using decimal
-    // digits (`millions == 1`, `ten-thousands == 2/3/4`). Route manifest-registered
-    // custom quests strictly by manifest `category` and `star` while storing the real
-    // `quest_id` verbatim.
-    #[forge::hook(offset = 0x3bb318)]
-    unsafe fn insert_counter_quest(a1: u32, quest_id: u32, bucket: u32, desc: u32) -> u32 {
-        let Some((category, star)) = manifest_category_star(quest_id) else {
-            return original!(a1, quest_id, bucket, desc);
-        };
-        let base = forge::mem::text_addr();
-        let get_rank_band: unsafe extern "C" fn(u32, u32, u32) -> u32 =
-            unsafe { core::mem::transmute(base + 0x3bc5f0) };
-        let rank_band = unsafe { get_rank_band(a1, quest_id, desc) };
-        let save_mgr = unsafe { *((base + 0x1897f78) as *const u32) };
-        let is_cleared: unsafe extern "C" fn(u32, u32) -> u32 =
-            unsafe { core::mem::transmute(base + 0x523da4) };
-        let cleared = if save_mgr != 0 {
-            unsafe { is_cleared(save_mgr + 1068, quest_id) & 0xff }
-        } else {
-            0
-        };
-        let is_special: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> u32 =
-            unsafe { core::mem::transmute(base + 0x3bb9f0) };
-        if unsafe { is_special(a1, desc, 0, 0, 1) } == 1 {
-            unsafe { append_counter_bucket(a1, 23, quest_id) };
-        }
-        match category {
-            QuestCategory::Village | QuestCategory::Hub => {
-                if rank_band != 5 && cleared == 0 {
-                    let count_ptr = (a1 + 424 + 2 * rank_band) as *mut u16;
-                    let count = unsafe { *count_ptr } as u32;
-                    if count <= 0xF {
-                        let list = a1 + (rank_band << 6) + 104;
-                        let exists = (0..count)
-                            .any(|i| unsafe { *((list + 4 * i) as *const u32) } == quest_id);
-                        if !exists {
-                            unsafe {
-                                *((list + 4 * count) as *mut u32) = quest_id;
-                                *count_ptr = count as u16 + 1;
-                            }
-                        }
-                    }
-                    count_ptr as u32
-                } else {
-                    unsafe { append_counter_bucket(a1, bucket & 0xff, quest_id) }
-                }
-            }
-            QuestCategory::Arena => unsafe { append_counter_bucket(a1, 18, quest_id) },
-            QuestCategory::Training => {
-                if (1..=3).contains(&star) {
-                    unsafe { append_counter_bucket(a1, 20 + (star as u32 - 1), quest_id) }
-                } else {
-                    0
-                }
-            }
-            QuestCategory::SpecialPermit => {
-                if (1..=18).contains(&star) {
-                    let idx = star as u32 - 1;
-                    let table = unsafe { *((a1 + 436) as *const u32) };
-                    if table == 0 {
-                        return 0;
-                    }
-                    let buf = table + ((idx << 6) & 0x3fc0);
-                    let count_ptr = (a1 + 440 + 2 * idx) as *mut u16;
-                    let count = unsafe { *count_ptr } as u32;
-                    if count > 0xF {
-                        return buf;
-                    }
-                    for i in 0..count {
-                        if unsafe { *((buf + 4 * i) as *const u32) } == quest_id {
-                            return buf;
-                        }
-                    }
-                    unsafe {
-                        *((buf + 4 * count) as *mut u32) = quest_id;
-                        let next = count as u16 + 1;
-                        *count_ptr = next;
-                        next as u32
-                    }
-                } else {
-                    0
-                }
-            }
-        }
     }
 
     // `sub_3BE7E4` posts a quest to the hub board. When `quest_id / 1_000_000 % 10 == 1`
@@ -971,6 +843,8 @@ mod runtime {
         });
         if rc == 0 {
             ensure_group_hook();
+            super::capacity::ensure_hooks();
+            super::flags::ensure_hooks();
         }
         rc
     }
@@ -1127,3 +1001,5 @@ mod runtime {
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) use runtime::{install, manifest_icons, player_start_area, scan_romfs};
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(self) use runtime::manifest_category_star;

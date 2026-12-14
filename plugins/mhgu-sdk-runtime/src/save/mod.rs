@@ -140,6 +140,8 @@ pub(crate) struct CharacterData {
     pub custom_items: alloc::vec::Vec<SavedCustomItem>,
     #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
     pub custom_pouch: alloc::vec::Vec<SavedCustomItem>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub quest_flags: BTreeMap<u32, u8>,
 }
 
 impl CharacterData {
@@ -153,6 +155,9 @@ impl CharacterData {
             })
             && self.custom_items.iter().all(|item| item.valid(2300))
             && self.custom_pouch.iter().all(|item| item.valid(32))
+            && self.quest_flags.iter().all(|(&id, &bits)| {
+                mhgu_sdk::quest::is_valid_custom_quest_id(id) && bits != 0 && (bits & !0x7) == 0
+            })
             && self.weapons.iter().flatten().all(|&id| id >= 10)
             && self.equipment_sets.iter().all(|(&slot, entry)| {
                 u32::from(slot) < SETS && usize::from(entry.weapon) < WEAPONS && entry.id >= 10
@@ -170,6 +175,7 @@ pub(crate) static CHARACTER: mhgu_sdk::sync::Shared<CharacterData> =
         species_records: BTreeMap::new(),
         custom_items: alloc::vec::Vec::new(),
         custom_pouch: alloc::vec::Vec::new(),
+        quest_flags: BTreeMap::new(),
     });
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -245,6 +251,17 @@ mod tests {
         }
         save.data.inventory.instances.get_mut(&1).unwrap().equipment = 0x1001;
         save.data.weapons[0] = Some(6);
+        assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
+        save.data.weapons[0] = custom_id(10);
+        save.data.quest_flags.insert(11000001, 0b111);
+        let bytes = serde_json::to_vec(&save).unwrap();
+        assert_eq!(Save::decode(&bytes, 1).unwrap().data, save.data);
+        save.data.quest_flags.insert(10334, 1);
+        assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
+        save.data.quest_flags.remove(&10334);
+        save.data.quest_flags.insert(11000001, 0);
+        assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
+        save.data.quest_flags.insert(11000001, 0b1000);
         assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 1).is_none());
         assert_eq!(custom_id(65536), None);
     }
