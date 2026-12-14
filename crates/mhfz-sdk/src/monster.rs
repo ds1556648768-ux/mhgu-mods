@@ -1,5 +1,7 @@
 //! Declarative registration helper for ported Frontier monsters.
 
+pub mod target;
+
 use mhgu_sdk::monster::{
     MonsterSelector,
     ailments::{self, AilmentRules},

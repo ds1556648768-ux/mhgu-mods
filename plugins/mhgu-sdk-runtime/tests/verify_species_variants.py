@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gu_replay import MANAGER, QUEST, SDK_NRO, Game
+from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame as Game
 
 
 def path_hash(text: str) -> int:
@@ -109,6 +109,20 @@ def build_enemy_arc_path(g: Game, packed_id: int) -> str:
     sub = g.cpu.mem_read(sub_id, 1)[0]
     prefix = "ems" if small else "em"
     return f"enemy\\{prefix}{base:03d}_{sub:02d}"
+
+
+def check_inherited_points(g, variant_row, base_row):
+    # 264240 -> 2552FC looks up an 8-byte table row via manager + 11060.
+    # Remove the generic placeholder so both calls reach the real lookup.
+    g.cpu.hook_del(g.traps.pop(0x264240))
+    manager, table = g.alloc(11064), g.alloc(112)
+    rows = g.alloc(8 * (variant_row + 1))
+    g.put(manager + 11060, table)
+    g.put(table + 100, variant_row + 1)
+    g.put(table + 108, rows)
+    g.put(rows + 8 * base_row + 4, 1000 + base_row)
+    for row in (base_row, variant_row):
+        assert g.run(0x264240, manager, row) == 1000 + base_row
 
 
 def main():
@@ -291,8 +305,7 @@ def main():
     assert g.string(g.run(0x55BC4C, 0, 3, hybrid_row)) == "Apex Zinogre"
     # Icon, HR points, and awareness flags inherit from retail Zinogre (57, row 44).
     assert g.run(0x560CA4, 0, var_hybrid_id) == g.run(0x560CA4, 0, 57)
-    g.stub(0x255304, lambda _mgr, r, *_: 1000 + r)
-    assert g.run(0x264240, 0x1234, hybrid_row) == g.run(0x264240, 0x1234, 44)
+    check_inherited_points(g, hybrid_row, 44)
     assert g.run(0x6B3FC, 0, var_hybrid_id) == g.run(0x6B3FC, 0, 57)
     # Resource row 137 overrides slot 0 (PREFIX 0x40000000) and inherits slot 4 from retail row 44.
     directory = g.get(0x1839618)

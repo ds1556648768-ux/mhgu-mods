@@ -103,23 +103,7 @@ impl<'a> Source<'a> {
     }
 
     pub fn distances(&self, count: usize) -> Result<Vec<f32>> {
-        ensure!((1..=4).contains(&count), "unsupported FZ distance count");
-        let table = self
-            .vita
-            .at(self.vita.ptr(super::species_tables(self.species))?)?;
-        let mut limits = vec![0.; count];
-        for (i, value) in limits.iter_mut().enumerate() {
-            *value = f32::from_bits(word(table, 4 * i)?);
-            ensure!(
-                value.is_finite() && *value > 0.,
-                "invalid FZ distance threshold"
-            );
-        }
-        ensure!(
-            limits.windows(2).all(|p| p[0] < p[1]),
-            "unordered FZ distance thresholds"
-        );
-        Ok(limits)
+        self.vita.distances(self.species, count)
     }
 
     /// 82 03 slot refers to the descriptor's action script directory.

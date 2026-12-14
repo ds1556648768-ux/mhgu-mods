@@ -2,6 +2,7 @@ target = 110
 target_variant = 9
 pac = "emmodel/em095_c.pac"
 root_motion = true
+empty_area_tables = true
 
 [tail]
 # 82580874[8] -> 8254E790. Part 7, cutting damage. 8257ECCC+34 gives FSKL 59.

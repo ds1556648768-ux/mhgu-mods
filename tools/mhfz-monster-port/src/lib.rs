@@ -93,6 +93,8 @@ struct Profile {
     motion_groups: Option<Vec<usize>>,
     #[serde(default)]
     root_motion: bool,
+    #[serde(default)]
+    empty_area_tables: bool,
     quest: Option<combat::Quest>,
 }
 
@@ -543,6 +545,24 @@ pub fn run(extensions: Extensions) -> Result<()> {
                 data: program.encode()?,
             },
         );
+    }
+    if profile.empty_area_tables {
+        // GU 4BEFC binds slots 40..44 only as a complete set. On maps with
+        // patrol data 5B508 queries the species table even for stationary hunts.
+        let source = fs::read(args.romfs.join("nativeNX/arc/enemy/em013_00.arc"))?;
+        let entries = arc::entries(&source)?;
+        for &(dir, kind, _) in bindings::AREA_TABLES {
+            let path = format!(r"enemy\{dir}\em013_00");
+            let entry = entries
+                .iter()
+                .find(|e| e.kind == kind && e.name == path)
+                .with_context(|| format!("missing GU area template {path}"))?;
+            assets.push(Asset {
+                name: format!(r"enemy\{dir}\{em_var}"),
+                kind,
+                data: entry.unpack()?,
+            });
+        }
     }
     let mut bindings = bindings::encode(
         profile.target,

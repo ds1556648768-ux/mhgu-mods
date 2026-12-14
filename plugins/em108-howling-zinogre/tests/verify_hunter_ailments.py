@@ -216,6 +216,7 @@ def converted_rows(arc, source, bindings):
 
 def gu(rows, sdk, plugin):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g.put(0x18581C8, g.alloc(88))  # Hunter damage tracking (1913D0).
     bind_atan2(g)
     g.grid_hooks |= {0x178B00}
     g.inline_hooks |= g.grid_hooks

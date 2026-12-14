@@ -1,5 +1,6 @@
 //! Vita 81B378E0 chooses the turn once, against the target bearing at entry.
 use crate::{lightning::with_tracking, port};
+use mhfz_sdk::monster::target;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::{
@@ -53,7 +54,8 @@ pub(super) struct Tracking {
     waiting_frames: f32,
     trail: Option<Trail>,
     logged_bugs: bool,
-    hunter: Option<(u8, u8)>,
+    hunter: Option<u8>,
+    engaged: bool,
     bursts: alloc::vec::Vec<BugBurst>,
     lunge: Option<(Angle, f32)>,
     phase_retreat_yaw: Option<Angle>,
@@ -399,54 +401,70 @@ fn bugs(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-pub(super) fn refresh_engagement(ctx: &mut MonsterContext<'_>) {
-    if ctx.locally_owned()
-        && with_tracking(ctx, |s| {
-            s.hunter
-                .is_some_and(|(area, _)| area == ctx.character().area())
-        }) == Some(true)
-    {
-        for (slot, pos) in ctx.hunters_in_area().into_iter().enumerate() {
-            if pos.is_some() {
-                ctx.engage_hunter(slot as u8);
-            }
+// 81B42410 only calls 8169C6C2 on the transition into battle.
+// Species 146 uses 1000 in all four direction sectors.
+pub(super) fn refresh_engagement(ctx: &mut MonsterContext<'_>, intro: bool) -> u8 {
+    if !ctx.locally_owned() || ctx.health().0 <= 0 {
+        return 0;
+    }
+    let Some((engaged, waiting)) = with_tracking(ctx, |s| {
+        (
+            s.engaged,
+            matches!(s.opening, Opening::New | Opening::Waiting(_)),
+        )
+    }) else {
+        return 0;
+    };
+    if intro && waiting {
+        return 0;
+    }
+    let hunters = ctx.hunters_in_area();
+    let recognized = target::update_native(ctx, &hunters, 1000.);
+    let battle = ctx.in_battle();
+    if battle != engaged {
+        with_tracking(ctx, |s| s.engaged = battle);
+        if battle {
+            return target::engage_all(ctx, &hunters);
         }
     }
+    recognized
 }
 
-// GU can clear the primary slot at the boundary between a combat macro and
-// state 1. Revalidate a cleared slot before releasing idle, without clobbering
-// an active Palico target chosen by GU.
-pub(super) fn recover_target(ctx: &mut MonsterContext<'_>, idle: bool) -> bool {
+// Keep GU's hunter or Palico choice across macro boundaries. A cleared
+// slot can only be recovered while its hunter is still recognized.
+pub(super) fn recover_target(ctx: &mut MonsterContext<'_>, idle: bool, recognized: u8) -> bool {
     if !ctx.locally_owned() {
         return false;
     }
+    let current = ctx.primary_hunter();
     if !idle {
         if ctx.entering_action()
-            && let Some(slot) = ctx.primary_hunter()
+            && let Some(slot) = current
         {
-            with_tracking(ctx, |s| s.hunter = Some((ctx.character().area(), slot)));
+            with_tracking(ctx, |s| s.hunter = Some(slot));
         }
         return false;
     }
-    let Some((area, previous)) = with_tracking(ctx, |s| s.hunter).flatten() else {
+    let Some(previous) = with_tracking(ctx, |s| s.hunter).flatten() else {
         return false;
     };
-    if ctx.primary_target_position().is_some() && ctx.primary_hunter().is_none() {
+    if ctx.primary_target_position().is_some() && current.is_none() {
         ctx.schedule_emc();
         return true;
     }
-    let hunters = ctx.hunters_in_area();
-    let valid = |slot: &u8| hunters[usize::from(*slot)].is_some();
-    let current = ctx.primary_hunter().filter(valid);
-    let remembered = (area == ctx.character().area())
-        .then_some(previous)
-        .filter(valid);
-    let fallback = hunters.iter().position(Option::is_some).map(|i| i as u8);
-    let Some(slot) = current.or(remembered).or(fallback) else {
+    let valid = |slot: &u8| recognized & (1 << slot) != 0;
+    let Some(slot) = current
+        .into_iter()
+        .chain([previous])
+        .chain(0..4)
+        .find(valid)
+    else {
+        if current.is_some() {
+            ctx.clear_primary_target();
+        }
         return false;
     };
-    with_tracking(ctx, |s| s.hunter = Some((ctx.character().area(), slot)));
+    with_tracking(ctx, |s| s.hunter = Some(slot));
     ctx.track_hunter(slot);
     ctx.schedule_emc();
     true
@@ -510,15 +528,12 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
                 }
                 return;
             }
-            let hunter = ctx
-                .hunters_in_area()
-                .into_iter()
-                .enumerate()
-                .find_map(|(i, p)| {
-                    let p = p?;
-                    let bearing = Bearing::between_xz((trigger[0], trigger[2]), (p[0], p[2]));
-                    (bearing.distance <= f32::from(ENTRY_RADIUS)).then_some((i as u8, p))
-                });
+            let hunters = ctx.hunters_in_area();
+            let hunter = hunters.into_iter().enumerate().find_map(|(i, p)| {
+                let p = p?;
+                let bearing = Bearing::between_xz((trigger[0], trigger[2]), (p[0], p[2]));
+                (bearing.distance <= f32::from(ENTRY_RADIUS)).then_some((i as u8, p))
+            });
             if let Some((slot, p)) = hunter {
                 let from = ctx.simulation_position();
                 let heading = Bearing::between_xz((from[0], from[2]), (p[0], p[2])).yaw;
@@ -540,18 +555,18 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
                         );
                         [trigger[0], p[1], trigger[2]]
                     });
+                target::engage_all(ctx, &hunters);
+                let engaged = ctx.in_battle();
                 with_tracking(ctx, |s| {
-                    s.trail = Some(Trail::new(from, start, heading.units()))
+                    s.trail = Some(Trail::new(from, start, heading.units()));
+                    s.hunter = Some(slot);
+                    s.engaged = engaged;
+                    // 0:19 doubles the row-195 wait, in 30 Hz source ticks.
+                    s.opening = Opening::Delay(4. * f32::from(BURST.shorts[0]));
                 });
-                with_tracking(ctx, |s| s.hunter = Some((ctx.character().area(), slot)));
                 ctx.track_hunter(slot);
-                ctx.engage_hunter(slot);
                 ctx.set_yaw(heading);
                 ctx.set_simulation_position(start);
-                // 0:19 doubles the row-195 wait, in 30 Hz source ticks.
-                with_tracking(ctx, |s| {
-                    s.opening = Opening::Delay(4. * f32::from(BURST.shorts[0]))
-                });
                 forge::log::prelude::info!(
                     "em108 entry hunter={slot} start={:?}",
                     start.map(|v| v as i32)
@@ -568,8 +583,8 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
                 // after the wait, independently of the entry trail.
                 if ctx.locally_owned()
                     && (ctx.primary_target_position().is_none() || ctx.primary_hunter().is_some())
-                    && let Some((area, slot)) = with_tracking(ctx, |s| s.hunter).flatten()
-                    && area == ctx.character().area()
+                    && let Some(slot) = with_tracking(ctx, |s| s.hunter).flatten()
+                    && ctx.detected_hunters() & (1 << slot) != 0
                     && ctx.hunters_in_area()[usize::from(slot)].is_some()
                 {
                     ctx.track_hunter(slot);

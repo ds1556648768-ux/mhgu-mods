@@ -3,6 +3,14 @@ use anyhow::{Result, bail, ensure};
 use mhgu_resource::arc::{self, Asset};
 use std::{collections::BTreeSet, fmt::Write};
 
+pub(super) const AREA_TABLES: &[(&str, u32, &str)] = &[
+    ("area_link", 0x4bf84f6f, "AreaLink"),
+    ("area_eat", 0x56d892d0, "AreaEat"),
+    ("map_info", 0x197e4d7a, "MapInfo"),
+    ("area_select", 0x15e98d21, "AreaSelect"),
+    ("area_patrol", 0x0947f3c8, "AreaPatrol"),
+];
+
 pub(super) fn encode(
     target: u8,
     target_variant: u8,
@@ -40,7 +48,10 @@ pub(super) fn encode(
             }
             arc::COMMAND => "Commands",
             arc::TEXTURE | arc::MATERIAL => continue,
-            kind => bail!("no SDK slot mapping for {kind:08x} {}", asset.name),
+            kind => match AREA_TABLES.iter().find(|entry| entry.1 == kind) {
+                Some(entry) => entry.2,
+                None => bail!("no SDK slot mapping for {kind:08x} {}", asset.name),
+            },
         };
         ensure!(seen.insert(slot), "duplicate resource for {slot}");
         writeln!(

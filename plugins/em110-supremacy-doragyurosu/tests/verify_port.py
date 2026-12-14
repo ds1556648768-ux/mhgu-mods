@@ -19,10 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
 from verify_identity import (
     Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense,
-    member, verify_contact_and_recognition, verify_rewards, initialize_ailments,
+    verify_contact_and_recognition, verify_rewards, initialize_ailments,
 )
 
 from monster_effect_routes import effect_routes
+from monster_replay import member, verify_spawn
 from verify_resistances import AILMENT_HOOKS
 from monster_network import MonsterLink
 
@@ -272,6 +273,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     (actual_defense,) = struct.unpack("<f", cpu.mem_read(status + 904, 4))
     assert actual_hp == hp and math.isclose(actual_defense, defense, abs_tol=1e-6)
     print(f"GU quest {number}: Hub star {star}, HP {actual_hp}, defense {actual_defense:.2f}, unlock, target and rewards verified")
+    verify_spawn(game, actor, arc, TAG, romfs / "nativeNX", (500., 1000., 3000., 5000.))
     if number != G_RANK:
         return
 
@@ -1204,7 +1206,9 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     write(status + 1285, "B", 2)
     write(status + 1292, "f", 100.)
     emitted.clear()
-    write(clock + 104, "f", 6.)
+    # The optional Vita sequence advances the persistent body clock. Cover a
+    # full discharge period (at most 20 GU frames) regardless of its phase.
+    write(clock + 104, "f", 20.)
     sample(281.)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
         (sel, j) for j in (2, 57) for sel in routes["164_0"]]

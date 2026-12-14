@@ -17,6 +17,7 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 
 def quest_game():
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g.put(0x2126764, g.alloc(128))  # Model effect initialization reads the clock.
     # GU normally constructs the abstract uFestaEnemy DTI during startup.
     name = g.alloc(32)
     g.cpu.mem_write(name, b"uFestaEnemy\0")
@@ -242,6 +243,7 @@ def check(plugin, arc, sdk, bindings):
     g.put(actor + 46576, (11 << 8) | 57)
     g.cpu.mem_write(actor + 46580, bytes([57, 11]))
     roster, clock, manager = g.alloc(256), g.alloc(128), g.alloc(11000)
+    g.put(0x18581C8, g.alloc(88))  # Hunter damage tracking (1913D0).
     for cell, address in [(0x1851FE0, roster), (0x2126764, clock), (0x1857830, manager)]:
         g.put(cell, address)
     g.put(roster + 28, actor)

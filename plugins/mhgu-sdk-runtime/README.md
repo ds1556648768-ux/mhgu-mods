@@ -31,4 +31,4 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 - [集会所原生装备回放](../switch-axe-extreme/tests/verify_lobby.py)检查使用注册风格返回集会所时，斩斧和身体模型超时后补载、途中换装和队友离开时的处理。未启用注册风格时保留 GU 的原生流程。见[装备与模型就绪](docs/network.md#装备与模型就绪)。
 - [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败和强化等级重载。
 - [采集点和物种回放](tests/verify_bgm_and_query.py)用独立 ARM32 调用方检查采集槽位复用、动作包过滤、战斗 BGM、查询和析构。
-- [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。地形和物种战斗仍需各插件成品验证。
+- [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。怪物回放用 `StrictGame` 检查 ARM 低地址读写，见[边界测试](tests/verify_low_memory.py)和[成品验收](../../docs/porting/monsters.md#按功能验收)。

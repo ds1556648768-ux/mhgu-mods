@@ -61,6 +61,7 @@ def check_assets(arc, baseline):
 
 def replay(arc, plugin, sdk, body):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g.put(0x188CA48, g.alloc(256))  # 49704 reads scene +72 on corpse creation.
     g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960}
     g.inline_hooks |= g.grid_hooks
     parent = 0x18533F8

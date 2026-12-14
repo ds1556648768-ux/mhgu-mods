@@ -2,8 +2,10 @@
 #![no_std]
 extern crate alloc;
 
+use crate::target::Target;
 use alloc::collections::BTreeMap;
 use core::sync::atomic::{AtomicBool, Ordering};
+use mhfz_sdk::monster::target::{Targeting, Tracking};
 use mhfz_sdk::monster::{self, MonsterPort};
 use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
 use mhgu_sdk::{
@@ -139,7 +141,7 @@ pub(crate) struct State {
     actor: u32,
     spawn: Option<MonsterSpawn>,
     replica: network::Replica,
-    pub(crate) targeting: target::Tracking,
+    pub(crate) targeting: Tracking,
     pub(crate) ai: ai::AiState,
     pub(crate) motion: actions::Motion,
     pub(crate) blink: appearance::Blink,
@@ -175,7 +177,7 @@ impl Default for State {
             actor: 0,
             spawn: None,
             replica: network::Replica::default(),
-            targeting: target::Tracking::default(),
+            targeting: Tracking::default(),
             ai: ai::AiState::default(),
             motion: actions::Motion::default(),
             blink: appearance::Blink::default(),
@@ -418,7 +420,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
     // Update target perception and cooldown timers.
     if ctx.locally_owned() && ctx.health().0 > 0 {
-        target::update(ctx, frames);
+        Target::update(ctx, frames);
     }
     with_state(ctx, |s| {
         s.cd_rush = (s.cd_rush - frames).max(0.0);

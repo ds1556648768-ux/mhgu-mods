@@ -21,7 +21,9 @@
 
 内容应将自定义资源放入该物种对应的 GU ARC（`enemy/emXXX_YY.arc`，由 GU 原生 `0x15339C` 自动按 `(base_id, sub_id)` 合成）。根据需要用 `ResourceSlot::Commands`、`Attack`、`HitSize`、`BaseParameters`、`Tuning` 等声明战斗数据。路径为 ARC 内的资源名，使用反斜杠，省略扩展名。
 
-`alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查（`None` 时继承原生模板，无原生模板时默认 `false`）。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。
+`alerts_hunters` 选择是否启用 GU 的猎人发现与逃跑资格检查（`None` 时继承原生模板，无原生模板时默认 `false`）。需要脚本强制接战时，可在拥有模拟权的怪物动作回调中先确认猎人活跃且同区，再调用 `MonsterContext::engage_hunter(slot)`。该调用使用 `BaseParameters` 配置的识别时长登记猎人，并进入原生接战阶段。`track_hunter` 单独负责选择 AI 的主目标。`in_battle()` 读取 GU 战斗状态。对已确认活跃且同区的猎人，主控可在战斗中调用 `restore_hunter_detection` 恢复未过期的发现位，剩余时间保持不变。`add_hunter_threat` 通过 GU `BAD44` 增减对应槽的仇恨，范围为 0 至 20000。
+
+`MonsterContext::base_hunter_sight()` 读取已绑定 DTT 首行的视距、上下高差和水平半视角，表或行指针为空时返回 `None`。`hunter_recognition_frames()` 从 DTB 读取识别时长。两个查询都不修改 GU 的警戒和主目标。
 
 `SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图，`code` 为 1-based `u32`（`>= 197`）：`197..=255` 可直接写入 `EXT` 图标栏，`>= 256` 则在自定义任务清单（`nativeNX/table/quest/**/*.json`）的可选 `icons` 数组（最多 5 项，`null` 保留 `EXT` 原字节，`0` 清空，`1..=196` 走 GU 原生图集，`>= 197` 走扩展贴图）中绑定。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
 

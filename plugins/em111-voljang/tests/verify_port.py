@@ -17,9 +17,10 @@ sys.path.insert(0, str(REPO / "tools/tests"))
 
 from verify_identity import (
     Game, QUEST, SDK_NRO, bind_atan2, boot, create, decode, load_attack_shapes, load_defense,
-    member, verify_contact_and_recognition, verify_rewards,
+    verify_contact_and_recognition, verify_rewards,
 )
 from monster_effect_routes import effect_routes
+from monster_replay import member, verify_spawn
 from verify_resistances import AILMENT_HOOKS
 from monster_network import MonsterLink
 from target_and_fx import particle_fixture
@@ -218,10 +219,9 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     assert actual_hp == hp and math.isclose(actual_defense, defense, abs_tol=1e-6)
     print(f"GU quest {number}: Hub star {star}, HP {actual_hp}, def {actual_defense:.2f}, unlock & rewards verified")
 
-    if number != G_RANK:
-        return
-
-    check_mrl_and_mod(arc)
+    verify_spawn(game, actor, arc, TAG, romfs / "nativeNX", (600., 1200., 2700., 5000.))
+    if number == G_RANK:
+        check_mrl_and_mod(arc)
 
     # Set up HDE, HTS, DTT, PEL, sound bank, bones, and terrain for full combat & shell replay.
     for address in (0x7AF37C, 0x7AF3A0):
@@ -316,6 +316,44 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     def tick(ended=False):
         write(actor + 1206, "B", 4 if ended else 0)
         game.run(0xADB3C, actor)
+
+    if number != G_RANK:
+        # Isolate sight acquisition from the G-rank combat and damage replay.
+        hunter, vt, active = game.alloc(15000), game.alloc(640), game.alloc(4)
+        game.put(0x1885B58, game.alloc(64))
+        game.put(hunter, vt)
+        game.put(vt + 136, active)
+        patch(active, lambda *_: 1)
+        patch(0x276748, lambda _, i, *_args: hunter if i == 0 else 0)
+        patch(0x2A67F4, lambda *_: 0)
+        cpu.mem_write(hunter + 4180, bytes(cpu.mem_read(actor + 4180, 1)))
+        write(status + 64, "3f", 0., 0., 0.)
+        game.put(status + 84, 0)
+        write(status + 589, "B", 0)
+
+        def recognized(y, z):
+            write(hunter + 64, "3f", 0., y, z)
+            write(actor + 29664, "2B", 3, 128)
+            write(status + 417, "B", 0)
+            tick()
+            return bool(cpu.mem_read(status + 589, 1)[0] & 1)
+
+        assert not recognized(0., -301.)
+        assert not recognized(1001., 1500.)
+        assert not recognized(-1201., 1500.)
+        if star == 3:
+            assert recognized(0., -300.)
+        else:
+            eye = game.get(tune + 120)
+            assert struct.unpack("<3fH", cpu.mem_read(eye + 12, 14)) == (5000., 1000., 1200., 10923)
+            game.put(tune + 120, 0)
+            assert not recognized(0., 1500.)
+            game.put(tune + 120, eye)
+            write(eye + 12, "f", 1499.)
+            assert not recognized(-1200., 1500.)
+            write(eye + 12, "f", 5000.)
+            assert recognized(-1200., 1500.)
+        return
 
     def rate():
         game.run(0xC0528, actor)

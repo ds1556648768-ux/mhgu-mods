@@ -247,7 +247,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, re
         MOD / f"loc/arc/quest/q{key}.arc", rf"loc\quest\questData\questData_{key}"
     )
     actor = create(g, decode(g, ext, number))
-    verify_defense(g, actor, arc)
+    verify_defense(g, actor, arc, romfs / "nativeNX")
     status = g.get(actor + 5160)
     desc = g.get(QUEST + 164)
 
@@ -330,6 +330,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, re
         (0x2126764, 4096),
         (0x188AE38, 65536),
         (0x1851FE0, 12000),
+        (0x1857830, 10400),  # Collision manager owns the serial at +8236.
         (0x18570D0, 8192),
         (0x1896F5C, 8192),
     ):

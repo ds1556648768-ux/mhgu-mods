@@ -528,7 +528,7 @@ fn tune_data(
     p: &Quest,
     hitzones: [u8; 2],
     source: u8,
-    perception: [u8; 32],
+    vita: &Vita<'_>,
     cut_part: Option<u8>,
     used_parts: u8,
     common: &CommonParameters,
@@ -607,7 +607,14 @@ fn tune_data(
         }
         dtt.resize(dtt.len() + (8 - ZONES) * 10, 0);
     }
-    dtt.extend(perception);
+    let eye = vita.ptr(super::body_descriptor(source) + 12)?;
+    dtt.extend(perception_row(vita, eye)?);
+    // GU 57740: flags 19/20 allocate the targeting block and its four distances.
+    // BADAC dereferences both before the first EMC action. Flag 21 keeps GU weights.
+    dtt[19..=20].fill(0);
+    for limit in vita.distances(source, 4)? {
+        dtt.extend(limit.to_le_bytes());
+    }
     append_ailments(&mut dtt, b, source, p.rank, common, record)?;
     dtt.extend([0; 20]);
     Ok(dtt)
@@ -1086,7 +1093,7 @@ pub(super) fn convert(
             quest,
             combat.hitzones,
             species,
-            perception_row(vita, vita.ptr(descriptor + 12)?)?,
+            vita,
             cut_part,
             used_parts,
             &common,

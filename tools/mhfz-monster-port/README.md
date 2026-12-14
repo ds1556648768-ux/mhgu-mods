@@ -32,6 +32,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | `pac` | 相对 Frontier `dat` 根目录的源文件。用任务变种实际加载的标准画质包。 |
 | `motion_groups`（可选） | 仅导出指定的原始 MOT 组时使用，例如 `[0, 1]`。此模式按主标签绑定，保留原始槽号，其他组留空。完整转换省略此项。 |
 | `root_motion`（可选） | 导出骨架根的第一个子节点相对起始姿势的平移到 GU 根轨。局部位移骨使用绑定平移，续段携带的绝对位移只参与根轨差分。 |
+| `empty_area_tables`（可选） | 单区任务无物种专用路线时可启用。读取 GU `enemy/em013_00.arc` 的空区域表，以目标物种路径打包并登记槽 40–44，允许原生查询继续使用地图巡逻路线。默认关闭。 |
 
 `--output` 指定 ARC 文件，旁边的 `*.bindings.rs` 声明 `SPECIES` 和 `RESOURCES`。插件将它们传给 `SpeciesManager::register`。转换后工具逐项解包核对 ARC。
 

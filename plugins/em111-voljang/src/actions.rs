@@ -1,8 +1,10 @@
 //! Voljang group 0/1/3/4/5 action playback, speeds, steering, sky-dive, charged rush, and parabolic falls.
+use crate::target::Target;
 use crate::{
     HOP, IDLE, PAUSE, RAGE_END, RAGE_IGNITE, TURN, combat, network, particle, port, request,
-    start_clip, target, with_state,
+    start_clip, with_state,
 };
+use mhfz_sdk::monster::target::Targeting;
 use mhgu_sdk::{
     geometry::Angle,
     monster::{
@@ -282,7 +284,7 @@ pub(crate) fn steer_standard(
     };
 
     if let Some((rate, active_ticks)) = rate_per_tick
-        && let Some(to) = target::current(ctx)
+        && let Some(to) = Target::current(ctx)
     {
         let step = (rate * active_ticks * speed.max(0.5)) as u16;
         if step > 0 {
@@ -338,7 +340,7 @@ pub(crate) fn tick_turn(
     let heading = Angle::from_units(ctx.yaw());
     let entering = ctx.entering_action();
     let target_yaw = entering
-        .then(|| target::current(ctx).map(|b| b.yaw))
+        .then(|| Target::current(ctx).map(|b| b.yaw))
         .flatten();
 
     // Positive delta (0 < diff < 0x8000) -> clip 8 (left turn), negative -> clip 7 (right turn).
@@ -347,9 +349,7 @@ pub(crate) fn tick_turn(
     let (turn_clip, goal, prev_elapsed, now_elapsed) = with_state(ctx, |s| {
         if entering {
             s.turn_target = target_yaw;
-            s.turn_clip = s
-                .turn_target
-                .map_or(8, |t| clip_for(heading.delta_to(t)));
+            s.turn_clip = s.turn_target.map_or(8, |t| clip_for(heading.delta_to(t)));
             s.turn_elapsed = 0.0;
         }
         let prev = s.turn_elapsed;
@@ -460,7 +460,7 @@ pub(crate) fn tick_sky_leap(ctx: &mut MonsterContext<'_>, frames: f32) {
                 expired
             });
             if ready && ctx.locally_owned() {
-                if let Some(target_pos) = target::position(ctx) {
+                if let Some(target_pos) = Target::position(ctx) {
                     let pos = ctx.simulation_position();
                     ctx.set_simulation_position([target_pos[0], pos[1], target_pos[2]]);
                 }
@@ -573,7 +573,7 @@ pub(crate) fn tick_rush_prep(ctx: &mut MonsterContext<'_>, frames: f32) {
         1 => {
             if sample < 38.0 {
                 if ctx.locally_owned()
-                    && let Some(to) = target::current(ctx)
+                    && let Some(to) = Target::current(ctx)
                 {
                     let step = (1536.0 * (frames * 0.5)) as u16;
                     let heading = Angle::from_units(ctx.yaw());
@@ -618,7 +618,7 @@ pub(crate) fn tick_rush(
     if entering {
         let scale = ctx.character().scale()[0].max(0.5);
         let stop = port::EMD[26].floats[0] * (scale / 1.3); // 700 * scale / 1.3
-        let dist = target::current(ctx).map_or(500.0, |b| (b.distance - stop).max(0.0));
+        let dist = Target::current(ctx).map_or(500.0, |b| (b.distance - stop).max(0.0));
         with_state(ctx, |s| {
             s.cd_rush = 3000.0; // 1500 Vita ticks = 50 s
             s.motion.stage = 0;
@@ -636,7 +636,7 @@ pub(crate) fn tick_rush(
             // Track target 256/tick and advance forward at 192/tick (= 96/GU frame).
             let rush_speed_per_frame = port::EMD[43].floats[0]; // 96.0/GU frame = 192.0/Vita tick
             if ctx.locally_owned() {
-                if let Some(to) = target::current(ctx) {
+                if let Some(to) = Target::current(ctx) {
                     let step = (256.0 * (frames * 0.5)) as u16;
                     let heading = Angle::from_units(ctx.yaw());
                     let next = heading.step_toward(to.yaw, step);
@@ -684,7 +684,7 @@ pub(crate) fn tick_approach_19(
 ) {
     let entering = ctx.entering_action();
     if entering {
-        let dist = target::current(ctx).map_or(800.0, |b| (b.distance - 100.0).max(0.0));
+        let dist = Target::current(ctx).map_or(800.0, |b| (b.distance - 100.0).max(0.0));
         let pos = ctx.simulation_position();
         with_state(ctx, |s| {
             s.motion.stage = 0;
@@ -705,7 +705,7 @@ pub(crate) fn tick_approach_19(
             let pos = ctx.simulation_position();
             let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
             if ctx.locally_owned()
-                && let Some(to) = target::current(ctx)
+                && let Some(to) = Target::current(ctx)
             {
                 let step = (256.0 * (frames * 0.5)) as u16;
                 let heading = Angle::from_units(ctx.yaw());
@@ -755,7 +755,7 @@ pub(crate) fn tick_approach_20(
 ) {
     let entering = ctx.entering_action();
     if entering {
-        let dist = target::current(ctx).map_or(800.0, |b| (b.distance - 500.0).max(0.0));
+        let dist = Target::current(ctx).map_or(800.0, |b| (b.distance - 500.0).max(0.0));
         with_state(ctx, |s| {
             s.motion.stage = 0;
             s.motion.approach_dist = dist;
@@ -770,7 +770,7 @@ pub(crate) fn tick_approach_20(
         0 => {
             let sample = ctx.character().motion_sample();
             if sample >= 18.0 && ctx.locally_owned() {
-                if let Some(to) = target::current(ctx) {
+                if let Some(to) = Target::current(ctx) {
                     let step = (128.0 * (frames * 0.5)) as u16;
                     let heading = Angle::from_units(ctx.yaw());
                     let next = heading.step_toward(to.yaw, step);
@@ -830,7 +830,7 @@ pub(crate) fn tick_action_23(
     match stage {
         0 => {
             if ctx.locally_owned()
-                && let Some(to) = target::current(ctx)
+                && let Some(to) = Target::current(ctx)
             {
                 let step = (128.0 * (frames * 0.5)) as u16;
                 let heading = Angle::from_units(ctx.yaw());

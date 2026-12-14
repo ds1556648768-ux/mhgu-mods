@@ -2,7 +2,7 @@
 import argparse
 import struct
 from pathlib import Path
-from gu_replay import Game, MANAGER, SDK_NRO
+from gu_replay import StrictGame as Game, MANAGER, SDK_NRO
 
 ROOT = Path(__file__).resolve().parents[3]
 PREFIX = "app:/nativeNX/enemy/em001_00/main."
@@ -77,6 +77,7 @@ def first_action(g, actor, index=0):
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2
     # A fixed scene without external target actors. Run the original EMC
     # interpreter and stop once its action handler has decoded group and slot.
+    g.put(0x188CA48, g.alloc(256))  # 3F8344 advances the scene RNG at +32.
     empty_record = g.alloc(32)
     g.stub(0x48CBA4, lambda *_: empty_record)
     g.stub(0xC6E14, lambda *_: 0)

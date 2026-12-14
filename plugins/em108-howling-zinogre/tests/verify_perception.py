@@ -3,7 +3,7 @@
 import math
 import struct
 
-from gu_replay import Game
+from gu_replay import StrictGame as Game
 from unicorn import arm_const as arm
 
 

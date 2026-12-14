@@ -26,7 +26,9 @@ python3 plugins/em108-howling-zinogre/tests/verify_notes.py
 python3 plugins/em108-howling-zinogre/tests/verify_selection.py "$MHFZ_DECODED_EMD"
 ```
 
-`verify_notes.py` 验证首次讨伐、翻页、图标、记录及角色切换。感知用例由 `verify_identity.py` 调用，怪物耐性由 `verify_hunt.py` 调用。
+`verify_notes.py` 验证首次讨伐、翻页、图标、记录及角色切换。感知用例由 `verify_identity.py` 调用，怪物耐性由 `verify_hunt.py` 调用。双猎人回放检查开场远处识别、背后 1001 与 1000 的边界、计时过期、离区、随从猫保留及再次接战时仅补一次仇恨。
+
+身份与完整狩猎回放启用[低地址读写检查](../../../docs/porting/monsters.md#按功能验收)。在古迹核对物种槽 40–44 和地图巡逻回退，保持初始 EMC 表号 0，检查 600、1000、1600、2400 及范围外的仇恨增量。
 
 `MHFZ_DECODED_EMD` 指向经 ECD、JKR 解码的原版 `mhfemd.bin`。Vita 回放在九个距离上枚举全部 32 个随机值，覆盖四条阈值的边界和子脚本 41 的二次水平距离判断。源动作另以两个朝向、两种特殊阶段状态运行 25 个请求，共 100 条跟踪。
 

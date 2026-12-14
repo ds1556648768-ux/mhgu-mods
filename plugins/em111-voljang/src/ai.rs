@@ -1,8 +1,10 @@
 //! Exact Vita 301/302 combat selector and stateful `MacroOp` interpreter (0..=26).
+use crate::target::Target;
 use crate::{
     port::{ACTION_MACROS, DISTANCE_LIMITS, MacroOp, SELECTOR},
-    target, with_state,
+    with_state,
 };
+use mhfz_sdk::monster::target::Targeting;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
     monster::context::MonsterContext,
@@ -63,11 +65,7 @@ struct Probe {
     enraged: bool,
 }
 
-fn probe(ctx: &MonsterContext<'_>) -> Option<Probe> {
-    let origin = ctx.simulation_position();
-    let target_pos = target::position(ctx)?;
-    let to = target::bearing(origin, target_pos);
-    let dy = target_pos[1] - origin[1];
+fn probe(ctx: &MonsterContext<'_>, (to, dy): (Bearing, f32)) -> Probe {
     let distance_3d = Bearing::between_xz((0.0, 0.0), (to.distance, dy)).distance;
     let actor_yaw = ctx.yaw();
     let target_yaw = to.yaw.units();
@@ -76,13 +74,13 @@ fn probe(ctx: &MonsterContext<'_>) -> Option<Probe> {
         .unsigned_abs();
     // 816AB6B2 (opcode 78): unsigned `uint16(targetYaw - actorYaw)` in `[lo, hi]`.
     let rel_yaw = target_yaw.wrapping_sub(actor_yaw);
-    Some(Probe {
+    Probe {
         distance_3d,
         abs_angle,
         rel_yaw,
-        airborne: target::primary_is_airborne(ctx),
+        airborne: Target::primary_is_airborne(ctx),
         enraged: ctx.is_enraged(),
-    })
+    }
 }
 
 /// Execute `ACTION_MACROS[macro_id]` from `pc` until it emits a `(group, slot)` request or returns.
@@ -105,7 +103,11 @@ fn step_macro(
                 return Some(((group, slot), cont));
             }
             MacroOp::JumpIfNotAngle { threshold, target } => {
-                pc = if p.abs_angle >= threshold { pc + 1 } else { target };
+                pc = if p.abs_angle >= threshold {
+                    pc + 1
+                } else {
+                    target
+                };
             }
             MacroOp::JumpIfNotRage { target } => {
                 pc = if p.enraged { pc + 1 } else { target };
@@ -147,7 +149,7 @@ fn step_macro(
 /// Resume an in-progress action macro (e.g. Macro 21 after `3:27` or Macro 26 after `1:3`).
 /// Evaluates live target geometry just like Vita's `816AA9C0` interpreter.
 pub fn next_continuation(ctx: &MonsterContext<'_>) -> Option<(u8, u8)> {
-    let p = probe(ctx)?;
+    let p = probe(ctx, Target::geometry(ctx)?);
     with_state(ctx, |s| {
         let (macro_id, pc) = s.ai.active.take()?;
         let (req, cont) = step_macro(macro_id, pc, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng)?;
@@ -160,8 +162,8 @@ pub fn next_continuation(ctx: &MonsterContext<'_>) -> Option<(u8, u8)> {
 /// If a macro hits `BumpRng` (cooldown query failed on Macro 8 or 10) and returns without a request,
 /// loops with the incremented `rng & 31` just like Vita's `root[0][3]` interpreter.
 pub fn select(ctx: &mut MonsterContext<'_>) -> Option<(u8, u8)> {
-    let (_, _, _) = target::choose(ctx)?;
-    let p = probe(ctx)?;
+    let chosen = Target::choose(ctx)?;
+    let p = probe(ctx, chosen);
     let roll = (unsafe { random_u32() } & 0xFFFF) as u16;
     with_state(ctx, |s| {
         s.ai.active = None;

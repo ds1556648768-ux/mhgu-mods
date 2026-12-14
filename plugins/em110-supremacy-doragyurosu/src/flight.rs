@@ -1,4 +1,6 @@
-use crate::{advance, begin_clip, combat, port::*, target, with_state};
+use crate::target::Target;
+use crate::{advance, begin_clip, combat, port::*, with_state};
+use mhfz_sdk::monster::target::Targeting;
 use mhgu_sdk::{
     geometry::Angle,
     monster::context::{MonsterContext, MotionSegment},
@@ -49,7 +51,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
     let mut heading = Angle::from_units(ctx.yaw());
     let dt = frames * 0.5;
     let ground = terrain(ctx, pose);
-    let target = target::current(ctx);
+    let target = Target::current(ctx);
     let enter = ctx.entering_action();
     let ended = !enter && ctx.character().motion_ended();
 

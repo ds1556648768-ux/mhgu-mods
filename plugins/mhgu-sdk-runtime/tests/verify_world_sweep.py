@@ -5,7 +5,7 @@ from pathlib import Path
 
 from unicorn import arm_const as arm
 
-from gu_replay import MANAGER, SDK_NRO, Game
+from gu_replay import MANAGER, SDK_NRO, StrictGame as Game
 from monster_network import MonsterLink
 from verify_equipment_registry import find_service, install_fake_heap
 
@@ -85,6 +85,7 @@ def verify(elf):
     scan()
     assert g.get(manager + 10288) == 0 and 0x172BF0 not in g.hooks
     released = []
+    g.put(0x2126A64, g.alloc(64))  # 887648 -> BC83A8 reads the cache lock flag.
     g.stub(0x887660, lambda res, *_: released.append(res) or 0)
     row = bytearray(56)
     struct.pack_into("<hBB", row, 4, 40, 33, 0)

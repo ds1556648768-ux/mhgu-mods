@@ -64,6 +64,14 @@ pub enum AttackChannel {
     Secondary = 1,
 }
 
+/// Actor-relative limits from a GU rEnemyDtTune perception row.
+pub struct HunterSight {
+    pub distance: f32,
+    pub above: f32,
+    pub below: f32,
+    pub half_angle: u16,
+}
+
 /// Borrowed handle to a live `uEnemy` actor valid only for the current game-thread callback.
 pub struct MonsterContext<'a> {
     actor: Object<'a>,
@@ -405,6 +413,18 @@ impl<'a> MonsterContext<'a> {
     /// GU reverses the incoming direction before storing it at status +1158.
     pub fn damage_reaction_yaw(&self) -> crate::geometry::Angle {
         crate::geometry::Angle::from_units(self.status.get(Field::at(1158)))
+    }
+
+    /// First perception row (71144, profile zero). Only read a bound table.
+    pub fn base_hunter_sight(&self) -> Option<HunterSight> {
+        let tune = unsafe { Object::at(self.actor.get(Field::at(30188))) }?;
+        let row = unsafe { Object::at(tune.get(Field::at(120))) }?;
+        Some(HunterSight {
+            distance: row.get(Field::at(12)),
+            above: row.get(Field::at(16)),
+            below: row.get(Field::at(20)),
+            half_angle: row.get(Field::at(24)),
+        })
     }
 
     /// Initial duration loaded by C4194, in GU frames. Absent before the
@@ -999,6 +1019,31 @@ impl<'a> MonsterContext<'a> {
     pub fn target_distance(&self) -> Option<f32> {
         let dist = self.actor.get(TARGET_DISTANCE);
         (dist.is_finite() && dist >= 0.0).then_some(dist)
+    }
+
+    /// BCB9C records the current battle phase at status +704.
+    pub fn in_battle(&self) -> bool {
+        self.status.get::<u8>(Field::at(704)) == 1
+    }
+
+    /// Restore a cleared discovery bit without extending C9604's countdown.
+    /// The caller must validate the hunter's presence in the current area.
+    pub fn restore_hunter_detection(&mut self, slot: u8) {
+        if slot < 4 && self.locally_owned() && self.in_battle()
+            && self.status.get::<f32>(Field::at(712 + usize::from(slot) * 4)) > 0.
+        {
+            let mask = Field::<u8>::at(589);
+            self.status.set(mask, self.status.get(mask) | (1 << slot));
+        }
+    }
+
+    /// BAD44 applies a signed delta and clamps each hunter's native threat.
+    pub fn add_hunter_threat(&mut self, slot: u8, delta: i32) {
+        if slot < 4 && self.locally_owned() {
+            let add: unsafe extern "C" fn(u32, u32, i32) -> u32 =
+                unsafe { core::mem::transmute(entry(0xbad44)) };
+            unsafe { add(self.actor_address(), u32::from(slot), delta) };
+        }
     }
 
     /// Hunter slots currently recognized by GU.

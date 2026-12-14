@@ -15,6 +15,8 @@
 
 ## 1. 确认身份与原版证据
 
+在有地图巡逻表的场地，检查物种资源槽 40–44。GU `4BEFC` 只在五槽齐全时调用 `70A6C` 绑定区域资源。出生登记 `5B454 → 5B508 → 69E6F0` 会先查物种巡逻表（`actor + 30220`），空指针会在 `69E6F4` 读取失败。没有专用路线的单区任务可在移植配置中启用 `empty_area_tables`，用空表让 GU 继续查询地图路线。回放时应提供地图巡逻表并保留空闲登记位。
+
 按[本地环境](../build.md#本地输入和构建)准备两个游戏的输入。从对应版本的原任务取源物种、变种、等级和场地。沿 Vita 的加载器确认实际标准画质 PAC、身体描述符、EMD 行、攻击族、选招入口和音库分支。不要靠文件后缀推断全部选择条件。
 
 - **调查记录**放在新插件 `docs/`。记录源版本、文件成员、函数地址、表索引和单位。区分“存在记录”“某个分支引用”“离线实际请求”和“实机看见”。
@@ -106,6 +108,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | 用例 | 通过条件 | 可参考的检查 |
 | --- | --- | --- |
 | SDK 单独、插件先后加载、变种隔离 | 原版不变，登记一次，资源和笔记指向本个体 | [物种](../../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [任务与身份](../../plugins/em108-howling-zinogre/tests/verify_identity.py) |
+| 出生登记与首次更新 | 逐档核对区域槽、地图巡逻回退和首次仇恨计算。保留初始 EMC 表号 0，覆盖四个距离边界和范围外的同区猎人 | [共用出生回放](../../tools/tests/monster_replay.py) · [低地址检查](../../plugins/mhgu-sdk-runtime/tests/verify_low_memory.py) |
 | 等待出场、锁定、连续换招与跨阶段 | 边界选招正确，目标变化有依据，无卡招或额外半圈转向 | [选招](../../plugins/em108-howling-zinogre/tests/verify_selection.py) · [霸种回放](../../plugins/em110-supremacy-doragyurosu/tests/verify_port.py) |
 | 身体、壳体与异常 | 命中窗口、伤害次数、硬直和状态与源记录相符，阶段退出无残留 | [扫掠](../../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) · [成品回放](../../plugins/em108-howling-zinogre/docs/validation.md) |
 | 可破坏部位和剥取 | 阈值前后、错误伤害类型、重复打击、尾部落点、次数与背包物品均正确 | [部位](../../plugins/em108-howling-zinogre/tests/verify_breaks.py) · [断尾](../../plugins/em108-howling-zinogre/tests/verify_tail.py) |
@@ -114,8 +117,11 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 从仓库根目录先跑公共检查，再用新插件自己的成品重放。`verify_monster_emc.py` 验证 GU 解释器，无法单独验证物种选表。
 
+GU 怪物回放使用 [StrictGame](../../plugins/mhgu-sdk-runtime/tests/gu_replay.py)。回放中的主程序从地址 0 开始，前 64 KiB 允许执行指令，ARM 数据读写会立即失败。报错给出访问方向、地址、字节数、回放入口、PC 和 LR。先从 PC 核对缺失的对象，再区分成品数据缺失和测试场景未初始化。直接用 Python 读写模拟内存不经过这项检查。
+
 ```sh
 python3 tools/tests/test_monster_rewards.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_low_memory.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
 ```

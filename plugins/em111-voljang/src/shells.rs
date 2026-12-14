@@ -154,7 +154,9 @@ fn trajectory(ctx: &MonsterContext<'_>, a: &SpawnArgs) -> Option<(Point, f32)> {
             let p = a.pos;
             let target = if i < 4 {
                 let target = ctx.hunters_in_area()[i]?;
-                if !ctx.in_active_area() || crate::target::bearing(p, target).distance < 1000. {
+                if !ctx.in_active_area()
+                    || mhfz_sdk::monster::target::bearing(p, target).distance < 1000.
+                {
                     return None;
                 }
                 target

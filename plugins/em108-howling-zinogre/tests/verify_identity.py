@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from monster_effect_routes import effect_routes
+from monster_replay import member, verify_spawn
 from monster_network import MonsterLink
-from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, Game
+from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, StrictGame as Game
+from verify_species_variants import check_inherited_points
 
 HOWLING = (11 << 8) | 57
 MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
@@ -23,15 +25,6 @@ MAP_PLUGIN = MAP / "plugins/frontier_maps.nro"
 ENEMY = MOD / "arc/enemy/em057_11.arc"
 PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
 QUEST_MANIFEST = MOD / "table/quest/howling_zinogre.json"
-
-
-def member(path, key, kind=None):
-    raw = path.read_bytes()
-    for row in range(struct.unpack_from("<H", raw, 6)[0]):
-        name, asset_type, size, _, offset = struct.unpack_from("<64s4I", raw, 12 + 80 * row)
-        if name.rstrip(b"\0").decode() == key and (kind is None or kind == asset_type):
-            return zlib.decompress(raw[offset : offset + size])
-    raise ValueError(key)
 
 
 def verify_sound_assets(raw):
@@ -724,9 +717,16 @@ def create(g, species, *, common_large=False):
         assert g.get(descriptor + 24) & 0x7FFFFF == size // 4
         assert descriptor == g.run(0x7AEF68, g.get(descriptor + 28))
         assert g.cpu.mem_read(actor_table - 8, 28) == g.cpu.mem_read(template - 8, 28)
-        assert g.cpu.mem_read(actor_table + 24, 280 * 4) == g.cpu.mem_read(
-            template + 24, 280 * 4
-        )
+        # Slot 133 may route EMC queries. With no handler, the wrapper
+        # must reach the original method with the same actor and selector.
+        for first, end in ((6, 133), (134, 286)):
+            size = (end - first) * 4
+            assert g.cpu.mem_read(actor_table + first * 4, size) == g.cpu.mem_read(template + first * 4, size)
+        query, original = (g.get(table + 133 * 4) for table in (actor_table, template))
+        if query != original:
+            from unicorn import arm_const as arm
+            assert g.run(query, actor, 7, until=original) == actor
+            assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == 7
     else:
         assert actor_table == 0x17D19BC
     assert g.get(actor + 46576) == species
@@ -736,7 +736,7 @@ def create(g, species, *, common_large=False):
     return actor
 
 
-def behavior(g, ordinary, howling, *, selection_only=False):
+def behavior(g, ordinary, howling, native, *, selection_only=False):
     from verify_monster_emc import directories
 
     emc = (MOD / "enemy/em057_11/main.emc").read_bytes()
@@ -762,7 +762,7 @@ def behavior(g, ordinary, howling, *, selection_only=False):
             for i, (size, off) in enumerate(rows):
                 ptr = g.get(g.get(tables + 4 * t) + 4 * i)
                 assert bytes(g.cpu.mem_read(ptr, size)) == emc[off : off + size]
-    verify_defense(g, howling)
+    verify_defense(g, howling, ENEMY, native)
     g.run(0xA4C4C, howling, 0, until=0x9CE0C)
     assert g.get(g.get(howling + 5160) + 424) == 1
     verify_combat(g, howling, tables, selection_only=selection_only)
@@ -870,7 +870,7 @@ def verify_contact_and_recognition(g, actor):
     assert (g.run(0x71254, actor), g.run(0x71264, actor)) == (8, 3)
     assert g.run(0x71304, actor) == g.get(base + 140) != 0
     assert g.half(g.get(base + 140)) == 3600
-    # Both species outrank the hunter. Run GU's actual contact split with the
+    # Each ported species outranks the hunter. Run GU's actual contact split with the
     # loaded DTB, including AA278's state-dependent priority lookup.
     hunter, push, recoil = g.alloc(4200), g.alloc(16), g.alloc(16)
     g.cpu.mem_write(push, struct.pack("<3f", 10., 0., -6.))
@@ -889,11 +889,13 @@ def initialize_ailments(g, actor):
         g.run(initializer, actor)
 
 
-def verify_defense(g, actor, arc=ENEMY):
+def verify_defense(g, actor, arc, native):
     from unicorn import arm_const as arm
 
     _, tune = load_defense(g, actor, arc, "em057_11", HOWLING)
     verify_contact_and_recognition(g, actor)
+    g.put(0x188CA48, g.alloc(256))  # 70A6C checks the scene mode.
+    verify_spawn(g, actor, arc, "em057_11", native, (600., 1000., 1600., 2400.), stage_native=MAP)
     status = g.get(actor + 5160)
     # Check packaged DTB wall-collision & actor-push spheres before scale test.
     wall_row_ptr = g.run(0x712A4, actor)
@@ -971,18 +973,7 @@ def verify_overlaps(g, actor, contact):
     from unicorn import arm_const as arm
 
     status = g.get(actor + 5160)
-    collision = g.alloc(10400)
-    g.put(0x1857830, collision)
-    # Stationary animated skeleton with one distinct world-space position per joint.
-    bones, mapping = g.alloc(160 * 51), g.alloc(256)
-    g.put(actor + 1172, bones)
-    g.put(actor + 1176, mapping)
-    g.cpu.mem_write(mapping, bytes(range(51)))
-    for i in range(51):
-        g.cpu.mem_write(
-            bones + 160 * i + 16,
-            struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 400 * i, 0, 0, 1),
-        )
+    collision = g.get(0x1857830)
     g.cpu.mem_write(status + 428, struct.pack("<2f", 1, 1))
     g.put(0x18533F8 + 16, 0x1898670)  # uFestaEnemy inherits the animated model DTI
     body = member(ENEMY, r"enemy\hit_data\em057_11_bodydata")
@@ -1469,8 +1460,21 @@ def verify_combat(g, actor, tables, *, selection_only=False):
 
     g.stub(0x3267D0, emit)
     g.stub(g.get(g.get(actor) + 304), lambda *_: parent)
-    g.put(actor + 1172, 1)
-    g.put(actor + 1176, 1)
+    # The first foot effect and serial allocation precede verify_overlaps.
+    collision = g.alloc(10400)
+    g.put(0x1857830, collision)
+    # Stationary animated skeleton with one distinct world-space position per joint.
+    bones, mapping = g.alloc(160 * 51), g.alloc(256)
+    g.put(actor + 1172, bones)
+    g.put(actor + 1176, mapping)
+    g.cpu.mem_write(mapping, bytes(range(51)) + b"\xff" * 205)
+    for i in range(51):
+        g.cpu.mem_write(
+            bones + 160 * i + 16,
+            struct.pack("<16f", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 400 * i, 0, 0, 1),
+        )
+    g.put(0x18581C8, g.alloc(88))  # 1913D0 records damage taken by the hunter.
+    g.put(0x188AE38, g.alloc(65536))  # 49694 resolves the controller slot.
 
     def begin(slot):
         g.cpu.mem_write(actor + 29664, bytes((3, slot)))
@@ -2238,11 +2242,25 @@ def verify_lightning(
     sample(1)
     assert bytes(g.cpu.mem_read(status+64,12)) == coords(-2000)
     assert alert() == 0
+    # The initial battle transition also discovers a distant hunter behind us.
+    other = g.alloc(15000)
+    g.put(other, vt)
+    g.cpu.mem_write(other + 4177, b"\1")
+    g.cpu.mem_write(other + 4180, same)
+    g.second_hunter = other
+    g.cpu.mem_write(other + 64, coords(-6000))
+    g.cpu.mem_write(status + 589, bytes(1))
+    g.put(status + 672, 0)
     g.cpu.mem_write(target + 64, coords(1000))
     sample(1)
     assert bytes(g.cpu.mem_read(status+64,12)) == coords(-1000)
     assert all(val == 30.0 for val in seen_s0), seen_s0
     assert alert() == 1 and struct.unpack("<f", g.cpu.mem_read(status + 712, 4)) == (3600.,)
+    assert g.cpu.mem_read(status + 589, 1)[0] == 3
+    assert g.get(status + 672) == 20000 and alert(other) == 1
+    # Let the second hunter's memory expire before the separate arrival test.
+    g.cpu.mem_write(status + 716, bytes(4))
+    g.second_hunter = 0
     g.run(0xC9604, actor)  # GU's normal recognition countdown
     assert alert() == 1
     g.put(target + 4076, 0)  # run away from the monster along +Z
@@ -2353,13 +2371,19 @@ def verify_lightning(
     assert observed[-1] == (1, 0.) and g.cpu.mem_read(status + 564, 1)[0] == 255
     assert alert() == 0
     g.cpu.mem_write(target + 4180, same)
-    # GU may already have retargeted to hunter 1 at the end of a macro.
-    # Keep that choice while both are present, and restore it across a clear.
-    other = g.alloc(15000)
-    g.put(other, vt)
-    g.cpu.mem_write(other + 4177, b"\1")
-    g.cpu.mem_write(other + 4180, same)
+    # A late arrival behind the monster is not part of the opening sweep.
     g.second_hunter = other
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(other + 64, coords(-1001))
+    begin(128)
+    assert g.cpu.mem_read(status + 589, 1)[0] == 1 and alert(other) == 0
+    assert g.cpu.mem_read(status + 564, 1)[0] == 0
+    g.cpu.mem_write(other + 64, coords(-1000))
+    begin(128)
+    assert g.cpu.mem_read(status + 589, 1)[0] == 3 and alert(other) == 1
+    # Preserve GU's choice and restore it across a clear, without restarting the timer.
+    g.cpu.mem_write(other + 64, coords(-6000))
+    g.cpu.mem_write(status + 716, struct.pack("<f", 2.))
     g.cpu.mem_write(status + 560, bytes([1]))
     g.cpu.mem_write(status + 562, bytes([0]))
     g.cpu.mem_write(status + 564, bytes([1]))
@@ -2369,6 +2393,31 @@ def verify_lightning(
     begin(128)
     assert g.cpu.mem_read(status + 564, 1)[0] == 1
     assert alert(other) == 1
+    assert struct.unpack("<f", g.cpu.mem_read(status + 716, 4)) == (2.,)
+    old_delta = g.get(actor + 28)
+    g.cpu.mem_write(actor + 28, struct.pack("<f", 2.))
+    g.run(0xC9604, actor)
+    g.put(actor + 28, old_delta)
+    begin(128)
+    assert alert(other) == 0 and g.cpu.mem_read(status + 564, 1)[0] == 0
+    # Re-entering battle sweeps the roster once. Further ticks cannot refill
+    # a distant hunter's expiring timer or reset their threat.
+    g.run(0xBCB9C, actor, 0)
+    begin(128)
+    g.put(status + 672, 0)
+    g.run(0xBCB9C, actor, 1)
+    begin(128)
+    assert alert(other) == 1 and g.get(status + 672) == 20000
+    g.put(status + 672, 123)
+    g.cpu.mem_write(status + 716, struct.pack("<f", 3.))
+    begin(128)
+    assert g.get(status + 672) == 123 and struct.unpack("<f", g.cpu.mem_read(status + 716, 4)) == (3.,)
+    # An active Palico must not be replaced by the remembered hunter.
+    g.cpu.mem_write(status + 560, bytes([2]))
+    g.cpu.mem_write(status + 564, bytes([1]))
+    begin(128)
+    assert g.cpu.mem_read(status + 560, 1)[0] == 2 and g.cpu.mem_read(status + 564, 1)[0] == 1
+    g.cpu.mem_write(status + 560, bytes([1]))
     g.second_hunter = 0
     g.cpu.mem_write(status + 564, bytes(1))
     # 180's frame 102 uses the right paw in program 243. Run the native
@@ -2822,8 +2871,7 @@ def check_custom(g, service):
         g.cpu.mem_write(scene_ptr + 165, bytes([orig_lang]))
     # Verify icon & HR points inherit from retail Zinogre (57, row 44).
     assert g.run(0x560CA4, 0, var_id) == g.run(0x560CA4, 0, 57)
-    g.stub(0x255304, lambda _mgr, r, *_: 1000 + r)
-    assert g.run(0x264240, 0x1234, var_row) == g.run(0x264240, 0x1234, 44)
+    check_inherited_points(g, var_row, 44)
     # Verify DTI name uEm057_06 and actor fields (+46576 packed, +46580 base=57, +46581 sub=6).
     var_actor = g.run(0x4EBCC, var_id, 0, 0, 0, 0, 0)
     assert (
@@ -2884,7 +2932,7 @@ def check_custom(g, service):
     # real (path hash, type) pairs, including commands, attacks, hit volumes and particles.
     howling_bank = g.get(directory + 4 * g.run(0x50B64, HOWLING))
     occupied = [i for i in range(51) if g.get(howling_bank + 4 * i) != 0xFFFFFFFF]
-    assert occupied == [0, 1, 4, 17, 26, 28, 30, 32, 33, 34, 37, 45, 46, 47, 48, 49, 50], occupied
+    assert occupied == [0, 1, 4, 17, 26, 28, 30, 32, 33, 34, 37, *range(40, 51)], occupied
     for i in occupied:
         assert g.run(0x152960, 0, g.get(howling_bank + 4 * i)) != 0, (i, requests[-1])
     requests.clear()
@@ -3030,7 +3078,7 @@ def verify_stage_native(g, mod):
         assert all(test_move(r, (cx, -15.0, cz)) == 0 for r in move_rows), (cx, cz)
 
 
-def check(reverse, quest, *, selection_only=False):
+def check(reverse, quest, native, *, selection_only=False):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
     if not reverse:
         verify_templates(g)
@@ -3142,7 +3190,7 @@ def check(reverse, quest, *, selection_only=False):
     normal = create(g, 57)
     extra = create(g, species)
     if selection_only:
-        behavior(g, normal, extra, selection_only=True)
+        behavior(g, normal, extra, native, selection_only=True)
         print("verified exact GU selection weights and eight complete claw branches", "content first" if reverse else "SDK first")
         return
     assert g.get(create(g, species)) == g.get(extra)
@@ -3200,7 +3248,7 @@ def check(reverse, quest, *, selection_only=False):
     g.put(parent, original_table)
     check_custom(g, service)
     assert normal != extra
-    behavior(g, normal, extra)
+    behavior(g, normal, extra, native)
     g.cpu.mem_write(QUEST + 236, struct.pack("<IHH", 9, species, 1))
     records = bytes(g.cpu.mem_read(QUEST + 272, 137 * 8))
     captured = int(reverse)
@@ -3268,4 +3316,4 @@ if __name__ == "__main__":
         ext = member(MOD / f"loc/arc/quest/q{new}.arc", rf"loc\quest\questData\questData_{new}")
         assert decode(Game((ROOT / "mhgu/main.elf").read_bytes()), ext, number) == HOWLING
     for reverse in (False, True):
-        check(reverse, payload, selection_only=args.selection_only)
+        check(reverse, payload, args.romfs / "nativeNX", selection_only=args.selection_only)

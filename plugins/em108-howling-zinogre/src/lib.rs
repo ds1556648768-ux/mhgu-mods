@@ -132,11 +132,12 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     // Retire old-area projectiles before refreshing the per-area state.
     lightning::thunderbugs::update(ctx);
     lightning::advance_lights(ctx);
-    turn::refresh_engagement(ctx);
+    let intro = port::source_action(action) == Some((0, 18));
+    let recognized = turn::refresh_engagement(ctx, intro);
     tail::update(ctx);
     breaks::update(ctx, action);
     turn::advance_bug_bursts(ctx);
-    if port::source_action(action) == Some((0, 18)) {
+    if intro {
         turn::opening(ctx);
         if turn::opening_hidden(ctx) {
             breaks::hide(ctx);
@@ -144,7 +145,7 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         return;
     }
     let bound = port::motion(action);
-    if bound.is_some() && turn::recover_target(ctx, bound.is_some_and(|m| m.0 == 1)) {
+    if bound.is_some() && turn::recover_target(ctx, bound.is_some_and(|m| m.0 == 1), recognized) {
         lightning::update(ctx, None);
         return;
     }

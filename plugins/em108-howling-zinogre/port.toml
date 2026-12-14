@@ -2,6 +2,7 @@ target = 57
 target_variant = 11
 pac = "emmodel/em146_b.pac"
 root_motion = true
+empty_area_tables = true
 
 [tail]
 object = 1
