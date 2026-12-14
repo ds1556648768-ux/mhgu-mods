@@ -43,6 +43,6 @@
 | [红莲狮子](em111-voljang/README.md) | 158，变种 0，`em158.pac` | `em111_00`，`0x006F` | [原版调查](em111-voljang/docs/research.md) · [验收](em111-voljang/README.md#验证) |
 | [边境地图](frontier-maps/README.md) | `st460`、`st461` | `m70` 古迹 | [区域、石柱、碰撞与材质](frontier-maps/docs/ancient-ruins.md) |
 
-## 公共运行时与历史插件
+## 公共运行时
 
-[MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。[mhfz-quest](mhfz-quest/README.md)只用于查阅旧格式。
+[MHGU SDK 运行时](mhgu-sdk-runtime/README.md)提供注册、装备、物种、地图、任务与角色存档服务。新任务使用 [JSON 清单](mhgu-sdk-runtime/examples/README.md)。
