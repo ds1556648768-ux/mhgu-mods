@@ -336,7 +336,10 @@ impl Battle {
         self.peer_guard = peer::GuardBody::Off;
         self.guard_hold = None;
         self.guard_protection = None;
-        clear_guard_block();
+        // Peer playback can end between local settlement and the next local tick.
+        if self.peer_slot == 0 {
+            clear_guard_block();
+        }
         self.cursor = program::cursor(IDLE);
         self.motion_fx.seek(0, 0.);
         self.packed = 0xffff;

@@ -11,7 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
 from damage_target import damage_target
-from verify_style import character_save, STYLE_IDS, boot, guard_body_scene, load_registered_style, quest_entries
+from verify_style import (
+    ENCODE, SETTLE_GUARD, STYLE_IDS, boot, character_save, guard_body_scene,
+    load_registered_style, quest_entries,
+)
 
 
 def network_scene(weapon, name, vtable, *, resources=None):
@@ -276,12 +279,12 @@ def replay(weapon, name, vtable):
     receive(guest, outgoing)
     if weapon == 0:
         assert g.half(hit_frame(guest, 32, 12320) + 56) == expected_base
-        verify_guard_body_network(g, manager, packet, local, guest, second, sender)
+        verify_guard_body_network(g, desc, manager, packet, local, guest, second, sender)
     assert g.get(local + 12320 + 12) != guest
     print(name, "two peers in a mixed-weapon room, native packet, motion, hit ownership and monster HP passed")
 
 
-def verify_guard_body_network(g, manager, packet, local, guest, second, sender):
+def verify_guard_body_network(g, desc, manager, packet, local, guest, second, sender):
     monster, _, _, step = guard_body_scene(g)
     # Let GU apply the player's packet position, and isolate the original
     # local action dispatcher while the registry still observes both peers.
@@ -388,7 +391,31 @@ def verify_guard_body_network(g, manager, packet, local, guest, second, sender):
     observe_local()
     g.put(manager + 32, guest)
     assert step(0, -75) == (0, -75)
-    print("GU great sword guard body: packet marker, simultaneous guards, contact hold, timeout, counter, area and roster passed")
+
+    # A peer can finish its guard success between local settlement and
+    # the next local controller tick. Only that tick consumes the block.
+    receive_guard(guest)
+    g.cpu.mem_write(g.get(local + 5060) + 1236, b"\0")
+    g.put(local + 5068, 1)
+    g.cpu.mem_write(local + 9478, struct.pack("<H2xH", 32, 0))
+    g.put(local + 1188, 1)
+    packed = g.run(g.hooks[ENCODE], local, 5005)
+    g.cpu.mem_write(local + 1204, struct.pack("<H", packed))
+    g.cpu.mem_write(local + 5, b"\1")
+    g.cpu.mem_write(local + 1280, struct.pack("<f", 8))
+    g.cpu.mem_write(local + 12826, struct.pack("<H", 123))
+    g.put(local + 9488, 16)
+    damage = g.alloc(4)
+    g.put(damage, 35)
+    assert g.run(g.hooks[SETTLE_GUARD], local, 0, damage, g.alloc(4)) == 1
+    assert g.get(damage) == 0
+    g.cpu.mem_write(guest + 1206, b"\4")
+    g.cpu.mem_write(guest + 1280, struct.pack("<f", 240))
+    g.run(0x282DA8, guest)
+    g.run(g.style_update(desc), local, g.alloc(40))
+    assert g.half(local + 9482) == 0x8042, g.half(local + 9482)
+    assert g.half(local + 1204) == 1474
+    print("GU great sword guard body: packet marker, local block during peer recovery, simultaneous guards, contact hold, timeout, counter, area and roster passed")
 
 
 if __name__ == "__main__":
