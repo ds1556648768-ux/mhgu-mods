@@ -14,7 +14,44 @@ from verify_species_variants import find_service
 
 PLUGIN = Path(__file__).resolve().parents[1] / "dist/mhgu-utilities/romfs/nativeNX/plugins/mhgu-utilities.nro"
 DISPATCH, AFFINITY, QUEUE = 0x170968, 0x17885C, 0x9D6F8
-EVENT = struct.Struct("<3ffIHBBBBBB")
+EVENT = struct.Struct("<3ffIHBBBBBBII")
+STYLE = struct.Struct("<IIII3BBI")
+USE_COLOR, DEFAULT_DISABLED, HIDE_CRIT_MARK = 1, 2, 4
+
+
+def publish_service(g: Game, name: bytes, magic: bytes, api: int) -> None:
+    name_ptr = g.alloc(len(name) + 1)
+    g.cpu.mem_write(name_ptr, name + b"\0")
+    storage = g.alloc(40)
+    g.put(storage + 32, int.from_bytes(magic, "little"))
+    g.put(storage + 36, api)
+    g.run(0x7AEDCC, storage, name_ptr, 0, 0, 0, 0, 0)
+
+
+def cstr(g: Game, text: bytes) -> int:
+    ptr = g.alloc(len(text) + 1)
+    g.cpu.mem_write(ptr, text + b"\0")
+    return ptr
+
+
+def pack_style(
+    g: Game,
+    ns: int,
+    kind: int,
+    *,
+    flags: int = 0,
+    color=(0, 0, 0),
+    scale_pct: int = 0,
+    label: bytes | None = None,
+    struct_size: int = STYLE.size,
+) -> int:
+    buf = g.alloc(max(STYLE.size, 32))
+    label_ptr = 0 if label is None else cstr(g, label)
+    g.cpu.mem_write(
+        buf,
+        STYLE.pack(struct_size, ns, kind, flags, *color, scale_pct, label_ptr),
+    )
+    return buf
 
 
 def replay(image, order):
@@ -72,15 +109,23 @@ def replay(image, order):
             g.run(exports[entry], MANAGER)
     enabled = "utilities" in order
     assert (DISPATCH in g.hooks) == (QUEUE in g.hooks) == enabled
-    assert (0x17729C in g.hooks) == enabled
+    assert (0x177290 in g.hooks) == enabled
     assert (0x177334 in g.hooks) == enabled
-    service = find_service(g, b"mhgu::HunterDamageV1", b"HDM1")
+    assert 0x17729C not in g.hooks
+    if enabled:
+        # Simulate Switch Forge overwriting the second ARM word of each
+        # mid-function inline hook. Non-crit/non-elemental branches must
+        # never jump into the displaced second word (177294 / 177338).
+        for addr in (0x177290, 0x177334):
+            g.cpu.mem_write(addr + 4, struct.pack("<I", 0xE7F000F0))
+    service = find_service(g, b"mhgu::HunterDamageV2", b"HDM2")
+    observe, report = g.get(service), g.get(service + 4)
     events = []
     if enabled:
         listener = g.alloc(4)
         g.stub(listener, lambda event, *_: events.append(EVENT.unpack(g.cpu.mem_read(event, EVENT.size))))
         for _ in range(2):
-            assert g.run(g.get(service), listener) == 1
+            assert g.run(observe, listener) == 1
 
     # A real 170968 -> 176AD0 -> 17885C -> 9D6F8 path. Keep GU's arithmetic,
     # including the defense multiplier. Supply a deterministic affinity roll.
@@ -157,6 +202,10 @@ def replay(image, order):
     assert strike(156) == 78, credit
     assert credit[-1] == (0, 2, 156)
     if not enabled:
+        reported = g.alloc(EVENT.size)
+        g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 150, 57, 3, 2, 1, 0, 0, 0, 0, 0))
+        assert g.run(report, reported) == 0
+        assert not (g.hooks.keys() & {DISPATCH, QUEUE, 0x177290, 0x177334})
         skills, element, affinity = {149}, 100, 1.25
         assert strike(80) == 110
         skills = {148}
@@ -164,7 +213,7 @@ def replay(image, order):
         assert buildup[-1] == (11, 120)
         print("SDK alone: original damage and no observer hooks")
         return
-    assert events == [(0., 0., 0., 1., 78, 57, 3, 2, 1, 44, 0, 0)], events
+    assert events == [(0., 0., 0., 1., 78, 57, 3, 2, 1, 44, 0, 0, 0, 0)], events
     assert strike(48) == 24
     assert [event[4] for event in events] == [78, 24]
     normal = frame()
@@ -235,7 +284,7 @@ def replay(image, order):
     affinity = 1.
     # A species listener may share the queue. Direct part writes and zero
     # contacts must never inherit a preceding hit's credit or position.
-    species = find_service(g, b"mhgu::MonsterDamageQueued", b"MDQ1")
+    species = find_service(g, b"mhgu::MonsterDamageV1", b"MDM1")
     parts = []
     callback = g.alloc(4)
     g.stub(callback, lambda _, index, amount, __: parts.append((index, amount)))
@@ -243,6 +292,34 @@ def replay(image, order):
     assert strike(0) == 0
     assert g.run(QUEUE, target, 3, 40, 0) == 20
     assert parts == [(3, 20)] and len(events) == 9 and not frame()
+
+    # Generic direct hunter damage reporting (HDM2.report) delivers to active
+    # observers without touching 170968, accepts optional DamageSource::NONE
+    # or custom (namespace, kind) tags, and rejects invalid or off-thread calls.
+    reported = g.alloc(EVENT.size)
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 150, 57, 6, 2, 1, 0, 0, 0, 0, 0))
+    assert g.run(report, reported) == 1
+    assert events[-1] == (0., 0., 0., 1., 150, 57, 6, 2, 1, 0, 0, 0, 0, 0)
+    direct = frame()
+    assert len(faces(direct, white)) == 3 and not faces(direct, red)
+    assert not frame(1.)
+    custom_tag = int.from_bytes(b"TEST", "little")
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, custom_tag, 7))
+    assert g.run(report, reported) == 1
+    assert events[-1] == (0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, custom_tag, 7)
+    assert len(faces(frame(), white)) == 3 and not frame(1.)
+    for bad in (
+        EVENT.pack(0., 0., 0., 1., 0, 57, 6, 2, 1, 0, 0, 0, 0, 0),
+        EVENT.pack(float("nan"), 0., 0., 1., 50, 57, 6, 2, 1, 0, 0, 0, 0, 0),
+        EVENT.pack(0., 0., 0., 0., 50, 57, 6, 2, 1, 0, 0, 0, 0, 0),
+    ):
+        g.cpu.mem_write(reported, bad)
+        assert g.run(report, reported) == 0
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 50, 57, 6, 2, 1, 0, 0, 0, 0, 0))
+    g.thread += 4
+    assert g.run(report, reported) == 0
+    g.thread -= 4
+    assert len(events) == 11 and not frame()
 
     affinity = 1.25
     assert strike(240, (20., 0., 0.), projectile=True) == 150
@@ -260,7 +337,7 @@ def replay(image, order):
     for _ in range(3):
         assert strike(80) == 110
     lines = frame()
-    assert events[-1][-3:] == (45, 1, 0)
+    assert events[-1][9:14] == (45, 1, 0, 0, 0)
     assert faces(lines, yellow) and not faces(lines, cyan)
     settled = frame(.23)
     small = frame(width=640, height=360)
@@ -295,7 +372,7 @@ def replay(image, order):
     skills, element = {148}, 100
     assert strike(80, status_flags=1) == 50
     assert buildup[-1] == (11, 120)
-    assert events[-1][-3:] == (44, 0, 1)
+    assert events[-1][9:14] == (44, 0, 1, 0, 0)
     lines = frame()
     (talon,) = faces(lines, red)
     (hook,) = faces(lines, cyan)
@@ -308,7 +385,7 @@ def replay(image, order):
     # Synthetic mixed contact: GU applies both skills on the same roll.
     skills = {148, 149}
     assert strike(80, status_flags=0x11) == 110
-    assert buildup[-1] == (11, 120) and events[-1][-2:] == (1, 1)
+    assert buildup[-1] == (11, 120) and events[-1][10:12] == (1, 1)
     for lines in (frame(), frame(width=640, height=360), frame(width=2560, height=1440)):
         check_emblem(lines)
     assert not frame(1.)
@@ -335,7 +412,7 @@ def replay(image, order):
     assert strike(28) == 14 and frame() and len(parts) == previous
     assert not frame(1.)
     local = g.alloc(50000)
-    assert strike(28) == 14 and events[-1][-4] == 0 and not frame()
+    assert strike(28) == 14 and events[-1][8] == 0 and not frame()
     toggle.add("Show party hits")
     g.run(hud["forge_onImGuiRender"])
     assert menu == ["MHGU Utilities"]
@@ -351,7 +428,7 @@ def replay(image, order):
     skills, element, affinity = {148, 149}, 100, 1.25
     assert strike(80, status_flags=0x11) == 110
     party = frame()
-    assert events[-1][-2:] == (1, 1) and faces(party, white)
+    assert events[-1][10:12] == (1, 1) and faces(party, white)
     assert all(width > 0 for _, _, width, _ in party)
     skills, element, affinity = set(), 0, 1.
     menu.clear()
@@ -362,7 +439,272 @@ def replay(image, order):
     assert menu == ["MHGU Utilities", "Damage numbers", "pop"]
     local = hunter
     assert strike(28) == 14 and not frame()
+
+    # Re-enable Damage numbers and test mhgu::DamageNumbersV1 (DMN1) declarative
+    # custom colors, scaling, crit-mark suppression, namespace group switches,
+    # auto-registered Forge UI toggles, and invalid registration rejection.
+    menu.clear()
+    menu_open = True
+    toggle.clear()
+    toggle.add("Damage numbers")
+    g.run(hud["forge_onImGuiRender"])
+    assert menu == ["MHGU Utilities", "Damage numbers", "Show party hits", "Size (%)", "pop"]
+
+    dmn = find_service(g, b"mhgu::DamageNumbersV1", b"DMN1")
+    register_style = g.get(dmn)
+    ns1 = int.from_bytes(b"EXT1", "little")
+    ns2 = int.from_bytes(b"EXT2", "little")
+    ns3 = int.from_bytes(b"EXT3", "little")
+    cyan_custom = (80, 220, 255)
+    pink_custom = (255, 90, 200)
+    green_custom = (120, 255, 120)
+    orange_custom = (255, 140, 60)
+
+    # Validation checks: null, short struct_size, namespace == 0, unknown flags,
+    # invalid UTF-8 label, and off-game-thread registration.
+    assert g.run(register_style, 0) == 0
+    assert g.run(register_style, pack_style(g, ns1, 1, struct_size=16)) == 0
+    assert g.run(register_style, pack_style(g, 0, 1, flags=USE_COLOR, color=cyan_custom)) == 0
+    assert g.run(register_style, pack_style(g, ns1, 1, flags=1 << 30)) == 0
+    assert g.run(register_style, pack_style(g, ns1, 1, label=b"\xff\xfe")) == 0
+    valid_off_thread = pack_style(g, ns1, 1, flags=USE_COLOR, color=cyan_custom)
+    g.thread += 4
+    assert g.run(register_style, valid_off_thread) == 0
+    g.thread -= 4
+
+    # Register exact styled source (custom color + 80% scale + hide crit mark + UI toggle).
+    assert (
+        g.run(
+            register_style,
+            pack_style(
+                g,
+                ns1,
+                1,
+                flags=USE_COLOR | HIDE_CRIT_MARK,
+                color=cyan_custom,
+                scale_pct=80,
+                label=b"Custom Burst",
+            ),
+        )
+        == 1
+    )
+    # Register namespace wildcard group toggle + two label-less per-kind color rules.
+    assert g.run(register_style, pack_style(g, ns2, 0, label=b"Group Switch")) == 1
+    assert g.run(register_style, pack_style(g, ns2, 1, flags=USE_COLOR, color=pink_custom)) == 1
+    assert g.run(register_style, pack_style(g, ns2, 2, flags=USE_COLOR, color=green_custom)) == 1
+    # Register DEFAULT_DISABLED source sharing the same visible label as ns1:1.
+    assert (
+        g.run(
+            register_style,
+            pack_style(
+                g,
+                ns3,
+                1,
+                flags=USE_COLOR | DEFAULT_DISABLED,
+                color=orange_custom,
+                label=b"Custom Burst",
+            ),
+        )
+        == 1
+    )
+
+    label_ns1 = f"Custom Burst##{ns1:08x}:1"
+    label_ns2 = f"Group Switch##{ns2:08x}:0"
+    label_ns3 = f"Custom Burst##{ns3:08x}:1"
+
+    # Measure baseline height of a 100%-scaled number "42".
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, 0, 0))
+    assert g.run(report, reported) == 1
+    base_draws = frame()
+    base_h = height([p for path in faces(base_draws, white) for p in path])
+    assert not frame(1.)
+
+    # ns1:1 uses custom color + 80% scale + suppresses all crit emblems even when crit flags are set.
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1.25, 42, 57, 6, 2, 1, 45, 1, 1, ns1, 1))
+    assert g.run(report, reported) == 1
+    styled = frame()
+    custom_paths = faces(styled, cyan_custom)
+    assert len(custom_paths) == 3
+    assert not faces(styled, yellow) and not faces(styled, red)
+    assert not faces(styled, blue) and not faces(styled, cyan)
+    styled_h = height([p for path in custom_paths for p in path])
+    assert 0.75 < styled_h / base_h < 0.85
+    assert not frame(1.)
+
+    # ns2:1 and ns2:2 render in their distinct per-kind colors under one namespace group toggle.
+    # At 100% scale (unit >= 0.86), verify the derived top-arch highlight is also emitted.
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns2, 1))
+    assert g.run(report, reported) == 1
+    pink_draws = frame()
+    assert faces(pink_draws, pink_custom)
+    expected_top = tuple(c + ((255 - c) * 145 // 255) for c in pink_custom)
+    assert any(
+        (tint & 0xFFFFFF) == int.from_bytes(bytes(expected_top), "little") and 0 < (tint >> 24) < 100
+        for _, tint, *_ in pink_draws
+    )
+    assert not frame(1.)
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns2, 2))
+    assert g.run(report, reported) == 1
+    assert faces(frame(), green_custom) and not frame(1.)
+
+    # ns3:1 starts disabled (DEFAULT_DISABLED).
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns3, 1))
+    assert g.run(report, reported) == 1
+    assert not frame()
+
+    # Auto-registered checkboxes appear under Damage numbers with unique ImGui IDs.
+    # Toggle ns2 group OFF and ns3:1 ON in the same menu render.
+    menu.clear()
+    toggle.clear()
+    toggle.add(label_ns2)
+    toggle.add(label_ns3)
+    g.run(hud["forge_onImGuiRender"])
+    assert menu == [
+        "MHGU Utilities",
+        "Damage numbers",
+        "Show party hits",
+        "Size (%)",
+        label_ns1,
+        label_ns2,
+        label_ns3,
+        "pop",
+    ], menu
+
+    # ns2 group is now OFF -> both ns2:1 and ns2:2 are suppressed; ns3:1 is now ON -> orange renders.
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns2, 1))
+    assert g.run(report, reported) == 1 and not frame()
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns2, 2))
+    assert g.run(report, reported) == 1 and not frame()
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns3, 1))
+    assert g.run(report, reported) == 1 and faces(frame(), orange_custom) and not frame(1.)
+
+    # Re-registering ns3:1 updates color without duplicating the checkbox or resetting its toggle.
+    lime = (180, 255, 60)
+    assert (
+        g.run(
+            register_style,
+            pack_style(
+                g,
+                ns3,
+                1,
+                flags=USE_COLOR | DEFAULT_DISABLED,
+                color=lime,
+                label=b"Custom Burst",
+            ),
+        )
+        == 1
+    )
+    menu.clear()
+    toggle.clear()
+    g.run(hud["forge_onImGuiRender"])
+    assert menu.count(label_ns3) == 1
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 42, 57, 6, 2, 1, 0, 0, 0, ns3, 1))
+    assert g.run(report, reported) == 1 and faces(frame(), lime) and not frame(1.)
     print("Damage numbers passed", order)
+
+
+def replay_early_startup(image):
+    """Verify mhgu::DamageNumbersStartupV1 (DNS1) drains callbacks queued before utilities loads."""
+    g = Game(image)
+    g.inline_hooks = g.inline_hooks | {DISPATCH, AFFINITY, QUEUE}
+    g.originals = g.trampolines
+    g.stub(0x13EFD7C, lambda addr, size, *_: g.cpu.mem_write(addr, bytes(size)))
+    io = g.alloc(2048)
+    strokes = []
+    menu = []
+    early_ns = int.from_bytes(b"ERLY", "little")
+    early_rgb = (90, 255, 210)
+
+    def draw(_, points, count, color):
+        xy = list(struct.iter_unpack("<ff", g.cpu.mem_read(points, count * 8)))
+        strokes.append((xy, color))
+
+    def polygon(_, points, count, color):
+        xy = list(struct.iter_unpack("<ff", g.cpu.mem_read(points, count * 8)))
+        strokes.append((xy, color))
+
+    host = {
+        "igGetIO_Nil": lambda *_: io,
+        "igGetBackgroundDrawList_Nil": lambda *_: io + 1024,
+        "ImDrawList_AddPolyline": draw,
+        "ImDrawList_AddConvexPolyFilled": polygon,
+        "ImDrawList_AddConcavePolyFilled": polygon,
+        "igTreeNodeEx_Str": lambda name, *_: (menu.append(g.string(name)), 1)[1],
+        "igTreePop": lambda *_: menu.append("pop"),
+        "igCheckbox": lambda name, *_: (menu.append(g.string(name)), 0)[1],
+        "igSliderInt": lambda name, *_: (menu.append(g.string(name)), 0)[1],
+    }
+
+    # Simulate an external mod publishing DNS1 before mhgu-utilities loads, using a real
+    # ARM32 drain routine that looks up DMN1 via GU's MT table and calls register_style.
+    enqueue_fn = g.alloc(4)
+    g.stub(enqueue_fn, lambda *_: 0)
+    dmn_name = cstr(g, b"mhgu::DamageNumbersV1")
+    style_ptr = pack_style(g, early_ns, 5, flags=USE_COLOR, color=early_rgb, label=b"Early Mod")
+    result_slot = g.alloc(4)
+    g.put(result_slot, 0xFF)
+    drain_fn = g.alloc(80)
+    g.cpu.mem_write(
+        drain_fn,
+        struct.pack(
+            "<20I",
+            0xE92D4010,  # push {r4, lr}
+            0xE59F0030,  # ldr r0, [pc, #48] -> dmn_name
+            0xE3E01000,  # mvn r1, #0
+            0xE59FC02C,  # ldr ip, [pc, #44] -> 0x7CBDB4
+            0xE12FFF3C,  # blx ip
+            0xE3C00102,  # bic r0, r0, #0x80000000
+            0xE59FC024,  # ldr ip, [pc, #36] -> 0x7AEF68
+            0xE12FFF3C,  # blx ip
+            0xE5901024,  # ldr r1, [r0, #36]
+            0xE591C000,  # ldr ip, [r1, #0]
+            0xE59F0018,  # ldr r0, [pc, #24] -> style_ptr
+            0xE12FFF3C,  # blx ip
+            0xE59F1014,  # ldr r1, [pc, #20] -> result_slot
+            0xE5810000,  # str r0, [r1]
+            0xE8BD8010,  # pop {r4, pc}
+            dmn_name,
+            0x7CBDB4,
+            0x7AEF68,
+            style_ptr,
+            result_slot,
+        ),
+    )
+    startup_api = g.alloc(8)
+    g.put(startup_api, enqueue_fn)
+    g.put(startup_api + 4, drain_fn)
+    publish_service(g, b"mhgu::DamageNumbersStartupV1", b"DNS1", startup_api)
+
+    for name in ("sdk", "utilities"):
+        exports = g.load(SDK_NRO, 0x6000000) if name == "sdk" else g.load(PLUGIN, 0x9200000, host)
+        if name == "utilities":
+            hud = exports
+        for entry in ("forge_onLoad", "forge_onInit"):
+            g.run(exports[entry], MANAGER)
+
+    assert g.get(result_slot) == 1, f"DNS1 startup queue was not drained cleanly: {g.get(result_slot)}"
+    g.run(hud["forge_onImGuiRender"])
+    assert f"Early Mod##{early_ns:08x}:5" in menu, menu
+
+    scene, desc = g.alloc(256), g.alloc(300)
+    g.put(0x188CA48, scene)
+    g.put(scene + 28, 5)
+    g.put(QUEST + 164, desc)
+    g.put(desc + 8, 1234)
+    cameras, camera = g.alloc(128), g.alloc(512)
+    g.put(0x2126504, cameras)
+    g.put(cameras + 84, camera)
+    g.cpu.mem_write(camera + 60, struct.pack("<4f", 90., 0., 0., 100.))
+    service = find_service(g, b"mhgu::HunterDamageV2", b"HDM2")
+    report = g.get(service + 4)
+    reported = g.alloc(EVENT.size)
+    g.cpu.mem_write(reported, EVENT.pack(0., 0., 0., 1., 77, 57, 6, 2, 1, 0, 0, 0, early_ns, 5))
+    assert g.run(report, reported) == 1
+    g.cpu.mem_write(io + 8, struct.pack("<5f", 1280, 720, 1., 1., 1 / 60))
+    g.run(hud["forge_onImGuiFreeRender"])
+    expected_tint = int.from_bytes(bytes((*early_rgb, 255)), "little")
+    assert any(tint == expected_tint for _, tint in strokes), strokes
+    print("Damage numbers early DNS1 startup passed")
 
 
 if __name__ == "__main__":
@@ -370,3 +712,4 @@ if __name__ == "__main__":
     replay(image, ("sdk",))
     replay(image, ("sdk", "utilities"))
     replay(image, ("utilities", "sdk"))
+    replay_early_startup(image)

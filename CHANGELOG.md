@@ -625,3 +625,12 @@
 - 极吼雷狼龙（头/角、背、前爪）与霸种冥雷龙（头/角、背/棘、翼膜、翼尖、副尾/双脚）接入部位破坏报酬，破坏对应部位后结算时可额外获得对应素材。
 - 修复模组配置目录中放有中文名称的非 JSON 文件时可能导致游戏启动崩溃的问题。
 - 面向模组作者：SDK 新增物种级捕获与部位破坏报酬支持（可通过 JSON 清单或 Rust 接口配置，并支持在代码中主动触发部位破坏报酬，详见[怪物与任务文档](plugins/mhgu-sdk-runtime/docs/monsters.md#任务报酬)），并整理了角色与常用模块接口（兼容旧插件，详见[迁移指南](crates/mhgu-sdk/docs/migration.md)）。
+
+## 2026-12-14 伤害显示扩展、穿龙棍追伤显示与伤害服务整理
+
+更新时请一并替换 `0-mhgu-sdk`、`1-frontier-weapons`、`2-frontier-monsters` 和 `5-mhgu-utilities` 后重启游戏，联机各端保持同版。
+
+- 穿龙棍的穿极拳舞终结追击与龙气引爆（含同帧多部位引爆及联机非怪物控制端本地显示预览）接入伤害数字显示；龙气断尾出血保持不刷屏。
+- 修复 SDK 运行时属性会心内联钩子位于非属性会心分支汇聚点前的潜在覆写风险，挂点移至 `0x177290`。
+- 合并整理 SDK 伤害服务：猎人伤害订阅与显式上报收口为 `mhgu::HunterDamageV2`（`HDM2`，含可选 `DamageSource { namespace, kind }` 来源标识），怪物部位伤害/仇恨归属/攻击倍率加成收口为 `mhgu::MonsterDamageV1`（`MDM1`）。
+- [MHGU 实用插件](plugins/mhgu-utilities/README.md)新增声明式外部 Mod 样式与开关注册接口 `mhgu::DamageNumbersV1`（`DMN1`）及启动队列 `mhgu::DamageNumbersStartupV1`（`DNS1`），支持为指定 `DamageSource` 配置专用配色（自动派生高光）、字号倍率、隐藏会心角标及在 Forge `Plugin UI → MHGU Utilities` 自动生成独立/分组勾选框，并新增轻量 Rust 客户端库 [crates/mhgu-utilities-api](crates/mhgu-utilities-api/README.md)。

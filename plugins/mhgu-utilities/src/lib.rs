@@ -1,4 +1,5 @@
 #![cfg_attr(all(target_arch = "arm", target_endian = "little"), no_std)]
+extern crate alloc;
 
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod damage_numbers;
@@ -11,6 +12,7 @@ mod entry {
 
     #[forge::entry]
     fn start() {
+        damage_numbers::publish();
         mhgu_sdk::scene::when_ready(ready);
     }
 

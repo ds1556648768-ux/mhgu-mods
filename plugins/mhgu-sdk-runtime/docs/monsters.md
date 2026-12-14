@@ -65,7 +65,7 @@ GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 
 
 ## 怪物行为服务
 
-怪物插件可按物种登记 `monster::hit::register_damage_queued` 和 `register_attack_rate_bonus`。前者在 GU `9D6F8` 成功提交伤害后逐笔派发，后者在 `C0528` 写入原生攻击系数后叠加有限数值。`register_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽，其他来源使用 `u8::MAX`。
+怪物插件可通过统一的 `mhgu::MonsterDamageV1`（`MDM1`）按物种登记 `monster::hit::register_damage_queued`、`register_damage_credit` 和 `register_attack_rate_bonus`。`register_damage_queued` 在 GU `9D6F8` 成功提交伤害后逐笔派发，`register_attack_rate_bonus` 在 `C0528` 写入原生攻击系数后叠加有限数值，`register_damage_credit` 在 GU `9DD40` 提交正值仇恨后提供原生猎人槽（其他来源使用 `u8::MAX`）。
 
 硬直阈值事件内可读取 `MonsterContext::damage_reaction_yaw` 取得 GU 保存的受击反应角。每个回调入口按需挂接，其他物种维持 GU 原生流程。[霸种成品回放](../../em110-supremacy-doragyurosu/tests/verify_port.py)
 
@@ -89,7 +89,7 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 
 ### 派发顺序与回退
 
-[怪物模块](../src/monster.rs)发布 `mhgu::MonsterBehaviorV1` 与 `mhgu::MonsterHunterHit`。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
+[怪物模块](../src/monster.rs)发布 `mhgu::MonsterBehaviorV1`、`mhgu::MonsterHunterHit` 与 `mhgu::MonsterDamageV1`。无规则、程序、钩子或中间件时，以及 `MonsterSelector` 不匹配时，保留 GU 原生路径。`BehaviorProfile` 按 `trigger.group` 索引，`BehaviorProgram` 按 `(TriggerKind, ActionId)` 索引。热替换时重建索引。
 
 | GU 入口 | 执行顺序 |
 | --- | --- |

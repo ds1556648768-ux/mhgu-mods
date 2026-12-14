@@ -1,4 +1,5 @@
-use super::{Bonuses, Numbers, Popup, Style};
+use super::{Bonuses, Numbers, Popup, ResolvedStyle, Style, StyleRegistry};
+use alloc::vec::Vec;
 use forge::{
     imgui::{self, DrawList},
     sys::imgui::{ImDrawFlags, ImGuiSliderFlags, ImVec2},
@@ -6,14 +7,33 @@ use forge::{
 use mhgu_sdk::{
     monster::hit::{self, HunterDamage},
     scene::{Scene, camera},
+    service::on_game_thread,
     sync::Shared,
 };
+use mhgu_utilities_api::damage_numbers::{self as api, RawDamageStyle, Service};
 
 static NUMBERS: Shared<Numbers> = Shared::new(Numbers::EMPTY);
+static STYLES: Shared<StyleRegistry> = Shared::new(StyleRegistry::EMPTY);
+
+unsafe extern "C" fn register_style(raw: *const RawDamageStyle) -> bool {
+    if !on_game_thread() {
+        return false;
+    }
+    STYLES.with(|styles| unsafe { styles.register_raw(raw) })
+}
+
+pub fn publish() {
+    static SERVICE: Service = Service { register_style };
+    unsafe {
+        if api::publish(&SERVICE) {
+            api::finish_startup();
+        }
+    }
+}
 
 pub fn subscribe() {
     if !hit::observe_hunter_damage(on_damage) {
-        forge::log::prelude::warn!("Damage numbers require mhgu::HunterDamageV1");
+        forge::log::prelude::warn!("Damage numbers require mhgu::HunterDamageV2");
     }
 }
 
@@ -23,11 +43,20 @@ extern "C" fn on_damage(hit: &HunterDamage) {
     {
         return;
     }
+    let resolved = if hit.source.namespace != 0 {
+        let style = STYLES.with(|styles| styles.resolve(hit.source));
+        if !style.enabled {
+            return;
+        }
+        style
+    } else {
+        ResolvedStyle::DEFAULT
+    };
     // Freeze the projection at impact. No engine pointers or camera access on
     // the rendering thread, and turning the camera won't drag the text along.
     if let Some(offset) = unsafe { camera::hud_projection(hit.position) } {
         NUMBERS.with(|n| {
-            n.push(
+            n.push_styled(
                 hit.amount,
                 hit.local,
                 hit.affinity,
@@ -37,6 +66,7 @@ extern "C" fn on_damage(hit: &HunterDamage) {
                 },
                 hit.hitzone,
                 offset,
+                resolved,
             )
         });
     }
@@ -45,6 +75,8 @@ extern "C" fn on_damage(hit: &HunterDamage) {
 pub fn settings() {
     let mut options = NUMBERS.with(|n| n.options);
     let mut changed = imgui::checkbox(c"Damage numbers", &mut options.enabled);
+    let mut toggles_changed = false;
+    let mut toggles = Vec::new();
     if options.enabled {
         changed |= imgui::checkbox(c"Show party hits", &mut options.party);
         changed |= imgui::slider_int(
@@ -54,6 +86,20 @@ pub fn settings() {
             150,
             ImGuiSliderFlags::AlwaysClamp,
         );
+        toggles = STYLES.with(|styles| styles.snapshot_toggles());
+        for (_, label, enabled) in &mut toggles {
+            if imgui::checkbox(label.as_c_str(), enabled) {
+                toggles_changed = true;
+                changed = true;
+            }
+        }
+    }
+    if toggles_changed {
+        STYLES.with(|styles| {
+            for (source, _, enabled) in &toggles {
+                styles.set_enabled(*source, *enabled);
+            }
+        });
     }
     if changed {
         NUMBERS.with(|n| {
@@ -136,11 +182,7 @@ fn upper_arch(line: &mut [ImVec2], cut: f32) -> &mut [ImVec2] {
 }
 
 fn digits(list: &DrawList, popup: Popup, center: ImVec2, unit: f32, fade: f32) {
-    let top = match popup.ink {
-        [255, 196, 60] => [255, 228, 179],
-        [255, 248, 225] => [255, 255, 252],
-        _ => [214, 221, 230],
-    };
+    let top = super::highlight(popup.ink);
     let digits = popup.amount.ilog10() + 1;
     let right = popup.last_digit_x();
     let mut points = [ImVec2::default(); 22];

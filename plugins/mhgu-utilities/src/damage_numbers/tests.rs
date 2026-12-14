@@ -208,3 +208,234 @@ fn dense_hits_use_less_ink_and_expire_earlier() {
     assert_eq!(remaining.len(), 1);
     assert!(remaining[0].has_mark());
 }
+
+#[test]
+fn style_registry_resolves_exact_and_namespace_wildcard() {
+    use mhgu_utilities_api::damage_numbers::DamageStyle;
+
+    let mut reg = StyleRegistry::EMPTY;
+    let ns = u32::from_le_bytes(*b"EXTM");
+    let group = DamageStyle::new(DamageSource::new(ns, 0))
+        .label(c"Mod Follow-up")
+        .scale_pct(85)
+        .hide_crit_mark();
+    let fire = DamageStyle::new(DamageSource::new(ns, 1)).color([255, 110, 40]);
+    let ice = DamageStyle::new(DamageSource::new(ns, 2))
+        .color([80, 220, 255])
+        .scale_pct(120);
+
+    for style in [&group, &fire, &ice] {
+        let raw = style.to_raw();
+        assert!(unsafe { reg.register_raw(&raw) });
+    }
+    assert_eq!(reg.snapshot_toggles().len(), 1);
+    assert_eq!(
+        reg.resolve(DamageSource::new(ns, 1)),
+        ResolvedStyle {
+            enabled: true,
+            color: Some([255, 110, 40]),
+            scale_pct: 85,
+            hide_crit_mark: true,
+        }
+    );
+    assert_eq!(
+        reg.resolve(DamageSource::new(ns, 2)),
+        ResolvedStyle {
+            enabled: true,
+            color: Some([80, 220, 255]),
+            scale_pct: 120,
+            hide_crit_mark: true,
+        }
+    );
+    assert_eq!(
+        reg.resolve(DamageSource::new(ns, 9)),
+        ResolvedStyle {
+            enabled: true,
+            color: None,
+            scale_pct: 85,
+            hide_crit_mark: true,
+        }
+    );
+
+    // Disabling the namespace wildcard suppresses all kinds in that namespace.
+    reg.set_enabled(DamageSource::new(ns, 0), false);
+    assert!(!reg.resolve(DamageSource::new(ns, 1)).enabled);
+    assert!(!reg.resolve(DamageSource::new(ns, 2)).enabled);
+    assert!(!reg.resolve(DamageSource::new(ns, 9)).enabled);
+    assert_eq!(reg.resolve(DamageSource::NONE), ResolvedStyle::DEFAULT);
+    assert_eq!(
+        reg.resolve(DamageSource::new(u32::from_le_bytes(*b"OTHR"), 1)),
+        ResolvedStyle::DEFAULT
+    );
+}
+
+#[test]
+fn style_registry_validation_re_register_and_label_ids() {
+    use mhgu_utilities_api::damage_numbers::DamageStyle;
+
+    let mut reg = StyleRegistry::EMPTY;
+    assert!(!unsafe { reg.register_raw(core::ptr::null()) });
+
+    let ns_a = u32::from_le_bytes(*b"MODA");
+    let ns_b = u32::from_le_bytes(*b"MODB");
+
+    let mut bad = DamageStyle::new(DamageSource::new(ns_a, 1)).to_raw();
+    bad.struct_size = 16;
+    assert!(!unsafe { reg.register_raw(&bad) });
+    bad.struct_size = 257;
+    assert!(!unsafe { reg.register_raw(&bad) });
+
+    let zero_ns = DamageStyle::new(DamageSource::new(0, 1)).to_raw();
+    assert!(!unsafe { reg.register_raw(&zero_ns) });
+
+    let mut bad_flags = DamageStyle::new(DamageSource::new(ns_a, 1)).to_raw();
+    bad_flags.flags = 1 << 31;
+    assert!(!unsafe { reg.register_raw(&bad_flags) });
+
+    let invalid_utf8 = b"\xff\xfe\0";
+    let mut bad_label = DamageStyle::new(DamageSource::new(ns_a, 1)).to_raw();
+    bad_label.label = invalid_utf8.as_ptr().cast();
+    assert!(!unsafe { reg.register_raw(&bad_label) });
+
+    // Empty or hidden-only labels register without adding a UI toggle.
+    let blank = DamageStyle::new(DamageSource::new(ns_a, 9))
+        .label(c"##hidden")
+        .color([10, 20, 30])
+        .to_raw();
+    assert!(unsafe { reg.register_raw(&blank) });
+    assert!(reg.snapshot_toggles().is_empty());
+
+    // Two sources sharing the same visible text receive distinct ImGui IDs.
+    let a = DamageStyle::new(DamageSource::new(ns_a, 1))
+        .label(c"Burst##caller")
+        .color([100, 200, 255])
+        .to_raw();
+    let b = DamageStyle::new(DamageSource::new(ns_b, 1))
+        .label(c"Burst")
+        .color([255, 100, 150])
+        .default_disabled()
+        .to_raw();
+    assert!(unsafe { reg.register_raw(&a) });
+    assert!(unsafe { reg.register_raw(&b) });
+
+    let toggles = reg.snapshot_toggles();
+    assert_eq!(toggles.len(), 2);
+    assert_eq!(
+        toggles[0].1.to_str().unwrap(),
+        format!("Burst##{:08x}:1", ns_a)
+    );
+    assert!(toggles[0].2);
+    assert_eq!(
+        toggles[1].1.to_str().unwrap(),
+        format!("Burst##{:08x}:1", ns_b)
+    );
+    assert!(!toggles[1].2);
+
+    // Re-registering updates visuals without duplicating toggles or clobbering user toggle state.
+    reg.set_enabled(DamageSource::new(ns_b, 1), true);
+    let b_updated = DamageStyle::new(DamageSource::new(ns_b, 1))
+        .label(c"追伤特效显示超长中文标签用于验证截断后依然保持合法编码且不会崩溃溢出边界")
+        .color([50, 255, 120])
+        .scale_pct(140)
+        .default_disabled()
+        .to_raw();
+    assert!(unsafe { reg.register_raw(&b_updated) });
+    assert_eq!(reg.snapshot_toggles().len(), 2);
+    let resolved = reg.resolve(DamageSource::new(ns_b, 1));
+    assert!(resolved.enabled);
+    assert_eq!(resolved.color, Some([50, 255, 120]));
+    assert_eq!(resolved.scale_pct, 140);
+    assert!(
+        reg.snapshot_toggles()[1]
+            .1
+            .to_str()
+            .unwrap()
+            .split("##")
+            .next()
+            .unwrap()
+            .len()
+            <= MAX_LABEL_BYTES
+    );
+}
+
+#[test]
+fn custom_style_applies_color_scale_highlight_and_hides_crit_marks() {
+    let mut n = Numbers::EMPTY;
+    let custom = ResolvedStyle {
+        enabled: true,
+        color: Some([80, 220, 255]),
+        scale_pct: 80,
+        hide_crit_mark: true,
+    };
+    n.push_styled(
+        180,
+        true,
+        1.25,
+        Bonuses {
+            elemental: true,
+            status: true,
+        },
+        45,
+        [0.; 2],
+        custom,
+    );
+    let p = n.items.iter().flatten().next().unwrap();
+    assert_eq!(p.ink, [80, 220, 255]);
+    assert_eq!(p.style, Style::Normal);
+    assert!(!p.has_mark());
+    assert!(!p.status_crit);
+    assert!((p.unit - 0.8).abs() < 1e-6);
+
+    // Disabled style emits nothing.
+    let mut hidden = Numbers::EMPTY;
+    hidden.push_styled(
+        180,
+        true,
+        1.,
+        Bonuses::default(),
+        45,
+        [0.; 2],
+        ResolvedStyle {
+            enabled: false,
+            ..custom
+        },
+    );
+    assert!(hidden.items.iter().all(Option::is_none));
+
+    // Max global size + max per-source scale still stays inside screen bounds at all corners.
+    let mut big = Numbers::EMPTY;
+    big.options.size = 150;
+    let max_style = ResolvedStyle {
+        enabled: true,
+        color: Some([255, 90, 200]),
+        scale_pct: 150,
+        hide_crit_mark: false,
+    };
+    for x in [-640., 640.] {
+        for y in [-360., 360.] {
+            big.push_styled(
+                9999,
+                true,
+                1.25,
+                Bonuses {
+                    elemental: true,
+                    status: true,
+                },
+                45,
+                [x, y],
+                max_style,
+            );
+        }
+    }
+    assert_eq!(big.items.iter().flatten().count(), 4);
+    check_layout(&big);
+
+    // Highlight preserves built-in colors and brightens custom RGB without overflow.
+    assert_eq!(highlight([255, 196, 60]), [255, 228, 179]);
+    assert_eq!(highlight([255, 248, 225]), [255, 255, 252]);
+    assert_eq!(highlight([166, 175, 187]), [214, 221, 230]);
+    let cyan_top = highlight([80, 220, 255]);
+    assert!(cyan_top[0] > 80 && cyan_top[1] > 220 && cyan_top[2] == 255);
+    assert_eq!(highlight([255, 255, 255]), [255, 255, 255]);
+    assert!(highlight([0, 0, 0])[0] > 100);
+}

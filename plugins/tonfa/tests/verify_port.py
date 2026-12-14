@@ -1063,10 +1063,94 @@ def replay():
     verify_burst_hp(g, monster, 1)
     resolved_damage_pass(g, monster, clock, 1)
     assert damage() == (0,) * 8 and g.get(status + 880) == 498
+    verify_burst_damage_reports(g, actor, monster, contact, hit, elapsed, damage, dance_hud)
     verify_hyper_dragon_energy(g, actor, set_action, monster)
     print(
         "Tonfa ARC, registration, guide, smithy, both hands, GU inputs, movement, guard, gauges, multiplayer bursts, status effects and shiny pickup passed"
     )
+
+
+def verify_burst_damage_reports(g, actor, monster, contact, hit, elapsed, damage, dance_hud):
+    sys.path.insert(0, str(REPO / "plugins/mhgu-sdk-runtime/tests"))
+    from verify_species_variants import find_service
+
+    status = g.get(monster + 5160)
+    event_struct = struct.Struct("<3ffIHBBBBBBII")
+    events = []
+    listener = g.alloc(4)
+    g.stub(listener, lambda ptr, *_: events.append(event_struct.unpack(g.cpu.mem_read(ptr, event_struct.size))))
+    service = find_service(g, b"mhgu::HunterDamageV2", b"HDM2")
+    assert g.run(g.get(service), listener) == 1
+
+    # Fresh owned Rathian: 10000 HP, 0.5 defense multiplier, local slot 0.
+    g.put(monster + 46576, 1)
+    g.cpu.mem_write(monster + 29728, b"\x01")
+    g.cpu.mem_write(status + 957 + 12 * 7, b"\x00")
+    g.cpu.mem_write(status + 23744, b"\x50")
+    g.cpu.mem_write(contact, struct.pack("<HHB", 1, 0, 0x50))
+    g.put(status + 880, 10000)
+    g.put(status + 884, 10000)
+    g.cpu.mem_write(status + 904, struct.pack("<f", 0.5))
+    g.cpu.mem_write(actor + 4177, b"\x00")
+    g.cpu.mem_write(actor + 4180, b"\x00")
+    g.cpu.mem_write(monster + 4180, b"\x00")
+
+    # Multi-part dragon detonation on part 0 (sharpen 0.2% -> 20 * 0.5 = 10)
+    # and part 7 (bleed 5% -> 500 * 0.5 = 250) reports both hits, while
+    # subsequent tail bleed DoT ticks report nothing.
+    g.cpu.mem_write(contact + 7, bytes([0]))
+    for _ in range(20):
+        hit(36)
+    g.cpu.mem_write(contact + 7, bytes([7]))
+    for _ in range(10):
+        hit(36)
+    hit(12)
+    events.clear()
+    elapsed(100)
+    assert [e[3:] for e in events] == [
+        (1.0, 10, 1, 0, 0, 1, 0, 0, 0, 0, 0),
+        (1.0, 250, 1, 7, 0, 1, 0, 0, 0, 0, 0),
+    ], events
+    events.clear()
+    elapsed(180)
+    assert not events, events
+
+    # Finishing punch burst reports its accepted damage (100 * 0.5 = 50).
+    dance_hud(None)
+    g.cpu.mem_write(contact + 7, bytes([6]))
+    for i in range(4):
+        hit(79 + i)
+    hit(91)
+    events.clear()
+    elapsed(72)
+    assert [e[3:] for e in events] == [
+        (1.0, 50, 1, 6, 0, 1, 0, 0, 0, 0, 0),
+    ], events
+
+    # Non-owned multiplayer client: previews defense-scaled display damage for
+    # the finishing burst without queuing native 9D6F8 damage on the monster.
+    g.cpu.mem_write(monster + 29728, b"\x00")
+    g.cpu.mem_write(status + 23744, b"\x51")
+    g.cpu.mem_write(contact + 4, b"\x51")
+    packet = g.alloc(48)
+    g.put(packet, 0x1741604)
+    g.cpu.mem_write(
+        packet + 8,
+        struct.pack(
+            "<4BH2B4sIIHH4B3I",
+            0, 1, 0, 9, 0, 0x51, 0, b"MHS1", 17, 0x20000, 99, 1, 0, 0, 0, 0,
+            256 + 12, 65535 | (6 << 16), 0,
+        ),
+    )
+    assert g.run(0x1F51F4, 0, packet, 1, 1) == 1
+    before = damage()
+    events.clear()
+    elapsed(72)
+    assert damage() == before
+    assert [e[3:] for e in events] == [
+        (1.0, 100, 1, 6, 0, 1, 0, 0, 0, 0, 0),
+    ], events
+    print("Tonfa HunterDamageV2 reporting (multi-part burst, finisher, bleed exclusion, non-host preview) passed")
 
 
 def verify_sprint_restart(g, actor, pad, set_action, clock, changes, motions):

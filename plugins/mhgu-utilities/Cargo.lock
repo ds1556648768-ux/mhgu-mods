@@ -95,6 +95,14 @@ version = "0.1.0"
 dependencies = [
  "mhgu-forge",
  "mhgu-sdk",
+ "mhgu-utilities-api",
+]
+
+[[package]]
+name = "mhgu-utilities-api"
+version = "0.1.0"
+dependencies = [
+ "mhgu-sdk",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     hunter,
-    monster::hit::{self, HunterDamage, HunterDamageFn, HunterDamageService},
+    monster::hit::{self, DamageSource, HunterDamage, HunterDamageFn, HunterDamageService},
     service::on_game_thread,
     sync::Shared,
 };
@@ -48,7 +48,7 @@ extern "C" fn subscribe(observer: HunterDamageFn) -> bool {
         forge::install_hook!(base, dispatch);
         unsafe {
             forge::sys::hook::forge_hook_create(
-                (base + 0x17729c) as _,
+                (base + 0x177290) as _,
                 apply_element as _,
                 core::ptr::null_mut(),
             );
@@ -62,8 +62,34 @@ extern "C" fn subscribe(observer: HunterDamageFn) -> bool {
     true
 }
 
+fn notify(event: &HunterDamage) {
+    // A callback may subscribe or produce another contact.
+    let count = OBSERVERS.with(|list| list.len());
+    for i in 0..count {
+        let observer = OBSERVERS.with(|list| list[i]);
+        observer(event);
+    }
+}
+
+extern "C" fn report(event: &HunterDamage) -> bool {
+    if !ENABLED.load(Ordering::Acquire)
+        || !on_game_thread()
+        || event.amount == 0
+        || !event.position.into_iter().all(f32::is_finite)
+        || !event.affinity.is_finite()
+        || event.affinity <= 0.
+    {
+        return false;
+    }
+    notify(event);
+    true
+}
+
 pub(super) fn publish() {
-    static SERVICE: HunterDamageService = HunterDamageService(subscribe);
+    static SERVICE: HunterDamageService = HunterDamageService {
+        observe: subscribe,
+        report,
+    };
     unsafe { hit::publish_hunter_damage(&SERVICE) };
 }
 
@@ -98,12 +124,7 @@ unsafe fn dispatch(
     let result = original!(manager, hit, target, point, from, to, part, flags);
     let completed = CURRENT.with(|slot| core::mem::replace(slot, previous));
     if let Some(event) = completed.and_then(|c| c.event) {
-        // A callback may subscribe or produce another contact.
-        let count = OBSERVERS.with(|list| list.len());
-        for i in 0..count {
-            let observer = OBSERVERS.with(|list| list[i]);
-            observer(&event);
-        }
+        notify(&event);
     }
     result
 }
@@ -143,23 +164,36 @@ extern "C" fn record_status(hit: u32, before: u32, after: u32) -> u32 {
 }
 
 // GU 176AD0 has already filtered skill 149, excluded projectiles and
-// non-positive rolls. Replay the two displaced instructions exactly. S20
-// holds the post-hitzone element and S0 the weapon-specific multiplier.
+// non-positive rolls. Hook 177290 (mov r0,r5; mov r1,r6) rather than 17729C
+// so Switch Forge's two-word patch never overwrites 1772A0, which is the
+// branch target for hits without Critical Element. Call 2AD1CC directly,
+// inspect the multiplier against post-hitzone element in S20, then resume
+// at 17729C (vmul.f32 s20, s20, s0).
 #[unsafe(naked)]
 unsafe extern "C" fn apply_element() {
     core::arch::naked_asm!(
-        "push {{r1,r2,r3,lr}}",
+        "push {{r4,lr}}",
+        "bl {target}",
+        "mov ip,r0",
+        "mov r0,r5",
+        "mov r1,r6",
+        "blx ip",
+        "vmov r4,s0",
         "mov r0,r6",
         "vmov r1,s20",
-        "vmov r2,s0",
-        "vmul.f32 s20,s20,s0",
+        "mov r2,r4",
         "bl {record}",
         "mov ip,r0",
-        "pop {{r1,r2,r3,lr}}",
-        "mov r0,r5",
+        "vmov s0,r4",
+        "pop {{r4,lr}}",
         "bx ip",
+        target = sym element_multiplier,
         record = sym record_element,
     );
+}
+
+extern "C" fn element_multiplier() -> u32 {
+    forge::mem::text_addr() + 0x2ad1cc
 }
 
 extern "C" fn record_element(hit: u32, value: u32, multiplier: u32) -> u32 {
@@ -173,7 +207,7 @@ extern "C" fn record_element(hit: u32, value: u32, multiplier: u32) -> u32 {
             }
         });
     }
-    forge::mem::text_addr() + 0x1772a4
+    forge::mem::text_addr() + 0x17729c
 }
 
 // Match 17885C's Weakness Exploit choice. The weights choose the
@@ -251,6 +285,7 @@ pub(super) fn accepted(ctx: &MonsterContext<'_>, part: u8, amount: u32) {
                     affinity: roll.affinity,
                     hunter_slot: roll.hunter_slot,
                     local: roll.local,
+                    source: DamageSource::NONE,
                 });
             }
         });

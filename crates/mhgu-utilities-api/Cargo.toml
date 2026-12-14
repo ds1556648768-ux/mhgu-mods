@@ -1,0 +1,9 @@
+[package]
+name = "mhgu-utilities-api"
+version = "0.1.0"
+edition = "2024"
+description = "Optional client bindings for mhgu-utilities damage number styles and Forge UI toggles"
+publish = false
+
+[dependencies]
+mhgu-sdk = { path = "../mhgu-sdk" }

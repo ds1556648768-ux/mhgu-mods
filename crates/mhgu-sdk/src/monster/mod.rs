@@ -4,6 +4,7 @@
 //! Runtime context and registration bindings are available on Switch ARM32 targets.
 
 pub mod emc;
+pub mod hit;
 pub mod policy;
 pub mod program;
 
@@ -15,8 +16,6 @@ pub mod behavior;
 pub mod context;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod direction;
-#[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub mod hit;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod network;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

@@ -1,10 +1,17 @@
 //! Keep layout in GU's 1280 × 720 HUD space. Only the draw callback reads ImGui.
+use alloc::{ffi::CString, string::String, vec::Vec};
+use core::ffi::CStr;
+use mhgu_utilities_api::damage_numbers::{
+    DamageSource, RawDamageStyle, flags, normalize_scale_pct,
+};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod overlay;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub use overlay::{draw, settings, subscribe};
+pub use overlay::{draw, publish, settings, subscribe};
 
 const CAPACITY: usize = 20;
+const MAX_STYLES: usize = 64;
+const MAX_LABEL_BYTES: usize = 64;
 const LIFETIME: f32 = 0.88;
 const BURST_LIFETIME: f32 = 0.58;
 const CLUSTER_LIMIT: usize = 6;
@@ -57,6 +64,168 @@ impl Options {
 struct Bonuses {
     elemental: bool,
     status: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ResolvedStyle {
+    enabled: bool,
+    color: Option<[u8; 3]>,
+    scale_pct: u8,
+    hide_crit_mark: bool,
+}
+
+impl ResolvedStyle {
+    const DEFAULT: Self = Self {
+        enabled: true,
+        color: None,
+        scale_pct: 100,
+        hide_crit_mark: false,
+    };
+}
+
+struct StyleEntry {
+    source: DamageSource,
+    imgui_label: Option<CString>,
+    color: Option<[u8; 3]>,
+    scale_pct: Option<u8>,
+    hide_crit_mark: bool,
+    enabled: bool,
+}
+
+struct StyleRegistry {
+    entries: Vec<StyleEntry>,
+}
+
+impl StyleRegistry {
+    const EMPTY: Self = Self {
+        entries: Vec::new(),
+    };
+
+    unsafe fn register_raw(&mut self, raw: *const RawDamageStyle) -> bool {
+        if raw.is_null() {
+            return false;
+        }
+        // Validate the leading size word before reading the full wire struct.
+        let struct_size = unsafe { raw.cast::<u32>().read() };
+        if struct_size < core::mem::size_of::<RawDamageStyle>() as u32 || struct_size > 256 {
+            return false;
+        }
+        let desc = unsafe { raw.read() };
+        if desc.source.namespace == 0 || desc.flags & !flags::ALL != 0 {
+            return false;
+        }
+        let imgui_label = if desc.label.is_null() {
+            None
+        } else {
+            let Ok(label) = format_imgui_label(unsafe { CStr::from_ptr(desc.label) }, desc.source)
+            else {
+                return false;
+            };
+            label
+        };
+        let color = (desc.flags & flags::USE_COLOR != 0).then_some(desc.color);
+        let scale_pct = normalize_scale_pct(desc.scale_pct);
+        let hide_crit_mark = desc.flags & flags::HIDE_CRIT_MARK != 0;
+        let default_enabled = desc.flags & flags::DEFAULT_DISABLED == 0;
+
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.source == desc.source) {
+            existing.imgui_label = imgui_label;
+            existing.color = color;
+            existing.scale_pct = scale_pct;
+            existing.hide_crit_mark = hide_crit_mark;
+            return true;
+        }
+        if self.entries.len() >= MAX_STYLES {
+            return false;
+        }
+        self.entries.push(StyleEntry {
+            source: desc.source,
+            imgui_label,
+            color,
+            scale_pct,
+            hide_crit_mark,
+            enabled: default_enabled,
+        });
+        true
+    }
+
+    fn resolve(&self, source: DamageSource) -> ResolvedStyle {
+        if source.namespace == 0 || self.entries.is_empty() {
+            return ResolvedStyle::DEFAULT;
+        }
+        let wild = self
+            .entries
+            .iter()
+            .find(|e| e.source == DamageSource::new(source.namespace, 0));
+        let exact = (source.kind != 0)
+            .then(|| self.entries.iter().find(|e| e.source == source))
+            .flatten();
+        if wild.is_none() && exact.is_none() {
+            return ResolvedStyle::DEFAULT;
+        }
+        ResolvedStyle {
+            enabled: wild.is_none_or(|w| w.enabled) && exact.is_none_or(|e| e.enabled),
+            color: exact
+                .and_then(|e| e.color)
+                .or_else(|| wild.and_then(|w| w.color)),
+            scale_pct: exact
+                .and_then(|e| e.scale_pct)
+                .or_else(|| wild.and_then(|w| w.scale_pct))
+                .unwrap_or(100),
+            hide_crit_mark: exact.is_some_and(|e| e.hide_crit_mark)
+                || wild.is_some_and(|w| w.hide_crit_mark),
+        }
+    }
+
+    fn snapshot_toggles(&self) -> Vec<(DamageSource, CString, bool)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .imgui_label
+                    .as_ref()
+                    .map(|label| (entry.source, label.clone(), entry.enabled))
+            })
+            .collect()
+    }
+
+    fn set_enabled(&mut self, source: DamageSource, enabled: bool) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.source == source) {
+            entry.enabled = enabled;
+        }
+    }
+}
+
+fn format_imgui_label(raw: &CStr, source: DamageSource) -> Result<Option<CString>, ()> {
+    let text = raw.to_str().map_err(|_| ())?;
+    let visible = text.split("##").next().unwrap_or("").trim();
+    if visible.is_empty() {
+        return Ok(None);
+    }
+    let mut end = visible.len().min(MAX_LABEL_BYTES);
+    while end > 0 && !visible.is_char_boundary(end) {
+        end -= 1;
+    }
+    let trimmed = visible[..end].trim_end();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut out = String::with_capacity(trimmed.len() + 20);
+    out.push_str(trimmed);
+    let _ = core::fmt::write(
+        &mut out,
+        format_args!("##{:08x}:{:x}", source.namespace, source.kind),
+    );
+    CString::new(out).map(Some).map_err(|_| ())
+}
+
+fn highlight(ink: [u8; 3]) -> [u8; 3] {
+    match ink {
+        [255, 196, 60] => [255, 228, 179],
+        [255, 248, 225] => [255, 255, 252],
+        [166, 175, 187] => [214, 221, 230],
+        rgb => rgb.map(|c| c + ((255 - c) as u16 * 145 / 255) as u8),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +306,7 @@ impl Numbers {
         items: [None; CAPACITY],
     };
 
+    #[cfg(test)]
     fn push(
         &mut self,
         amount: u32,
@@ -144,11 +314,38 @@ impl Numbers {
         affinity: f32,
         bonuses: Bonuses,
         hitzone: u8,
-        [dx, dy]: [f32; 2],
+        offset: [f32; 2],
     ) {
-        let Some(style) = self.options.style(local, affinity, bonuses.elemental) else {
+        self.push_styled(
+            amount,
+            local,
+            affinity,
+            bonuses,
+            hitzone,
+            offset,
+            ResolvedStyle::DEFAULT,
+        );
+    }
+
+    fn push_styled(
+        &mut self,
+        amount: u32,
+        local: bool,
+        affinity: f32,
+        bonuses: Bonuses,
+        hitzone: u8,
+        [dx, dy]: [f32; 2],
+        resolved: ResolvedStyle,
+    ) {
+        if !resolved.enabled {
+            return;
+        }
+        let Some(mut style) = self.options.style(local, affinity, bonuses.elemental) else {
             return;
         };
+        if resolved.hide_crit_mark && style != Style::Ally {
+            style = Style::Normal;
+        }
         if amount == 0 || !(dx.abs() <= 640. && dy.abs() <= 360.) {
             return;
         }
@@ -166,6 +363,7 @@ impl Numbers {
             self.items[index] = None;
         }
         let unit = self.options.size as f32 / 100.
+            * (resolved.scale_pct as f32 / 100.)
             * match style {
                 Style::Ally => 0.85,
                 _ if burst => 0.94,
@@ -174,13 +372,13 @@ impl Numbers {
         let mut next = Popup {
             amount,
             style,
-            status_crit: local && bonuses.status,
-            ink: match hitzone {
+            status_crit: local && bonuses.status && !resolved.hide_crit_mark,
+            ink: resolved.color.unwrap_or(match hitzone {
                 1..=24 => [166, 175, 187],
                 45.. => [255, 196, 60],
                 // GU SDK also reports zero when the physical hitzone is unavailable.
                 _ => [255, 248, 225],
-            },
+            }),
             unit,
             x: 0.,
             y: 0.,

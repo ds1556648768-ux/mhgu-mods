@@ -215,15 +215,27 @@ impl Monster<'_> {
         }
     }
 
+    /// Current GU defense multiplier (`status + 904`) applied to incoming damage.
+    pub fn defense_rate(&self) -> f32 {
+        let rate = self.status.get::<f32>(Field::at(904));
+        if rate.is_finite() && rate > 0. {
+            rate
+        } else {
+            1.
+        }
+    }
+
     /// Queue damage on a GU stagger part without marking a new hit.
-    pub fn queue_part_damage(&self, part: u8, amount: u16) {
-        self.queue_damage(part, amount, false);
+    /// Returns GU `9D6F8`'s accepted positive damage, or `0` when skipped.
+    pub fn queue_part_damage(&self, part: u8, amount: u16) -> u32 {
+        self.queue_damage(part, amount, false)
     }
 
     /// Queue a hit on a GU stagger part. GU 97DDC evaluates the resulting
     /// part threshold and chooses the reaction using the monster's native rules.
-    pub fn queue_part_hit(&self, part: u8, amount: u16) {
-        self.queue_damage(part, amount, true);
+    /// Returns GU `9D6F8`'s accepted positive damage, or `0` when skipped.
+    pub fn queue_part_hit(&self, part: u8, amount: u16) -> u32 {
+        self.queue_damage(part, amount, true)
     }
 
     /// Add KO buildup directly to the monster's native stun accumulator (`status + 1234`).
@@ -236,9 +248,9 @@ impl Monster<'_> {
             .set(field, self.status.get(field).saturating_add(amount));
     }
 
-    fn queue_damage(&self, part: u8, amount: u16, hit: bool) {
+    fn queue_damage(&self, part: u8, amount: u16, hit: bool) -> u32 {
         if amount == 0 || part >= 8 || !self.locally_owned() {
-            return;
+            return 0;
         }
         if hit {
             // 176AD0 marks the hit separately from its 9D6F8 damage submission.
@@ -252,7 +264,8 @@ impl Monster<'_> {
                 u32::from(part),
                 u32::from(amount.min(i16::MAX as u16)),
                 0,
-            );
+            )
+            .max(0) as u32
         }
     }
 

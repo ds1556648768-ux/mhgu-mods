@@ -1246,7 +1246,8 @@ unsafe extern "C" fn register_attack_bonus(kind: MonsterKind, callback: AttackRa
 }
 
 static DAMAGE_SERVICE: hit::DamageService = hit::DamageService {
-    register: register_damage,
+    register_queued: register_damage,
+    register_credit: register_damage_credit,
     register_attack_bonus,
 };
 
@@ -1257,9 +1258,6 @@ pub(super) fn install(base: u32) {
     let _ = unsafe { publish(&SERVICE) };
     let _ = unsafe { hit::publish(&HIT_SERVICE) };
     let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };
-    let _ = unsafe {
-        hit::publish_damage_credit(&hit::DamageCreditService { register: register_damage_credit })
-    };
     forge::install_hook!(base, action_dispatch);
     forge::install_hook!(base, enemy_update);
     forge::install_hook!(base, enemy_cmd_tables);
