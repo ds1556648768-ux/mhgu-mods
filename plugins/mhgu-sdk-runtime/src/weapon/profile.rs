@@ -1,4 +1,6 @@
 //! Style identity carried alongside GU's room equipment records.
+mod room;
+pub(super) use room::{bind_room, forget_hunter};
 use super::{
     gu, inventory, local_hunter, model,
     records::{self, DisplayEquipment},
@@ -25,38 +27,30 @@ struct PeerStyle {
     upgrade: Option<u8>,
 }
 
-static PEERS: Shared<[Option<PeerStyle>; PLAYERS]> = Shared::new([None; PLAYERS]);
-// Room records are reused in place. Track GU's actual bind/retire events
-// separately from packets, which may arrive before the replacement hunter.
-static ROOM_HUNTERS: Shared<[u32; PLAYERS]> = Shared::new([0; PLAYERS]);
-static RECEIVING: Shared<Option<(u32, u32, PeerStyle)>> = Shared::new(None);
-
-unsafe fn read<T: Copy>(address: u32) -> T {
-    unsafe { (address as *const T).read_unaligned() }
+// Equipment may precede the hunter. Only retire the profile when the slot leaves.
+#[derive(Clone, Copy, Default)]
+struct RoomSlot {
+    profile: Option<PeerStyle>,
+    actor: u32,
+    pending: Option<[f32; 3]>,
 }
 
-pub(super) unsafe fn bind_room(equipment: u32, actor: u32) {
-    unsafe {
-        if actor == 0 || read::<u32>(actor + 5064) != 1 {
-            return;
-        }
-        let manager: u32 = read(forge::mem::text_addr() + MANAGER);
-        let slot = u32::from(read::<u8>(actor + 4177));
-        if manager != 0 && slot < PLAYERS as u32
-            && equipment == manager + 7004 + 1376 * slot
-            && read::<u32>(manager + 28 + 4 * slot) == actor
-        {
-            ROOM_HUNTERS.with(|hunters| hunters[slot as usize] = actor);
+impl RoomSlot {
+    fn bind(&mut self, actor: u32) {
+        if self.actor != actor {
+            self.actor = actor;
+            self.pending = None;
         }
     }
 }
 
-pub(super) fn forget_hunter(actor: u32) {
-    ROOM_HUNTERS.with(|hunters| {
-        if let Some(owner) = hunters.iter_mut().find(|owner| **owner == actor) {
-            *owner = 0;
-        }
-    });
+static ROOM: Shared<[RoomSlot; PLAYERS]> = Shared::new([RoomSlot {
+    profile: None, actor: 0, pending: None,
+}; PLAYERS]);
+static RECEIVING: Shared<Option<(u32, u32, PeerStyle)>> = Shared::new(None);
+
+unsafe fn read<T: Copy>(address: u32) -> T {
+    unsafe { (address as *const T).read_unaligned() }
 }
 
 pub(super) unsafe fn equipment_weapon(equipment: u32) -> u32 {
@@ -96,36 +90,25 @@ pub(super) unsafe fn native_status_entry(equipment: u32) -> Option<&'static Entr
 
 pub(super) unsafe fn room(equipment: u32) -> Option<(&'static Entry, Option<DisplayEquipment>)> {
     unsafe {
-        let base = forge::mem::text_addr();
-        let manager: u32 = read(base + MANAGER);
-        if manager == 0 {
+        let manager: u32 = read(forge::mem::text_addr() + MANAGER);
+        if manager == 0 || !(manager + 7004..manager + 12508).contains(&equipment) {
             return None;
         }
-        if equipment < manager + 7004 || equipment >= manager + 12508 {
+        let slot = (equipment - manager - 7004) / 1376;
+        let peer = ROOM.with(|room| room[slot as usize].profile)?;
+        if peer.manager != manager || equipment != manager + 7004 + 1376 * slot
+            || gu!(0x27617c, manager, slot) != equipment
+            || peer.weapon != equipment_weapon(equipment)
+        {
             return None;
         }
-        let peer_equipment: unsafe extern "C" fn(u32, u32) -> u32 =
-            core::mem::transmute(base + 0x27617c);
-        let peers = PEERS.with(|peers| *peers);
-        for (slot, peer) in peers.into_iter().enumerate() {
-            if let Some(peer) = peer
-                && peer.manager == manager
-                && equipment == manager + 7004 + 1376 * slot as u32
-                && peer_equipment(manager, slot as u32) == equipment
-                && peer.weapon == equipment_weapon(equipment)
-            {
-                return resolved(peer).map(|entry| {
-                    (
-                        entry,
-                        peer_display(peer).map(|mut display| {
-                            display.jewels = read(equipment + 34);
-                            display
-                        }),
-                    )
-                });
-            }
-        }
-        None
+        resolved(peer).map(|entry| {
+            let display = peer_display(peer).map(|mut display| {
+                display.jewels = read(equipment + 34);
+                display
+            });
+            (entry, display)
+        })
     }
 }
 
@@ -149,7 +132,7 @@ unsafe fn peer_in_slot(slot: usize, equipment: u32) -> Option<PeerStyle> {
         return None;
     }
     let manager: u32 = unsafe { read(forge::mem::text_addr() + MANAGER) };
-    let peer = PEERS.with(|peers| peers.get(slot).copied().flatten())?;
+    let peer = ROOM.with(|room| room.get(slot)?.profile)?;
     if manager != peer.manager || unsafe { equipment_weapon(equipment) } != peer.weapon {
         return None;
     }
@@ -245,8 +228,8 @@ unsafe fn receive(process: u32, packet: u32, sender: u32) {
         return original!(process, packet, sender);
     }
     unsafe {
-        let prior = PEERS
-            .with(|peers| peers[sender as usize])
+        let prior = ROOM
+            .with(|room| room[sender as usize].profile)
             .and_then(peer_display);
         let flags: u32 = read(packet + ATTR);
         let manager: u32 = read(forge::mem::text_addr() + MANAGER);
@@ -279,19 +262,6 @@ unsafe fn receive(process: u32, packet: u32, sender: u32) {
     }
 }
 
-fn retire(slot: u32) {
-    ROOM_HUNTERS.with(|hunters| {
-        if let Some(owner) = hunters.get_mut(slot as usize) {
-            *owner = 0;
-        }
-    });
-    PEERS.with(|peers| {
-        if let Some(peer) = peers.get_mut(slot as usize) {
-            *peer = None;
-        }
-    });
-}
-
 // Both the hunter and Prowler packets pass through the native record writer.
 #[forge::hook(offset = 0x274400)]
 unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
@@ -303,18 +273,18 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
             sender == slot && address == equipment && style.manager == manager
         }).map(|(_, _, style)| style)
     });
-    let previous = PEERS.with(|peers| peers[slot as usize].take());
+    let previous = ROOM.with(|room| room[slot as usize].profile.take());
     let room = manager + 7004 + 1376 * slot;
     let extended = next.and_then(peer_display).is_some()
         || previous.filter(|peer| peer.manager == manager).and_then(peer_display).is_some();
     let out = original!(manager, slot, equipment);
     records::remember(room, None);
-    PEERS.with(|peers| peers[slot as usize] = next);
+    ROOM.with(|room| room[slot as usize].profile = next);
     // 274400 copies the decoded cEquip, including its empty +1292.
     // Restore the owner before 202894 recalculates stats and 26E964 needs
     // this link to schedule the hunter's initial armor requests.
     if extended && unsafe { equipment_weapon(room) } != 15 {
-        let actor = ROOM_HUNTERS.with(|hunters| hunters[slot as usize]);
+        let actor = ROOM.with(|room| room[slot as usize].actor);
         unsafe {
             if actor != 0 && read::<u32>(manager + 28 + 4 * slot) == actor
                 && inventory::actor_equipment(actor) == room && read::<u8>(actor + 5068) & 8 == 0
@@ -329,19 +299,23 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
 #[forge::hook(offset = 0x2776d4)]
 unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
     unsafe { controller::remove_player(manager, slot as usize) };
-    retire(slot);
+    ROOM.with(|room| {
+        if let Some(member) = room.get_mut(slot as usize) {
+            *member = RoomSlot::default();
+        }
+    });
     original!(manager, slot)
 }
 
 #[forge::hook(offset = 0x273be0)]
 unsafe fn reset_manager(manager: u32) -> u32 {
     unsafe { controller::reset() };
-    ROOM_HUNTERS.with(|hunters| *hunters = [0; PLAYERS]);
-    PEERS.with(|peers| *peers = [None; PLAYERS]);
+    ROOM.with(|room| room.fill(RoomSlot::default()));
     original!(manager)
 }
 
 pub(super) fn install(base: u32) {
+    room::install(base);
     forge::install_hook!(base, broadcast);
     forge::install_hook!(base, unicast);
     forge::install_hook!(base, receive);

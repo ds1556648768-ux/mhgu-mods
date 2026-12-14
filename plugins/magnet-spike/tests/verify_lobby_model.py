@@ -1,4 +1,4 @@
-"""Replay GU weapon-part updates on returning from a quest to the lobby."""
+"""Replay GU hunter positions and part updates on return to the lobby."""
 
 import json
 import struct
@@ -195,6 +195,68 @@ class Lobby:
                   lambda dst, src, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, 1232))))
         self.stub(0x13EFE3C, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
         g.run(0x202894, 0, packet, 1)
+
+
+def verify_room_position():
+    start = struct.pack("<3f", 10., -100., 30.)
+    first = struct.pack("<3f", 120., 350., -40.)
+    last = struct.pack("<3f", 130., 375., -45.)
+    cases = {
+        "sdk": start, "stock": start, "late": last, "newer": last, "retire": start,
+        "replace": start, "ready": first, "corrected": last, "invalid": start,
+        "rebind": first, "unequip": start,
+    }
+    for case, expected in cases.items():
+        game = Lobby(content=case != "sdk")
+        g = game.g
+        if case == "stock":
+            game.select(None)
+        game.hunter(0)
+        game.hunter(1)
+        peer, _ = game.hunter(1, member=1)
+        game.receive_peer_equipment(None)  # Retail great sword, no extension.
+        vt = g.get(peer)
+        g.put(vt + 136, 0x27C664)
+        for offset in (164, 760):
+            g.put(vt + offset, g.get(vt + 320))
+        game.stub(0x258EF0, lambda *_: 0)
+        packet = g.alloc(144)
+        g.cpu.mem_write(peer + 64, start)
+        g.cpu.mem_write(peer + 5076, b"\1")
+        g.put(peer + 9472, 512 if case == "ready" else 0)
+
+        def receive(position):
+            g.cpu.mem_write(packet + 32, position)
+            g.run(0x200A7C, packet, 1)
+
+        receive(first)
+        assert g.cpu.mem_read(peer + 64, 12) == (first if case == "ready" else start)
+        g.run(0x2806E0, peer)
+        if case == "late":
+            receive(last)
+        if case == "invalid":
+            receive(struct.pack("<3f", 20., float("nan"), 30.))
+        if case == "rebind":
+            g.run(0x26FD90, g.get(peer + 5060), peer)
+        if case == "unequip":
+            game.select(None)
+        if case == "retire":
+            g.run(0x2776D4, game.manager, 1)
+        if case == "replace":
+            peer, _ = game.hunter(1, member=1)
+            g.cpu.mem_write(peer + 64, start)
+            g.cpu.mem_write(peer + 5076, b"\1")
+        g.put(peer + 9472, 512)
+        if case == "newer":
+            receive(last)
+        if case == "corrected":
+            g.cpu.mem_write(peer + 5248, last)
+            g.run(0x280548, peer, 0)
+        g.run(0x2806E0, peer)
+        assert g.cpu.mem_read(peer + 64, 12) == expected, case
+        g.cpu.mem_write(peer + 64, start)
+        g.run(0x2806E0, peer)
+        assert g.cpu.mem_read(peer + 64, 12) == start, case
 
 
 def verify_peer_refresh():
@@ -407,6 +469,8 @@ def verify_first_bind():
 
 
 if __name__ == "__main__":
+    verify_room_position()
+    print("GU lobby: deferred position, native corrections, replacement and stock fallback passed")
     verify_peer_refresh()
     verify_late_packet_and_slot_reuse()
     verify_armor_change()
