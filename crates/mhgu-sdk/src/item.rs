@@ -55,7 +55,7 @@ pub struct ItemRowData {
     pub supply: bool,
     /// Consumable / eatable flag (`mEatable`, offset `+20`).
     pub eatable: bool,
-    /// Visible in item box / windows (`mShowWindow`, offset `+21`).
+    /// Eligible for the in-quest item selector (`mShowWindow`, offset `+21`).
     pub show_window: bool,
     /// Appraisal item (`mKantei`, offset `+22`).
     pub appraise: bool,
@@ -67,7 +67,7 @@ pub struct ItemRowData {
 }
 
 impl ItemRowData {
-    /// Convenience constructor for a standard monster / quest material (`max_carry = 99`, `show_window = true`).
+    /// Convenience constructor for a standard monster / quest material (`max_carry = 99`, `show_window = false`).
     pub const fn material(
         id: u16,
         rarity: u8,
@@ -91,7 +91,7 @@ impl ItemRowData {
             account: false,
             supply: false,
             eatable: false,
-            show_window: true,
+            show_window: false,
             appraise: false,
             chougou: false,
             infinity: false,
@@ -258,7 +258,7 @@ mod tests {
         assert_eq!(m.max_carry, 99);
         assert_eq!(m.sell_price, 5000);
         assert_eq!(m.buy_price, 50000);
-        assert!(m.show_window);
+        assert!(!m.show_window);
         assert!(!m.account);
         assert!(!m.supply);
     }

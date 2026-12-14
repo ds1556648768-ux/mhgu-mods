@@ -6,7 +6,7 @@
 
 [item](../src/item.rs) 模块通过版本化服务 `mhgu::ItemRegistry`（`ITM1`）与启动队列 `mhgu::ItemRegistry::Startup`（`IMS1`，经 `item::when_ready` 订阅初始化）为内容插件提供只追加的自定义素材与道具注册。GU 原版 `rItemData` 占用 `0..=2990`（`NATIVE_ITEM_COUNT = 2991`），扩展道具须显式指定稳定 ID **`2991..=65534`**（严格拒绝覆盖或修改原版道具行与文本），`max_carry` 为 `1..=99`。
 
-`ItemRowData::material(id, rarity, sell_price, icon_type, icon_color)` 提供素材快捷构造，搭配九语言 `ItemText` 通过 `ItemRegistry::register(&ItemDefinition)` 登记。使用 JSON 时见[物品登记与配方](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#物品登记与配方)。
+`ItemRowData::material(id, rarity, sell_price, icon_type, icon_color)` 构造的素材默认不出现在战斗道具栏（`show_window = false`），搭配九语言 `ItemText` 通过 `ItemRegistry::register(&ItemDefinition)` 登记。使用 JSON 时见[物品登记与配方](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#物品登记与配方)。
 
 注册后，工房配方和道具商店可直接引用该 ID。运行时按角色保存道具箱和随身袋内的扩展道具；内容插件无需另行读写存档。未注册任何自定义道具时走 GU 原生路径。
 

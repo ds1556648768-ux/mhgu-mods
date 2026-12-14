@@ -63,6 +63,7 @@
 
 [物品服务](../src/item/mod.rs)（`ITM1` / `IMS1`）扫描 `app:/nativeNX/table/item/**/*.json`，支持数组或 `{"items": [...]}`，也接受 C ABI 注册。只有登记[有效物品](../../../crates/mhgu-sdk/docs/equipment.md#自定义素材与道具注册)后才安装下列入口。
 
+- JSON 省略 `show_window` 时默认为 `false`。需要在战斗道具栏切换的道具显式设为 `true`。该字段不影响随身袋和道具箱的存放。
 - `0x19355C`（`sItemData::init`）及动态登记后追加 `rItemData` 的 56 字节行。`0x19222C` 析构前恢复原缓冲，避免跨分配器释放。
 - 九语言文本复用 `0xB84114`（`0x18583AC`）。`0x1943D4`、`0x194408`、`0x19443C`、`0x194460` 处理扩展编号，避免访问原版位图之外的地址。
 - 保存时，扩展物品的完整编号、格位和数量按角色写入 `custom_items`（道具箱）和 `custom_pouch`（随身袋）。原生槽写空记录，读档时恢复。旧档缺 `custom_pouch` 时使用空列表。

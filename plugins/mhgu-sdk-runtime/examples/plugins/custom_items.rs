@@ -52,7 +52,7 @@ const EXAMPLE_HIGH_ID_GEM: ItemDefinition = ItemDefinition {
         account: false,
         supply: false,
         eatable: false,
-        show_window: true,
+        show_window: false,
         appraise: false,
         chougou: false,
         infinity: false,

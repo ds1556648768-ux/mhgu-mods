@@ -101,9 +101,6 @@ fn default_rarity() -> u8 {
 fn default_max_carry() -> u8 {
     99
 }
-fn default_show_window() -> bool {
-    true
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -139,7 +136,7 @@ struct JsonItemEntry {
     supply: bool,
     #[serde(default)]
     eatable: bool,
-    #[serde(default = "default_show_window")]
+    #[serde(default)]
     show_window: bool,
     #[serde(default)]
     appraise: bool,
