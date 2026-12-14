@@ -9,6 +9,7 @@
 | 现象 | 已有案例与排查方法 |
 | --- | --- |
 | 出发后闪退，日志末尾为 `2002-6905` | 对照日志中的 `nn::fs::OpenFile` 和加载路径。旧 SDK 在怪物首次更新时用 `romfs:/` 探测行为脚本，GU 通常挂载在 `app:`，打开文件时会因挂载名不存在而中止。更新 `0-mhgu-sdk` 后，脚本探测使用 Forge 返回的挂载名。 |
+| 挥空正常，首次打中怪物时在特效和伤害数字出现前闪退 | 若加载了伤害数字插件，检查实机所用 SDK 的属性会心挂点。旧版挂在 `17729C`，Switch Forge 写入的第二个字覆盖了普通命中的跳转目标 `1772A0`。大剑接触红莲狮子的离线回放可在此复现无效指令。修订版改挂 `177290`，保留原版跳转目标。核对实际覆盖的 SDK 哈希，跨伤害服务版本升级时配套更新实用插件和武器插件。见[伤害入口](../plugins/mhgu-sdk-runtime/docs/combat.md)和[伤害数字回放](../plugins/mhgu-utilities/tests/verify_damage_numbers.py)。 |
 | IDE 或命令行报 `.json target specs require -Zjson-target-spec` | 从插件目录运行构建，确认 Cargo 读到了该插件的 `.cargo/config.toml` 和 `[unstable] json-target-spec`，并使用对应 nightly。 |
 | 代码已改，回放或游戏里还是旧行为 | 比对插件根目录、`dist` 及游戏模组目录里的 NRO 哈希。离线脚本通常加载 `dist` 中的成品。改了动作程序、音库或粒子等资源时，重新打包相关插件并同步配套资源。 |
 | 从暂停菜单打开使用说明书时闪退 | GU 的两种提示栏分别写入第 1 组的子控件 13 和第 9 组的子控件 1。若日志调用栈依次经过 `5CB780 → 642B6C → 547564`，核对实际提示栏虚表和子控件数量。运行时通过当前布局的虚方法写提示，控件不足时仍可按 A 阅读。[说明书回放](../plugins/mhgu-sdk-runtime/tests/verify_manual.py) |
