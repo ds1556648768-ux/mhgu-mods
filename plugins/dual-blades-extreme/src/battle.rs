@@ -451,11 +451,17 @@ impl Battle {
 
     unsafe fn events(&mut self, actor: u32) {
         unsafe {
+            let Some(state) = self.cursor.as_ref().map(|cursor| cursor.state) else {
+                return;
+            };
+            let demon_step = matches!(state, 36..=40 | 73..=75 | 83..=88);
+            // Keep recovery deferred even after the last authored event.
+            if demon_step && self.peer_slot == 0 {
+                movement::defer_stamina_recovery(actor);
+            }
             while let Some(cursor) = &mut self.cursor
                 && let Some((kind, parameter, late)) = cursor.next_event()
             {
-                let state = cursor.state;
-                let demon_step = matches!(state, 36..=40 | 73..=75 | 83..=88);
                 let frames = (2. * f32::from(parameter) - late).max(0.);
                 match kind {
                     1 => {
