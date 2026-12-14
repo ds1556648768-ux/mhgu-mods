@@ -1024,6 +1024,48 @@ def verify_spin(g, actor, set_action, press, attack, meter, contact, changes, pa
     aim = None
     print("XR back-avoid counter aim from idle, walk, roll, sweep and dash, centered stick and jet jump passed")
 
+    # Sample at action start. Type 2 uses the hunter-relative stick even
+    # when the camera-relative direction points to the opposite side.
+    for source in (5, 11, 23, 19, "charged_spin"):
+        for fixed in (0, 1):
+            for delta in (0x4000, -0x4000, 0x800, -0x800, 0, 0x8000, None):
+                aim = None
+                if source in (11, 23):
+                    start(source)
+                    tick(310, 0x120)
+                    for f in range(0, 24, 2):
+                        tick(f, 0x120)
+                    assert tick(24, 0) == (16, 0x800c)
+                elif source == "charged_spin":
+                    start(23)
+                    set_action(16, 0x8013)
+                else:
+                    ready()
+                    set_action(16, 0x8000 + source)
+                initial = 0xf800
+                for offset in (4076, 5280):
+                    g.put(actor + offset, initial)
+                g.put(actor + 9536, fixed)
+                if delta is not None:
+                    aim = (initial + (-delta if fixed else delta)) & 0xffff
+                    g.cpu.mem_write(actor + 5132, struct.pack("<H", (0x4000 + delta) & 0xffff))
+                g.run(WEAPON_DISPATCH, actor)
+                assert g.half(actor + 1204) == {5: 1405, 11: 1420, 23: 1420, 19: 1452, "charged_spin": 1452}[source]
+                if source == 19:
+                    turn = min(0x2aab, max(-0x2aab, delta or 0))
+                else:
+                    turn = 0 if delta in (None, 0x8000) else max(-0x1000, min(delta, 0x1000))
+                expected = (initial + turn) & 0xffff
+                for frame in (0, 2, 12, 24):
+                    assert g.half(actor + 4076) == g.half(actor + 5280) == expected, (
+                        source, fixed, delta, frame, g.half(actor + 4076), expected)
+                    aim = 0x4000
+                    g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 310.))
+                    g.run(WEAPON_DISPATCH, actor)
+                g.put(actor + 9536, 0)
+    aim = None
+    print("XR uppercut and both charge releases turn once, direct finisher unchanged")
+
     limit = 0xAAB
     for step in (1., 2., 1.1, 2.2):
         for half in (False, True):

@@ -1614,10 +1614,12 @@ def verify_battle(g, p, remote, resources):
     assert clip() == 1
     tick(58)
     assert clip() == 28 and value() == 60
-    # A release applies the source's single 22.5-degree adjustment, using
+    # A release corrects once by at most 22.5 degrees, using
     # GU's real camera-relative stick query (including wrap across zero).
     for facing, stick, expected in ((0, 0x8000, 0x1000), (0, 0, 0xF000),
-                                    (0xF000, 0x5000, 0), (0, 0x4000, 0)):
+                                    (0xF000, 0x5000, 0), (0, 0x4000, 0),
+                                    (0, 0x4800, 0x800), (0, 0x3800, 0xF800),
+                                    (0, 0xC000, 0)):
         h(5136, 0)
         neutral()
         g.put(p + 4076, facing)
@@ -1632,6 +1634,18 @@ def verify_battle(g, p, remote, resources):
         assert g.get(p + 5280) == expected
         tick(60)
         assert g.get(p + 4076) == expected  # no repeated rotation during swing
+    for stick, expected in ((0x4800, 0x800), (0x3800, 0xF800), (0x8000, 0x1000)):
+        h(5136, 0)
+        neutral()
+        g.put(p + 4076, 0)
+        g.put(p + 5280, 0)
+        tick(0, held=0x120, pressed=0x120)
+        tick(54, held=0x120)
+        h(5136, 120)
+        h(5132, stick)
+        tick(56)
+        assert g.half(p + 9482) == 0x8000 + 54
+        assert g.get(p + 4076) == g.get(p + 5280) == expected
     h(5136, 0)
     joints, lookup = g.alloc(13 * 160), g.alloc(256)
     g.cpu.mem_write(lookup, bytes(range(13)) + bytes([255]) * 243)

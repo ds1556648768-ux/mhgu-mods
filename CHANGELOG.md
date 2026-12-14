@@ -634,3 +634,11 @@
 - 修复 SDK 运行时属性会心内联钩子位于非属性会心分支汇聚点前的潜在覆写风险，挂点移至 `0x177290`。
 - 合并整理 SDK 伤害服务：猎人伤害订阅与显式上报收口为 `mhgu::HunterDamageV2`（`HDM2`，含可选 `DamageSource { namespace, kind }` 来源标识），怪物部位伤害/仇恨归属/攻击倍率加成收口为 `mhgu::MonsterDamageV1`（`MDM1`）。
 - [MHGU 实用插件](plugins/mhgu-utilities/README.md)新增声明式外部 Mod 样式与开关注册接口 `mhgu::DamageNumbersV1`（`DMN1`）及启动队列 `mhgu::DamageNumbersStartupV1`（`DNS1`），支持为指定 `DamageSource` 配置专用配色（自动派生高光）、字号倍率、隐藏会心角标及在 Forge `Plugin UI → MHGU Utilities` 自动生成独立/分组勾选框，并新增轻量 Rust 客户端库 [crates/mhgu-utilities-api](crates/mhgu-utilities-api/README.md)。
+
+## 2026-12-14 大剑与爆速斧方向微调
+
+更新时请替换 `1-frontier-weapons` 和 `4-xr-weapons` 后重启游戏，联机各端保持同版。
+
+- 大剑纵斩和上挑在蓄力释放时按摇杆实际偏角修正出刀方向，左右最多各转 22.5°。小角度推杆不再固定转满 22.5°。
+- 爆速斧喷射上捞起手、普通和加速蓄力释放时也可微调方向，满蓄转霸玉大回旋同样适用。翻滚接上捞保留全方向转身。
+- 两把武器都在出招时按游戏的「指定方向类型」读取一次摇杆，正前、正后或回中时保持原朝向。

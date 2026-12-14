@@ -136,9 +136,8 @@ pub(super) unsafe fn aim(p: u32, branch: u16) {
         let delta = direction.wrapping_neg() as i16;
         let turn = match branch {
             87 | 88 => delta,
-            // The uppercut uses the left/right sectors (8172C3D4).
-            86 if !(0x2000..=0x6000).contains(&delta.unsigned_abs()) => return,
             _ if delta == 0 || delta == i16::MIN => return,
+            85 | 86 => delta.clamp(-0x1000, 0x1000),
             _ => delta.signum() * 0x1000,
         };
         movement::turn(p, turn as u16);

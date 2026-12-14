@@ -1018,7 +1018,7 @@ struct BattleState {
     mv_mult: f32,
     next_mv_mult: f32,
     current_rate: f32,
-    /// Gradual pre-swing turn state (X3 45°/0.5s, A2 90°/0.35s) & Roll 360° override.
+    /// Gradual pre-swing turn state (X3 45°/0.5s, roll A2 360°/0.35s) & Roll 360° override.
     free_360_turn: bool,
     next_free_360_turn: bool,
     gradual_turn_remaining: i32,
@@ -1307,6 +1307,17 @@ unsafe fn select_pressed(actor: u32, input: &Input) -> bool {
         return true;
     }
     unsafe { Buttons::native(actor).pressed & input::special_attack_mask() != 0 }
+}
+
+/// Match the great sword charge release: one lateral correction at execution.
+unsafe fn adjust_attack_heading(actor: u32) {
+    let Some(direction) = (unsafe { movement::command_stick_yaw(actor) }) else {
+        return;
+    };
+    let delta = direction.wrapping_neg() as i16;
+    if delta != 0 && delta != i16::MIN {
+        unsafe { movement::turn(actor, delta.clamp(-0x1000, 0x1000) as u16) };
+    }
 }
 
 /// Instant 1-frame turn toward left stick, clamped to `±max_turn_units` (updates BOTH `+4076` and `+5280`).
@@ -1610,7 +1621,7 @@ unsafe fn begin_gradual_turn(
     b.gradual_turn_accum = 0.0;
 }
 
-/// Advance any active pre-swing gradual turn (X3 `45° / 0.5s`, A2 `90° / 0.35s`) smoothly!
+/// Advance any active pre-swing gradual turn (X3 `45° / 0.5s`, roll A2 `360° / 0.35s`) smoothly!
 unsafe fn tick_gradual_turn(actor: u32, raw_dt: f32, b: &mut BattleState) {
     if b.gradual_turn_remaining == 0 || raw_dt <= 0.0 {
         return;
@@ -1883,6 +1894,9 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.next_free_360_turn = false;
     b.next_spin_entry = SpinEntry::Neutral;
 
+    let charged_spin = id == ACT_SPINNING_BURST
+        && b.actor == actor
+        && matches!(b.cursor.id, ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO);
     b.second_dash = b.actor == actor
         && b.cursor.id == id
         && matches!(id, ACT_GROUND_DASH_SLASH | ACT_AIR_DASH_SLASH);
@@ -1960,7 +1974,12 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
                 unsafe { movement::turn(actor, rel.wrapping_neg()) };
             }
         }
-        ACT_FULL_BURST | ACT_SPINNING_BURST => {
+        ACT_RISING_SLASH if b.free_360_turn => unsafe {
+            begin_gradual_turn(actor, 0x8000, 21.0, b);
+        },
+        ACT_RISING_SLASH | ACT_FULL_BURST => unsafe { adjust_attack_heading(actor) },
+        ACT_SPINNING_BURST if charged_spin => unsafe { adjust_attack_heading(actor) },
+        ACT_SPINNING_BURST => {
             unsafe { snap_turn_clamped(actor, 0x2AAB) };
         }
         ACT_HYPER_DASH_SLASH => b.spin_turn = unsafe { spin_entry.spin_opening(actor) },
@@ -1977,11 +1996,6 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
         ACT_COMBO_3 | ACT_LATE_SLAM => {
             // Max 45° (`0x2000`) smoothly transitioning over ~0.25s (`15f`) before swing!
             unsafe { begin_gradual_turn(actor, 0x2000, 15.0, b) };
-        }
-        ACT_RISING_SLASH => {
-            // Max 90° (`0x4000`, or 360° from Roll!) smoothly transitioning over ~0.35s (`21f`)!
-            let limit = if b.free_360_turn { 0x8000 } else { 0x4000 };
-            unsafe { begin_gradual_turn(actor, limit, 21.0, b) };
         }
         ACT_COMBO_1 | ACT_DRAW_SLASH => {
             unsafe { snap_turn_clamped(actor, 0x1800) };
