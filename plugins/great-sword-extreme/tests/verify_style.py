@@ -2014,7 +2014,8 @@ def verify_battle(g, p, remote, resources):
     damage = g.alloc(4)
 
     def guard(when, accepted, monster=True, cost=None, *,
-              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None):
+              stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None,
+              tap=0, held=0, pressed=0):
         action(32, 0)
         f(11072, 0)
         saved_delta = g.get(p + 28)
@@ -2024,6 +2025,11 @@ def verify_battle(g, p, remote, resources):
         packed = g.run(g.hooks[ENCODE], p, 5005)
         h(1204, 0x501 if native_clip else packed)
         phase(1)
+        if tap:
+            # GU waits one update for a possible X+A before resolving the tap.
+            g.put(p + 5188, 0)
+            tick(when - 2, held=tap, pressed=tap, native_pad=True)
+            assert not g.get(p + 5156) & ((1 << 12) | (1 << 2))
         f(1280, when)
         g.put(p + 9488, 16 if accepted else 0)
         h(12824, angle)
@@ -2061,7 +2067,9 @@ def verify_battle(g, p, remote, resources):
             assert g.get(p + 10100) == 100 - loss, (power, flags, skills, g.get(p + 10100))
         h(12820, 0)
         g.cpu.mem_write(p + 12822, b"\0")
-        tick()
+        h(5110, tap)
+        tick(held=held, pressed=pressed, native_pad=bool(tap))
+        h(5110, 0)
         if result:
             assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 8
         if result and delta is not None:
@@ -2126,6 +2134,33 @@ def verify_battle(g, p, remote, resources):
             g.run(0x53AA84, p, p + 11072)
             assert g.run(0x2A680C, p) == int(elapsed < 14)
     f(28, 2)
+    # A single resolved edge on the tick that starts 1474 belongs to the new
+    # action. Release before frame 20 and choose the direction only at execution.
+    for button, slot, motion in ((0x20, 68, 76), (0x100, 69, 75)):
+        g.put(p + 4076, 0)
+        h(5136, 0)
+        assert guard(8, 1, False, tap=button) == 1
+        tick(19)
+        assert g.half(p + 9482) == 0x8048 and clip() == 74
+        h(5136, 120)
+        h(5132, 0)
+        tick(20)
+        assert (g.half(p + 9482), clip()) == (0x8000 + slot, motion)
+        assert g.get(p + 4076) == 0xC000
+    h(5136, 0)
+    # No fresh single-button command from a held X, X+A or special attack.
+    for held, pressed in ((0x20, 0), (0x120, 0x120), (0x20, 0x1020)):
+        assert guard(8, 1, False, held=held, pressed=pressed) == 1
+        tick(20)
+        assert clip() == 74
+    assert guard(8, 1, False, tap=0x20) == 1
+    tick(80)
+    assert clip() == 74  # The original execution window has expired.
+    assert guard(8, 1, False, tap=0x100) == 1
+    assert guard(8, 1, False) == 1  # A new guard discards the old buffered tap.
+    tick(20)
+    assert clip() == 74
+
     # Guard follow-up points at the requested world direction, not the
     # direction frozen at guard entry, and stays fixed after the branch.
     for stick, expected in ((0, 0xC000), (0x8000, 0x4000), (0xC000, 0x8000)):

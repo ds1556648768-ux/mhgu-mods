@@ -683,6 +683,11 @@ impl Battle {
             self.begin(p, next)
         }
     }
+    unsafe fn single_x(&self, p: u32, input: &Input) -> bool {
+        // GU can report held X before it resolves an X+A chord.
+        !self.chord_x_held && !input.weapon_command(22) && !unsafe { attack_combo_pending(p) }
+    }
+
     unsafe fn advance(
         &mut self,
         p: u32,
@@ -832,9 +837,7 @@ impl Battle {
                 let x_held = input.weapon_command(5);
                 let a_held = input.weapon_command(22);
                 let x_pressed = input.weapon_command(12);
-                // The GS mapper reports held X before GU resolves the chord.
-                let single_x =
-                    !uppercut_input && !self.chord_x_held && !a_held && !attack_combo_pending(p);
+                let single_x = !uppercut_input && self.single_x(p, input);
                 let vertical_input = if matches!(state, 54..=58) {
                     // Only an X resolved by GU can start a held vertical
                     // follow-up. The X held by an early chord cannot queue it.
@@ -1096,13 +1099,27 @@ impl Battle {
                 if phase != 0 && motion::decode(p, u32::from(physical)) == GUARD_MOTION {
                     if let Some(block) = take_guard_block(p) {
                         crate::sound::PAD.play(p, 0);
-                        return self.begin(
-                            p,
-                            match block {
-                                guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
-                                guard::Contact::Other => OTHER_GUARD_SUCCESS,
-                            },
-                        );
+                        let success = match block {
+                            guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
+                            guard::Contact::Other => OTHER_GUARD_SUCCESS,
+                        };
+                        // GU can resolve a tap on the tick that starts 1474.
+                        // Sample before entering, then let the new cursor buffer
+                        // it until the counter window opens at frame 20.
+                        let counter = if uppercut_input || input.command(8) {
+                            0
+                        } else if input.weapon_command(12) && self.single_x(p, input) {
+                            1 << 3
+                        } else if input.weapon_command(2) {
+                            1 << 13
+                        } else {
+                            0
+                        };
+                        if !self.begin(p, success) {
+                            return false;
+                        }
+                        self.cursor.branch(counter, |condition| condition == 0);
+                        return true;
                     }
                     let frame = read::<f32>(p, 1280);
                     self.guard_dash |= frame >= 20. && dash_input;

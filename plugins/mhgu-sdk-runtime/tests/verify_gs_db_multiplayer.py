@@ -412,9 +412,19 @@ def verify_guard_body_network(g, desc, manager, packet, local, guest, second, se
     g.cpu.mem_write(guest + 1206, b"\4")
     g.cpu.mem_write(guest + 1280, struct.pack("<f", 240))
     g.run(0x282DA8, guest)
-    g.run(g.style_update(desc), local, g.alloc(40))
+    # GU resolves a single A tap on the same tick that consumes the block.
+    counter = g.alloc(40)
+    g.put(counter + 16, 1 << 2)
+    g.run(g.style_update(desc), local, counter)
     assert g.half(local + 9482) == 0x8042, g.half(local + 9482)
     assert g.half(local + 1204) == 1474
+    released = g.alloc(40)
+    for frame, slot, clip in ((19, 0x8042, 1474), (20, 0x8045, 1475)):
+        g.cpu.mem_write(local + 1280, struct.pack("<f", frame))
+        g.run(g.style_update(desc), local, released)
+        assert (g.half(local + 9482), g.half(local + 1204)) == (slot, clip)
+    g.run(g.hooks[0x1FED90], packet, local, 0)
+    assert g.half(packet + 56) == 0x8045
     print("GU great sword guard body: packet marker, local block during peer recovery, simultaneous guards, contact hold, timeout, counter, area and roster passed")
 
 

@@ -188,6 +188,19 @@ fn discharge_state(spirit: i32, chain: u16) -> u8 {
     54 + 3 * chain as u8 + u8::from(spirit >= 75) + u8::from(spirit >= 100)
 }
 
+// GU w07 1199114 maps X+A but omits 27CA28's shoulder chord.
+fn attack_command(input: &Input, shoulder_chord: bool) -> Option<u16> {
+    if input.weapon_command(1) || shoulder_chord {
+        Some(CMD_EVADE_SLASH)
+    } else if input.weapon_command(0) {
+        Some(CMD_X)
+    } else if input.weapon_command(2) {
+        Some(CMD_A)
+    } else {
+        None
+    }
+}
+
 unsafe fn relative(actor: u32, input: &Input) -> i16 {
     if input.stick_strength < STICK_DEADZONE {
         return 0;
@@ -244,17 +257,15 @@ impl Battle {
             if (sprint || self.sprint_buffer > 0.) && read::<f32>(actor, 5088) > 0. {
                 bits |= 1 << CMD_SPRINT;
             }
-            // GU w07 1199114 maps X+A but omits 27CA28's shoulder chord.
             let shoulder_chord = attack_chord_with_shoulder(actor);
-            let chord = input.weapon_command(1) || shoulder_chord;
-            let resolved = if chord {
-                0
-            } else if input.weapon_command(0) {
-                PadButton::X as u16
-            } else if input.weapon_command(2) {
-                PadButton::A as u16
-            } else {
-                0
+            let attack = attack_command(input, shoulder_chord);
+            if let Some(command) = attack {
+                bits |= 1 << command | 1 << 20;
+            }
+            let resolved = match attack {
+                Some(CMD_X) => PadButton::X as u16,
+                Some(CMD_A) => PadButton::A as u16,
+                _ => 0,
             };
             let (attack_yaw, directed) = self.attack_direction.sample(
                 actor,
@@ -262,8 +273,8 @@ impl Battle {
                 (yaw, input.stick_strength >= STICK_DEADZONE),
             );
             let shoulder_held = input.command(27);
+            let chord = attack == Some(CMD_EVADE_SLASH);
             if chord {
-                bits |= 1 << CMD_EVADE_SLASH;
                 if yaw.unsigned_abs() > 0x6000 {
                     bits |= 1 << CMD_EVADE_BACK;
                 } else if yaw > 0x2000 {
@@ -271,13 +282,11 @@ impl Battle {
                 } else if yaw < -0x2000 {
                     bits |= 1 << CMD_EVADE_LEFT;
                 }
-            } else if input.weapon_command(0) {
-                bits |= 1 << CMD_X;
+            } else if attack == Some(CMD_X) {
                 if directed {
                     bits |= 1 << CMD_STEP_X;
                 }
-            } else if input.weapon_command(2) {
-                bits |= 1 << CMD_A;
+            } else if attack == Some(CMD_A) {
                 let (attack_yaw, directed) = if movement::ground_idle(action::current(actor)) {
                     (attack_yaw, directed)
                 } else {
@@ -292,9 +301,6 @@ impl Battle {
                 if (0x2001..=0x6000).contains(&attack_yaw) {
                     bits |= 1 << 13;
                 }
-            }
-            if input.weapon_command(0) || chord || input.weapon_command(2) {
-                bits |= 1 << 20;
             }
             if shoulder_chord || (chord && shoulder_held) {
                 self.spirit_hold = None;
@@ -376,6 +382,25 @@ impl Battle {
 
     unsafe fn begin(&mut self, actor: u32, state: u8) -> bool {
         unsafe { self.begin_facing(actor, state, None) }
+    }
+
+    unsafe fn begin_parry_success(&mut self, actor: u32, state: u8, input: &Input) {
+        unsafe {
+            // GU can resolve a tap on the same tick as the transition.
+            let attack = attack_command(input, attack_chord_with_shoulder(actor));
+            if !self.begin(actor, state) {
+                return;
+            }
+            if state == 80 {
+                gain_cut(actor, program::GUARD_GAIN);
+            }
+            // Both success clips buffer X/A from frame 0 and aim at execution.
+            if let Some(command @ (CMD_X | CMD_A)) = attack
+                && let Some(cursor) = &mut self.cursor
+            {
+                cursor.branch(1 << command, |id| id == 6);
+            }
+        }
     }
 
     unsafe fn begin_facing(&mut self, actor: u32, state: u8, facing: Option<u16>) -> bool {
@@ -1235,8 +1260,8 @@ impl Battle {
                     if current != (action::GROUP, action::slot(78)) {
                         self.guard_follow = None;
                     } else {
-                        if wait <= 0. && self.begin(actor, dest) && dest == 80 {
-                            gain_cut(actor, program::GUARD_GAIN);
+                        if wait <= 0. {
+                            self.begin_parry_success(actor, dest, input);
                         }
                         return true;
                     }
