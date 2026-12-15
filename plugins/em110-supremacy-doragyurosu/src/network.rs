@@ -1,8 +1,12 @@
 //! Action parameters and controller-owned awakening state.
-use crate::{ActionId, MonsterContext, State, control, random_u32, with_state};
-use mhgu_sdk::monster::network::{self, Codec, Words};
+use crate::{ActionId, MonsterContext, State, TURN, Target, control, port, random_u32, with_state};
+use mhfz_sdk::monster::target::Targeting;
+use mhgu_sdk::{
+    geometry::Angle,
+    monster::network::{self, CheckedCodec, Words},
+};
 
-pub(super) static CODEC: Codec = Codec {
+pub(super) static CODEC: CheckedCodec = CheckedCodec {
     pack,
     unpack,
     snapshot: Some(receive),
@@ -11,84 +15,156 @@ pub(super) static CODEC: Codec = Codec {
 #[derive(Default)]
 pub(super) struct Replica {
     serial: u32,
-    received: Option<(u8, u32)>,
-    sent_charge: Option<u8>,
+    controller: Option<u8>,
+    entry: Option<u32>,
+    expected: Option<u32>,
+    sent: Option<(u32, u16)>,
     elapsed: f32,
     pending: Option<(ActionId, u32)>,
     seed: Option<u32>,
 }
 
 impl Replica {
+    pub(super) fn revise(&mut self) {
+        *self = Self {
+            seed: self.seed,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn following(&self) -> bool {
-        self.received.is_some()
+        self.controller.is_some()
+    }
+
+    fn next(&mut self) -> u32 {
+        if self.controller.take().is_some() {
+            self.entry = None;
+            self.expected = None;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
     }
 }
 
-fn snapshot(s: &mut State) -> Words {
-    s.replica.serial = s.replica.serial.wrapping_add(1);
-    [
-        s.replica.serial,
-        u32::from(s.charge) | (u32::from(s.awake) << 8) | (u32::from(s.rage_damage) << 16),
-        s.charge_frames.to_bits(),
-        0,
-    ]
+// Keep the full part-4 counter for the periodic topple. Other counters
+// only affect appearance and rewards up to the last EMD 150..157 break.
+fn state(s: &State) -> u32 {
+    u32::from(s.charge)
+        | (u32::from(s.awake) << 8)
+        | (u32::from(s.part_hits[4]) << 9)
+        | (u32::from(s.rage_damage) << 16)
+}
+
+const PARTS: [(usize, u32, u8); 6] = [
+    (0, 0, 2),
+    (1, 2, 2),
+    (2, 4, 4),
+    (3, 7, 4),
+    (5, 10, 2),
+    (6, 12, 2),
+];
+
+fn breaks(s: &State) -> u16 {
+    PARTS.into_iter().fold(0, |bits, (part, shift, max)| {
+        bits | (u16::from(s.part_hits[part].min(max)) << shift)
+    })
 }
 
 fn randomized(action: ActionId) -> bool {
     action.group == 3 && matches!(action.slot, 133 | 192) // clips 110 and 166
 }
 
+fn ground_stagger(action: ActionId) -> bool {
+    action.group == 10 && matches!(action.slot, 7 | 14 | 20)
+}
+
 extern "C" fn pack(ctx: &MonsterContext<'_>, action: ActionId, out: &mut Words) {
     let parameter = if action == control::TOPPLE {
-        Some(u32::from(control::topple_right(ctx)))
+        u32::from(control::topple_right(ctx))
+    } else if action == TURN {
+        let yaw = Target::current(ctx).map_or(ctx.yaw(), |b| b.yaw.units());
+        u32::from(yaw) | (u32::from(with_state(ctx, |s| s.turn_macro)) << 16)
+    } else if ground_stagger(action) {
+        with_state(ctx, |s| u32::from(s.part_four_hit_yaw))
+    } else if randomized(action) {
+        unsafe { random_u32() }
     } else {
-        randomized(action).then(|| unsafe { random_u32() })
+        0
     };
     with_state(ctx, |s| {
-        *out = snapshot(s);
-        out[3] = parameter.unwrap_or(0);
-        s.replica.pending = parameter.map(|value| (action, value));
+        let serial = s.replica.next();
+        *out = [serial, state(s), s.charge_frames.to_bits(), parameter];
+        s.replica.entry = Some(serial);
+        s.replica.pending = Some((action, parameter));
     });
 }
 
-extern "C" fn unpack(ctx: &MonsterContext<'_>, action: ActionId, words: &Words) {
-    // A newer charge snapshot may precede this action. It cannot replace the
-    // parameter attached to GU's own action, even when both packets cross in flight.
-    with_state(ctx, |s| {
-        s.replica.pending =
-            (randomized(action) || action == control::TOPPLE).then_some((action, words[3]));
-    });
-    receive(ctx, words);
+extern "C" fn unpack(ctx: &MonsterContext<'_>, action: ActionId, words: &Words) -> bool {
+    accept(ctx, Some(action), *words)
 }
 
 extern "C" fn receive(ctx: &MonsterContext<'_>, words: &Words) {
+    accept(ctx, None, *words);
+}
+
+fn accept(ctx: &MonsterContext<'_>, action: Option<ActionId>, words: Words) -> bool {
     let Some(controller) = ctx.network_controller() else {
-        return;
+        return false;
     };
-    let [serial, value, frames, _] = *words;
+    let [serial, value, frames, parameter] = words;
     let charge = value as u8;
     let awake = value & 256 != 0;
+    let hits = ((value >> 9) & 127) as u8;
+    let rage = (value >> 16) as u16;
     let frames = f32::from_bits(frames);
-    if charge > 120 || (!awake && charge != 0) || !(0.0..30.).contains(&frames) {
-        return;
+    if hits > 99
+        || rage > port::RAGE_THRESHOLD
+        || charge > 120
+        || (!awake && charge != 0)
+        || !(0.0..30.).contains(&frames)
+    {
+        return false;
     }
     with_state(ctx, |s| {
-        if let Some((from, last)) = s.replica.received
-            && from == controller
-            && serial.wrapping_sub(last) as i32 <= 0
-        {
-            return;
+        let r = &mut s.replica;
+        let new_owner = r.controller != Some(controller);
+        if new_owner {
+            r.pending = None;
+            r.entry = None;
+            r.expected = None;
         }
-        s.replica.received = Some((controller, serial));
-        s.replica.serial = serial;
-        s.replica.sent_charge = None;
-        s.rage_damage = (value >> 16) as u16;
-        if awake {
-            s.awake = true;
-            s.charge = charge;
-            s.charge_frames = frames;
+        if !new_owner && serial.wrapping_sub(r.serial) as i32 <= 0 {
+            // A snapshot can pass its own action. Only that entry may still
+            // reach GU, once, without undoing the newer charge and break data.
+            if action.is_none() || r.expected != Some(serial) || r.entry == Some(serial) {
+                return false;
+            }
+        } else {
+            r.controller = Some(controller);
+            r.serial = serial;
+            r.sent = None;
+            s.rage_damage = rage;
+            s.part_hits[4] = s.part_hits[4].max(hits);
+            if awake {
+                s.awake = true;
+                s.charge = charge;
+                s.charge_frames = frames;
+            }
         }
-    });
+        if let Some(id) = action {
+            r.entry = Some(serial);
+            r.expected = None;
+            r.pending = Some((id, parameter));
+        } else {
+            let age = (serial as u16).wrapping_sub(parameter as u16);
+            r.expected = (age != 0).then(|| serial.wrapping_sub(u32::from(age)));
+            for (part, shift, max) in PARTS {
+                let count = (parameter >> (16 + shift)) as u8 & (2 * max - 1);
+                s.part_hits[part] = s.part_hits[part].max(count.min(max));
+            }
+        }
+        true
+    })
 }
 
 pub(super) fn begin(s: &mut State, action: ActionId) {
@@ -99,33 +175,54 @@ pub(super) fn begin(s: &mut State, action: ActionId) {
         .filter(|(id, _)| *id == action)
         .map(|(_, value)| value);
     s.replica.seed = parameter.filter(|_| randomized(action));
-    if action == control::TOPPLE
-        && let Some(right) = parameter
-    {
-        s.control.topple_right = right != 0;
+    if action == TURN {
+        s.turn_target = parameter.map(|p| Angle::from_units(p as u16));
+        if let Some(value) = parameter {
+            s.turn_macro = (value >> 16) as u8;
+            s.requests = match port::requests(s.turn_macro, 0) {
+                [(1, 2), rest @ ..] => rest,
+                _ => &[],
+            };
+        }
+    } else if let Some(value) = parameter {
+        if action == control::TOPPLE {
+            s.control.topple_right = value != 0;
+        } else if ground_stagger(action) {
+            s.part_four_hit_yaw = value as u16;
+        }
     }
 }
 
-// Batch all hits of this scene update. Repeat a full snapshot for late peers.
+// Batch hits from the same scene update. Repeat the full snapshot for late peers.
 pub(super) fn publish(ctx: &MonsterContext<'_>, frames: f32) {
     if !ctx.locally_owned() || ctx.network_controller().is_none() || ctx.health().0 == 0 {
         return;
     }
     let update = with_state(ctx, |s| {
-        s.replica.received = None;
-        if !s.awake {
+        let flags = (state(s), breaks(s));
+        let r = &mut s.replica;
+        r.elapsed += frames;
+        if r.sent == Some(flags) && r.elapsed < 60. {
             return None;
         }
-        s.replica.elapsed += frames;
-        if s.replica.sent_charge == Some(s.charge) && s.replica.elapsed < 60. {
+        if flags == (0, 0) && r.sent.is_none() && !r.following() {
             return None;
         }
-        s.replica.elapsed = 0.;
-        s.replica.sent_charge = Some(s.charge);
-        Some(snapshot(s))
+        let serial = r.next();
+        r.elapsed = 0.;
+        r.sent = Some(flags);
+        let entry = r.entry.unwrap_or(serial) as u16;
+        Some([
+            serial,
+            flags.0,
+            s.charge_frames.to_bits(),
+            u32::from(entry) | (u32::from(flags.1) << 16),
+        ])
     });
-    if let Some(words) = update {
-        network::send(ctx, &words);
+    if let Some(words) = update
+        && !network::send(ctx, &words)
+    {
+        with_state(ctx, |s| s.replica.sent = None);
     }
 }
 

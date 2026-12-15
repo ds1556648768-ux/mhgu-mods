@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from verify_vita import orb_position
+from verify_vita import bolt_position, orb_position
 from target_and_fx import check_cart, check_target, particle_fixture
 from appearance import BodyDraws
 from unicorn import UC_HOOK_CODE, arm_const as arm
@@ -35,6 +35,25 @@ TIERS = (
     (11000009, 10701, 7, (47, 69, 62), 10872, 0.90),
     (G_RANK, 11408, 14, (80, 122, 118), 18000, 0.70),
 )
+
+
+def check_bend(game, points):
+    # GU 16BB38 passes two aligned endpoint pairs and radii to 167B5C.
+    # Reuse the expanded HDE segments and also test the old straight chord.
+    bolt, hunter, contact = (game.alloc(48) for _ in range(3))
+
+    def capsule(addr, a, b, radius):
+        game.cpu.mem_write(addr, struct.pack("<3f4x3f4xf", *a, *b, radius))
+
+    def hits(a, b):
+        capsule(bolt, a, b, 330.)
+        return bool(game.run(0x167B5C, bolt, hunter, contact))
+
+    x, y, z = points[0]
+    for dx, dz, bend in ((757., 154., True), (-107., -404., False)):
+        capsule(hunter, (x + dx, y - 3., z + dz), (x + dx, y + 3., z + dz), 2.)
+        assert hits(points[0], points[-1]) != bend
+        assert any(hits(a, b) for a, b in zip(points, points[1:])) == bend
 
 
 def verify_thunder_draws(native, sdk):
@@ -174,7 +193,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
     game.grid_hooks |= AILMENT_HOOKS | {0xA2C04}
     game.grid_hooks |= {0x3D7E90, 0x3C47A0}
-    game.inline_hooks |= game.grid_hooks | set(classify.values()) | {0x16B15C}
+    game.inline_hooks |= game.grid_hooks | set(classify.values()) | {0x16B15C, 0xC9D98}
     cpu = game.cpu
 
     def write(address, fmt, *values):
@@ -255,6 +274,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     skin = BodyDraws(member(arc, model_path, 0x58A15856), member(arc, model_path, 0x2749C8A8))
     skin.check(game, actor, 0)
     load_defense(game, actor, arc, TAG, KIND)
+    body = member(arc, rf"enemy\hit_data\{TAG}_bodydata")
+    volumes = [struct.unpack_from("<7H", body, 16 + 44 * i)
+               for i in range(struct.unpack_from("<I", body, 8)[0])]
+    assert [row[0] for row in volumes if row[4] == 4] == list(range(25, 37))
+    assert any(row[4] == 7 and row[6] == 1 for row in volumes)
     verify_contact_and_recognition(game, actor)
     status = game.get(actor + 5160)
     desc = game.get(QUEST + 164)
@@ -305,8 +329,14 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     clips = []
     blend_frames = []
+    pose = member(arc, rf"enemy\em110\{TAG}\mot\fz_pose")
+    count, = struct.unpack_from("<H", pose, 6)
+    motion_offsets = struct.unpack_from(f"<{count}I", pose, 8)
+    played = set()
 
     def play(_, clip, *_args):
+        assert motion_offsets[clip] and struct.unpack_from("<I", pose, motion_offsets[clip] + 8)[0], clip
+        played.add(clip)
         clips.append(clip)
         blend_frames.append(cpu.reg_read(arm.UC_ARM_REG_S0))
         game.put(actor + 1280, cpu.reg_read(arm.UC_ARM_REG_S1))
@@ -337,6 +367,10 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     def rate():
         game.run(0xC0528, actor)
         return struct.unpack("<f", cpu.mem_read(status + 900, 4))[0]
+
+    def speed(expected):
+        actual, = struct.unpack("<f", cpu.mem_read(status + 920, 4))
+        assert math.isclose(actual, expected, abs_tol=0.0001), (action(), clips[-1], actual, expected)
 
     for offset in (2456, 2640):
         game.run(0x1687A8, status + offset)
@@ -423,7 +457,20 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
             face(1., 0.)
             tick(True)
             assert clips[-1] == 22 and game.get(status + 84) == 0x4000
+    # Interrupting the tackle must close its hit without transferring the
+    # temporary joint-1 orientation to the new reaction.
     game.put(status + 84, 0)
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 3, 150)
+    tick()
+    write(actor + 1280, "f", 70.)
+    tick()
+    assert clips[-1] == 124 and cpu.mem_read(hit + 5, 1)[0]
+    face(0., -1.)
+    write(status + 417, "B", 0)
+    write(actor + 29664, "2B", 10, 7)
+    tick()
+    assert clips[-1] == 61 and not cpu.mem_read(hit + 5, 1)[0] and game.get(status + 84) == 0
     game.put(joint_slot, previous_lookup)
     game.put(actor + 1172, previous_model[0])
     game.put(actor + 1176, previous_model[1])
@@ -570,8 +617,20 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     game.put(status + 880, 1000)
     write(actor + 29664, "2B", 3, 128)
     assert game.run(0x9D6F8, actor, 0, 1599, 0) == 1599
-    tick()
+    with MonsterLink(game, actor) as link, link.snapshots():
+        tick()
+        assert len(link.sent) == 1 and struct.unpack_from("<H", link.sent[0], 30)[0] == 1599
+        # The next owner must be one point short, even without a new action.
+        assert game.run(0x9D6F8, actor, 0, 1, 0) == 1
+        link.owned(False)
+        link.receive(link.sent[0])
+        game.run(0xB161C, actor, link.controller)
+        tick()
     assert action() == (3, 128) and not cpu.mem_read(status + 1285, 1)[0]
+    # The same quest set is rebuilt while damaged, before awakening.
+    # Its 1599 accumulated rage must not disappear at the revision change.
+    game.put(status + 880, 999)
+    write(status + 23744, "B", 2)
     assert game.run(0x9D6F8, actor, 0, 1, 0) == 1
     write(status + 1160, "H", 0)
     with MonsterLink(game, actor) as link, link.snapshots():
@@ -593,6 +652,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     write(clock + 104, "f", 20.)
     tick()
     assert clips == [165]
+    speed(1.)
     skin.check(game, actor, 1)
     assert [(sel, j) for sel, j, parent, _ in emitted if parent == fx_parent] == [
         (sel, j) for j in (38, 60) for sel in routes["164_0"]]
@@ -618,7 +678,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick()
     assert clips == [165, 68], clips
     skin.check(game, actor, 0)
-    tick(True)
+    with MonsterLink(game, actor) as link, link.snapshots():
+        link.owned(False)
+        tick(True)
+        assert action() == (3, 240)
+        game.run(0xB161C, actor, link.controller)
+        tick()
     assert action() == (3, 241), action()
     for _ in range(119):
         tick()
@@ -682,6 +747,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     check_cart(game, actor, status, patch, tick, skin, rate, baseline)
     # Compare against a replica which missed the entire 60-hit suppression.
     with MonsterLink(game, actor) as link, link.snapshots():
+        older = link.pack(192)
         old = link.pack(128)
         queue = game.half(status + 1160)
         for _ in range(60):
@@ -695,6 +761,37 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         link.receive(link.sent[0])
         assert rate() == depleted
         print("GU 60 hits: owner and guest both at zero charge, matching attack rate", depleted)
+
+        # Verify actual entry into native CC154, not just the plugin's copy
+        # of the charge. A replayed action would reset the GU motion cursor.
+        dispatched = []
+        patch(0xCC154, lambda _, data, *__: dispatched.append(game.get(data + 136)))
+        link.action(old)
+        link.action(older)
+        assert not dispatched, dispatched
+        # A snapshot can also arrive *before* the action it describes.
+        def numbered(wire, number, offset=154):
+            data = bytearray(wire)
+            struct.pack_into("<I", data, offset, number)
+            return bytes(data)
+
+        serial, = struct.unpack_from("<I", link.sent[0], 24)
+        pending = serial + 3
+        snapshot = numbered(link.sent[0], pending + 1, 24)
+        link.receive(numbered(snapshot, pending, 36))
+        link.action(numbered(older, pending - 1))
+        assert not dispatched
+        link.action(numbered(old, pending))
+        link.action(numbered(old, pending))
+        assert dispatched == [pending] and rate() == depleted, dispatched
+        for offset, value in ((158, 121), (158, 1), (158, 1601 << 16), (162, 0x7FC00000)):
+            link.action(numbered(numbered(old, pending + 2), value, offset))
+        assert dispatched == [pending] and rate() == depleted, dispatched
+        link.action(numbered(older, pending + 2))
+        assert dispatched == [pending, pending + 2]
+        link.receive(numbered(snapshot, pending + 3, 24))
+        assert rate() == depleted
+    print("GU duplicate and reordered actions, snapshot first, invalid charge, rage and clock verified")
 
     # Disable aura emissions for isolated motion and particle tests below.
     write(status + 1285, "B", 0)
@@ -731,6 +828,26 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     def positions(power, radius, kind=1):
         return [start for start, _ in world_shapes(power, radius, kind).values()]
+
+    def finish_pass():
+        game.put(manager + 8224, 0)
+        game.run(0x16B15C, manager)
+
+    def trajectories(power, radius, launches, steps):
+        segments = world_shapes(power, radius, 2)
+        assert len(segments) == len(launches) * steps
+        paths = {}
+        for primary, start in launches.items():
+            serial = game.half(primary + 52)
+            path = [hit for hit in segments if game.half(hit + 52) == serial]
+            assert len(path) == steps and path[-1] == primary
+            points = [start]
+            for hit in path:
+                a, b = segments[hit]
+                assert math.dist(a, points[-1]) < 0.01
+                points.append(b)
+            paths[primary] = points
+        return paths
 
     def enter(slot):
         write(status + 417, "B", 0)
@@ -844,11 +961,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick(True)
     tick(True)
     assert clips[-1] == 143
+    speed(1.)
     emitted.clear()
     sample(30.)
     assert emitted_times("142_23") == 1
     enter(191)
     assert clips[-1] == 165
+    speed(1.)
     emitted.clear()
     sample(176.)
     assert emitted_times("164_2") == 1
@@ -856,6 +975,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     # The first pair remains active when the short third contact opens.
     # Interrupt before their durations elapse and check the next GU scan.
     enter(193)
+    speed(1.3)
     emitted.clear()
     sample(108.)
     assert emitted_times("164_7") == emitted_times("164_9") == 1
@@ -878,6 +998,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
             assert sum(sel == glow_layer for sel, *_ in emitted) == 10
 
     enter(192)
+    speed(1.)
     emitted.clear()
     sample(289.)
     assert emitted_times("164_7") == emitted_times("164_9") == emitted_times("164_6") == 1
@@ -935,8 +1056,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     enter(194)
     emitted.clear()
     sample(116.)
+    orb_start = {h: a for h, (a, _) in world_shapes(80, 700., 1).items()}
+    assert len(orb_start) == 1
     sample(210.)
-    assert len(contacts()) == 2
+    orb_path, = trajectories(80, 700., orb_start, 47).values()
+    for frame, center in zip(range(116, 212, 2), orb_path, strict=True):
+        assert math.dist(center, (170., *orb_position(frame)[1:])) < 0.1
+    assert len(contacts()) == 48 and len(world_shapes(100, 500., 2)) == 1
     enter(131)
     assert not contacts()
     assert layers("164_10")[0] in stopped and not layers("164_11")
@@ -983,6 +1109,37 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         write(status + 64, "3f", *origin)
         print(f"GU matches {len(paths) - 1} Vita attack and rage paths, including return to EMC")
 
+    with MonsterLink(game, actor) as link, link.snapshots():
+        for slot, expected in ((132, [16, 105, 22]), (152, [117, 117]), (196, [106, 107, 108, 109, 51])):
+            link.owned(False)
+            game.run(0x82524, actor, 0)
+            start = len(clips)
+            enter(slot)
+            if slot == 152:
+                tick(True)
+                game.run(0xB161C, actor, link.controller)
+                tick()
+                assert cpu.mem_read(status + 417, 1)[0] != 255 and clips[start:] == [117]
+                link.owned(False)
+                sample(90.)
+            elif slot == 196:
+                tick(True)
+                for i in range(6):
+                    tick(i == 0)
+                sample(44.)
+                tick()
+                tick(True)
+            else:
+                tick(True)
+                tick(True)
+            assert clips[start:] == expected, (slot, clips[start:])
+            tick(True)
+            assert not cpu.mem_read(actor + 29424, 1)[0]
+            game.run(0xB161C, actor, link.controller)
+            tick()
+            assert game.run(0x82538, actor, 0) == 1 and clips[start:] == expected, (slot, action())
+    print("GU late takeover after normal, repeated and flying attack ends returned to EMC once")
+
     # Part 4 uses the third threshold and the hit direction captured before
     # GU clears its damage scratch fields. The target stays in front.
     for index, expected in enumerate((61, 61, 74, 61, 61, 69)):
@@ -998,11 +1155,45 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[-1] == expected, (index, clips[-1])
     tick(True)
     assert clips[-1] == 70
-    for _ in range(9):
-        tick(True)
+    for frame in range(9):
+        tick(frame == 0)
         assert clips[-1] == 70
-    tick(True)
+    tick()
     assert clips[-1] == 71
+
+    # GU sends the flinch before the first tick. Clear the sender's scratch
+    # data and give the receiving peer a conflicting hit direction.
+    with MonsterLink(game, actor) as link, link.snapshots():
+        for _ in range(3):
+            write(status + 1158, "H", 0xC000)
+            game.run(0x99DB8, actor, 4, 1)
+        write(status + 946, "B", 4)
+        write(status + 942, "H", 3)
+        assert game.run(0x9A828, actor) == 1 and action() == (10, 7)
+        game.run(0x9D67C, actor)
+        tick()
+        assert clips[-1] == 74
+        wire = link.actions[-1]
+        assert tuple(wire[89:91]) == (10, 7)
+        assert (struct.unpack_from("<I", wire, 158)[0] >> 9) & 127 == 9
+        assert struct.unpack_from("<I", wire, 166)[0] == 0xC000
+        link.action(wire)
+        write(status + 1158, "H", 0x4000)
+        game.run(0x76154, actor, 10, 7, 4, 0)
+        game.run(0x82524, actor, 0)
+        tick()
+        assert clips[-1] == 74
+        tick(True)
+        for i in range(10):
+            tick(i == 0)
+        assert clips[-1] == 72
+        tick(True)
+        assert not cpu.mem_read(actor + 29424, 1)[0]
+        game.run(0xB161C, actor, link.controller)
+        tick()
+        assert action()[0] == 0 and game.run(0x82538, actor, 0) == 1, (
+            action(), clips[-6:], cpu.mem_read(status + 417, 1), cpu.mem_read(actor + 29424, 1))
+    write(status + 946, "B", 0)
 
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 168)
@@ -1061,23 +1252,18 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert game.half(hit + 52) == serials[hit]
         assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
     write(status + 84, "I", spawn_yaw)
-    game.put(manager + 8224, 0)
     patch(0x17260C, lambda *_: 0)
-    game.run(0x16B15C, manager)
+    finish_pass()
     assert positions(65, 150.) == [end for _, end in moved.values()]
     write(clock + 104, "f", 8.)
     sample(73.)
     write(clock + 104, "f", 1.)
-    segments = world_shapes(65, 150., 2)
-    assert len(segments) == 6 * 4
-    for primary, (_, start) in moved.items():
-        path = [hit for hit in segments if game.half(hit + 52) == serials[primary]]
-        assert len(path) == 4 and path[-1] == primary
-        for hit in path:
-            a, b = segments[hit]
-            assert a == start and 150 < math.dist(a, b) < 200
-            assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
-            start = b
+    paths_by_ball = trajectories(65, 150., {h: b for h, (_, b) in moved.items()}, 4)
+    for primary, points in paths_by_ball.items():
+        assert game.half(primary + 52) == serials[primary]
+        assert all(150 < math.dist(a, b) < 200 for a, b in zip(points, points[1:]))
+    for hit in contacts():
+        assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
     floor_y = 1000.
     sample(73.)
     sample(74.)
@@ -1128,11 +1314,14 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert not emitted
     sample(90.)
     assert sum(sel in (shell("BOLT_ARC_17", 4), shell("BOLT_ARC_16", 4)) for sel, *_ in emitted) == 6
-    advanced = world_shapes(65, 330., 1)
+    advanced = world_shapes(65, 330., 2)
     assert advanced.keys() == bolts.keys()
-    assert all(math.isclose(math.dist(bolts[h][0], advanced[h][0]), 125., abs_tol=0.001) for h in bolts)
+    assert all(a == bolts[h][0] and math.isclose(math.dist(a, b), 125., abs_tol=0.001)
+               for h, (a, b) in advanced.items())
     write(actor + 29728, "B", 1)
-    assert world_shapes(65, 330., 1) == advanced
+    assert world_shapes(65, 330., 2) == advanced
+    finish_pass()
+    assert positions(65, 330.) == [end for _, end in advanced.values()]
 
     def retire_bolts():
         nonlocal floor_y
@@ -1151,19 +1340,22 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick()
     assert clips[-1] == 136, clips
     sample(88.)
-    start = positions(65, 330.)
+    start = {hit: a for hit, (a, _) in world_shapes(65, 330., 1).items()}
     assert len(start) == 6, start
-    sample(89.)
-    sample(90.)
-    end = positions(65, 330.)
-    assert len(end) == 6
-    assert all(math.isclose(math.dist(a, b), 125., abs_tol=0.001) for a, b in zip(start, end)), (start, end)
-    print("GU six radius-150 HDE sweeps, retained serials and spawn yaw, terrain termination and moving floor bolt verified")
+    write(clock + 104, "f", 8.)
+    sample(96.)
+    write(clock + 104, "f", 1.)
+    straight = trajectories(65, 330., start, 4)
+    for points in straight.values():
+        assert all(math.isclose(math.dist(a, b), 125., abs_tol=0.001)
+                   for a, b in zip(points, points[1:]))
+    print("GU four ticks per ball and straight bolt, retained serials, spawn yaw and terrain termination verified")
 
     # A height discontinuity retires the current bolts, including their head layers.
     # Exercise all three short zigzag pairs independently of the six straight bolts above.
     retire_bolts()
     for slot, clip, marker in ((138, 113, 86), (139, 114, 86), (140, 115, 76)):
+        write(status + 84, "I", 0)
         write(actor + 29728, "B", 0)
         write(actor + 29664, "2B", 3, slot)
         write(status + 417, "B", 0)
@@ -1178,11 +1370,90 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         for sel, _, _, unit in emitted:
             if sel == shell(2):
                 assert struct.unpack("<3f", cpu.mem_read(unit + 128 + 48, 12)) == (1.,) * 3
-        before = set(contacts())
+        starts = {h: a for h, (a, _) in world_shapes(80, 330., 1).items()}
+        assert len(starts) == 2
+        write(clock + 104, "f", 16.)
+        sample(float(marker + 16))
+        write(clock + 104, "f", 1.)
+        turns = trajectories(80, 330., starts, 8)
+        rows = set()
+        for h, points in turns.items():
+            base = points[0]
+            offsets = [tuple(x - y for x, y in zip(p, base)) for p in points]
+            row, = (r for r in range(2, 8) if math.dist(offsets[-1], bolt_position(r, 8)) < 0.01)
+            rows.add(row)
+            assert all(math.dist(p, bolt_position(row, i)) < 0.01 for i, p in enumerate(offsets))
+            if row == 2:
+                check_bend(game, points)
+        assert rows == {2 * (clip - 112), 2 * (clip - 112) + 1}
+        finish_pass()
+        assert positions(80, 330.) == [points[-1] for points in turns.values()]
         retire_bolts()
-        assert len(before - set(contacts())) == 2
+        assert not set(starts).intersection(contacts())
+    print("GU six mirrored bolt paths: real bend hits, chord-only probe misses, no stale trail after scan")
     drain()  # Clip 115 also emitted two non-travelling contacts at 72.
     write(actor + 29728, "B", 1)
+
+    # Catch up four ticks on the launch sample itself. The first position
+    # is the birth pose, so none of the six paths starts at the claw.
+    enter(133)
+    tick(True)
+    emitted.clear()
+    sample(81.)
+    late = world_shapes(65, 150., 2)
+    assert len(late) == 24
+    assert sorted(Counter(game.half(h + 52) for h in late).values()) == [4] * 6
+    assert all(150. < math.dist(a, b) < 200. for a, b in late.values())
+    finish_pass()
+    enter(162)
+    sample(88.)
+    assert len(contacts()) == 12
+    scene_area = game.get(0x188CA48) + 73
+    area = cpu.mem_read(scene_area, 1)[0]
+    write(scene_area, "B", area ^ 1)
+    tick()
+    assert not contacts() and set(layers("COMMON_41")) <= set(stopped)
+    enter(162)
+    sample(88.)
+    write(scene_area, "B", area)
+    tick()
+    assert not contacts()
+    print("GU late ball launch and local area departure without moving the monster verified")
+
+    # A revision change invalidates world contacts, but GU may keep the
+    # current action and its nonzero marker cursor on the same object.
+    enter(133)
+    tick(True)
+    emitted.clear()
+    sample(70.)
+    assert len(contacts()) == 6
+    write(status + 23744, "B", cpu.mem_read(status + 23744, 1)[0] + 1)
+    tick()
+    assert not contacts() and set(layers("COMMON_41")) <= set(stopped)
+    assert clips[-1] == 110
+    tick(True)
+    assert clips[-1] == 22
+    tick(True)
+    assert cpu.mem_read(status + 417, 1)[0] == 255, (action(), clips[-3:])
+    print("GU same-actor revision retired stale contacts and completed the current action without replay")
+
+    # C9D98 may precede a scene change by a whole update. Don't let the
+    # next actor inherit active effects or leave any running until rebind.
+    enter(133)
+    tick(True)
+    emitted.clear()
+    sample(70.)
+    enter(194)
+    sample(116.)
+    active_fx = layers("COMMON_41") + layers("COMMON_73") + layers("164_10")[:1]
+    assert len(active_fx) == 47 and not set(active_fx).intersection(stopped)
+    patch(game.trampolines[0xC9D98], lambda *_: 0)
+    game.run(0xC9D98, actor)
+    assert not contacts() and set(active_fx) <= set(stopped)
+    enter(131)
+    skin.check(game, actor, 2)
+    assert all(stopped.count(u) == 1 for u in active_fx)
+    print("GU actor destruction retires all owned particles and contacts before low-HP rebind")
 
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 194)
@@ -1200,12 +1471,17 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert len(layers("COMMON_73")) == 40
     for frame in range(116, 230):
         sample(frame)
+        if frame == 210:
+            assert len(positions(100, 500., kind=2)) == 1
+        if frame > 116 and frame % 2 == 0:
+            (a, b), = world_shapes(80, 700., 2).values()
+            assert math.dist(a, expected) < 0.1
+            assert math.dist(b, (170., *orb_position(frame)[1:])) < 0.1
+            finish_pass()
         pos, = positions(80, 700.)
         expected = (170., *orb_position(frame)[1:])
         assert math.dist(pos, expected) < 0.1, (frame, pos, expected)
         assert math.dist(fx_position(layers("164_10")[0]), expected) < 0.1
-        if frame == 210:
-            assert len(positions(100, 500., kind=2)) == 1
     assert set(layers("COMMON_73")).issubset(stopped)
     assert emitted_times("164_10") == 1 and not layers("164_11")
     sample(230.)
@@ -1237,6 +1513,15 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     def elevation():
         return struct.unpack("<f", cpu.mem_read(status + 68, 4))[0]
 
+    def floor_pass(flying):
+        # The motion fixture stubs the body of ADB3C. Exercise GU's next
+        # movement update too, including its ground snap and wall probe.
+        before = elevation()
+        game.run(game.get(game.get(actor) + 680), actor)
+        game.run(0xBF340, actor)
+        mode = cpu.mem_read(status + 442, 1)[0]
+        assert mode == int(flying) and elevation() == before, (action(), mode, before, elevation())
+
     def begin_flight():
         write(status + 417, "B", 0)
         write(actor + 29664, "2B", 3, 196)
@@ -1244,52 +1529,113 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[-1] == 106
         sample(29.)
         assert elevation() == 0.
+        floor_pass(True)
         write(clock + 104, "f", 24.)
         sample(60.)
         write(clock + 104, "f", 1.)
         assert math.isclose(elevation(), 1000. / 67 * (12 + 12 * 11 / 30), abs_tol=0.01)
+        floor_pass(True)
 
-    start = len(clips)
-    begin_flight()
-    write(clock + 104, "f", 80.)
-    sample(164.)
-    write(clock + 104, "f", 1.)
-    peak = elevation()
-    assert math.isclose(peak, 1000. / 67 * (52 + 52 * 51 / 30), abs_tol=0.01), peak
-    tick(True)
-    assert clips[-1] == 107
-    for _ in range(5):
+    def begin_dive():
+        write(status + 84, "I", 0)
+        begin_flight()
+        write(clock + 104, "f", 80.)
+        sample(164.)
+        write(clock + 104, "f", 1.)
+        peak = elevation()
+        assert math.isclose(peak, 1000. / 67 * (52 + 52 * 51 / 30), abs_tol=0.01), peak
         tick(True)
         assert clips[-1] == 107
-    tick(True)
-    assert clips[-1] == 108 and elevation() == peak
+        for i in range(5):
+            tick(i == 0)
+            floor_pass(True)
+            assert clips[-1] == 107
+        tick()
+        assert clips[-1] == 108 and elevation() == peak
+        patch(0x49C68, lambda *_: 0)
+        sample(44.)
+        assert elevation() == peak
+        return peak
+
+    def forward():
+        return struct.unpack("<f", cpu.mem_read(status + 72, 4))[0]
+
+    start = len(clips)
+    peak = begin_dive()
+    z = forward()
+    patch(0x49C68, lambda *_: 1)
+    sample(45.)
+    assert forward() == z and 0. < elevation() < peak
     patch(0x49C68, lambda *_: 0)
-    sample(44.)
-    assert elevation() == peak
-    for frame in range(45, 65):
+    for frame in range(46, 65):
         sample(float(frame))
     assert clips[-1] == 109 and elevation() == 0., (clips, elevation())
+    assert math.isclose(forward() - z, 760., abs_tol=0.01), forward() - z
+    floor_pass(False)
     tick(True)
     assert clips[-1] == 51
     if paths:
         assert clips[start:] == paths[65]
     tick(True)
 
-    begin_flight()
-    write(actor + 29664, "2B", 10, 7)
-    write(status + 417, "B", 0)
-    tick()
-    assert clips[-1] == 131
-    for _ in range(20):
+    def react(reaction, slot):
+        write(status + 942, "H", reaction)
+        dispatch = {14: 0x9E724, 15: 0x9E724, 20: 0x9E83C, 21: 0x9E83C}.get(slot, 0x9A828)
+        assert game.run(dispatch, actor) == 1 and action() == (10, slot), action()
+        game.run(0x9D67C, actor)
         tick()
-        if clips[-1] == 133:
-            break
+
+    for reaction, slot, expected in ((2, 0, 60), (3, 7, 61), (3, 14, 61), (3, 20, 61)):
+        react(reaction, slot)
+        assert clips[-1] == expected
+        tick(True)
+        assert action()[0] == 0 and game.run(0x82538, actor, 0) == 1
+
+    def air_hit(reaction, slot, step):
+        begin_flight()
+        write(status + 68, "f", 120.)
+        react(reaction, slot)
+        assert clips[-1] == 131
+        write(clock + 104, "f", step)
+        for frame in range(step, 7, step):
+            tick()
+            # At half-tick resolution the last ten units are gone at frame 5.
+            floor_pass(frame <= 4)
+            if frame % 2 == 0:
+                assert elevation() == (70., 10., 0.)[frame // 2 - 1], (step, frame, elevation())
+        write(clock + 104, "f", 1.)
+        assert clips[-1] == 133
+        tick(True)
+
+    for reaction, slot, step in ((2, 1, 1), (3, 8, 2), (3, 8, 6), (3, 15, 2), (3, 21, 2)):
+        air_hit(reaction, slot, step)
+        assert clips[-1] == 70
+        tick(True)
+        assert clips[-1] == 70
+        tick()
+        assert clips[-1] == 71
+        tick(True)
+        assert action()[0] == 0 and game.run(0x82538, actor, 0) == 1
+    peak = begin_dive()
+    z = forward()
+    write(clock + 104, "f", 2.)
+    sample(46.)
+    assert math.isclose(forward() - z, 80., abs_tol=0.01)
+    react(3, 8)
+    write(clock + 104, "f", 6.)
+    tick()
+    assert math.isclose(elevation(), peak * 0.6 - 3 * 0.02 - 30., abs_tol=0.01), elevation()
+    assert math.isclose(forward() - z, 320., abs_tol=0.01)
+    write(clock + 104, "f", 40.)
+    tick()
     assert clips[-1] == 133 and elevation() == 0.
+    assert math.isclose(forward() - z, 720., abs_tol=0.01), forward() - z
+    write(clock + 104, "f", 1.)
     tick(True)
-    assert clips[-1] == 70
     tick(True)
-    assert clips[-1] == 71
-    print("GU ascent, hover, dive and air stagger verified")
+    tick()
+    tick(True)
+    print("GU floor pass, all ground/air staggers, 30 Hz fall and interrupted dive inertia verified")
 
     for part in (2, 3):
         for count in range(1, 5):
@@ -1300,6 +1646,41 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
             intact = {40, 41} if part == 2 else {34, 35}
             assert visible.keys() & (tips | intact) == (tips if count >= 4 else intact)
     print("GU normal, rage, collapse, wait and awakened body draws, wing membranes and both tip breaks verified")
+
+    def reports():
+        return cpu.mem_read(status + 23742, 1)[0] & 0x3E
+
+    assert reports() == 0x18, reports()
+    # Route an actual snapshot to a fresh test set with no local stagger
+    # history. GU's reward flags must stay clear on the viewing peer.
+    with MonsterLink(game, actor) as link, link.snapshots():
+        tick()
+        snapshot = bytearray(link.sent[-1])
+        other = game.half(status + 438) ^ 0x4000
+        write(status + 438, "H", other)
+        struct.pack_into("<H", snapshot, 12, other)
+        saved = bytes(cpu.mem_read(status + 23742, 1))
+        write(status + 23742, "B", 0)
+        link.owned(False)
+        enter(130)
+        skin.check(game, actor, 0)
+        link.receive(bytes(snapshot))
+        tick()
+        skin.check(game, actor, 2, wing_a=True, wing_b=True)
+        assert reports() == 0
+        cpu.mem_write(status + 23742, saved)
+    enter(130)
+    for part, mask in ((0, 2), (1, 4), (5, 32)):
+        before = reports()
+        game.run(0x99DB8, actor, part, 1)
+        tick()
+        assert reports() == before
+        game.run(0x99DB8, actor, part, 1)
+        tick()
+        assert reports() == before | mask
+    tick()
+    assert reports() == 0x3E
+    print("GU all five native part-break reward flags at the EMD thresholds verified")
 
     # Supply the scene services around native damage settlement and corpse creation.
     for address in (
@@ -1344,6 +1725,15 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     patch(0x31B6E0, lambda *_: point)
     # GU reaction initialization supplies the three native countdowns.
     initialize_ailments(game, actor)
+    air_hit(5, 37, 1)
+    assert action()[0] == 0 and game.run(0x9A34C, actor) == 2
+    react(5, 31)
+    assert clips[-1] == 76 and not cpu.mem_read(status + 24073, 1)[0] & 4
+    write(status + 24076, "f", 0.)
+    tick()
+    tick(True)
+    assert action()[0] == 0 and clips[-1] == 62
+    print("GU queued paralysis enters 10:37 in flight, then 10:31 after landing and returns to EMC")
     for slot, duration, expected in (
         (29, 2400., [38, 34, 37, 62]),
         (31, 600., [76, 62]),
@@ -1427,10 +1817,6 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     game.run(0x99DB8, actor, 7, 0)
     threshold = game.half(status + 1044)
     assert threshold > 0
-    param = game.alloc(32)
-    write(param + 12, "f", 1.)
-    patch(0xBAAAC, lambda *_: param)
-    patch(0x76AFC, lambda *_: 0)
 
     def part_hit(channel, damage):
         write(status + 1092, "B", 1)
@@ -1444,11 +1830,21 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     assert game.half(status + 1044) == threshold
     assert game.half(status + 948) & 1 == 0
     skin.check(game, actor, 2, wing_a=True, wing_b=True)
-    part_hit(1, threshold)
+    part_hit(1, threshold - 1)
+    tick()
+    assert game.half(status + 1044) == 1 and game.half(status + 948) & 1 == 0
+    part_hit(1, 1)
+    assert action() == (10, 114) and (cpu.mem_read(status + 23755, 1)[0] >> 3) & 7 == 7
     tick()
     assert game.half(status + 948) & 1 == 1
     skin.check(game, actor, 2, wing_a=True, wing_b=True, severed=True)
     assert cpu.mem_read(child + 5239, 1) == b"\x3b"
+    assert clips[-1] == 65, clips[-3:]
+    write(status + 23755, "B", 0)  # Later hits cannot change the selected track.
+    tick(True)
+    assert clips[-1] == 83
+    tick(True)
+    assert action()[0] == 0 and game.run(0x82538, actor, 0) == 1
 
     option = member(arc, rf"enemy\em_option\mot\{TAG}_option")
     slot = struct.unpack_from("<I", option, 12)[0]
@@ -1490,36 +1886,70 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert game.run(0x319318, tail_point, out, qty) == 1
         assert game.half(out) == expected and cpu.mem_read(qty, 1) == b"\1"
     patch(0x31B6E0, lambda *_: point)
-    print("GU typed cutting threshold, independent tail landing and all native tail carve rolls verified")
-    # Restore the actual action request for the separate death settlement below.
-    cpu.hook_del(game.traps.pop(0x76AFC))
+    print("GU cutting threshold, 10:114 -> 65/83 -> EMC, independent tail landing and native carve rolls verified")
 
     # GU's readers above use synthetic streams. Sound resources use the real
     # scene resource manager, which is outside this collision/settlement replay.
     game.put(0x2126A64, 0)
-    begin_flight()
+    peak = begin_dive()
+    z = forward()
     write(status + 1092, "B", 1)
-    game.run(0x9D6F8, actor, 0, 2000, 0)
+    damage = game.run(0x9D6F8, actor, 0, 2000, 0)
+    assert damage >= game.get(status + 880), (damage, struct.unpack("<f", cpu.mem_read(status + 904, 4)))
     game.run(0x97DDC, actor)
     assert game.get(status + 880) == 0
     game.run(0x9D67C, actor)
-    assert action() == (11, 0), action()
+    assert action() == (11, 1), action()
     assert game.half(QUEST + 242) == 0
     tick()
     assert clips[-1] == 131 and not carve_calls, (clips, carve_calls)
     tick(True)
     assert clips[-1] == 132
+    write(clock + 104, "f", 2.)
+    tick()
+    assert math.isclose(elevation(), 0.9 * peak, abs_tol=0.01)
+    assert math.isclose(forward() - z, 80., abs_tol=0.01)
+    write(clock + 104, "f", 1.)
     for _ in range(20):
         tick()
         if clips[-1] == 133:
             break
     assert clips[-1] == 133 and elevation() == 0.
+    floor_pass(False)
     sample(50.)
     assert clips[-1] == 134 and not carve_calls
     tick(True)
+    tick(True)
     assert carve_calls == [True] and game.half(point + 78) == 3
     assert game.get(status + 23864) == 7
-    print("GU airborne death, one quest credit and one three-use corpse carve verified")
+    # A guest may receive 11:1 without simulating takeoff. GU's end-of-track
+    # callback runs only on the owner, but each console needs a body point.
+    for owner, air in ((True, False), (False, False), (False, True)):
+        write(actor + 29728, "B", int(owner))
+        carve_calls.clear()
+        write(status + 438, "H", game.half(status + 438) + 1)
+        write(status + 23864, "i", -1)
+        write(point + 78, "H", 0)
+        write(actor + 29664, "2B", 11, int(air))
+        write(status + 417, "B", 1)
+        write(status + 68, "f", 120. if air else 0.)
+        tick()
+        assert clips[-1] == (131 if air else 68)
+        if air:
+            tick(True)
+            assert clips[-1] == 132
+            for _ in range(6):
+                tick()
+            assert clips[-1] == 133
+            sample(50.)
+            assert clips[-1] == 134
+        assert not carve_calls
+        tick(True)
+        tick(True)
+        assert carve_calls == [True] and game.half(point + 78) == 3
+        assert game.get(status + 23864) == 7 and game.half(QUEST + 242) == 0
+    print("GU owner and guest ground/air death, single quest credit and one three-use body point per peer verified")
+    print(f"GU all {len(played)} requested clips have frames in the packaged pose LMT")
 
 
 if __name__ == "__main__":

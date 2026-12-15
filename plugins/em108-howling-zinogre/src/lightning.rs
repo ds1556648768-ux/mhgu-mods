@@ -25,9 +25,12 @@ struct State {
     area: u8,
     flags: u8,
     special: bool,
+    charging: bool,
+    phase_estimated: bool,
     fans: Vec<Fan>,
     bugs: thunderbugs::Swarm,
     bug_yaw: Option<(u16, u16)>,
+    next_pair: Option<u32>,
     storm: Storm,
     guard_clocks: Vec<f32>,
     pulses: Vec<([f32; 3], f32)>,
@@ -79,11 +82,14 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
                 area: ctx.character().area(),
                 flags: 0,
                 special: false,
+                charging: false,
+                phase_estimated: false,
                 aftershock: None,
                 landing_wave: None,
                 fans: Vec::new(),
                 bugs: Default::default(),
                 bug_yaw: None,
+                next_pair: None,
                 storm: Storm::default(),
                 guard_clocks: Vec::new(),
                 pulses: Vec::new(),
@@ -112,6 +118,7 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
             s.fans.clear();
             s.bugs = Default::default();
             s.bug_yaw = None;
+            s.next_pair = None;
             s.aftershock = None;
             s.landing_wave = None;
             s.storm = Storm::default();
@@ -203,52 +210,89 @@ pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hit: &mhgu_sdk::monster::h
 const HP_GATES: [f32; 4] = port::EMD[46].floats;
 const GUARD_RANGE: f32 = port::EMD[182].floats[1];
 
-pub fn phase(ctx: &MonsterContext<'_>) -> bool {
-    if ctx.kind() != port::SPECIES {
-        return false;
-    }
-    let (hp, max) = ctx.health();
-    if hp == 0 || max == 0 {
-        return false;
-    }
-
-    state(ctx, |s| {
-        for (bit, &limit) in [1, 2, 4].into_iter().zip(&HP_GATES) {
-            if (hp as f32) < max as f32 * limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
-                s.flags |= bit;
-                return true;
-            }
-        }
-        false
-    })
-    .unwrap_or(false)
+// Decide before CB330 serializes 3:15. Do not consume the gate until the
+// action actually enters, and keep a skipped action skipped on guest ticks.
+#[derive(Clone, Copy)]
+pub(super) struct Charge {
+    pub flags: u8,
+    pub special: bool,
+    pub perform: bool,
 }
 
-// GU does not transfer the Vita gate bits. Only the first observation of a
-// late-joining guest needs an estimate. Once following the actor, observe the
-// received 3:15 entries and wait for their actual phase marker.
-fn seed_guest_phase(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
+fn decide(ctx: &MonsterContext<'_>, s: &State, select: bool) -> Charge {
     let (hp, max) = ctx.health();
-    if hp == 0 || max == 0 || port::source_action(ctx.current_action()) == Some((0, 18)) {
-        return;
+    let mut choice = Charge {
+        flags: s.flags,
+        special: s.special,
+        perform: false,
+    };
+    if select && ctx.kind() == port::SPECIES && hp > 0 && max > 0 {
+        for (bit, &limit) in [1, 2, 4].into_iter().zip(&HP_GATES) {
+            if (hp as f32) < max as f32 * limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
+                choice.flags |= bit;
+                choice.perform = true;
+                break;
+            }
+        }
     }
-    let below = |limit: f32| (hp as f32) < max as f32 * limit;
-    if !below(HP_GATES[0]) {
-        return;
-    }
-    let charging = clip == Some(177);
-    let special = below(HP_GATES[1]);
-    if !charging || special {
-        state(ctx, |s| s.flags |= 1);
-    }
-    if special && !charging {
-        state(ctx, |s| {
-            s.flags |= 2;
-            s.special = true;
+    choice
+}
+
+pub(super) fn preview_charge(ctx: &MonsterContext<'_>, select: bool) -> Option<Charge> {
+    state(ctx, |s| decide(ctx, s, select))
+}
+
+pub(super) fn enter_charge(ctx: &mut MonsterContext<'_>, select: bool, received: Option<Charge>) {
+    let zones = state(ctx, |s| {
+        // With no action payload a late observer has only HP to go on.
+        // Never guess a phase for a tagged entry or during the opening.
+        let was_special = s.special;
+        if received.is_none()
+            && s.active_frames == 0
+            && !ctx.locally_owned()
+            && port::source_action(ctx.current_action()) != Some((0, 18))
+        {
+            let (hp, max) = ctx.health();
+            let below = |n: usize| hp > 0 && (hp as f32) < max as f32 * HP_GATES[n];
+            if below(0) && (!select || below(1)) {
+                s.flags |= 1;
+                s.phase_estimated = true;
+            }
+            if below(1) && !select {
+                s.flags |= 2;
+                s.special = true;
+            }
+        }
+        let choice = received.unwrap_or_else(|| decide(ctx, s, select));
+        // A snapshot of HP can arrive before the action that establishes
+        // whether 314 actually ran. Only estimated gates can be rolled back.
+        if received.is_some() && s.phase_estimated {
+            s.phase_estimated = false;
+            s.flags = choice.flags;
+            s.special = choice.special;
+        } else {
+            s.flags |= choice.flags;
+            s.special |= choice.special;
+        }
+        s.charging = choice.perform;
+        if s.special == was_special {
+            return None;
+        }
+        if s.special {
             s.guard_clocks.push(0.);
-        });
-        ctx.select_alternate_zones(7, true);
+        } else {
+            s.guard_clocks.clear();
+            s.pulses.clear();
+        }
+        Some(s.special)
+    });
+    if let Some(alternate) = zones.flatten() {
+        ctx.select_alternate_zones(7, alternate);
     }
+}
+
+pub(super) fn charging(ctx: &MonsterContext<'_>) -> bool {
+    state(ctx, |s| s.charging).unwrap_or(false)
 }
 
 pub const fn telegraph_marker(f: u32) -> bool {
@@ -524,9 +568,6 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
     }) else {
         return;
     };
-    if active_frames == 1 && !ctx.locally_owned() {
-        seed_guest_phase(ctx, clip);
-    }
     aura(ctx, clip, delta);
     let Some((mut storm, mut fans, mut guards, mut pulses)) = state(ctx, |s| {
         let detected = ctx.detected_hunters();

@@ -36,9 +36,9 @@ pub const REAR_UP: &[MotionSegment<'static>] = &[MotionSegment {
     markers: &[0, 40, 56, 112, 194],
     ..clip(54)
 }];
+pub const SMALL_FLINCH: &[MotionSegment<'static>] = clips![60];
 pub const FLINCH: &[MotionSegment<'static>] = clips![61];
-pub const LEFT_DOWN: &[MotionSegment<'static>] = clips![69, 70, 71];
-pub const RIGHT_DOWN: &[MotionSegment<'static>] = clips![74, 75, 72];
+pub const SEVER: &[MotionSegment<'static>] = clips![65, 83];
 
 const BASE: u8 = 131;
 const SINGLE: u8 = 211;
@@ -114,7 +114,6 @@ pub fn sequence(slot: u8) -> &'static [MotionSegment<'static>] {
                 ]
             }
         }
-        17 | 40 => clips![119, 120],
         19 => clips![124, 51],
         21 => const { &[until(117, port::EMD[117].shorts[2] as u32), clip(117)] },
         20 | 22 => const { &[until(118, port::EMD[117].shorts[2] as u32), clip(118)] },
@@ -128,7 +127,6 @@ pub fn sequence(slot: u8) -> &'static [MotionSegment<'static>] {
         33 => clips![138],
         34 => const { &[clip(16), until(155, 48), clip(156), clip(157), clip(22)] },
         35 => clips![158],
-        36 => clips![16, 142, 143, 144, 22],
         37 => clips![16, 140, 140, 140, 22],
         39 => clips![163, 163, 163, 51],
         60 | 64 => clips![165],
@@ -149,7 +147,8 @@ pub fn pivots(index: u16) -> [MotionSegment<'static>; 6] {
 
 #[derive(Default)]
 pub struct Motion {
-    pub hold: f32,
+    pub ended_for: Option<f32>,
+    segments_started: usize,
     pub elapsed: f32,
     pub charge_elapsed: f32,
     pub previous_sample: f32,
@@ -160,6 +159,56 @@ pub struct Motion {
     stop_requested: bool,
     approach_position: Option<[f32; 3]>,
     pub second_pivot: bool,
+}
+
+// GU invokes the final callback only on the current owner. A replica can
+// receive the only end pulse, then become owner before the next action.
+// Count sequence entries, since the last two clips may be identical (117/118).
+pub(super) fn play(
+    ctx: &mut MonsterContext<'_>,
+    segments: &[MotionSegment<'_>],
+    mut begin: impl FnMut(&MonsterContext<'_>, u16) -> f32,
+    marker: impl FnMut(&mut MonsterContext<'_>, u16, u32, f32),
+    complete: impl FnOnce(&mut MonsterContext<'_>),
+) {
+    let mut completed = false;
+    ctx.tick_motion_sequence_with(
+        0,
+        segments,
+        |ctx, clip| {
+            with_state(ctx, |s| s.motion.segments_started += 1);
+            begin(ctx, clip)
+        },
+        marker,
+        |_| completed = true,
+    );
+    if !ctx.locally_owned() || segments.is_empty() {
+        return;
+    }
+    // GU can restore an already running motion without replaying its entry.
+    // Respect its native callback in that case too.
+    with_state(ctx, |s| {
+        let m = &mut s.motion;
+        completed |= m.segments_started == segments.len() && m.ended_for.is_some();
+        if completed {
+            m.segments_started = 0;
+        }
+    });
+    if completed {
+        complete(ctx);
+    }
+}
+
+// A terminal sample can be reported only once. Count the hold from that
+// edge and reset it on each begin, including repeated clips.
+pub fn after_end(ctx: &MonsterContext<'_>, clip: u16, ticks: i16) -> u32 {
+    let ready = with_state(ctx, |s| {
+        s.audio.clip == clip
+            && s.motion
+                .ended_for
+                .is_some_and(|t| t >= 2. * f32::from(ticks))
+    });
+    if ready { 0 } else { u32::MAX - 1 }
 }
 
 pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
@@ -191,11 +240,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
             motion.elapsed = 0.;
             motion.approach_ready = false;
         }
-        motion.hold = match clip {
-            119 => f32::from(port::EMD[119].shorts[0]) * if slot == Some(40) { 4. } else { 2. },
-            143 => 6.,
-            _ => 0.,
-        };
+        motion.ended_for = None;
     });
     // 81695980 falls back to the previous exit blend. 817315F8 consumes
     // half that many ticks, with one extra tick when blending is enabled.

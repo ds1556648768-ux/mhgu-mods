@@ -107,6 +107,9 @@ pub(super) fn tick(
     opening: bool,
     phase_turn: Option<u16>,
 ) {
+    if clip == 193 {
+        crate::lightning::thunderbugs::pairs(ctx, start);
+    }
     let track = match clip {
         173 | 195 => &AIR_TRACK,
         156 => &SPIN_156_TRACK,

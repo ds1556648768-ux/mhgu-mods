@@ -10,7 +10,7 @@ use mhgu_sdk::{
 };
 
 pub struct Ball {
-    contact: Option<u32>,
+    pub(super) contact: Option<u32>,
     launch: [f32; 3],
     angles: [u16; 3],
     velocity: [f32; 2],
@@ -83,17 +83,13 @@ impl Ball {
                 offset: [0.; 2],
                 effect,
             };
-            if ball.advance(ctx, elapsed, false) {
-                crate::with_state(ctx, |s| s.balls.push(ball));
+            if ball.update(ctx, elapsed) {
+                crate::with_state(ctx, |s| s.attacks.balls.push(ball));
             }
         }
     }
 
     pub fn update(&mut self, ctx: &mut MonsterContext<'_>, frames: f32) -> bool {
-        self.advance(ctx, frames, true)
-    }
-
-    fn advance(&mut self, ctx: &mut MonsterContext<'_>, frames: f32, swept: bool) -> bool {
         self.age += frames;
         let due = (self.age * 0.5) as u32 + 1;
         let (p_sin, p_cos) = Angle::from_units(self.angles[0]).sin_cos();
@@ -132,11 +128,7 @@ impl Ball {
                 }
                 return false;
             }
-            if let Some(id) = self.contact
-                && !(swept && ctx.sustain_world_attack_swept(id, position))
-            {
-                ctx.sustain_world_attack(id, position);
-            }
+            crate::combat::move_sphere(ctx, self.contact, position, self.ticks == 1);
             if let Some(effect) = &self.effect {
                 let spin = self.ticks.wrapping_mul(1820);
                 effect.move_to(position, [self.angles[0], self.angles[1], spin]);

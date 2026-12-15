@@ -23,6 +23,18 @@ def orb_position(frame):
     return (0., -155 * math.sin(angle) * n - 5.1 * n * (n + 1) / 2, 155 * math.cos(angle) * n)
 
 
+def bolt_position(row, tick):
+    # 8276AC34 / 8276AC84, with the launcher's yaw set to zero.
+    keys = [(0, 0., 0.), (3, 0., 500.), (8, 500., 300.), (20, 1000., 1800.)]
+    for (a, x0, z0), (b, x1, z1) in zip(keys, keys[1:]):
+        if tick <= b:
+            t = (tick - a) / (b - a)
+            x, z = x0 + (x1 - x0) * t, z0 + (z1 - z0) * t
+            x = -x if row % 2 else x
+            return {2: (z, 0., -x), 4: (-z, 0., x), 6: (-x, 0., -z)}[row & ~1]
+    raise ValueError(tick)
+
+
 def verify(emd):
     cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
     cpu.mem_map(0x1000000, 0x90000)
@@ -261,6 +273,22 @@ def verify(emd):
     for i, species in enumerate((95, 85)):
         ptr = struct.unpack_from("<I", emd, directory + 192 * species + 176)[0]
         write(rows + 8000 * i, emd[ptr:ptr + 8000])
+    # The actual entry is the Thumb push at 81D4DC3C. A range test
+    # around 1167 selects non-contiguous motion IDs for the fixed speed.
+    write(descriptor + 176, struct.pack("<I", rows))
+    write(ACTOR, bytes(4096))
+    field(3, "B", 95)
+    hp = 400
+    for enraged, awake, speed in ((0, 0, 1.2), (1, 0, 1.4), (0, 1, 1.3), (1, 1, 1.5)):
+        field(2726, "B", enraged)
+        field(3271, "B", awake)
+        for clip in range(200):
+            field(812, "H", 1000 + clip)
+            run(0x81D4DC3C)
+            actual, = struct.unpack("<f", read(ACTOR + 2848, 4))
+            expected = 1. if clip in (143, 165, 166, 168) else speed
+            assert math.isclose(actual, expected, abs_tol=0.0001), (enraged, awake, clip, actual)
+    print("Vita 81D4DC3C: 800 phase/clip speeds, fixed 143/165/166/168 and accelerated 167 verified")
     hook(0x81D935DC, lambda: ret(rows + reg(r2) * 40))
     hook(0x81D93538, lambda: ret(rows + 8000 + reg(r2) * 40))
     # Run 3:15 with the actual turn, distance and crossing gates. There
@@ -340,6 +368,77 @@ def verify(emd):
     # 30 after it requests the chosen slot via 81D61ACE.
     write(common, struct.pack("<I", common + 64))  # No effect attachment rows.
     reaction_hooks = [hook(addr, ret) for addr in (0x8113E368, 0x8113DE6E, 0x816A444C, 0x8122064A)]
+    # The flight flag changes on entering 106, before lift at sample 30.
+    # Exercise the real movement integrator before the path tests stub it.
+    write(ACTOR, bytes(4096))
+    field(3, "B", 95)
+    field(20, "BB", 65, 3)
+    field(2848, "f", 1.)
+    motions.clear()
+    run(0x81D5341E)
+    assert motions == [106] and read(ACTOR + 1040, 1) == b"\x02"
+    assert word(ACTOR + 176) == 0
+    for slot, expected in ((0, [60]), (1, [61]), (8, [131, 133, 70, 71])):
+        write(ACTOR, bytes(4096))
+        field(3, "B", 95)
+        field(20, "BB", slot, 4)
+        field(2848, "f", 1.)
+        motions.clear()
+        actions.clear()
+        if slot == 8:
+            field(176, "f", 120.)
+            field(1040, "B", 2)
+        run(0x81D55F80)
+        if slot == 8:
+            assert word(ACTOR + 8) == 1
+            for y in (70., 10., 0.):
+                run(0x81D55F80)
+                assert struct.unpack("<f", read(ACTOR + 176, 4))[0] == y
+                assert read(ACTOR + 1040, 1)[0] == (2 if y else 0)
+        for _ in range(6):
+            if actions:
+                break
+            run(0x81D55F80)
+        assert motions == expected and actions == [(0, 1)], (slot, motions, actions)
+    print("Vita 3:65 enters flight before lift, 4:0/1 flinches and 4:8 fall, landing and recovery verified")
+    # 81D5097E has already set local forward and downward velocity on
+    # entering 108. Both fall handlers retain a faster descent than EMD 131.
+    for address in (0x816A44BE, 0x816A12B0):
+        reaction_hooks.append(hook(address, ret))
+    for handler, slot, group in ((0x81D55F80, 8, 4), (0x81D56BC2, 2, 5)):
+        write(ACTOR, bytes(4096))
+        field(3, "B", 95)
+        field(20, "BB", slot, group)
+        field(1040, "B", 2)
+        field(176, "f", 350.)
+        field(1132, "2f", -120., 80.)
+        motions.clear()
+        run(handler)
+        assert motions == [131]
+        if group == 5:
+            run(handler)
+            assert motions[-1] == 132
+        for i, y in enumerate((230., 100., 0.), 1):
+            run(handler)
+            actual = struct.unpack("<3f", read(ACTOR + 172, 12))
+            assert math.dist(actual, (0., y, i * 80.)) < 0.01, (group, actual)
+        assert motions[-1] == 133 and not read(ACTOR + 1040, 1)[0]
+    print("Vita 4:8 and 5:2 retain dive velocity until ground impact")
+    # 81D61ACE invokes 81D4E212 for 4:3. The group-4 handler then owns
+    # both the sever reaction and the separate 4:4 recovery.
+    motions.clear()
+    actions.clear()
+    for slot, following in ((3, (4, 4)), (4, (0, 1))):
+        field(5, "B", 0)
+        field(20, "BB", slot, 4)
+        run(0x81D55F80)
+        run(0x81D55F80)
+        assert actions[-1] == following
+    assert motions == [65, 83], motions
+    print("Vita 4:3 -> 4:4 sever reaction, 65 -> 83 -> idle verified")
+    write(ACTOR, bytes(4096))
+    field(3, "B", 95)
+    field(16, "B", 1)
     reaction_hooks.append(hook(0x81D4EA48, lambda: put(arm.UC_ARM_REG_PC, STOP | 1)))
     for x, slot, expected in ((None, 51, [76, 62]), (-500., 52, [76, 74, 72]), (500., 53, [76, 69, 71])):
         actions.clear()
@@ -436,6 +535,22 @@ def verify(emd):
                 expected = expected + [87] * 4 + [42] * (4 if tick >= 5 else 0)
             assert sorted(draws) == sorted(expected), (hex(fn), tick, draws)
     print("Vita 81FF6B00 / 81FF6E36: both normal discharge controllers verified")
+
+    # Preserve the retail path interpolator, mirror, rotation and despawn.
+    hook(0x81FF69B6, ret)
+    for row in range(2, 8):
+        write(shell, bytes(512))
+        write(shell + 6, struct.pack("<H", row))
+        write(shell + 15, b"\1")
+        write(shell + 172, struct.pack("<I", ACTOR))
+        for tick in range(21):
+            run(0x81E5A476, shell)
+            pos = struct.unpack("<3f", read(shell + 56, 12))
+            assert math.dist(pos, bolt_position(row, tick)) < 0.01, (row, tick, pos)
+            assert read(shell + 15, 1)[0] == 1
+        run(0x81E5A476, shell)
+        assert not read(shell + 15, 1)[0]
+    print("Vita 81E5A476: six ground bolt paths, 21 centers each and retirement verified")
 
     # 81E6CD00 is the real shell scheduler. Supply an empty field and stop
     # at the successor allocation, before it can touch any global pool.

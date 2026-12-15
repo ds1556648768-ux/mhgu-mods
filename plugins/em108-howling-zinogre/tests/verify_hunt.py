@@ -25,6 +25,7 @@ from verify_identity import (
     initialize_ailments,
     load_attack_shapes,
     member,
+    observe_monster_audio,
     verify_defense,
 )
 
@@ -437,26 +438,7 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, re
         )
 
     g.cpu.hook_add(UC_HOOK_CODE, credit, begin=0x3A75C8, end=0x3A75C8)
-    # Observe monster-owned requests at the native queue boundary; the sound
-    # banks are resident in this scene, and the animation clock is controllable.
-    audio = []
-    banks = {name: g.alloc(128) for name in ("base", "plus")}
-    for res in banks.values():
-        g.put(res + 80, 1)
-    load = g.alloc(4)
-    g.put(g.get(g.get(0x2126A64)) + 48, load)
-    g.stub(
-        load, lambda _, kind, path, mode: banks.get(g.string(path).split("\\")[-1], 0)
-    )
-    g.stub(0xB68280, lambda *_: 1)
-
-    def queue(_, group, resource, cue):
-        owner = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
-        assert group == 8 and owner == actor
-        audio.append((resource, cue - 4096))
-
-    g.stub(0x4EEAA4, queue)
-
+    audio, banks = observe_monster_audio(g, actor)
     animation = []
 
     def play(a, clip, *_):

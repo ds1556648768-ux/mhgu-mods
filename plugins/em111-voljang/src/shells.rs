@@ -36,6 +36,22 @@ pub fn clear(ctx: &mut MonsterContext<'_>) {
     }
 }
 
+// The beam occupies a GU contact even on frames without a Vita shell tick.
+// A cut must retire both a live beam and a spawn still waiting for that tick.
+pub fn stop_beam(ctx: &MonsterContext<'_>) {
+    let mut engine = with_state(ctx, |s| core::mem::take(&mut s.shells));
+    engine.pending.retain(|a| a.id != 59);
+    engine.live.retain_mut(|s| {
+        if s.args.id != 59 {
+            return true;
+        }
+        s.cancel(ctx);
+        emit_world(ctx, FX_1310_68, s.beam_start(ctx), s.args.yaw);
+        false
+    });
+    with_state(ctx, |s| s.shells = engine);
+}
+
 pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, frames: f32) {
     let mut engine = with_state(ctx, |s| core::mem::take(&mut s.shells));
     engine.fraction += frames * 0.5;
@@ -63,14 +79,14 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, frames: f32)
     // Re-arm swept flame beam (SDT 59) before every 60 Hz GU collision pass so
     // `world.rs` never collapses the P->Q capsule to a sphere at Q on odd frames.
     for shell in &mut engine.live {
-        if let Some(reach) = shell.beam_reach
+        if shell.args.id == 59
             && let Some(handle) = shell.contact
         {
             shell.pose(ctx);
             let a = &shell.args;
-            let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.character().scale()[0]));
+            let reach = (shell.age.saturating_sub(2) as f32 * 240.).min(3500.);
             let q = add(a.pos, forward_vec(a.yaw, reach));
-            ctx.sustain_world_attack(handle, p);
+            ctx.sustain_world_attack(handle, shell.beam_start(ctx));
             ctx.sustain_world_attack_swept(handle, q);
         }
     }
@@ -275,7 +291,6 @@ struct Shell {
     gravity: f32,
     end: u32,
     contact: Option<u32>,
-    beam_reach: Option<f32>,
     effect: Option<Effect>,
     shadow: Option<Effect>,
     children: ChildClock,
@@ -292,7 +307,6 @@ impl Shell {
             gravity,
             end: 0,
             contact: None,
-            beam_reach: None,
             effect: None,
             shadow: None,
             children: ChildClock::default(),
@@ -419,23 +433,18 @@ impl Shell {
         }
         self.velocity[1] += self.gravity;
         a.pos = add(a.pos, self.velocity);
-        if let Some(handle) = self.contact {
+        // Preserve every step of the parabola across a slow scene frame.
+        if let Some(handle) = self.contact
+            && !ctx.sustain_world_attack_swept(handle, a.pos)
+        {
             ctx.sustain_world_attack(handle, a.pos);
         }
         true
     }
 
-    fn beam(&mut self, ctx: &MonsterContext<'_>, clip: u16, sample: f32) -> bool {
+    fn beam_start(&self, ctx: &MonsterContext<'_>) -> Point {
         let a = &self.args;
-        let p = add(a.pos, forward_vec(a.yaw, 250. * ctx.character().scale()[0]));
-        if !(clip == 80 || (clip == 81 && sample < 32.)) {
-            self.beam_reach = None;
-            emit_world(ctx, FX_1310_68, p, a.yaw);
-            return false;
-        }
-        let reach = ((self.age as f32 - 1.) * 240.).clamp(0., 3500.);
-        self.beam_reach = Some(reach);
-        true
+        add(a.pos, forward_vec(a.yaw, 250. * ctx.character().scale()[0]))
     }
 
     fn tick(
@@ -449,7 +458,7 @@ impl Shell {
         let t = self.age;
         let a = &self.args;
         let p = a.pos;
-        let extra = || with_state(ctx, |s| s.enraged_origin(ctx));
+        let extra = || with_state(ctx, |s| s.enraged);
         let play = |id| BASE.play_monster_at(ctx, id, p);
         let alive = match a.id {
             1..=4 | 68 => t + 1 < self.scaled(15),
@@ -583,7 +592,7 @@ impl Shell {
                 }
                 t < 10
             }
-            59 => self.beam(ctx, clip, sample),
+            59 => true, // Lifetime follows the 60 Hz clip, independent of shell age.
             74 => {
                 let hold = matches!(clip, 146 | 147);
                 if !hold && ctx.in_active_area() {

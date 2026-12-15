@@ -5,21 +5,32 @@ use mhgu_sdk::{monster::context::MonsterContext, particle::Anchor};
 // 81B42410 uses a continuous source tick. Advancing past a skipped visual
 // period submits one current particle instead of replaying stale particles.
 pub(super) fn aura(ctx: &MonsterContext<'_>, clip: Option<u16>, delta: f32) {
-    let Some((before, after, special)) = state(ctx, |s| {
+    let Some((before, after, special, flight)) = state(ctx, |s| {
         let before = s.aura_age;
         s.aura_age += delta;
         let after = s.aura_age;
         // Common period of the visual and audio layers, in GU frames.
-        s.aura_age %= 16560.;
-        (before, after, s.special)
+        s.aura_age %= 16560. * 11.;
+        (before, after, s.special, s.bugs.flight_position())
     }) else {
         return;
     };
-    if ctx.health().0 == 0 || clip == Some(182) {
+    if ctx.health().0 == 0 {
         return;
     }
     let due =
         |period: u32| (before / (2 * period) as f32) as u32 != (after / (2 * period) as f32) as u32;
+    // 81B35D7E uses a common 11-tick period for all live shells, including
+    // those still flying while the owner has disappeared into a jump.
+    if let Some(position) = flight
+        && due(11)
+        && ctx.in_active_area()
+    {
+        crate::sound::plus(ctx, 13, position);
+    }
+    if clip == Some(182) {
+        return;
+    }
     // 81B42410: program 243 discharges on two independent source clocks.
     for (period, cue) in [(23, 22), (24, 4)] {
         if due(period) {

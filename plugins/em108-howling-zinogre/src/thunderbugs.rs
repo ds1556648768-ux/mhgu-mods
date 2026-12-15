@@ -13,6 +13,13 @@ pub(super) struct Swarm {
     shots: Vec<Shot>,
     scatter: Vec<ScatterBug>,
     clouds: Vec<Cloud>,
+    launch_queued: bool,
+}
+
+impl Swarm {
+    pub(super) fn flight_position(&self) -> Option<[f32; 3]> {
+        self.shots.first().map(|shot| shot.position)
+    }
 }
 
 struct Shot {
@@ -31,15 +38,26 @@ struct Shot {
 }
 
 impl Shot {
-    fn advance(&mut self, ctx: &MonsterContext<'_>, delta: f32) -> bool {
+    fn advance(
+        &mut self,
+        ctx: &MonsterContext<'_>,
+        delta: f32,
+        impact: &mut Option<[f32; 3]>,
+    ) -> bool {
         self.remainder += delta;
         while self.remainder >= 2. {
-            if self.ticks_left == 0
-                || ctx
-                    .character()
-                    .floor_at(self.position)
-                    .is_some_and(|y| self.position[1] < y)
+            if self.ticks_left == 0 {
+                return false;
+            }
+            if ctx
+                .character()
+                .floor_at(self.position)
+                .is_some_and(|y| self.position[1] < y)
             {
+                // 81E19708 uses the pre-integration position. Discard old sounds on catch-up.
+                if self.remainder < 4. {
+                    impact.get_or_insert(self.position);
+                }
                 return false;
             }
             self.remainder -= 2.;
@@ -212,9 +230,11 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
         }
         return;
     }
+    bugs.launch_queued = false;
+    let mut impact = None;
     bugs.shots.retain_mut(|shot| {
         let before = shot.ticks;
-        if !shot.advance(ctx, delta) {
+        if !shot.advance(ctx, delta, &mut impact) {
             if let Some(id) = shot.contact {
                 ctx.cancel_world_attack(id);
             }
@@ -234,6 +254,11 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
         }
         true
     });
+    if let Some(position) = impact
+        && ctx.in_active_area()
+    {
+        crate::sound::plus(ctx, 14, position);
+    }
     bugs.scatter.retain_mut(|bug| {
         if !ctx.in_active_area() || !bug.advance(delta) {
             return false;
@@ -246,7 +271,36 @@ pub(crate) fn update(ctx: &mut MonsterContext<'_>) {
 
 pub(super) const fn marked(frame: u32) -> bool {
     matches!(frame, 0 | 26 | 60 | 64 | 72 | 88 | 168)
-        || (frame >= 60 && frame <= 90 && (frame - 60) % PAIR_INTERVAL as u32 == 0)
+}
+
+// 81B3FB88 first tests the tick start against [60, 90) (817333AA).
+// 81733142 then fires *all* markers crossed by that tick. The 2.5-frame
+// step cannot be represented by the integer pose marker track.
+pub(crate) fn pairs(ctx: &mut MonsterContext<'_>, first: u32) {
+    if ctx.entering_action() {
+        state(ctx, |s| s.next_pair = Some(60));
+        return;
+    }
+    let now = ctx.character().motion_sample();
+    if !now.is_finite() || now < 60. || ctx.health().0 == 0 {
+        return;
+    }
+    let Some(mut frame) = state(ctx, |s| s.next_pair).flatten() else {
+        return;
+    };
+    let speed = crate::combat::clip_speed(193);
+    let step = 2. * speed;
+    while frame <= 90 {
+        let tick_start = frame as f32 - (frame as f32 - first as f32) % step;
+        if tick_start > now {
+            break;
+        }
+        if (60.0..90.0).contains(&tick_start) {
+            launch_volley(ctx, 193, frame, (now - tick_start) / speed);
+        }
+        frame += PAIR_INTERVAL as u32;
+    }
+    state(ctx, |s| s.next_pair = (frame <= 90).then_some(frame));
 }
 
 pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
@@ -267,13 +321,12 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
         scatter(ctx, late);
         return;
     }
-    if !matches!(
-        (clip, frame),
-        (151, 72) | (156, 88) | (164, 64) | (193, 60..=90)
-    ) || clip == 193 && (frame - 60) % PAIR_INTERVAL as u32 != 0
-    {
-        return;
+    if matches!((clip, frame), (151, 72) | (156, 88) | (164, 64)) {
+        launch_volley(ctx, clip, frame, late);
     }
+}
+
+fn launch_volley(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     let yaw = state(ctx, |s| s.bug_yaw.filter(|(pose, _)| *pose == clip))
         .flatten()
         .map_or(ctx.yaw(), |(_, angle)| angle);
@@ -294,7 +347,17 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             + 150.;
     }
     let facing = ctx.yaw();
+    // Vita 818DC95A coalesces a source's identical requests within a tick.
+    if late < 2.
+        && ctx.in_active_area()
+        && state(ctx, |s| {
+            !core::mem::replace(&mut s.bugs.launch_queued, true)
+        }) == Some(true)
+    {
+        crate::sound::plus(ctx, 12, origin);
+    }
     let mut shots = Vec::new();
+    let mut impact = None;
     let mut launch = |position, offset: i32, speed, vertical, clockwise, ticks_left| {
         let heading = yaw.wrapping_add(offset as u16);
         if late >= 2. * f32::from(ticks_left) {
@@ -319,9 +382,9 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             turn_basis: [turn_sin, turn_cos],
             remainder: 0.,
         };
-        // Advance to the current pose *before* registering the contact or
-        // allocating an emitter. Expired/grounded shells leave no stale hit.
-        if !shot.advance(ctx, late) {
+        // 81E18C98 falls through to 81EC71DA and 81E19708 on the creation tick.
+        // Register only live shells, at the current center after catch-up.
+        if !shot.advance(ctx, late + 2., &mut impact) {
             return;
         }
         shot.contact = ctx.spawn_world_attack(&WorldAttack {
@@ -329,7 +392,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             position: shot.position,
             yaw: shot.heading,
             scale: port::shell_scale(port::ATTACK_FLYING_BUG),
-            elapsed: late,
+            elapsed: late + 2.,
             delay: 0.,
             damage_flags: 0,
         });
@@ -392,7 +455,7 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             }
         }
         193 => {
-            // 81B3FB88 emits two every EMD[193]+32 frames, for sixteen pairs.
+            // Keep the original pair index even when the frame-60 pair is skipped.
             let [_, dy, speed, _] = port::EMD[193].floats;
             let pair = ((frame - 60) / PAIR_INTERVAL as u32) as i32;
             for (degrees, vertical) in [(150 - 25 * pair, dy), (162 - 25 * pair, -dy)] {
@@ -401,6 +464,11 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
             }
         }
         _ => unreachable!(),
+    }
+    if let Some(position) = impact
+        && ctx.in_active_area()
+    {
+        crate::sound::plus(ctx, 14, position);
     }
     state(ctx, |s| s.bugs.shots.append(&mut shots));
 }

@@ -199,7 +199,8 @@ pub(super) fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: 
                 remainder: 0.,
                 handle: None,
             };
-            if drop.tick(ctx, late) {
+            // 81E1B136 dispatches 81E19116 on the creation tick.
+            if drop.tick(ctx, late + 2.) {
                 drop.handle = ctx.spawn_world_attack(&WorldAttack {
                     row: port::ATTACK_FALLING.0,
                     yaw: angle,
@@ -236,7 +237,10 @@ impl FallingBolt {
         for tick in 0..ticks {
             if self.wait > 0 {
                 self.wait -= 1;
-                continue;
+                // 81E19C36 integrates the first step as soon as the wait reaches zero.
+                if self.wait > 0 {
+                    continue;
+                }
             }
             self.position[1] += self.speed;
             self.speed += DROP.floats[2];

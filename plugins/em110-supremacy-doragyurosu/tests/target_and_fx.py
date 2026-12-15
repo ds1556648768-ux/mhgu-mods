@@ -179,6 +179,8 @@ def check_ground_hold(g, actor, emc, action, tick, clips):
 
 
 def check_target(g, native, actor, status, patch, tick, clips):
+    from monster_network import MonsterLink
+
     emc = (native / "enemy/em110_09/main.emc").read_bytes()
     group = struct.unpack_from("<I", emc, 20)[0]
     for slot in (0, 3):
@@ -269,10 +271,10 @@ def check_target(g, native, actor, status, patch, tick, clips):
     first_turn = len(clips)
     for end in (0xC000, 0x8000):
         for frame in range(70):
-            # Simulate a stale final sample, then a completion flag with a reset sample.
+            # The sole completion pulse can precede the end of the yaw step.
             g.cpu.mem_write(actor + 1280, struct.pack("<f", 68. if frame == 0 else 0.))
             previous = yaw()
-            tick(frame != 0)
+            tick(frame == 1)
             assert 0 < ((previous - yaw()) & 0xffff) <= 300, (frame, previous, yaw())
             if yaw() == end:
                 break
@@ -281,6 +283,42 @@ def check_target(g, native, actor, status, patch, tick, clips):
             assert action() == (3, 129) and clips[first_turn:] == [5]
     assert yaw() == 0x8000 and action() != (3, 129)
 
+    # A guest sees the hunter on the other side. It must keep the angle
+    # and the next request chosen before the controller started its turn.
+    with MonsterLink(g, actor) as link, link.snapshots():
+        g.put(status + 84, 0)
+        g.cpu.mem_write(hunters[1] + 4180, other)
+        position(0, 0., 0., -1500.)
+        idle()
+        assert primary() == 0 and action() == (3, 129) and len(link.actions) == 1, (primary(), action())
+        wire = link.actions[0]
+        assert struct.unpack_from("<I", wire, 166)[0] == 0x48000, (wire[89:91], wire[150:170].hex())
+        tick()
+        # Clear the sender's queue and local target before replaying the packet.
+        g.cpu.mem_write(actor + 29664, bytes((3, 130)))
+        g.cpu.mem_write(status + 417, bytes(1))
+        tick()
+        position(0, 0., 0., 1500.)
+        g.cpu.mem_write(status + 464, struct.pack("<3f", 0., 0., 1500.))
+        received = []
+        patch(0xCC154, lambda _, data, *__: received.append(g.get(data + 148)))
+        link.action(wire)
+        assert received == [0x48000], received
+        g.run(0x76154, actor, 3, 129, 4, 0)
+        tick()
+        assert clips[-1] == 5 and yaw() == 0, (clips[-2:], yaw())
+        tick(True)
+        g.run(0xB161C, actor, link.controller)
+        first = len(clips)
+        for _ in range(130):
+            tick(len(clips) > first)
+            if action() != (3, 129):
+                break
+        assert action() == (3, 132) and yaw() == 0x8000, (action(), yaw(), clips[first:])
+        assert tuple(link.actions[-1][89:91]) == (3, 132)
+    print("GU turn takeover kept the locked rear bearing and next attack across a target swap")
+
+    g.cpu.mem_write(hunters[1] + 4180, same)
     g.cpu.mem_write(hunters[0] + 4180, other)
     position(1, 140., 0., 1500.)
     g.put(status + 84, 0)

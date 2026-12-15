@@ -24,21 +24,15 @@ pub struct Effect {
 
 impl Effect {
     pub fn new(route: usize, anchor: Anchor) -> Option<Self> {
-        Self::follow(route, anchor, u32::MAX)
-    }
-
-    pub fn follow(route: usize, anchor: Anchor, mask: u32) -> Option<Self> {
         if !particle::observe_release(release) {
             return None;
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut units = Vec::new();
         unsafe {
-            EFFECTS.emit_layers(route, anchor, u32::MAX, |layer, unit| {
-                if mask & (1 << layer) != 0 {
-                    LIVE.with(|live| live.insert(unit, id));
-                    units.push(unit);
-                }
+            EFFECTS.emit_layers(route, anchor, u32::MAX, |_, unit| {
+                LIVE.with(|live| live.insert(unit, id));
+                units.push(unit);
             });
         }
         (!units.is_empty()).then_some(Self { units, id })
@@ -88,12 +82,7 @@ pub fn emit_rotated(ctx: &MonsterContext<'_>, route: usize, pos: [f32; 3], angle
     }
 }
 
-pub fn emit_joint(
-    ctx: &MonsterContext<'_>,
-    route: usize,
-    joint: i16,
-    offset: Option<[f32; 3]>,
-) {
+pub fn emit_joint(ctx: &MonsterContext<'_>, route: usize, joint: i16, offset: Option<[f32; 3]>) {
     if !ctx.in_active_area() {
         return;
     }

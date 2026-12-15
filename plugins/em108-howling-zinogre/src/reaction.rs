@@ -22,7 +22,7 @@ pub(super) struct Playback {
 struct Control {
     slot: u8,
     clip: u16,
-    duration: f32,
+    pending_duration: Option<f32>,
     pitfall: f32,
     roar_fired: bool,
 }
@@ -79,7 +79,8 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             s.control = Some(Control {
                 slot,
                 clip: first,
-                duration: ctx.ailment_frames(),
+                pending_duration: matches!(slot, 29 | 32 | 99 | 101 | 102)
+                    .then(|| ctx.ailment_frames()),
                 pitfall: ctx.trap_frames(),
                 roar_fired: false,
             });
@@ -123,9 +124,21 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         // 81B38FE8..81B391C2 pause the pitfall clock through the control reaction.
         ctx.set_trap_frames(state.pitfall);
     }
+    // 81B39000..81B391C2 starts the hold only after 115 ends. Slots 101
+    // and 102 keep that pose, so consume the pending duration exactly once.
+    if let Some(duration) = state.pending_duration {
+        ctx.set_ailment_frames(duration);
+        if !ended {
+            return true;
+        }
+        state.pending_duration = None;
+        if matches!(slot, 101 | 102) {
+            lightning::with_reaction(ctx, |s| s.control = Some(state));
+            return true;
+        }
+    }
     let next = match (slot, state.clip) {
         (29 | 99, _) if ended => {
-            ctx.set_ailment_frames(state.duration);
             change(ctx, slot + 1);
             return true;
         }
@@ -137,10 +150,7 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             ctx.finish_timed_ailment();
             112
         }
-        (32, 103) if ended => {
-            ctx.set_ailment_frames(state.duration);
-            118
-        }
+        (32, 103) if ended => 118,
         (32, 118) if ctx.ailment_frames() <= 0. => {
             ctx.finish_timed_ailment();
             108
@@ -195,6 +205,7 @@ const fn motion(clip: u16) -> MotionSegment<'static> {
 
 const FLINCH_101: &[MotionSegment<'static>] = &[motion(101)];
 const FLINCH_100: &[MotionSegment<'static>] = &[motion(100)];
+const SEVER: &[MotionSegment<'static>] = &[motion(111)];
 const LEFT_DOWN: &[MotionSegment<'static>] = &[motion(103), motion(118), motion(108)];
 const RIGHT_DOWN: &[MotionSegment<'static>] = &[motion(104), motion(117), motion(107)];
 const DEATH: &[MotionSegment<'static>] = &[MotionSegment {
@@ -213,14 +224,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     let track = match (action.group, action.slot) {
         // Vita 816A0CDA selects body motion 111 for the species 146 sever.
         (10, 114..=117) if ctx.break_reaction_part() == port::TAIL_PART && ctx.tail_detached() => {
-            ctx.tick_motion_sequence_with(
-                0,
-                &[motion(111)],
-                |_, _| 4.,
-                |_, _, _, _| {},
-                |ctx| ctx.resume_emc_at_state(RETARGET),
-            );
-            return true;
+            SEVER
         }
         (11, _) => {
             // GU A134C runs inside 0xADB3C before on_action_tick and flips
@@ -273,7 +277,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
                 sound::begin(ctx, clip, first(clip), None);
                 let blend = match clip {
                     113 | 115 => 6,
-                    100 | 101 | 103 | 104 => 4,
+                    100 | 101 | 103 | 104 | 111 => 4,
                     _ => 0,
                 };
                 lightning::blend_frames(ctx, blend, 0)

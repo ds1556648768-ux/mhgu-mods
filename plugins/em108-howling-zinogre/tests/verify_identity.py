@@ -233,6 +233,8 @@ def verify_stage_assets(mod):
     assert a1_ox < -1500 and a1_oz < -2000, (a1_ox, a1_oz)
     set_item = m70_com[(r"table\stage\setItemData\m70d", 0x0C6D4399)]
     assert struct.unpack_from("<II", set_item, 0) == (0x3F800000, 2)
+    # GU 502090 blocks both trap types in both areas. 502378 permits barrel bombs in area 1.
+    assert set_item[8:] == bytes.fromhex("01 01 01 ff  01 01 00 ff")
 
     # Verify `rKowareObjData` and multi-object destructible SBC groups (6 arena pillars).
     koware = m70_com[(r"table\stage\kowareObjData\m70d", 0x02DD067F)]
@@ -628,6 +630,37 @@ def boot(game, path, addr):
     ex = game.load(path, addr, {"forge_fs_getRomFsMountPoint": lambda *_: mount})
     game.run(ex["forge_onLoad"], MANAGER)
     game.run(ex["forge_onInit"], MANAGER)
+
+def observe_monster_audio(g, actor, fallback=0):
+    # Observe monster-owned requests at the native queue boundary; the sound
+    # banks are resident in this scene, and the animation clock is controllable.
+    from unicorn import arm_const as arm
+
+    if not g.get(0x1896F5C):
+        g.put(0x1896F5C, g.alloc(2600))
+    if not g.get(0x2126A64):
+        cache = g.alloc(4)
+        g.put(0x2126A64, cache)
+        g.put(cache, g.alloc(60))
+    audio = []
+    banks = {name: g.alloc(128) for name in ("base", "plus")}
+    for res in banks.values():
+        g.put(res + 80, 1)
+    load = g.alloc(4)
+    g.put(g.get(g.get(0x2126A64)) + 48, load)
+    g.stub(
+        load, lambda _, kind, path, mode: banks.get(g.string(path).split("\\")[-1], fallback)
+    )
+    g.stub(0xB68280, lambda *_: 1)
+
+    def queue(_, group, resource, cue):
+        owner = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
+        assert group == 8 and owner == actor
+        audio.append((resource, cue - 4096))
+
+    g.stub(0x4EEAA4, queue)
+    return audio, banks
+
 
 def bind_atan2(g):
     from unicorn import arm_const as arm
@@ -2034,9 +2067,15 @@ def verify_lightning(
         return struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
 
     assert all(particle_position(a) == particle_position(b) for a, b in zip(heads, tails))
-    # With a ten-tick delay the first bolt is 15 units above the floor
-    # after 45 ticks. One more tick replaces it with a new ground impact.
-    g.cpu.mem_write(clock + 104, struct.pack("<f", 90.0))
+    # 81E19116 decrements 10 to 9 on creation. 81E19C36 moves at zero.
+    # Reach y=2480 at age 9 and y=15 at age 43, then impact at age 44.
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 16.))
+    sample(0)
+    assert all(particle_position(unit)[1] == 2500. for unit in heads)
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
+    sample(0)
+    assert sum(particle_position(unit)[1] == 2480. for unit in heads) == 1
+    g.cpu.mem_write(clock + 104, struct.pack("<f", 68.))
     sample(0)
     (falling,) = [h for h in contacts() if geometry(h)[0][3] == 15.0]
     pair = [(a, b) for a, b in zip(heads, tails) if particle_position(a)[1] == 15.]
@@ -2086,6 +2125,21 @@ def verify_lightning(
     g.put(status + 84, 0)
     g.put(status + 880, 6400)
     assert not choose()
+    phase_slot = g.cpu.mem_read(g.get(g.get(tables) + 12) + 2, 1)[0]
+    # At exactly 80% the controller skips 3:15. A delayed following
+    # packet and newer local HP cannot start a replica-only turn or charge.
+    with MonsterLink(g, actor) as link:
+        for yaw in (0, 0x8000):
+            g.put(status + 84, yaw)
+            g.put(status + 880, 6400)
+            packet = link.pack(phase_slot)
+            g.put(status + 880, 6399)
+            link.action(packet)
+            before = len(observed)
+            begin(phase_slot)
+            for frame in (8, 12, 26, 30):
+                sample(frame)
+            assert len(observed) == before and not contacts()
     g.put(status + 84, 0x8000)
     g.put(status + 880, 6399)
     assert not choose()  # starts turn clip 37 instead of bare 177
@@ -2109,6 +2163,8 @@ def verify_lightning(
     g.put(status + 880, 3999)
     sample(314)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+    with MonsterLink(g, actor) as link:
+        before_special = link.pack(128)
     # A guest following the same monster must not infer a phase change
     # from the new HP during an ordinary motion or an interrupted charge.
     g.cpu.mem_write(actor + 29728, bytes(1))
@@ -2120,13 +2176,13 @@ def verify_lightning(
     g.put(status + 880, 4000)
     assert not choose()
     g.put(status + 880, 3999)
-    phase_slot = g.cpu.mem_read(g.get(g.get(tables) + 12) + 2, 1)[0]
     with MonsterLink(g, actor) as link:
         g.put(status + 84, 0x8000)
         packet = link.pack(phase_slot)
         # Target has already crossed the guest's quiet cone. Keep the turn
         # picked by the controller, but never steer the replica's actor.
         g.cpu.mem_write(status + 464, coords(-1000))
+        g.put(status + 880, 4000)
         link.action(packet)
         begin(phase_slot)
         assert observed[-1] == (37, 0.)
@@ -2136,6 +2192,7 @@ def verify_lightning(
         sample(30)
         g.cpu.mem_write(actor + 1206, bytes(1))
         assert observed[-1] == (177, 0.)
+        g.put(status + 880, 3999)
         g.cpu.mem_write(status + 464, coords(1000))
         g.put(status + 84, 0)
     g.cpu.mem_write(actor + 29728, bytes(1))
@@ -2150,6 +2207,8 @@ def verify_lightning(
     assert choose()
     sample(314)
     assert tuple(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == (31, 8, 20)
+    with MonsterLink(g, actor) as link:
+        after_special = link.pack(128)
     g.cpu.mem_write(status + 64, coords(0))
     g.put(status + 84, 0)
     begin(157)
@@ -2677,6 +2736,111 @@ def verify_lightning(
     from verify_callbacks import check_lights
     check_lights(g, actor, clock, begin, sample, effects, parent, routes, units, stopped)
     contacts(True)
+    # A peer joining during an ordinary move must respect the controller's
+    # latched zones even at identical HP on either side of the second 314.
+    original_revision = g.cpu.mem_read(status + 23744, 1)[0]
+    g.put(clock + 104, 0)
+    with MonsterLink(g, actor) as link:
+        for packet, zones in ((before_special, initial), (after_special, bytes([31, 8, 20]))):
+            g.cpu.mem_write(status + 23744, bytes([original_revision ^ 1]))
+            begin(128)
+            g.cpu.mem_write(status + 23744, bytes([original_revision]))
+            g.run(0xBABF4, actor)
+            g.put(status + 880, 3999)
+            link.action(packet)
+            begin(128)
+            assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == zones
+        # A late join might see one untagged frame before receiving the
+        # first genuine action packet. Correct an overestimated phase.
+        g.cpu.mem_write(status + 23744, bytes([original_revision ^ 1]))
+        begin(128)
+        g.cpu.mem_write(status + 23744, bytes([original_revision]))
+        g.run(0xBABF4, actor)
+        begin(128)
+        assert tuple(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == (31, 8, 20)
+        link.action(before_special)
+        begin(128)
+        assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
+        # The guessed airborne-punish controller must retire with its zones.
+        contacts(True)
+        g.cpu.mem_write(target + 4180, same)
+        g.cpu.mem_write(target + 64, struct.pack("<3f", 50004., 0., 0.))
+        g.cpu.mem_write(target + 10057, b"\x40")
+        g.put(target + 11072, 0)
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 60.))
+        sample(1)
+        assert not contacts()
+        g.put(clock + 104, 0)
+        link.action(after_special)
+        begin(128)
+        (strike,) = contacts(True)
+        assert g.half(strike + 56) == 120
+        g.cpu.mem_write(target + 10057, b"\0")
+    # The position correction to the waiting point must not start the
+    # attack. Conversely a real encounter with zero displacement must start it.
+    original_id = g.half(status + 438)
+    g.cpu.mem_write(status + 438, struct.pack("<H", 623))
+    g.put(status + 880, 8000)
+    g.put(actor + 29432, 0)
+    g.put(status + 84, 0)
+    g.cpu.mem_write(status + 64, coords(0))
+    g.cpu.mem_write(target + 4180, bytes([same[0] ^ 1]))
+    g.cpu.mem_write(status + 589, bytes(1))
+    g.put(status + 672, 0)
+    g.put(clock + 104, 0)
+    with MonsterLink(g, actor) as link, link.snapshots():
+        wire = link.pack(intro)
+        begin(intro)
+        waiting = bytes(g.cpu.mem_read(status + 64, 12))
+        assert waiting == coords(-2000)
+        sample(1)
+        assert not link.sent
+        g.cpu.mem_write(target + 4180, same)
+        g.cpu.mem_write(target + 64, coords(0))
+        sample(1)
+        assert link.sent and bytes(g.cpu.mem_read(status + 64, 12)) == waiting
+        first = link.sent[0]
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 30.))
+        sample(1)
+        assert not visible_body()
+        middle = link.sent[-1]
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 10.))
+        sample(1)
+        assert visible_body() and observed[-1] == (195, 20.)
+        last = link.sent[-1]
+        assert len({first, middle, last}) == 3
+        for notice, left in [(first, 40.), (middle, 10.), (last, 0.)]:
+            # Drop the local playback state, then restore the same spawn.
+            g.cpu.mem_write(status + 23744, bytes([original_revision ^ 1]))
+            g.put(clock + 104, 0)
+            begin(128)
+            g.cpu.mem_write(status + 23744, bytes([original_revision]))
+            g.cpu.mem_write(status + 64, coords(0))
+            link.action(wire)
+            size = len(observed)
+            begin(intro)
+            g.cpu.mem_write(status + 64, waiting)
+            g.cpu.mem_write(clock + 104, struct.pack("<f", 41.))
+            sample(1)
+            sample(1)
+            assert observed[size:] == [(182, 0.)] and not visible_body()
+            g.put(clock + 104, 0)
+            link.receive(notice)
+            link.receive(first)  # Out-of-order or duplicate.
+            sample(1)
+            if left:
+                g.cpu.mem_write(clock + 104, struct.pack("<f", left - 1))
+                sample(1)
+                assert not visible_body()
+                link.receive(first)
+                g.put(clock + 104, 0x3F800000)
+                sample(1)
+            assert visible_body() and observed[size:] == [(182, 0.), (195, 20.)]
+            link.receive(first)
+            sample(1)
+            assert visible_body() and len(observed) == size + 2
+    g.cpu.mem_write(status + 438, struct.pack("<H", original_id))
+    print("GU entrance waits for the controller, recovers from missing snapshots and ignores stale countdowns")
     g.cpu.mem_write(status + 64, saved_sim)
     g.cpu.mem_write(status + 464, saved_target)
     g.cpu.hook_del(g.traps.pop(0x49C68))

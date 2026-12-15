@@ -1,9 +1,6 @@
 //! Voljang group 0/1/3/4/5 action playback, speeds, steering, sky-dive, charged rush, and parabolic falls.
 use crate::target::Target;
-use crate::{
-    HOP, IDLE, PAUSE, RAGE_END, RAGE_IGNITE, TURN, combat, network, particle, port, request,
-    start_clip, with_state,
-};
+use crate::{HOP, RAGE_IGNITE, combat, network, particle, port, request, start_clip, with_state};
 use mhfz_sdk::monster::target::Targeting;
 use mhgu_sdk::{
     geometry::Angle,
@@ -15,10 +12,12 @@ use mhgu_sdk::{
 
 const _: () = {
     assert!(port::RAGE_SPEED.to_bits() == port::EMD[32].floats[0].to_bits());
+    assert!(port::PARABOLA_Y[0].len() >= 2);
     assert!(port::PARABOLA_Z[0].is_empty());
 };
 
 pub(crate) const GROUP3_BASE: u8 = 140;
+pub(crate) const RUSH_FREEZE: f32 = 1e-8;
 
 pub(crate) const fn group3(slot: u8) -> ActionId {
     ActionId::new(3, GROUP3_BASE + slot)
@@ -98,24 +97,29 @@ pub(crate) fn sequence(slot: u8) -> &'static [MotionSegment<'static>] {
 
 /// Vita `810919C8` + action-specific motion speed overrides (`actor+2848`).
 /// Base = 0.8 (calm) / 0.8 * EMD[32].f16 = 0.92 (enraged). Never re-multiply EMD speed!
-pub(crate) fn motion_speed(ctx: &MonsterContext<'_>, action: ActionId, clip: u16) -> f32 {
-    if ctx.health().0 == 0 || action.group == 10 || action.group == 11 {
-        return 1.0;
+pub(crate) fn motion_speed(state: &crate::State, action: ActionId) -> f32 {
+    // 810956C2 calls 816A12B0 on entry. It clears rage and overrides
+    // the base rate for the first 30 Hz tick of both death motions.
+    if state.death_frames.is_some_and(|elapsed| elapsed < 2.) {
+        return 1.;
     }
-    let r = if ctx.is_enraged() {
+    let clip = state.clip;
+    let r = if state.enraged {
         port::EMD[32].floats[0]
     } else {
         1.0
     };
+    // 810926BE sets the second ignition clip back to 0.8 even in rage.
+    if action == RAGE_IGNITE && clip == 150 {
+        return 0.8;
+    }
     if action == HOP {
         return r;
     }
-    if matches!(action, RAGE_IGNITE | RAGE_END | IDLE | PAUSE | TURN) {
-        return 0.8 * r;
-    }
+    // Reaction and death handlers retain 810919C8's base rate too.
     match decode_group3(action) {
-        Some(0) => 0.8,                        // 3:0 clip 134 fixed 0.8
-        Some(6 | 7 | 20 | 25) => 1.0,          // 3:6, 3:7, 3:20, 3:25 fixed 1.0
+        Some(0) => 0.8,                             // 3:0 clip 134 fixed 0.8
+        Some(6 | 7 | 20 | 25) => 1.0,               // 3:6, 3:7, 3:20, 3:25 fixed 1.0
         Some(2 | 3 | 12 | 14 | 21 | 27) => 0.9 * r, // 136, 137, 40->41, 48, 80->81, 80->138
         Some(22) => {
             if clip == 16 {
@@ -124,13 +128,7 @@ pub(crate) fn motion_speed(ctx: &MonsterContext<'_>, action: ActionId, clip: u16
                 0.9 * r
             }
         }
-        Some(10) => {
-            if with_state(ctx, |s| s.motion.rush_pause_freeze) {
-                1e-6 // Freeze pose during 147 pause window (Vita writes 1e-8)
-            } else {
-                0.8 * r
-            }
-        }
+        Some(10) if state.motion.stage == 2 => RUSH_FREEZE,
         _ => 0.8 * r,
     }
 }
@@ -173,13 +171,9 @@ pub struct Motion {
     pub prev_pos: Option<[f32; 3]>,
     pub stage: u8,
     pub wait_frames: f32,
-    pub vy: f32,
-    pub rush_pause_freeze: bool,
     pub approach_dist: f32,
-    pub approach_stop: f32,
     pub approach_ready: bool,
-    pub parabola_t: f32,
-    pub parabola_vy: f32,
+    fall_ticks: f32,
 }
 
 pub(crate) fn on_clip_change(ctx: &MonsterContext<'_>, previous: u16, clip: u16) {
@@ -212,7 +206,6 @@ pub(crate) fn steer_standard(
     action: ActionId,
     clip: u16,
     frames: f32,
-    speed: f32,
 ) {
     let sample = ctx.character().motion_sample();
     let pos = ctx.simulation_position();
@@ -278,27 +271,39 @@ pub(crate) fn steer_standard(
             let active = inside(0.0, 16.0);
             (active > 0.0).then_some((256.0, active))
         }
-        // 3:23 clip 43: continuous track 128/tick
-        (Some(23), 43) => Some((128.0, ticks)),
         _ => None,
     };
 
-    if let Some((rate, active_ticks)) = rate_per_tick
+    if let Some((rate, active_ticks)) = rate_per_tick {
+        track(ctx, rate * active_ticks);
+    }
+}
+
+// 816A2DDE consumes angle units per logic tick, independent of motion speed.
+fn track(ctx: &mut MonsterContext<'_>, units: f32) {
+    let step = units as u16;
+    if step > 0
         && let Some(to) = Target::current(ctx)
     {
-        let step = (rate * active_ticks * speed.max(0.5)) as u16;
-        if step > 0 {
-            let heading = Angle::from_units(ctx.yaw());
-            let next = heading.step_toward(to.yaw, step);
-            if next != heading {
-                ctx.set_yaw(next);
-            }
+        let heading = Angle::from_units(ctx.yaw());
+        // 816A2DDE chooses the positive turn at exactly 0x8000. The
+        // dedicated turn animation (816A36CA) uses the opposite tie break.
+        let next = if heading.delta_to(to.yaw) == i16::MIN {
+            heading.offset(i32::from(step.min(0x8000)))
+        } else {
+            heading.step_toward(to.yaw, step)
+        };
+        if next != heading {
+            ctx.set_yaw(next);
         }
     }
 }
 
 /// `0:19` Rage Ignition (`85 -> 150`, cut at frame 86 with blend 6 & start frame 2; glow at 150 >= 102).
-pub(crate) fn tick_rage_ignite(ctx: &mut MonsterContext<'_>, on_done: impl FnOnce(&mut MonsterContext<'_>)) {
+pub(crate) fn tick_rage_ignite(
+    ctx: &mut MonsterContext<'_>,
+    on_done: impl FnOnce(&mut MonsterContext<'_>),
+) {
     let entering = ctx.entering_action();
     let stage = with_state(ctx, |s| {
         if entering {
@@ -381,9 +386,12 @@ pub(crate) fn tick_turn(
 
     if ctx.character().motion_ended() {
         let facing = Angle::from_units(ctx.yaw());
+        // 82B2CA84 gives 0x4000 units over 14 ticks. 816A36CA
+        // finishes within [-step, step) of the turn's saved heading.
+        let step = ((16384. / 14.) * speed) as i32;
         if ctx.locally_owned()
             && let Some(target_angle) = goal
-            && facing.delta_to(target_angle).unsigned_abs() > 1820
+            && !(-step..step).contains(&i32::from(facing.delta_to(target_angle)))
         {
             let next_clip = clip_for(facing.delta_to(target_angle));
             with_state(ctx, |s| {
@@ -397,173 +405,124 @@ pub(crate) fn tick_turn(
     }
 }
 
-/// `3:7` Sky Leap (`142 -> 3:25`: lifts off at 80, rises `vy=76/tick` at 102 for 20 ticks,
-/// vanishes for 15 ticks, teleports XZ to target, then requests `3:25`).
+/// 81093C4A, 3:7. At frame 102 the first 76-unit step is immediate.
+/// The two post-decrement loops run for 21 and 16 more 30 Hz ticks.
 pub(crate) fn tick_sky_leap(ctx: &mut MonsterContext<'_>, frames: f32) {
-    let entering = ctx.entering_action();
-    let stage = with_state(ctx, |s| {
-        if entering {
-            s.motion.stage = 0;
-            s.motion.wait_frames = 0.0;
-            s.airborne = false;
-            s.vanished = false;
-        }
-        s.motion.stage
-    });
-    if entering {
+    if ctx.entering_action() {
         start_clip(ctx, 142, 0);
         return;
     }
     let sample = ctx.character().motion_sample();
-    match stage {
-        0 => {
+    let (rise, ready) = with_state(ctx, |s| {
+        if s.motion.stage < 2 {
             if sample >= 80.0 {
-                with_state(ctx, |s| {
-                    s.airborne = true;
-                    s.motion.stage = 1;
-                });
+                s.airborne = true;
+                s.motion.stage = 1;
             }
-        }
-        1 => {
-            if sample >= 102.0 || ctx.character().motion_ended() {
-                with_state(ctx, |s| {
-                    s.airborne = true;
-                    s.motion.stage = 2;
-                    s.motion.wait_frames = 40.0; // 20 Vita ticks
-                    s.motion.vy = 76.0;
-                });
+            if sample < 102.0 && !ctx.character().motion_ended() {
+                return (0., false);
             }
+            s.airborne = true;
+            s.motion.stage = 2;
+            s.motion.wait_frames = 42.;
+            return (76., false);
         }
-        2 => {
-            // Rise straight up at 76 units/Vita tick (38/GU frame) for 20 ticks.
-            if ctx.locally_owned() {
-                let mut pos = ctx.simulation_position();
-                pos[1] += 38.0 * frames;
-                ctx.set_simulation_position(pos);
-            }
-            let done = with_state(ctx, |s| {
-                let expired = s.motion.wait_frames <= 0.0;
-                s.motion.wait_frames = (s.motion.wait_frames - frames).max(0.0);
-                if expired {
-                    s.vanished = true;
-                    s.motion.stage = 3;
-                    s.motion.wait_frames = 30.0; // 15 Vita ticks vanished
-                }
-                expired
-            });
-            let _ = done;
+        let rise = if s.motion.stage == 2 {
+            38. * frames.min(s.motion.wait_frames)
+        } else {
+            0.
+        };
+        s.motion.wait_frames -= frames;
+        if s.motion.stage == 2 && s.motion.wait_frames <= 0. {
+            s.vanished = true;
+            s.motion.stage = 3;
+            s.motion.wait_frames += 32.;
         }
-        3 => {
-            let ready = with_state(ctx, |s| {
-                let expired = s.motion.wait_frames <= 0.0;
-                s.motion.wait_frames = (s.motion.wait_frames - frames).max(0.0);
-                expired
-            });
-            if ready && ctx.locally_owned() {
-                if let Some(target_pos) = Target::position(ctx) {
-                    let pos = ctx.simulation_position();
-                    ctx.set_simulation_position([target_pos[0], pos[1], target_pos[2]]);
-                }
-                request(ctx, group3(25));
-            }
+        (rise, s.motion.stage == 3 && s.motion.wait_frames <= 0.)
+    });
+    if !ctx.locally_owned() {
+        return;
+    }
+    if rise > 0. {
+        let [x, y, z] = ctx.simulation_position();
+        ctx.set_simulation_position([x, y + rise, z]);
+    }
+    if ready {
+        if let Some([x, _, z]) = Target::position(ctx) {
+            ctx.set_simulation_position([x, ctx.simulation_position()[1], z]);
         }
-        _ => {}
+        request(ctx, group3(25));
     }
 }
 
-/// `3:25` Sky Meteor Drop (`151 -> 143`: sets `cd_meteor=1050` ticks, drops from `ground+8000`
-/// at `vy=-360/tick`, reveals after 5 ticks, lands into clip `143`).
+/// 3:25 holds the hidden pose at ground + 8000 for the whole 5..=0
+/// countdown. Only the visible phase calls 8183E8D0 (-360 per tick).
 pub(crate) fn tick_sky_drop(
     ctx: &mut MonsterContext<'_>,
     frames: f32,
     on_done: impl FnOnce(&mut MonsterContext<'_>),
 ) {
-    let entering = ctx.entering_action();
-    let stage = with_state(ctx, |s| {
-        if entering {
-            s.cd_meteor = 2100.0; // 1050 Vita ticks = 35 s
+    if ctx.entering_action() {
+        with_state(ctx, |s| {
             s.airborne = true;
             s.vanished = true;
-            s.motion.stage = 0;
-            s.motion.wait_frames = 10.0; // 5 Vita ticks hidden
-            s.motion.vy = -360.0;
-        }
-        s.motion.stage
-    });
-    if entering {
+            s.motion.wait_frames = 12.;
+        });
         if ctx.locally_owned() {
             let pos = ctx.simulation_position();
-            let g = particle::ground_y(ctx, pos, 200.0);
-            ctx.set_simulation_position([pos[0], g + 8000.0, pos[2]]);
+            let g = particle::ground_y(ctx, pos, 200.);
+            ctx.set_simulation_position([pos[0], g + 8000., pos[2]]);
         }
         start_clip(ctx, 151, 0);
         return;
     }
-    match stage {
-        0 => {
-            let reveal = with_state(ctx, |s| {
-                let expired = s.motion.wait_frames <= 0.0;
-                s.motion.wait_frames = (s.motion.wait_frames - frames).max(0.0);
-                if expired {
-                    s.vanished = false;
-                }
-                expired
-            });
-            let _ = reveal;
-            let mut landed = false;
-            if ctx.locally_owned() {
-                let mut pos = ctx.simulation_position();
-                let g = particle::ground_y(ctx, pos, 200.0);
-                pos[1] -= 180.0 * frames; // -360/tick = -180/GU frame
-                if pos[1] <= g {
-                    pos[1] = g;
-                    landed = true;
-                }
-                ctx.set_simulation_position(pos);
-            } else {
-                let pos = ctx.simulation_position();
-                let g = particle::ground_y(ctx, pos, 200.0);
-                if pos[1] <= g + 50.0
-                    || network::remote_stage(ctx, group3(25)).is_some_and(|st| st >= 1)
-                {
-                    landed = true;
-                }
-            }
-            if landed {
-                with_state(ctx, |s| {
-                    s.vanished = false;
-                    s.airborne = false;
-                    s.motion.stage = 1;
-                });
-                start_clip(ctx, 143, 0);
-            }
+    if with_state(ctx, |s| s.motion.stage != 0) {
+        if ctx.character().motion_ended() {
+            on_done(ctx);
         }
-        _ => {
-            if ctx.character().motion_ended() {
-                on_done(ctx);
-            }
-        }
+        return;
     }
+    let falling = with_state(ctx, |s| {
+        let wait = frames.min(s.motion.wait_frames);
+        s.motion.wait_frames -= wait;
+        if frames > wait {
+            s.vanished = false;
+        }
+        frames - wait
+    });
+    if ctx.locally_owned() {
+        if falling <= 0. {
+            return;
+        }
+        let pos = ctx.simulation_position();
+        let ground = particle::ground_y(ctx, pos, 200.);
+        let y = pos[1] - 180. * falling;
+        ctx.set_simulation_position([pos[0], y.max(ground), pos[2]]);
+        if y > ground {
+            return;
+        }
+    } else if !network::remote_stage(ctx, group3(25)).is_some_and(|stage| stage >= 1) {
+        // The action packet can arrive while the last replicated pose is
+        // still on the ground. That pose cannot confirm the new landing.
+        return;
+    }
+    with_state(ctx, |s| {
+        s.vanished = false;
+        s.airborne = false;
+        s.motion.stage = 1;
+    });
+    start_clip(ctx, 143, 0);
 }
 
 /// `3:10` Charged Rush Prep (`146 -> 147 -> 3:11`: cut 146->147 at 160, track 1536/tick until 38,
 /// freeze pose & wait 30 ticks, then request `3:11`).
 pub(crate) fn tick_rush_prep(ctx: &mut MonsterContext<'_>, frames: f32) {
-    let entering = ctx.entering_action();
-    let stage = with_state(ctx, |s| {
-        if entering {
-            s.motion.stage = 0;
-            s.motion.wait_frames = 0.0;
-            s.motion.rush_pause_freeze = false;
-        }
-        s.motion.stage
-    });
-    if entering {
+    if ctx.entering_action() {
         start_clip(ctx, 146, 0);
         return;
     }
     let sample = ctx.character().motion_sample();
-    match stage {
+    match with_state(ctx, |s| s.motion.stage) {
         0 => {
             if sample >= 160.0 || ctx.character().motion_ended() {
                 with_state(ctx, |s| s.motion.stage = 1);
@@ -572,20 +531,12 @@ pub(crate) fn tick_rush_prep(ctx: &mut MonsterContext<'_>, frames: f32) {
         }
         1 => {
             if sample < 38.0 {
-                if ctx.locally_owned()
-                    && let Some(to) = Target::current(ctx)
-                {
-                    let step = (1536.0 * (frames * 0.5)) as u16;
-                    let heading = Angle::from_units(ctx.yaw());
-                    let next = heading.step_toward(to.yaw, step);
-                    if next != heading {
-                        ctx.set_yaw(next);
-                    }
+                if ctx.locally_owned() {
+                    track(ctx, 768. * frames);
                 }
             } else {
                 with_state(ctx, |s| {
                     s.motion.stage = 2;
-                    s.motion.rush_pause_freeze = true;
                     s.motion.wait_frames = 60.0; // 30 Vita ticks
                 });
             }
@@ -596,83 +547,69 @@ pub(crate) fn tick_rush_prep(ctx: &mut MonsterContext<'_>, frames: f32) {
                 s.motion.wait_frames = (s.motion.wait_frames - frames).max(0.0);
                 expired
             });
-            if ready {
-                with_state(ctx, |s| s.motion.rush_pause_freeze = false);
-                if ctx.locally_owned() {
-                    request(ctx, group3(11));
-                }
+            if ready && ctx.locally_owned() {
+                request(ctx, group3(11));
             }
         }
         _ => {}
     }
 }
 
-/// `3:11` Charged Flame Rush (`149 -> 148`: sets `cd_rush=1500` ticks, spawns SDT 26 at entry,
-/// rushes at speed `2*EMD[43].f16 = 192/tick`, tracks 256/tick, cuts to 148 when distance spent).
-pub(crate) fn tick_rush(
+/// 81093C4A uses 816A2FEA(mode 2) on every approach tick. Only the
+/// displacement and the cut to 93 wait for 92@18. Both charges move along
+/// the pre-turn heading, then track and debit their travel budget.
+pub(crate) fn tick_charge(
     ctx: &mut MonsterContext<'_>,
+    slot: u8,
     frames: f32,
     on_done: impl FnOnce(&mut MonsterContext<'_>),
 ) {
-    let entering = ctx.entering_action();
-    if entering {
-        let scale = ctx.character().scale()[0].max(0.5);
-        let stop = port::EMD[26].floats[0] * (scale / 1.3); // 700 * scale / 1.3
-        let dist = Target::current(ctx).map_or(500.0, |b| (b.distance - stop).max(0.0));
-        with_state(ctx, |s| {
-            s.cd_rush = 3000.0; // 1500 Vita ticks = 50 s
-            s.motion.stage = 0;
-            s.motion.approach_dist = dist;
-            s.motion.approach_stop = stop;
-            s.motion.elapsed = 0.0;
-        });
-        start_clip(ctx, 149, 0);
-        combat::spawn_rush_body(ctx);
+    let rush = slot == 11;
+    let (approach, finish) = if rush { (149, 148) } else { (92, 93) };
+    if ctx.entering_action() {
+        let (stop, fallback) = if rush {
+            let scale = ctx.character().scale()[0].max(0.5);
+            (port::EMD[26].floats[0] * (scale / 1.3), 500.)
+        } else {
+            (500., 800.)
+        };
+        let dist = Target::current(ctx).map_or(fallback, |b| (b.distance - stop).max(0.));
+        with_state(ctx, |s| s.motion.approach_dist = dist);
+        start_clip(ctx, approach, 0);
+        if rush {
+            combat::spawn_rush_body(ctx);
+        }
         return;
     }
-    let stage = with_state(ctx, |s| s.motion.stage);
-    match stage {
-        0 => {
-            // Track target 256/tick and advance forward at 192/tick (= 96/GU frame).
-            let rush_speed_per_frame = port::EMD[43].floats[0]; // 96.0/GU frame = 192.0/Vita tick
-            if ctx.locally_owned() {
-                if let Some(to) = Target::current(ctx) {
-                    let step = (256.0 * (frames * 0.5)) as u16;
-                    let heading = Angle::from_units(ctx.yaw());
-                    let next = heading.step_toward(to.yaw, step);
-                    if next != heading {
-                        ctx.set_yaw(next);
-                    }
-                }
-                let advance = rush_speed_per_frame * frames;
-                let dir = particle::forward_vec(ctx.yaw(), advance);
-                let pos = ctx.simulation_position();
-                let next_pos = [pos[0] + dir[0], pos[1], pos[2] + dir[2]];
-                ctx.set_simulation_position(next_pos);
-                let done = with_state(ctx, |s| {
-                    s.motion.approach_dist -= advance;
-                    s.motion.elapsed += frames;
-                    s.motion.approach_dist <= 0.0 || s.motion.elapsed >= 180.0
-                });
-                if done {
-                    with_state(ctx, |s| s.motion.stage = 1);
-                    start_clip(ctx, 148, 0);
-                    return;
-                }
-            } else if network::remote_stage(ctx, group3(11)).is_some_and(|st| st >= 1) {
-                with_state(ctx, |s| s.motion.stage = 1);
-                start_clip(ctx, 148, 0);
-                return;
-            }
-            if ctx.character().motion_ended() {
-                start_clip(ctx, 149, 0);
-            }
+    if with_state(ctx, |s| s.motion.stage) != 0 {
+        if ctx.character().motion_ended() {
+            on_done(ctx);
         }
-        _ => {
-            if ctx.character().motion_ended() {
-                on_done(ctx);
-            }
+        return;
+    }
+    let advance = frames * if rush { port::EMD[43].floats[0] } else { 50. };
+    let moving = rush || ctx.character().motion_sample() >= 18.;
+    let spent = with_state(ctx, |s| {
+        s.motion.approach_dist -= advance;
+        s.motion.elapsed += frames;
+        s.motion.approach_dist <= 0. || s.motion.elapsed >= 180.
+    });
+    let cut = if ctx.locally_owned() {
+        if moving {
+            let dir = particle::forward_vec(ctx.yaw(), advance);
+            let pos = ctx.simulation_position();
+            ctx.set_simulation_position([pos[0] + dir[0], pos[1], pos[2] + dir[2]]);
         }
+        track(ctx, frames * if rush { 128. } else { 64. });
+        moving && spent
+    } else {
+        network::remote_stage(ctx, group3(slot)).is_some_and(|st| st >= 1)
+    };
+    if cut {
+        with_state(ctx, |s| s.motion.stage = 1);
+        start_clip(ctx, finish, 0);
+    } else if ctx.character().motion_ended() {
+        start_clip(ctx, approach, 0);
     }
 }
 
@@ -689,7 +626,6 @@ pub(crate) fn tick_approach_19(
         with_state(ctx, |s| {
             s.motion.stage = 0;
             s.motion.approach_dist = dist;
-            s.motion.approach_stop = 100.0;
             s.motion.approach_ready = dist <= 0.0;
             s.motion.prev_pos = Some(pos);
             s.motion.prev_sample = 0.0;
@@ -704,15 +640,8 @@ pub(crate) fn tick_approach_19(
             let sample = ctx.character().motion_sample();
             let pos = ctx.simulation_position();
             let (sin, cos) = Angle::from_units(ctx.yaw()).sin_cos();
-            if ctx.locally_owned()
-                && let Some(to) = Target::current(ctx)
-            {
-                let step = (256.0 * (frames * 0.5)) as u16;
-                let heading = Angle::from_units(ctx.yaw());
-                let next = heading.step_toward(to.yaw, step);
-                if next != heading {
-                    ctx.set_yaw(next);
-                }
+            if ctx.locally_owned() && !with_state(ctx, |s| s.motion.approach_ready) {
+                track(ctx, 128. * frames);
             }
             let cut = with_state(ctx, |s| {
                 s.motion.elapsed += frames;
@@ -726,81 +655,17 @@ pub(crate) fn tick_approach_19(
                 }
                 s.motion.approach_ready && prev_s < 50.0 && sample >= 50.0
             });
-            let remote_cut = !ctx.locally_owned()
-                && network::remote_stage(ctx, group3(19)).is_some_and(|st| st >= 1);
-            if remote_cut
-                || cut
-                || (with_state(ctx, |s| s.motion.approach_ready) && ctx.character().motion_ended())
-            {
+            let cut = if ctx.locally_owned() {
+                cut || (with_state(ctx, |s| s.motion.approach_ready)
+                    && ctx.character().motion_ended())
+            } else {
+                network::remote_stage(ctx, group3(19)).is_some_and(|st| st >= 1)
+            };
+            if cut {
                 with_state(ctx, |s| s.motion.stage = 1);
                 start_clip(ctx, 20, 0);
             } else if ctx.character().motion_ended() {
                 start_clip(ctx, 19, 0);
-            }
-        }
-        _ => {
-            if ctx.character().motion_ended() {
-                on_done(ctx);
-            }
-        }
-    }
-}
-
-/// `3:20` Heavy Charge Slam (`92 -> 93`: fixed speed 1.0, `816A2C1E(800, 500)`, moves at 100/tick
-/// from frame 18 onward while tracking 128/tick, cuts to 93 once distance <= 0 and sample >= 18).
-pub(crate) fn tick_approach_20(
-    ctx: &mut MonsterContext<'_>,
-    frames: f32,
-    on_done: impl FnOnce(&mut MonsterContext<'_>),
-) {
-    let entering = ctx.entering_action();
-    if entering {
-        let dist = Target::current(ctx).map_or(800.0, |b| (b.distance - 500.0).max(0.0));
-        with_state(ctx, |s| {
-            s.motion.stage = 0;
-            s.motion.approach_dist = dist;
-            s.motion.approach_stop = 500.0;
-            s.motion.elapsed = 0.0;
-        });
-        start_clip(ctx, 92, 0);
-        return;
-    }
-    let stage = with_state(ctx, |s| s.motion.stage);
-    match stage {
-        0 => {
-            let sample = ctx.character().motion_sample();
-            if sample >= 18.0 && ctx.locally_owned() {
-                if let Some(to) = Target::current(ctx) {
-                    let step = (128.0 * (frames * 0.5)) as u16;
-                    let heading = Angle::from_units(ctx.yaw());
-                    let next = heading.step_toward(to.yaw, step);
-                    if next != heading {
-                        ctx.set_yaw(next);
-                    }
-                }
-                let advance = 50.0 * frames; // 100/Vita tick = 50/GU frame
-                let dir = particle::forward_vec(ctx.yaw(), advance);
-                let pos = ctx.simulation_position();
-                ctx.set_simulation_position([pos[0] + dir[0], pos[1], pos[2] + dir[2]]);
-                let done = with_state(ctx, |s| {
-                    s.motion.approach_dist -= advance;
-                    s.motion.elapsed += frames;
-                    s.motion.approach_dist <= 0.0 || s.motion.elapsed >= 180.0
-                });
-                if done {
-                    with_state(ctx, |s| s.motion.stage = 1);
-                    start_clip(ctx, 93, 0);
-                    return;
-                }
-            } else if !ctx.locally_owned()
-                && network::remote_stage(ctx, group3(20)).is_some_and(|st| st >= 1)
-            {
-                with_state(ctx, |s| s.motion.stage = 1);
-                start_clip(ctx, 93, 0);
-                return;
-            }
-            if ctx.character().motion_ended() {
-                start_clip(ctx, 92, 0);
             }
         }
         _ => {
@@ -829,20 +694,11 @@ pub(crate) fn tick_action_23(
     let stage = with_state(ctx, |s| s.motion.stage);
     match stage {
         0 => {
-            if ctx.locally_owned()
-                && let Some(to) = Target::current(ctx)
-            {
-                let step = (128.0 * (frames * 0.5)) as u16;
-                let heading = Angle::from_units(ctx.yaw());
-                let next = heading.step_toward(to.yaw, step);
-                if next != heading {
-                    ctx.set_yaw(next);
-                }
+            if ctx.locally_owned() {
+                track(ctx, 64. * frames);
             }
-            let cut = if !ctx.locally_owned()
-                && network::remote_stage(ctx, group3(23)).is_some_and(|st| st >= 1)
-            {
-                true
+            let cut = if !ctx.locally_owned() {
+                network::remote_stage(ctx, group3(23)).is_some_and(|st| st >= 1)
             } else if ctx.character().motion_ended() {
                 with_state(ctx, |s| {
                     let expired = s.motion.wait_frames <= 0.0;
@@ -865,28 +721,20 @@ pub(crate) fn tick_action_23(
     }
 }
 
-/// Evaluate Vita `8109208E` vertical parabolic displacement curve (`PARABOLA_Y[0]`) for `4:5` / `5:3`.
-/// `vy` is velocity in units per 30 Hz Vita tick; integrating over `ticks = frames * 0.5` yields
-/// identical total displacement at both 30 Hz (`frames = 2`) and 60 Hz (`frames = 1`).
-fn step_parabola_y(t: &mut f32, vy: &mut f32, frames: f32) -> f32 {
+/// 8109208E skips cursors 0 and 1. It adds the integer part of the
+/// animation step to the cursor, but multiplies velocity by the full step.
+/// 1.6 and 1.84 both advance by one. Death's first step is 2, skipping 1.
+fn fall_key(ticks: f32, death: bool) -> f32 {
     let curve = port::PARABOLA_Y[0];
-    let ticks = frames * 0.5;
-    let step_motion = 2.0 * ticks; // clip 66 at speed 1.0 advances 2 motion frames per Vita tick
-    if *t > 1.0 {
-        if let Some(idx) = curve.iter().position(|&(fr, _)| fr >= *t) {
-            if idx > 0 {
-                let (f0, v0) = curve[idx - 1];
-                let (f1, v1) = curve[idx];
-                let df = (f1 - f0).max(1.0);
-                // Vita 30 Hz velocity: (v1 - v0) / ((f1 - f0) / 2.0) = 2.0 * (v1 - v0) / df.
-                *vy = 2.0 * (v1 - v0) / df;
-            }
-        } else {
-            *vy = (*vy - ticks).max(-50.0);
-        }
-    }
-    *t += step_motion;
-    *vy * ticks
+    // The first moving interval ends at cursor 2. Continue the last slope
+    // beyond the table: its velocity is already below the -50 cutoff.
+    let sample = (ticks - if death { 0. } else { 1. }).max(1.);
+    let i = curve
+        .partition_point(|&(frame, _)| frame < sample)
+        .clamp(1, curve.len() - 1);
+    let (f0, y0) = curve[i - 1];
+    let (f1, y1) = curve[i];
+    y0 + (y1 - y0) * (sample - f0) / (f1 - f0)
 }
 
 /// `4:5` Air Fall (`66 -> 67 -> 63 (60 ticks) -> 64`) or `5:3` Air Death (`66 -> 67 -> slain`).
@@ -900,8 +748,8 @@ pub(crate) fn tick_air_fall(
     if entering {
         with_state(ctx, |s| {
             s.motion.stage = 0;
-            s.motion.parabola_t = 0.0;
-            s.motion.parabola_vy = 0.0;
+            s.motion.fall_ticks = 0.;
+            s.airborne = true;
             s.motion.wait_frames = 120.0; // 60 Vita ticks on ground for 4:5
             s.vanished = false;
         });
@@ -911,28 +759,32 @@ pub(crate) fn tick_air_fall(
     let stage = with_state(ctx, |s| s.motion.stage);
     match stage {
         0 => {
-            // Descending in clip 66 using PARABOLA_Y[0]; snap at Y <= ground + scale*180.
-            let scale = ctx.character().scale()[0].max(0.5);
-            let mut landed = false;
-            if ctx.locally_owned() {
-                let dy = with_state(ctx, |s| {
-                    step_parabola_y(&mut s.motion.parabola_t, &mut s.motion.parabola_vy, frames)
-                });
-                let mut pos = ctx.simulation_position();
-                let g = particle::ground_y(ctx, pos, 200.0);
-                pos[1] += dy;
-                if pos[1] <= g + scale * 180.0 {
-                    pos[1] = g;
-                    landed = true;
-                }
-                ctx.set_simulation_position(pos);
+            let (dy, end_tick) = with_state(ctx, |s| {
+                let prev = s.motion.fall_ticks;
+                let now = prev + frames * 0.5;
+                s.motion.fall_ticks = now;
+                let step = if is_death { 1.6 } else { 2. * s.speed };
+                let before = fall_key(prev, is_death);
+                let delta = |time| (fall_key(time, is_death) - before) * step;
+                // Interpolate the pose at 60 Hz, test landing at 30 Hz.
+                let end = (now as u32 > prev as u32).then(|| delta(now as u32 as f32));
+                (delta(now), end)
+            });
+            let [x, y, z] = ctx.simulation_position();
+            let ground = particle::ground_y(ctx, [x, y, z], 200.);
+            // 810956C2 uses 180 directly for death. Only 8109532E scales it.
+            let threshold = if is_death {
+                180.
             } else {
-                let pos = ctx.simulation_position();
-                let g = particle::ground_y(ctx, pos, 200.0);
-                if pos[1] <= g + scale * 180.0 {
-                    landed = true;
-                }
-            }
+                180. * ctx.character().scale()[0]
+            };
+            let landed = if ctx.locally_owned() {
+                let landed = end_tick.is_some_and(|d| y + d <= ground + threshold);
+                ctx.set_simulation_position([x, if landed { ground } else { y + dy }, z]);
+                landed
+            } else {
+                y <= ground + threshold
+            };
             if landed {
                 with_state(ctx, |s| {
                     s.airborne = false;
@@ -947,6 +799,9 @@ pub(crate) fn tick_air_fall(
             if ctx.character().motion_ended() {
                 if is_death {
                     on_done(ctx);
+                } else if ctx.current_action() == ActionId::new(10, 37) {
+                    // Leave 10:37 so GU 9A34C can dispatch the queued ailment on the ground.
+                    ctx.resume_emc_at_state(0);
                 } else {
                     with_state(ctx, |s| s.motion.stage = 2);
                     start_clip(ctx, 63, 0);
@@ -958,13 +813,11 @@ pub(crate) fn tick_air_fall(
                 s.motion.wait_frames = (s.motion.wait_frames - frames).max(0.0);
                 s.motion.wait_frames <= 0.0
             });
-            if ctx.character().motion_ended() {
-                if done_wait {
-                    with_state(ctx, |s| s.motion.stage = 3);
-                    start_clip(ctx, 64, 0);
-                } else {
-                    start_clip(ctx, 63, 0);
-                }
+            if done_wait {
+                with_state(ctx, |s| s.motion.stage = 3);
+                start_clip(ctx, 64, 0);
+            } else if ctx.character().motion_ended() {
+                start_clip(ctx, 63, 0);
             }
         }
         _ => {

@@ -23,10 +23,6 @@ impl AiState {
     pub fn clear(&mut self) {
         self.active = None;
     }
-
-    pub fn has_continuation(&self) -> bool {
-        self.active.is_some()
-    }
 }
 
 /// Map `(distance_3d, abs_angle_u16, target_airborne)` onto one of the 8 Voljang selector buckets A..=H.
@@ -56,7 +52,7 @@ pub fn bucket(distance_3d: f32, abs_angle: u16, target_airborne: bool) -> usize 
     }
 }
 
-/// Evaluate the live target geometry relative to Voljang for opcode checks (`14`, `36`, `78`, `83`, `9B`).
+/// Evaluate live target geometry for the selector and macro branches.
 struct Probe {
     distance_3d: f32,
     abs_angle: u16,
@@ -69,9 +65,7 @@ fn probe(ctx: &MonsterContext<'_>, (to, dy): (Bearing, f32)) -> Probe {
     let distance_3d = Bearing::between_xz((0.0, 0.0), (to.distance, dy)).distance;
     let actor_yaw = ctx.yaw();
     let target_yaw = to.yaw.units();
-    let abs_angle = Angle::from_units(actor_yaw)
-        .delta_to(to.yaw)
-        .unsigned_abs();
+    let abs_angle = Angle::from_units(actor_yaw).delta_to(to.yaw).unsigned_abs();
     // 816AB6B2 (opcode 78): unsigned `uint16(targetYaw - actorYaw)` in `[lo, hi]`.
     let rel_yaw = target_yaw.wrapping_sub(actor_yaw);
     Probe {
@@ -83,6 +77,11 @@ fn probe(ctx: &MonsterContext<'_>, (to, dy): (Bearing, f32)) -> Probe {
     }
 }
 
+struct MacroStep {
+    request: (u8, u8),
+    continuation: Option<(u8, u8)>,
+}
+
 /// Execute `ACTION_MACROS[macro_id]` from `pc` until it emits a `(group, slot)` request or returns.
 fn step_macro(
     macro_id: u8,
@@ -91,7 +90,7 @@ fn step_macro(
     cd_rush: f32,
     cd_meteor: f32,
     rng: &mut u16,
-) -> Option<((u8, u8), Option<(u8, u8)>)> {
+) -> Option<MacroStep> {
     let ops = *ACTION_MACROS.get(usize::from(macro_id))?;
     let mut fuel = 64u8;
     while (usize::from(pc) < ops.len()) && fuel > 0 {
@@ -99,8 +98,10 @@ fn step_macro(
         match ops[usize::from(pc)] {
             MacroOp::Request(group, slot) => {
                 let next_pc = pc + 1;
-                let cont = (usize::from(next_pc) < ops.len()).then_some((macro_id, next_pc));
-                return Some(((group, slot), cont));
+                return Some(MacroStep {
+                    request: (group, slot),
+                    continuation: (usize::from(next_pc) < ops.len()).then_some((macro_id, next_pc)),
+                });
             }
             MacroOp::JumpIfNotAngle { threshold, target } => {
                 pc = if p.abs_angle >= threshold {
@@ -152,9 +153,9 @@ pub fn next_continuation(ctx: &MonsterContext<'_>) -> Option<(u8, u8)> {
     let p = probe(ctx, Target::geometry(ctx)?);
     with_state(ctx, |s| {
         let (macro_id, pc) = s.ai.active.take()?;
-        let (req, cont) = step_macro(macro_id, pc, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng)?;
-        s.ai.active = cont;
-        Some(req)
+        let step = step_macro(macro_id, pc, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng)?;
+        s.ai.active = step.continuation;
+        Some(step.request)
     })
 }
 
@@ -172,11 +173,9 @@ pub fn select(ctx: &mut MonsterContext<'_>) -> Option<(u8, u8)> {
         let b = bucket(p.distance_3d, p.abs_angle, p.airborne);
         for _ in 0..32 {
             let slot = SELECTOR[phase][b][usize::from(s.ai.rng & 31)];
-            if let Some((req, cont)) =
-                step_macro(slot, 0, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng)
-            {
-                s.ai.active = cont;
-                return Some(req);
+            if let Some(step) = step_macro(slot, 0, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng) {
+                s.ai.active = step.continuation;
+                return Some(step.request);
             }
         }
         None

@@ -56,6 +56,8 @@
 
 `CommonLargeNoTerrain` 的地形标志在每帧 GU 处理地形前设置。在动作被接受后的 `on_action_tick` 中可用 `set_motion_pose(position, heading)` 同步调整当前坐标、前一帧坐标与朝向。两端都要根据已接受的动作和采样帧计算同一姿态。切换坐标原点时用 `play_clip_blended(clip, 0, 0.0)` 避免混合两个原点下的局部骨骼。控制端的普通移动仍用 `set_simulation_position` 和 `set_yaw`。
 
+普通大型怪可在动作回调中显式调用 [`MonsterContext::set_flying(bool)`](../src/monster/context.rs)，由 GU `BC8B0` 在地面模式 0 与飞行模式 1 之间切换，同时更新墙面探测球。两端根据已接受的动作设置模式，控制端另行推进位置。飞行时 `BF340` 保留高度，切回地面时按原生地面高度落地。已处于目标模式时直接返回 `true`。特殊移动模式或切换所需的 DTB 碰撞行缺失时返回 `false`，保持原状态。未调用时沿用 GU 的移动规则。
+
 在 `on_action_tick` 中调用 [`MonsterContext::suppress_monster_push()`](../src/monster/context.rs) 可让该怪物在本次 GU 推挤检查中跳过与其他怪物的互推。它只设置 `status + 1321`，保留猎人接触标志 `+1320`。GU `A5198` 会清除该标志，持续禁用时需在每个模拟帧调用，包括客机。出生时仍需提供有效的 DTB 推挤球。
 
 | 需要的能力 | 登记对象 |
@@ -148,6 +150,8 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 ## 怪物异常与受制反应
 
 `MonsterEntity::ailments` 通过 `MonsterCombatV1` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
+
+原生麻痹和扩展地面束缚都可使用动作 `10:31` 与 `ailment_frames()`。`MonsterContext::is_paralyzed()` 读取 GU `A2C04` 写入的麻痹标志。需要区分两者时，在动作更新中查询该标志。要保留受击方向，在 `on_reaction_enter` 中读取 `damage_reaction_yaw()`，后续的 `9D67C` 会重置它。
 
 ## 任务与解锁
 

@@ -32,7 +32,10 @@ pub struct CombatState {
     sound: u8,
 }
 
-pub fn begin_clip(ctx: &MonsterContext<'_>, _clip: u16, start_frame: f32) {
+pub fn begin_clip(ctx: &MonsterContext<'_>, previous: u16, clip: u16, start_frame: f32) {
+    if matches!(previous, 80 | 81) && (previous, clip) != (80, 81) {
+        shells::stop_beam(ctx);
+    }
     with_state(ctx, |s| {
         s.combat.cursor = start_frame;
         s.combat.entry = true;
@@ -40,7 +43,7 @@ pub fn begin_clip(ctx: &MonsterContext<'_>, _clip: u16, start_frame: f32) {
     });
 }
 
-pub fn on_action_enter(ctx: &mut MonsterContext<'_>, _action: ActionId) {
+pub fn on_action_enter(ctx: &mut MonsterContext<'_>) {
     let (held, contacts) = with_state(ctx, |s| {
         (
             s.combat.held.take(),
@@ -58,7 +61,7 @@ pub fn on_action_enter(ctx: &mut MonsterContext<'_>, _action: ActionId) {
 }
 
 pub fn clear_all(ctx: &mut MonsterContext<'_>) {
-    on_action_enter(ctx, ctx.current_action());
+    on_action_enter(ctx);
     with_state(ctx, |s| s.combat = CombatState::default());
     shells::clear(ctx);
 }
@@ -71,8 +74,10 @@ fn melee(ctx: &mut MonsterContext<'_>, id: u16) {
         return;
     };
     if matches!(id, 26 | 42 | 67) {
-        ctx.open_attack_channel_scene_clock(Primary, row, 0, 0.);
-        with_state(ctx, |s| s.combat.held = Some(id));
+        // Replaying the approach loop must not reset its delay and hit history.
+        if with_state(ctx, |s| s.combat.held.replace(id)) != Some(id) {
+            ctx.open_attack_channel_scene_clock(Primary, row, 0, 0.);
+        }
         return;
     }
     // 81EC6EC2 + 81171DA6: independently truncate D = floor((delay60/2)/speed) and
@@ -219,6 +224,11 @@ impl Events {
         );
     }
     fn actor(&self, ctx: &mut MonsterContext<'_>, id: u8, w0: i32) {
+        // During 147's pause, 81EC6EC2 sets the signed lifetime (+152)
+        // of both aura shells to -1. Consume the pulse but retain no layers.
+        if matches!(id, 61 | 68) && self.speed == crate::actions::RUSH_FREEZE {
+            return;
+        }
         self.send(ctx, id, ctx.simulation_position(), None, w0, 0.);
     }
     fn floor(&self, ctx: &mut MonsterContext<'_>, id: u8, bone: u16, offset: [f32; 3], w76: f32) {
@@ -326,7 +336,7 @@ impl Events {
             && (start..=end).contains(&f)
         {
             for (period, first) in [(10, 1), (12, 3)] {
-                if (period == 10 && self.glow) || (f - start) % period != 0 {
+                if (period == 10 && self.glow) || !(f - start).is_multiple_of(period) {
                     continue;
                 }
                 if self.clip != 144 {
@@ -540,23 +550,27 @@ pub fn update(
     frames: f32,
     speed: f32,
 ) {
-    let (mut state, extra, glow, suppressed) = with_state(ctx, |s| {
+    let (mut state, rage, glow, suppressed) = with_state(ctx, |s| {
         (
             core::mem::take(&mut s.combat),
-            s.enraged_origin(ctx),
+            s.enraged,
             s.rage_visual_active(ctx, clip, sample),
-            s.vanished || s.flame_loop_suppressed(action),
+            s.vanished || s.flame_loop_suppressed(ctx, action),
         )
     });
     let events = Events {
         clip,
         speed,
         area: ctx.in_active_area(),
-        rage: ctx.is_enraged(),
-        extra,
+        rage,
+        // 8109205C: this Origin configuration always passes the species gate.
+        extra: rage,
         glow,
     };
     let prev = state.cursor;
+    if clip == 81 && prev < 32. && sample >= 32. {
+        shells::stop_beam(ctx);
+    }
     let entry = state.entry;
     state.entry = false;
     state.cursor = sample.max(prev);

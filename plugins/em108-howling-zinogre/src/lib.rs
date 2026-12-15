@@ -174,14 +174,10 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         resume(ctx);
     } else if let Some((clip, start, incoming, outgoing)) = motion {
         if clip == 177 {
-            if ctx.entering_action() {
-                // Guests latch the observed gate too, but only the owner
-                // can skip an ineligible pre-selection action.
-                let eligible = lightning::phase(ctx);
-                if ctx.locally_owned() && !eligible {
-                    resume(ctx);
-                    return;
-                }
+            if !lightning::charging(ctx) {
+                ctx.take_action_entry();
+                resume(ctx);
+                return;
             }
             let phase_turn = turn::active_phase_turn(ctx);
             if !ctx.entering_action()

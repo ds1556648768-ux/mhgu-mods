@@ -11,6 +11,7 @@ use mhgu_sdk::{
 pub struct Orb {
     origin: [f32; 3],
     yaw: u16,
+    sample: u16,
     contact: Option<u32>,
     effect: Option<Effect>,
 }
@@ -31,10 +32,11 @@ impl Orb {
         let mut orb = Self {
             origin,
             yaw,
+            sample: 116,
             contact: None,
             effect: None,
         };
-        let position = orb.position(ctx.character().motion_sample());
+        let position = orb.position(116);
         orb.contact = ctx.spawn_world_attack(&WorldAttack {
             row: ATTACK_STORM_COLUMN.0,
             position,
@@ -46,14 +48,14 @@ impl Orb {
         });
         // Only the first definition (mesh 47) is the long-lived shell.
         orb.effect = Effect::follow(FX_164_10, Anchor::World(origin, yaw), 1);
-        orb.move_to(ctx, position);
-        with_state(ctx, |s| s.orb = Some(orb));
+        orb.advance(ctx);
+        with_state(ctx, |s| s.attacks.orb = Some(orb));
     }
 
-    fn position(&self, sample: f32) -> [f32; 3] {
+    fn position(&self, sample: u16) -> [f32; 3] {
         // The first integration is on the launch tick. Gravity is applied
         // before movement. 230 switches rows before the next integration.
-        let ticks = 1. + ((sample.clamp(116., 228.) - 116.) as u32 / 2) as f32;
+        let ticks = 1. + f32::from((sample - 116) / 2);
         let (speed, gravity) = STORM_MOTION;
         let (down, forward) = Angle::from_units(0xc38f).sin_cos();
         let distance = speed * forward * ticks;
@@ -63,17 +65,19 @@ impl Orb {
         [x + sin * distance, y + height, z + cos * distance]
     }
 
-    fn move_to(&self, ctx: &MonsterContext<'_>, position: [f32; 3]) {
-        if let Some(id) = self.contact {
-            ctx.sustain_world_attack(id, position);
+    fn advance(&mut self, ctx: &MonsterContext<'_>) {
+        let sample = (ctx.character().motion_sample() as u16).min(228);
+        while self.sample + 2 <= sample {
+            self.sample += 2;
+            crate::combat::move_sphere(ctx, self.contact, self.position(self.sample), false);
         }
         if let Some(fx) = &self.effect {
-            fx.move_to(position, [0, self.yaw, 0]);
+            fx.move_to(self.position(self.sample), [0, self.yaw, 0]);
         }
     }
 
     pub fn update(ctx: &MonsterContext<'_>, active: bool) {
-        let Some(orb) = with_state(ctx, |s| s.orb.take()) else {
+        let Some(mut orb) = with_state(ctx, |s| s.attacks.orb.take()) else {
             return;
         };
         if !active || ctx.entering_action() || !ctx.in_active_area() || ctx.health().0 == 0 {
@@ -82,18 +86,18 @@ impl Orb {
             }
             return;
         }
-        orb.move_to(ctx, orb.position(ctx.character().motion_sample()));
-        with_state(ctx, |s| s.orb = Some(orb));
+        orb.advance(ctx);
+        with_state(ctx, |s| s.attacks.orb = Some(orb));
     }
 
     pub fn finish(ctx: &MonsterContext<'_>) {
-        let Some(orb) = with_state(ctx, |s| s.orb.take()) else {
+        let Some(orb) = with_state(ctx, |s| s.attacks.orb.take()) else {
             return;
         };
         if let Some(id) = orb.contact {
             ctx.cancel_world_attack(id);
         }
-        let anchor = Anchor::World(orb.position(228.), orb.yaw);
+        let anchor = Anchor::World(orb.position(228), orb.yaw);
         drop(orb);
         unsafe { EFFECTS.emit(FX_164_11, anchor) };
     }
@@ -179,7 +183,7 @@ pub fn dust(ctx: &MonsterContext<'_>, position: [f32; 3], elapsed: f32) {
             ticks: 0,
         };
         if shard.update(ctx, elapsed) {
-            with_state(ctx, |s| s.debris.push(shard));
+            with_state(ctx, |s| s.attacks.debris.push(shard));
         }
     }
 }

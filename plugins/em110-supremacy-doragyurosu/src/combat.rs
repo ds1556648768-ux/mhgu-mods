@@ -11,7 +11,7 @@ use mhgu_sdk::{
 };
 
 pub struct GroundBolt {
-    contact: Option<u32>,
+    pub(super) contact: Option<u32>,
     row: u16,
     start: [f32; 3],
     position: [f32; 3],
@@ -20,6 +20,21 @@ pub struct GroundBolt {
     steps: u16,
     arc_16: bool,
     arc_yaw: u16,
+}
+
+// First place the sphere at its actual birth point. Subsequent source ticks
+// are separate sweeps, including catch-up ticks on a late launch marker.
+pub(super) fn move_sphere(
+    ctx: &MonsterContext<'_>,
+    contact: Option<u32>,
+    position: [f32; 3],
+    first: bool,
+) {
+    if let Some(id) = contact
+        && (first || !ctx.sustain_world_attack_swept(id, position))
+    {
+        ctx.sustain_world_attack(id, position);
+    }
 }
 
 pub(super) fn attack_arc(ctx: &MonsterContext<'_>, clip: u16, frames: f32) {
@@ -131,6 +146,7 @@ impl GroundBolt {
                 break;
             }
             position[1] = floor;
+            move_sphere(ctx, self.contact, position, tick == 0);
             let trail_position = if wide { position } else { self.position };
             self.position = position;
             self.steps += 1;
@@ -187,12 +203,8 @@ impl GroundBolt {
                 }
             }
         }
-        if let Some(id) = self.contact {
-            if live {
-                ctx.sustain_world_attack(id, self.position);
-            } else {
-                ctx.cancel_world_attack(id);
-            }
+        if !live && let Some(id) = self.contact {
+            ctx.cancel_world_attack(id);
         }
         live
     }
@@ -256,14 +268,14 @@ pub const fn markers(clip: u16) -> &'static [u32] {
 // 81E5A9E0 retires the old clip's body strikes. Independent projectiles
 // have their own lifetime and are deliberately left in flight.
 pub fn clear_attached(ctx: &MonsterContext<'_>) {
-    while let Some(id) = crate::with_state(ctx, |s| s.attached.pop()) {
+    while let Some(id) = crate::with_state(ctx, |s| s.attacks.attached.pop()) {
         ctx.cancel_world_attack(id);
     }
 }
 
 fn attached(ctx: &mut MonsterContext<'_>, row: u16, elapsed: f32) {
     if let Some(id) = ctx.spawn_attached_attack_with_handle(row, elapsed) {
-        crate::with_state(ctx, |s| s.attached.push(id));
+        crate::with_state(ctx, |s| s.attacks.attached.push(id));
     } else {
         // Older GU runtimes only expose MAA1 with a fixed lifetime.
         ctx.spawn_attached_attack(row, elapsed);
@@ -555,6 +567,9 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
     } else {
         None
     };
+    if travel.is_some() && !ctx.in_active_area() {
+        return;
+    }
     let contact = ctx.spawn_world_attack(&WorldAttack {
         row,
         yaw: heading.units(),
@@ -564,9 +579,7 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
         elapsed: if travel.is_some() { 0. } else { elapsed },
         damage_flags: 0,
     });
-    if let Some(yaw) = travel
-        && ctx.in_active_area()
-    {
+    if let Some(yaw) = travel {
         let mut bolt = GroundBolt {
             contact,
             row,
@@ -579,7 +592,7 @@ fn world(ctx: &mut MonsterContext<'_>, row: u16, joint: i16, height: f32, yaw: u
             arc_yaw: 0,
         };
         if bolt.update(ctx, elapsed) {
-            crate::with_state(ctx, |s| s.ground_bolts.push(bolt));
+            crate::with_state(ctx, |s| s.attacks.ground_bolts.push(bolt));
         }
     }
 }

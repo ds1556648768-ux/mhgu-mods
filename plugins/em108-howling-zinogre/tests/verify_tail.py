@@ -5,7 +5,7 @@ import struct
 from pathlib import Path
 
 from unicorn import arm_const as arm
-from verify_identity import ENEMY, PLUGIN, ROOT, SDK_NRO, Game, boot, create, member
+from verify_identity import ENEMY, PLUGIN, ROOT, SDK_NRO, Game, boot, create, member, observe_monster_audio
 
 HOWLING = (11 << 8) | 57
 MODEL = r"enemy\em057\em057_11\mod\em057_11"
@@ -214,12 +214,24 @@ def replay(arc, plugin, sdk, body):
     assert g.cpu.mem_read(child + 5239, 1)[0] == 30
     assert struct.unpack("<3f", g.cpu.mem_read(child + 5184, 12)) == (70, 100, 3000)
     g.run(tick, actor)
+    # The per-monster audio cursor is indexed by the live roster slot.
+    g.put(0x1851FE0, g.alloc(256))
+    g.put(g.get(0x1851FE0) + 28, actor)
+    audio, banks = observe_monster_audio(g, actor)
     clips = []
     stub(0xAFF40, lambda _, clip, *_rest: clips.append(clip))
     g.cpu.mem_write(actor + 29664, bytes((10, 114)))
     g.cpu.mem_write(status + 417, b"\0")
     g.run(tick, actor)
     assert clips == [111]
+    # The tail branch must use the full base track, including skipped markers
+    # and repeat samples. Keep the owner's level-3 plus requests separate.
+    for frame in (1., 2., 2., 14., 286., 286.):
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", frame))
+        g.run(tick, actor)
+    assert [cue for bank, cue in audio if bank == banks["base"]] == [
+        6, 35, 0, 5, 4, 2, 0, 7, 3, 31, 2, 1, 0, 36, 9,
+    ]
     g.cpu.mem_write(status + 417, b"\0")
     g.cpu.mem_write(status + 23755, b"\0")
     g.run(tick, actor)

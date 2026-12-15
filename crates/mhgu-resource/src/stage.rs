@@ -338,7 +338,9 @@ impl AreaInfo {
 }
 
 /// `rSetItemData` (`0x0c6d4399`, version `1.0`): per-area deployable item rules
-/// (`[traps_allowed, bombs_allowed, camp_bed_or_farcaster, 0xff]`).
+/// GU 502090 checks byte 0 for traps and 502378 checks byte 2 for barrel
+/// bombs. 0 allows placement, 1 blocks it, 2 compares byte 3 with the
+/// placement query's byte 5.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetItemData {
     pub area_flags: Vec<[u8; 4]>,
@@ -347,15 +349,15 @@ pub struct SetItemData {
 impl SetItemData {
     pub const VERSION_BITS: u32 = 0x3f80_0000; // 1.0f32
 
-    /// Standard boss-arena stage rules: Area 0 is camp (`[1, 1, 1, 0xff]`),
-    /// combat areas allow items/bombs without traps (`[1, 1, 0, 0xff]`) or with traps (`[1, 1, 1, 0xff]`).
+    /// Camp blocks both traps and barrel bombs. Combat areas allow barrel
+    /// bombs and optionally traps, preserving the other retail arena flags.
     pub fn camp_and_arenas(area_count: usize, allow_traps_in_arena: bool) -> Self {
         let mut area_flags = Vec::with_capacity(area_count);
         for i in 0..area_count {
             if i == 0 {
                 area_flags.push([1, 1, 1, 0xff]);
             } else {
-                area_flags.push([1, 1, u8::from(allow_traps_in_arena), 0xff]);
+                area_flags.push([u8::from(!allow_traps_in_arena), 1, 0, 0xff]);
             }
         }
         Self { area_flags }
@@ -519,6 +521,18 @@ mod tests {
         let sid = SetItemData::from_bytes(&retail_set_item).unwrap();
         assert_eq!(sid, SetItemData::camp_and_arenas(2, false));
         assert_eq!(sid.to_bytes(), retail_set_item);
+    }
+
+    #[test]
+    fn arena_traps_only_change_the_trap_restriction() {
+        for (allow, flag) in [(false, 1), (true, 0)] {
+            let sid = SetItemData::camp_and_arenas(3, allow);
+            assert_eq!(
+                sid.area_flags,
+                [[1, 1, 1, 0xff], [flag, 1, 0, 0xff], [flag, 1, 0, 0xff]]
+            );
+            assert_eq!(SetItemData::from_bytes(&sid.to_bytes()).unwrap(), sid);
+        }
     }
 
     #[test]

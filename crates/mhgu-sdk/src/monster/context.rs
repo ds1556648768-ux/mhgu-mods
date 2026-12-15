@@ -415,6 +415,34 @@ impl<'a> MonsterContext<'a> {
         self.status.get(Field::at(64))
     }
 
+    /// Switch a normal ground (0) or flying (1) actor with GU BC8B0. This
+    /// updates the wall probe as well as the movement mode used by BF340,
+    /// damage reactions and ground restraints. Landing snaps to GU's floor.
+    /// Call on each peer for a locally played motion, never to move a peer.
+    pub fn set_flying(&mut self, flying: bool) -> bool {
+        let mode = self.status.get(MOVE_MODE);
+        if mode == u8::from(flying) {
+            return true;
+        }
+        if mode > 1 {
+            return false;
+        }
+        // BC8B0 dereferences the DTB collision row returned by 712A4.
+        let Some(base) = (unsafe { Object::at(self.actor.get(Field::at(30184))) }) else {
+            return false;
+        };
+        let row = usize::from(self.status.get::<u8>(Field::at(23734)) == 103);
+        if usize::from(base.get::<u8>(Field::at(197))) <= row
+            || base.get::<u32>(Field::at(132)) == 0
+        {
+            return false;
+        }
+        let switch: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xbc8b0)) };
+        unsafe { switch(self.actor_address(), u32::from(flying)) };
+        true
+    }
+
     pub fn primary_target_position(&self) -> Option<[f32; 3]> {
         (self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE)) != 255)
             .then(|| self.status.get(Field::at(464)))
@@ -675,6 +703,12 @@ impl<'a> MonsterContext<'a> {
     /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
     pub fn ailment_frames(&self) -> f32 {
         self.status.get(Field::at(24076))
+    }
+
+    /// GU A2C04 sets the paralysis bit. A synthetic ground restraint may
+    /// share its action and countdown without setting this bit.
+    pub fn is_paralyzed(&self) -> bool {
+        self.status.get::<u8>(Field::at(24072)) & 4 != 0
     }
 
     pub fn set_ailment_frames(&mut self, frames: f32) {

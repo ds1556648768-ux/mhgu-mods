@@ -24,7 +24,7 @@ def check_vita(emd):
         return struct.unpack_from("<I", emd, p)[0]
 
     def hook(address, handler):
-        cpu.hook_add(UC_HOOK_CODE, lambda *_: handler(), begin=address, end=address)
+        return cpu.hook_add(UC_HOOK_CODE, lambda *_: handler(), begin=address, end=address)
 
     def ret(value=0):
         put(arm.UC_ARM_REG_R0, value)
@@ -120,7 +120,7 @@ def check_vita(emd):
         ret(int(stamp == frame))
 
     hook(0x81E1832C, attached)
-    hook(0x81D97044, crossing)
+    frame_hook = hook(0x81D97044, crossing)
     hook(0x81E17F8C, lambda: controllers.append(reg(arm.UC_ARM_REG_R3)) or ret())
     for fn in (0x81D97404, 0x81D9711C, 0x81D9724E, 0x81D96E4E, 0x8100329C, 0x81006034,
                0x81F49A36, 0x81F49AB6, 0x81E17EEC, 0x81E18308, 0x81B3F39E, 0x81B3F672,
@@ -150,7 +150,32 @@ def check_vita(emd):
             lead = 8 if clip == 194 else 15
             assert lights == [(start, 1231, 9, j, 150 if clip in (174, 199) else 40 if j == lead else 21)
                               for j in (8, 15, 37, 43)], (clip, lights)
-    print("Vita permanent rage, nine gate cases, phase latch, four moving-target jumps and 56 joint emissions verified")
+    # The 193 callback gates the whole loop on the current sample, then
+    # checks marker crossings separately. Keep both retail frame predicates.
+    cpu.hook_del(frame_hook)
+    write(actor + 516, "I", 0)
+    write(actor + 812, "H", 1193)
+    write(actor + 2848, "f", 1.25)
+    write(actor + 164, "I", 0)
+    # 81D935BA resolves the EMD action row through the species descriptor.
+    write(obj + 0x6000 + 176, "I", data)
+    hook(0x8189604A, lambda: ret(obj + 0x6000))
+    hook(0x8170469E, lambda: (put(arm.UC_ARM_REG_S0, 0), ret()))
+    hook(0x81E1854A, lambda: headings.append(read(reg(arm.UC_ARM_REG_SP) + 4, "I")[0]) or ret())
+    for first, first_yaw, last_yaw, pattern in [(0, 27307, 29128, [4, 2, 2, 2]),
+                                                 (26, 22756, 24577, [2, 2, 4, 2])]:
+        headings = []
+        batches = []
+        for tick in range(39):
+            now = first + 2.5 * tick
+            write(actor + 476, "ffffI", now, 2.5, 0., 217., 0)
+            before = len(headings)
+            run(0x81D97F38, obj, actor)
+            if len(headings) > before:
+                batches.append((now, len(headings) - before))
+        assert batches == [(60. + first % 2.5 + i * 2.5, n) for i, n in enumerate(pattern * 3)]
+        assert (len(headings), headings[0], headings[-2]) == (30, first_yaw, last_yaw), headings
+    print("Vita permanent rage, nine gate cases, phase latch, four moving-target jumps, 56 joint emissions and both 193 volleys verified")
 
 
 def check_lights(g, actor, clock, begin, sample, effects, parent, routes, units, stopped):

@@ -78,7 +78,7 @@ impl Beam {
             }),
         };
         beam.submit(ctx, origin, true, false, route);
-        with_state(ctx, |s| s.beam = Some(beam));
+        with_state(ctx, |s| s.attacks.beam = Some(beam));
     }
 
     fn submit(
@@ -155,7 +155,7 @@ impl Beam {
 }
 
 pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
-    let Some(mut beam) = with_state(ctx, |s| s.beam.take()) else {
+    let Some(mut beam) = with_state(ctx, |s| s.attacks.beam.take()) else {
         return;
     };
     beam.age += frames;
@@ -175,7 +175,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32) {
     let clock = with_state(ctx, |s| s.body_clock);
     let crosses = |period| clip == 156 && clock % period + frames >= period;
     beam.submit(ctx, origin, crosses(20.), crosses(12.), FX_142_15);
-    with_state(ctx, |s| s.beam = Some(beam));
+    with_state(ctx, |s| s.attacks.beam = Some(beam));
 }
 
 // 81D5DB92: one expanding cone, with every third native tick skipped.

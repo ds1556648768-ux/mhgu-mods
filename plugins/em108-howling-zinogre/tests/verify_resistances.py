@@ -106,12 +106,7 @@ def verify_resistances(g, actor, tick, animation):
         g.run(0xA2664, actor)
         assert thresholds()[0] == expected
 
-    for channel, which, duration, slot, sequence in (
-        (11, 1, 600, 29, [110, 121, 108, 112]),
-        (13, 2, 300, 31, [109, 112]),
-        (None, 3, 300, 32, [103, 118, 108]),
-    ):
-        start = len(animation)
+    def inflict_control(channel, which):
         if channel:
             queue(channel, 2 * thresholds()[which])
         else:
@@ -120,6 +115,14 @@ def verify_resistances(g, actor, tick, animation):
             rate = g.cpu.mem_read(row + 8, 1)[0]
             g.run(0x9DB54, actor, 0, 0, (100 * thresholds()[which] + rate - 1) // rate)
         settle()
+
+    for channel, which, duration, slot, sequence in (
+        (11, 1, 600, 29, [110, 121, 108, 112]),
+        (13, 2, 300, 31, [109, 112]),
+        (None, 3, 300, 32, [103, 118, 108]),
+    ):
+        start = len(animation)
+        inflict_control(channel, which)
         assert action() == (10, slot) and frames(24076) == duration, (action(), slot, frames(24076))
         tick()
         tick(ended=True)
@@ -180,13 +183,38 @@ def verify_resistances(g, actor, tick, animation):
 
     # Native trap acceptance bits (81A14) and the table-backed C0654 clock.
     assert [g.run(0x99D14, actor, flag) for flag in (32, 64, 4)] == [1, 0, 0]
-    for duration in (240, 240, 120, 80, 60, 60):
+    # Ancient Ruins blocks placement. Inject contact here to exercise the
+    # species response independently of that area rule.
+    for use, duration in enumerate((240, 240, 120, 80, 60, 60)):
         g.cpu.mem_write(status + 1092, bytes([1]))
         assert not g.run(0x8208C, actor, 9)
         assert g.run(0x8208C, actor, 8)
         g.run(0x9A828, actor)
         assert action() == (10, 96) and frames(23996) == duration, (action(), frames(23996))
         tick()
+        if use < 3:
+            tick()
+            channel, slot, hold = [(11, 99, 600), (13, 101, 300), (None, 102, 300)][use]
+            inflict_control(channel, use + 1)
+            assert action() == (10, slot)
+            tick()
+            assert animation[-1] == (115, 0)
+            # Even a fully elapsed native clock cannot truncate 115. The
+            # sticky end flag must not restart the hold on subsequent frames.
+            for ending in (False, True):
+                g.put(status + 23996, 0)
+                g.put(status + 24076, 0)
+                tick(ended=ending)
+                assert frames(23996) == duration and frames(24076) == hold
+            assert action() == (10, 100 if slot == 99 else slot)
+            g.put(status + 24076, 0x3F800000)
+            tick(ended=True)
+            assert frames(24076) == 1 and frames(23996) == duration
+            g.put(status + 24076, 0)
+            tick(ended=True)
+            assert action() == (10, 97)
+            tick()
+            assert animation[-1] == (114, 76)
         g.put(status + 23996, 0)
         tick()
         assert action() == (10, 98)

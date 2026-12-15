@@ -5,11 +5,10 @@ import re
 import struct
 import ast
 import sys
-from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member
+from verify_identity import ROOT, Game, SDK_NRO, bind_atan2, boot, load_attack_shapes, member, observe_monster_audio
 from monster_effect_routes import effect_routes
 from monster_network import MonsterLink
 from unicorn import UC_HOOK_CODE, arm_const as arm
@@ -199,8 +198,11 @@ def observe_particles(g):
     g.stub(load, lambda *_: pel)
     g.stub(0x3268D8, lambda *_: handle)
     pool = 0xD000000
-    g.cpu.mem_map(pool, 0x400000)
-    units = count(pool, 416)
+    # No particle recycling in this fixture. Keep addresses distinct for
+    # parent/child release checks across all owner and guest passes.
+    capacity = 0x1000000
+    g.cpu.mem_map(pool, capacity)
+    units = iter(range(pool, pool + capacity - 415, 416))
     g.stub(0x3288C4, lambda n, *_: next(units) if n == 416 else 0)
     for addr in (0x32A104, 0x328900, 0x326C78):
         g.stub(addr, lambda *_: 0)
@@ -262,10 +264,12 @@ def check(plugin, arc, sdk, bindings):
     g.cpu.mem_write(matrix + 48, struct.pack("<3f", 100., 200., 300.))
     g.put(0x21270E0, g.alloc(64))
     floor = 0.
+    floor_found = True
+    blocked = False
 
     def terrain(*_):
         g.put(g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP) + 4), bits(floor))
-        return 1
+        return int(floor_found)
     g.stub(0x18192C, terrain)
     for clear in (0x13EFDC4, 0x13EFD7C, 0x13EFDAC):
         g.stub(clear, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
@@ -351,12 +355,12 @@ def check(plugin, arc, sdk, bindings):
 
     motions = ast.literal_eval("[" + re.search(r"const MOTIONS:.*?= &\[(.*?)\];", binding)[1] + "]")
     slots = {clip: next(i + 128 for i, motion in enumerate(motions) if motion[0] == clip)
-             for clip in (151, 156, 193, 174, 182, 198, 194)}
+             for clip in (151, 156, 193, 174, 182, 198, 194, 189, 126, 127)}
     g.stub(0xAFF40, lambda *_: 0)
     # Primary channel is tested separately; world attacks use GU's real HDE/HTS.
     g.stub(0x7DC2C, lambda *_: 0)
     g.stub(0x7E084, lambda *_: 0)
-    g.stub(0x49C68, lambda *_: 0)
+    g.stub(0x49C68, lambda *_: int(blocked))
 
     def action(group, slot):
         if bytes(g.cpu.mem_read(actor + 29664, 2)) != bytes((group, slot)):
@@ -388,10 +392,13 @@ def check(plugin, arc, sdk, bindings):
     g.cpu.mem_write(actor + 29728, b"\0")
     volley(151, 72)
     launched = contacts()
-    assert len(launched) == 8 and set(launched.values()) == {(100., 200., 300.)}
+    # 81E1B136 runs 81E19708 on the creation tick.
+    assert len(launched) == 8 and {p[1] for p in launched.values()} == {195., 197.}
+    for center in [(173.30, 197., 486.08), (143.33, 195., 495.25)]:
+        assert any(math.dist(center, p) < .02 for p in launched.values())
     core_units = {u for u, k, p in emitted if k in core}
     assert len(core_units) == 8
-    child_units = {u for u, k, p in emitted if k in children and p == (100., 200., 300.)}
+    child_units = {u for u, k, p in emitted if k in children and p in launched.values()}
     assert len(child_units) == 8 * len(children), (children, emitted[:16])
     before = len(emitted)
     raw = next(iter(launched))
@@ -414,11 +421,11 @@ def check(plugin, arc, sdk, bindings):
         paths[primary] = legs
     assert g.half(raw + 52) == serial
     moved = {hit: swept[hit][1] for hit in launched}
-    assert all(p[1] in (180., 188.) for p in moved.values())
+    assert all(p[1] in (175., 185.) for p in moved.values())
     assert not any(k in children for _, k, _ in emitted[before:])
     for i, unit in enumerate(sorted(core_units)):
         turn = -272 if i % 2 else 273
-        heading = (3641 - 1091 * i + 4 * turn) & 0xffff
+        heading = (3641 - 1091 * i + 5 * turn) & 0xffff
         angles = struct.unpack("<3f", g.cpu.mem_read(unit + 160, 12))
         position = struct.unpack("<3f", g.cpu.mem_read(unit + 304, 12))
         assert math.isclose(angles[1], heading * 360 / 65536, abs_tol=0.001)
@@ -430,8 +437,8 @@ def check(plugin, arc, sdk, bindings):
             assert math.dist(c_pos, position) < 0.001
     for i in range(8):
         sign = -272 if i % 2 else 273
-        angles = [(3641 - 1091 * i + sign * j) * math.tau / 65536 for j in range(1, 5)]
-        expected = (100 + sum(200 * math.sin(a) for a in angles), 180 if i % 2 else 188,
+        angles = [(3641 - 1091 * i + sign * j) * math.tau / 65536 for j in range(1, 6)]
+        expected = (100 + sum(200 * math.sin(a) for a in angles), 175 if i % 2 else 185,
                     300 + sum(200 * math.cos(a) for a in angles))
         assert any(math.dist(expected, p) < 0.12 for p in moved.values()), expected
 
@@ -577,29 +584,55 @@ def check(plugin, arc, sdk, bindings):
             sample(156, frame)
             yaw = (19 * 517 - 18 * 1035) & 0xFFFF
         flying = contacts()
-        back = (100. - 500. * math.sin(yaw * math.tau / 65536), 150.,
+        back = (100. - 500. * math.sin(yaw * math.tau / 65536), 180.,
                 300. - 500. * math.cos(yaw * math.tau / 65536))
         assert len(flying) == 12
-        assert sum(math.dist(p, back) < 0.05 for p in flying.values()) == 4, (clip, back, flying.values())
+        rising = [p for p in flying.values() if p[1] == 180.]
+        assert len(rising) == 4 and sum(p[1] == 147.5 for p in flying.values()) == 8
+        assert all(abs(math.dist(p, back) - (165. if clip == 156 else 135.)) < .05 for p in rising)
         tick(2.)
         next_positions = contacts()
         assert next_positions.keys() == flying.keys() and next_positions != flying
         tick(240.)
         assert not contacts()
     g.put(status + 84, 0)
-    volley(193, 90)  # one crossed pose covering all 16 pairs
-
-    pairs = contacts()
-    # At 1.25x speed, pair 88 has elapsed 2 / 1.25 = 1.6 < 2.0 scene frames, so both pair 88 and pair 90 remain at origin.
-    assert len(pairs) == 32 and list(pairs.values()).count((100., 150., 300.)) == 4
+    # 81B3FB88 calls 817333AA before testing crossed markers.
+    # Entry 0 reaches pairs 0..14. Entry 26 reaches pairs 1..15.
+    for first, pattern, last, last_yaw in [(0, [4, 2, 2, 2], 88, 29128),
+                                           (26, [2, 2, 4, 2], 90, 24577)]:
+        slots[193] = next(i + 128 for i, m in enumerate(motions) if m[:2] == (193, first))
+        volley(193, 59)
+        assert not contacts()
+        total = 0
+        for i, n in enumerate(pattern * 3):
+            frame = 60. + first % 2.5 + i * 2.5
+            sample(193, frame - .25)
+            assert len(contacts()) == total
+            sample(193, frame)
+            sample(193, frame)
+            total += n
+            assert len(contacts()) == total
+        tick(240.)
+        volley(193, last)
+        pairs = contacts()
+        assert len(pairs) == 30 and (100., 150., 300.) not in pairs.values()
+        theta = (last_yaw - 272) * math.tau / 65536
+        expected = (100. + 75. * math.sin(theta), 147.5, 300. + 75. * math.cos(theta))
+        assert any(math.dist(p, expected) < .02 for p in pairs.values())
+        sample(193, 90)
+        sample(193, 90)
+        assert len(contacts()) == 30
+        if not first:
+            tick(240.)
     g.put(status + 880, 0)
     tick(0.)
     assert not contacts()
     g.put(status + 880, 8000)
-    volley(193, 60)
+    volley(193, 62)
     assert len(contacts()) == 2
     g.cpu.mem_write(actor + 4180, bytes((2,)))
     tick(0.)
+    sample(193, 90)  # a stale pose in the next area cannot restart the volley
     assert not contacts()
     # The 194 windup moves after caching its origin. 182 must still start
     # its row there, and the controller keeps emitting 14 after the actor leaves.
@@ -620,31 +653,45 @@ def check(plugin, arc, sdk, bindings):
     assert {p[2] for _, k, p in emitted[before:] if k in bugs} == {300., 600., 900., 1200.}
     assert any(k in sparks and p == (0., 0., 0.) for _, k, p in emitted[before:])
 
-    # Exercise both double-pass macros through em108's registered action hook.
-    # They share 174 and 198, turning -180 degrees + homing on 198 before pass two.
+    # CB330 captures a pre-teleport position after the windup root has moved.
+    # Feed that position and no further correction to the guest. A new target
+    # or different terrain after serialization must not change either row.
     macros = ast.literal_eval("[" + re.search(r"SOURCE_MACROS: &\[u8\] = &\[(.*?)\];", binding)[1] + "]")
     # The guest has no EMC PC. Feed only the decoded action metadata and
     # no post-teleport position update. Both sides must submit identical contacts.
     with MonsterLink(g, actor) as link:
         bug_row = int(re.search(r"ATTACK_THUNDERBUG: .*?= \((\d+),", binding)[1])
         bolt_row = int(re.search(r"ATTACK_THUNDERBUG_BOLT: .*?= \((\d+),", binding)[1])
-        for leaf, count_expected in ((52, 16), (58, 13)):
+        for leaf, lead, count_expected, terrain_case in (
+            (52, 174, 16, "flat"), (58, 174, 13, "flat"),
+            (52, 198, 6, "flat"), (58, 198, 1, "flat"),
+            (50, 194, 5, "flat"), (51, 189, 6, "flat"),
+            (47, 126, 6, "flat"), (48, 127, 5, "flat"),
+            (50, 194, 10, "wall"), (50, 194, 0, "no floor"),
+        ):
+            origin = 4000. if lead == 198 else 0.
+            pre_jump = origin if lead in (174, 198) else 1200.
             for owned in (True, False):
                 g.cpu.mem_write(actor + 4180, bytes([5 + int(owned)]))
                 g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))) if owned else bytes(2))
-                g.cpu.mem_write(status + 64, coords(0))
+                g.cpu.mem_write(status + 64, coords(origin))
                 g.cpu.mem_write(status + 464, coords(3000))
-                g.put(status + 84, 0)
+                g.put(status + 84, 0x8000 if lead == 198 else 0)
                 if owned:
-                    windup = link.pack(slots[174])
+                    windup = link.pack(slots[lead])
                 else:
                     link.action(windup)
-                begin(174)
+                begin(lead)
+                g.cpu.mem_write(status + 64, coords(pre_jump))
                 if owned:
+                    blocked = terrain_case == "wall"
+                    floor_found = terrain_case != "no floor"
                     landing = link.pack(slots[182])
+                    blocked, floor_found = False, True
                 else:
                     link.action(landing)
-                    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(0)
+                    assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(pre_jump)
+                g.cpu.mem_write(status + 464, coords(6000))
                 before = len(emitted)
                 hits = []
                 hook = g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: hits.append(c.reg_read(arm.UC_ARM_REG_R3)),
@@ -654,10 +701,14 @@ def check(plugin, arc, sdk, bindings):
                     tick(2.)
                 g.cpu.hook_del(hook)
                 points = {p for _, k, p in emitted[before:] if k in bugs}
-                assert points == {(0., 0., i * 300.) for i in range(count_expected)}, (leaf, owned, points)
+                assert len(points) == count_expected, (leaf, lead, terrain_case, owned, points)
+                direction = -1 if lead == 198 else 1
+                for i in range(count_expected):
+                    expected = (0., 0., origin + i * direction * 300.)
+                    assert any(math.dist(point, expected) < .01 for point in points)
                 for row in (bug_row, bolt_row):
                     assert hits.count(rows + 16 + 32 * row) == count_expected
-    print("GU 174 to 182: peer without EMC matches all 16/13 planted points and delayed strikes")
+    print("GU 182: matching points and strikes after all six windups, wall fallback and missing floor")
     for leaf, final in [(52, 2000.), (58, 3500.)]:
         g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))
         g.cpu.mem_write(status + 64, coords(0))
@@ -712,11 +763,13 @@ def check(plugin, arc, sdk, bindings):
     assert not any(k in bugs for _, k, _ in emitted[before:])
     # Cross-area sScene filtering suppresses BugBurst/Shot particles and stops live handles,
     # while SDT 9 spawn plays plus cue 31 in the same area.
-    audio_engine = g.alloc(2600)
-    queued_cues = []
-    g.stub(0xB68280, lambda *_: 1)
-    g.stub(0x4EEAA4, lambda _e, _g, res, cue: queued_cues.append((res, cue - 4096)) or 0)
-    g.put(0x1896F5C, audio_engine)
+    pel = g.alloc(256)
+    g.put(pel + 80, 1)
+    queued_cues, banks = observe_monster_audio(g, actor, pel)
+
+    def shot_cues():
+        return [c for bank, c in queued_cues if bank == banks["plus"] and c in (12, 13, 14)]
+
     scene_obj = g.alloc(96)
     try:
         g.cpu.mem_write(actor + 4180, bytes((1,)))
@@ -733,6 +786,17 @@ def check(plugin, arc, sdk, bindings):
         burst_units = {u for u, k, _ in emitted[before:] if k in bugs}
         assert len(burst_units) == len(bugs)
         assert any(c == 31 for _, c in queued_cues[before_q:]), queued_cues[before_q:]
+        volley(151, 72)
+        sample(151, 72)
+        assert shot_cues() == [12]
+        tick(22.)
+        assert shot_cues() == [12, 13]
+        floor = 10000.
+        tick(2.)
+        tick(2.)
+        assert shot_cues() == [12, 13, 14] and not contacts()
+        floor = 0.
+        queued_cues.clear()
         before = len(emitted)
         volley(151, 72)
         shot_core = {u for u, k, _ in emitted[before:] if k in core and u not in stopped}
@@ -745,11 +809,12 @@ def check(plugin, arc, sdk, bindings):
         assert not any(k in sparks or k in bugs or k in core or k in children for _, k, _ in emitted[before:])
         assert len(contacts(swept=True)) == 8 * 5
         tick(200.)
+        assert shot_cues() == [12]
     finally:
         g.put(0x188CA48, 0)
         g.put(0x1896F5C, 0)
     print("GU ARM shell 9: saved 194 origin, 300-unit ground spacing, looping child, both 174/198 passes, pending trail and bolt discarded on area change")
-    print("GU ARM shell 7: 8 / 12 / 12 / 32 shots, clip 151 radius-100 sweep with the same HDE serial, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
+    print("GU ARM shell 7: 8 / 12 / 12 / 30 shots, both 193 entries, plus 12/13/14, clip 151 radius-100 sweep with the same HDE serial, 75/28 hunter HP damage, late launch, ground, lifetime, interrupt, death and area retirement")
     check_lightning_tiles(plugin, arc, sdk, core, children, selectors(1233, 0))
 
 
