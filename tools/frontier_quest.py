@@ -126,11 +126,16 @@ def build_slay_quests(
     *,
     client="MHF-Z",
     additional=(),
+    fixed_size_percent=None,
 ):
-    """Publish one objective and up to four simultaneous additional BossSets."""
+    """Keep the template's size distribution unless all actors need a fixed size."""
     quest_dir = Path("loc/arc/quest")
     if len(additional) > 4:
         raise ValueError("GU arena templates have five EXT/QDL boss slots")
+    if fixed_size_percent is not None and (
+        type(fixed_size_percent) is not int or not 1 <= fixed_size_percent <= 0xFFFF
+    ):
+        raise ValueError("fixed_size_percent must be a positive u16")
     for actor_tag in [tag, *(a.tag for a in additional)]:
         if (native / f"arc/enemy/{actor_tag}.arc").exists():
             raise ValueError(f"species {actor_tag} is already present")
@@ -230,6 +235,10 @@ def build_slay_quests(
                     else bytes(value + increase for value in data[105:108])
                 )
                 data[105] = hp_rank
+                if fixed_size_percent is not None:
+                    # GU 684B4 replaces the base percentage whenever a size table
+                    # is selected. Clear that selector before copying the boss row.
+                    struct.pack_into("<HB", data, 109, fixed_size_percent, 0)
                 for index, actor in enumerate(additional, 1):
                     start = 100 + 13 * index
                     if any(data[start:start + 13]):

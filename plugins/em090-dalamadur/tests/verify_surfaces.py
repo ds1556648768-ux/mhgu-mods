@@ -81,7 +81,7 @@ def joint_transforms(model, values):
 
 
 def verify_motion_poses(g, front, rear, banks):
-    """Use GU's LMT sampler for endpoints, including compressed rotation tracks."""
+    """Sample compressed LMT tracks at clip endpoints and during paired motions."""
     import math
     from functools import cache
     from unicorn import arm_const as arm
@@ -137,6 +137,17 @@ def verify_motion_poses(g, front, rear, banks):
         for clip, frame, y, expected in ((573, 197, -14539, 2035), (576, 81, -17949, -313)):
             local = pose(clip, frame)[0][13]
             assert local > 16000 and abs(local + y - expected) < 1, (clip, local)
+
+        # Check the actual skinned rim during motion, including offset idle samples.
+        for clip, frame, rear_frame in (
+            (1, 216, 220), (61, 1039, 1039), (63, 1345, 1341),
+            (573, 197, 197), (576, 81, 81), (575, 332, 332),
+        ):
+            body = pose(clip, frame)
+            tail = attach(body[0], pose(clip + 100, rear_frame))
+            a = shell_vertices(skin_triangles(front, body, 0))
+            b = shell_vertices(skin_triangles(rear, tail, 1))
+            assert len(a & b) == 14, (clip, frame, rear_frame)
     finally:
         for pc in (0x13EFDDC, 0x13F0ED4):
             g.cpu.hook_del(g.traps.pop(pc))
@@ -155,6 +166,14 @@ def triangles(sbc, mat):
     for i in range(faces):
         indices = struct.unpack_from("<3H", sbc, first + i * 32 + 12)
         yield [coords[j] for j in indices]
+
+
+def attach(anchor, joints):
+    return {joint: multiply(anchor, local) for joint, local in joints.items()}
+
+
+def shell_vertices(triangles):
+    return {tuple(round(x, 3) for x in vertex) for tri in triangles for vertex in tri}
 
 
 def skin_triangles(model, pose, group):
@@ -251,18 +270,15 @@ def verify_surfaces(g=None):
     ):
         pose = reference_pose(model, bank, slot)
         if group == 1:
-            pose = {joint: multiply(anchor, local) for joint, local in pose.items()}
+            pose = attach(anchor, pose)
         if g is not None:
             if group == 0:
                 check_push(g, "em090_00", pose, {(2, 1), (3, 2)})
             else:
                 check_push(g, "em091_00", pose, {(140, 141), (141, 142)})
-        vertices = set()
-        halves.append(vertices)
-        for tri in skin_triangles(model, pose, group):
-            vertices.update(tuple(round(x, 3) for x in v) for v in tri)
-            if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri):
-                shell.append(tri)
+        skin = list(skin_triangles(model, pose, group))
+        halves.append(shell_vertices(skin))
+        shell.extend(tri for tri in skin if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri))
         for bone, data in surfaces.items():
             if bone != 5:  # Head is still intact.
                 faces.extend((bone, tri) for tri in triangles(data, pose[bone]))

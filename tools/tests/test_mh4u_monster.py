@@ -73,9 +73,9 @@ target=91
         titles = {lang: ("Example", "Slay") for lang in ("eng", "fre", "ita", "ger", "spa", "chS", "chT")}
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
-            def build(count):
+            def build(count, **options):
                 build_slay_quests(native, out, quests, 90, "em090_00", 60, (10, 20, 30),
-                                  titles, additional=additional[:count])
+                                  titles, additional=additional[:count], **options)
 
             build(4)
             rows = list(members((out / "loc/arc/quest/q14000099.arc").read_bytes()))
@@ -86,6 +86,17 @@ target=91
             for i, name in enumerate(sets):
                 self.assertEqual(struct.unpack_from("<H", ext, 100 + 13*i)[0], 90 + i)
                 self.assertEqual(qdl[12 + 20*i:28 + 20*i].strip(b"\0").decode(), name)
+                self.assertEqual(struct.unpack_from("<HB", ext, 109 + 13*i), (100, 15))
+
+            # A fixed encounter overrides only the size and its random table.
+            build(4, fixed_size_percent=110)
+            fixed = bytearray(ext)
+            for i in range(5):
+                struct.pack_into("<HB", fixed, 109 + 13*i, 110, 0)
+            self.assertEqual((out / "loc/quest/questData/questData_14000099.ext").read_bytes(), fixed)
+            for invalid in (0, -1, 65536, True, 1.5):
+                with self.subTest(size=invalid), self.assertRaises(ValueError):
+                    build(1, fixed_size_percent=invalid)
             with self.assertRaises(ValueError):
                 build(5)
 

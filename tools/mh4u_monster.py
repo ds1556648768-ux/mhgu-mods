@@ -92,7 +92,7 @@ def source_icon(stem):
     return MH4U_ICON_BASE + int(match[1])
 
 
-def package_monster(root, titles, *, map_id, spawn, client="MH4U"):
+def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_percent=None):
     parser = argparse.ArgumentParser(description=f"Build the {root.name} overlay")
     parser.add_argument("romfs", type=Path, help="MHGU romfs directory (containing nativeNX/)")
     parser.add_argument(
@@ -159,6 +159,7 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U"):
             titles,
             client=client,
             additional=roster[1:],
+            fixed_size_percent=fixed_size_percent,
         )
         emit(native, f"table/quest/{name}.json", manifest)
 

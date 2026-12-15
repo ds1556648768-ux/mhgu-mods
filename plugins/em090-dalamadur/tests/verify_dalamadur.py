@@ -127,7 +127,37 @@ def verify_effects(by_kind):
     return proofs
 
 
-def verify_static_assets():
+def verify_quest_size(g, qid, ext):
+    """Read the packed EXT through GU and run both spawns through the size write."""
+    assert ext == (DALAMADUR_DIST / f"loc/quest/questData/questData_{qid}.ext").read_bytes()
+    stream, blob, parsed = g.alloc(24), g.alloc(len(ext)), g.alloc(272)
+    g.cpu.mem_write(blob, ext)
+    # Skip the version/count header and stop at the first localized message.
+    g.cpu.mem_write(stream, struct.pack("<6I", 0x1787AD8, 0, blob, 8, len(ext), len(ext)))
+    g.run(0x37539C, parsed, stream, until=0x2321E8)
+    assert g.get(parsed + 8) == qid
+    quest = g.get(0x188AD90)
+    g.put(quest + 164, parsed)
+    actor, status, spawn = g.alloc(51904), g.alloc(24576), g.alloc(32)
+    g.put(actor, 0x1734D44)
+    g.put(actor + 5160, status)
+    g.cpu.mem_write(spawn + 1, b"\1")  # Area 1, normal quest spawn.
+    for slot, species in enumerate((90, 91)):
+        # GU expands each 13-byte file row to 14 bytes before 3AA104.
+        row = parsed + 100 + 14 * slot
+        assert g.half(row) == species
+        g.run(0x3AA104, quest, row, slot, slot)
+        size = g.run(0x3A8EF4, quest, slot)
+        percent, table = struct.unpack("<HB", g.cpu.mem_read(size, 3))
+        assert (percent, table) == (100, 0), (qid, species, percent, table)
+        # 684B4 uses the per-actor seed modulo 100. Stop 6FB14 after it stores
+        # the multiplier and before the unrelated difficulty rolls.
+        for seed in range(100):
+            g.run(g.trampolines[0x6FB14], actor, species, 0, spawn, slot, 0, seed, until=0x6FC9C)
+            assert g.get(status + 432) == 0x3F800000, (qid, species, seed)
+
+
+def verify_assets(g):
     # 1. Verify enemy ARCs dependency ordering, DTP logical bones, HTS 0xFFFF world anchors, & EMC.
     loaded_assets = {}
     for tag, has_fx, has_tail in (("em090_00", True, False), ("em091_00", False, True)):
@@ -143,6 +173,7 @@ def verify_static_assets():
             last_idx[kind] = idx
         assert first_idx[0x241F5DEB] < first_idx[0x2749C8A8]
         loaded_assets[tag] = next(u() for n, u in by_kind[0x59D9C3DA] if n == rf"enemy\dt_base\{tag}_dtbase")
+        assert struct.unpack_from("<f", loaded_assets[tag], 21) == (1.0,)
         mrl = next(u() for n, u in by_kind[0x2749C8A8] if n.endswith(tag))
         count, textures, _, tex, mat = struct.unpack_from("<5I", mrl, 8)
         assert count == 8
@@ -243,6 +274,7 @@ def verify_static_assets():
         assert struct.unpack_from("<H", ext, 32)[0] == 90
         assert struct.unpack_from("<H", ext, 100)[0] == 90
         assert struct.unpack_from("<H", ext, 113)[0] == 91
+        verify_quest_size(g, qid, ext)
         qdl0 = qdl[12:28].split(b"\0", 1)[0].decode()
         qdl1 = qdl[32:48].split(b"\0", 1)[0].decode()
         assert qdl0 == "b_m60em090_00" and qdl1 == "b_m60em091_00"
@@ -393,11 +425,9 @@ def verify_monster_push(g, assets, body, tail):
 def main():
     assert DALAMADUR_NRO.is_file(), f"missing {DALAMADUR_NRO}; build plugins/em090-dalamadur first"
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; build plugins/mh4u-maps first"
-    assets = verify_static_assets()
-
     elf = (ROOT / "mhgu/main.elf").read_bytes()
     # 1. Verify reverse load order (dalamadur -> maps -> sdk) succeeds cleanly.
-    boot_plugins(elf, sdk_first=False)
+    assets = verify_assets(boot_plugins(elf, sdk_first=False))
     # 2. Boot canonical load order and run live dual-entity gameplay verification.
     g = boot_plugins(elf, sdk_first=True)
     verify_surfaces(g)

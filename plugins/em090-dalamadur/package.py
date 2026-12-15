@@ -19,4 +19,7 @@ TITLES = {
 
 
 if __name__ == "__main__":
-    package_monster(ROOT, TITLES, map_id=60, spawn=(0.0, 0.0, 0.0), client="公会会长")
+    # MH4U m10709/m10721 fix both halves at 100% against the same stage coordinates.
+    package_monster(
+        ROOT, TITLES, map_id=60, spawn=(0.0, 0.0, 0.0), client="公会会长", fixed_size_percent=100
+    )

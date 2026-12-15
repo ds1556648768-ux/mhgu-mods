@@ -40,6 +40,7 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
 1. 对照 [frontier_quest.py](../../tools/frontier_quest.py) 确认模板、主目标、强度档、实际地图与出生点。新增模板时一并核对模板依赖和强度换算。
 2. 运行内容插件的 `package.py`。确认 `loc/arc/quest/` 的任务 ARC、`loc/quest/questData/` 的 EXT、`loc/quest/questLink/` 的 QDL、各语言 GMD 与 `table/quest/` 的登记项对应同一任务。新素材先查 `table/item/` 的最终编号。
 3. 从成品读取主怪的物种、体力和全体防御倍率，验证第一栏 REM 首行和权重。剥取次数、位置、掉落与主报酬分开核对。
+   需要和地形对齐的怪物还要检查每个实体的体型。默认沿用模板的随机体型表。需要统一固定体型时，可像[蛇王龙](../../plugins/em090-dalamadur/package.py)一样向打包器传入 `fixed_size_percent=100`，由 `build_slay_quests` 在复制附属槽前写入百分比并清除浮动表。对照任务 ARC 内和独立的 EXT，确认所有相关槽都生效。
 4. 新增打包开关时，同步[合包器](../../tools/package_release.py)和[成品验证器](../../tools/tests/verify_packed_release.py)。怪物与地图各自选择、分目录发布。`required_map` 仅控制运行时的任务可用性。用[合包回归](../../tools/tests/test_package_release.py)检查单选、全选和均不选的结果。
 
 ## 验收
