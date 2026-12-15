@@ -53,6 +53,8 @@ GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `4
 
 运行时通过 `mhgu::MonsterRegistryV1`（`MGR1`）接收独立大型怪物物种及自定义变种声明（`base_id` `1..=255`、`sub_id` `0..=15`，严禁覆盖原版 137 个基础种与原生变种或占用小型怪位 `0x1000`）。`MonsterBase::Native(template)` 复用指定原生物种的构造器与虚表并转发其 CRO 模块状态，`MonsterBase::CommonLarge` 使用公共 `uFestaEnemy` 的原生分配器、构造器和销毁流程；GU 1.4 的大型怪物表引用 61 种原生类型。
 
+`MonsterBase::CommonLargeNoTerrain` 使用 `SPC7` 的 `base_kind = 2`，登记结构大小不变。旧运行时会拒绝这个编号，使用它的插件需要配套更新 SDK。运行时只在该物种复制出的虚表上替换 `+680` 原空函数 `6C028`。`ADB3C` 先由 `A5198` 清掉上一帧标志，再经这个虚方法设置 `status+2328/23765/1468`，随后 `A6298` 跳过墙壁、地面探测与高度校正，`A8138` 以动作坐标生成模型矩阵。独立物种默认值、原生模板和未登记怪物保留 GU 校正。猎人碰撞与怪物互推独立处理。见[物种隔离回放](../tests/verify_species_variants.py)。
+
 `ResourceSource::Native { base, overrides }` 从原版 51 槽资源行继承未覆盖的槽位，仅把 `overrides` 槽路由至自定义资源缓存查找；当无资源覆盖且名称、HR 点数均继承时直接复用原版行，不消耗 `137–254` 的自定义行槽位。`55BC4C`/`55BAC0` 按当前语言字节（`sScene + 165`）返回九语言本地化名称或回落到原版模板行；`ACB1C` 缺省参数表按原生模板行或行 0 安全回退。离线回放见[物种与变种注册回放](../tests/verify_species_variants.py)。
 
 GU 的物种图标查询 `560CA4` 和任务 EXT 图标查询 `3A3178` 都通向 `56EF50`。首次登记独立 TEX 后，运行时在这两条路径绑定整张贴图，柜台详情的 `613318` 按原始任务字节区分已登记图标与原版狞猛化标记。换回原版行时，`546F84` 恢复该控件的图集和裁切区域。[任务图标回放](../../em108-howling-zinogre/tests/verify_quest_icon.py)

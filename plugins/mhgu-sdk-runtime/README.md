@@ -15,7 +15,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |
-| [物种、任务与地图](docs/monsters.md) | [怪物服务迁移](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)、独立物种、EMC、世界攻击、任务清单与地图 |
+| [物种、任务与地图](docs/monsters.md) | [怪物服务迁移](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)、独立物种、地形校正、EMC、世界攻击、任务清单与地图 |
 
 ## 构建与使用
 

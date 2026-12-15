@@ -24,8 +24,9 @@ const TYPES: [u32; 51] = [
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Data {
-    /// Retail species whose actor class is reused (`None` for `MonsterBase::CommonLarge`).
+    /// Retail species whose actor class is reused (`None` for common large actors).
     pub base_template: Option<(MonsterKind, u32)>,
+    pub ignore_terrain: bool,
     /// Retail species whose 51-slot resource row is inherited (`None` for `ResourceSource::Custom`).
     pub resource_template: Option<(MonsterKind, u32)>,
     pub keys: ResourceKeys,

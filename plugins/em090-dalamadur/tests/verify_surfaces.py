@@ -56,6 +56,10 @@ def multiply(parent, local):
 def reference_pose(model, bank, slot):
     """Resolve the LMT reference pose through physical parents, indexed by logical ID."""
     values = {(t[3], t[1]): struct.unpack_from("<4f", t, 16) for t in tracks(bank, slot)}
+    return joint_transforms(model, values)
+
+
+def joint_transforms(model, values):
     count, = struct.unpack_from("<H", model, 6)
     base = word(model, 36)
     world, result = [], {}
@@ -74,6 +78,68 @@ def reference_pose(model, bank, slot):
         world.append(local)
         result[joint] = local
     return result
+
+
+def verify_motion_poses(g, front, rear, banks):
+    """Use GU's LMT sampler for endpoints, including compressed rotation tracks."""
+    import math
+    from functools import cache
+    from unicorn import arm_const as arm
+
+    def bits(f):
+        return struct.unpack("<I", struct.pack("<f", f))[0]
+
+    def sqrtf(*_):
+        x, = struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))
+        g.cpu.reg_write(arm.UC_ARM_REG_S0, bits(math.sqrt(x)))
+
+    g.stub(0x13EFDDC, sqrtf)
+    g.stub(0x13F0ED4, lambda lo, hi, *_: bits(lo + (hi << 32)))
+    cursor, row, payload, bounds = g.alloc(16), g.alloc(36), g.alloc(32768), g.alloc(32)
+
+    @cache
+    def pose(clip, frame):
+        bank, slot = banks[clip >> 8], clip & 255
+        if frame == -1:
+            frame = word(bank, word(bank, 8 + 4 * slot) + 8) - 1
+        values = {}
+        for t in tracks(bank, slot):
+            if t[1] not in (0, 1):
+                continue
+            # Relocate the payload and optional normalization bounds as B49E78 does.
+            g.cpu.mem_write(row, t)
+            size, offset = struct.unpack_from("<II", t, 8)
+            if offset:
+                assert size <= 32768
+                g.cpu.mem_write(payload, bank[offset:offset + size])
+                g.put(row + 12, payload)
+            offset = word(t, 32)
+            if offset and t[0] not in (0, 1, 2, 3, 6, 8, 9):
+                g.cpu.mem_write(bounds, bank[offset:offset + 32])
+                g.put(row + 32, bounds)
+            g.run(0xAFE6B4, cursor, row)
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, bits(frame))
+            g.run(0xAFE6D4, cursor)
+            d0, d1 = (g.cpu.reg_read(reg) for reg in (arm.UC_ARM_REG_D0, arm.UC_ARM_REG_D1))
+            values[t[3], t[1]] = struct.unpack("<4f", struct.pack("<QQ", d0, d1))
+        return joint_transforms(front if slot < 100 else rear, values)
+
+    try:
+        for first, recovery, idle, joint in (
+            (533, 535, 21, 5), (770, 771, 1, 5), (790, 791, 21, 5), (810, 811, 41, 5),
+            (614, 615, 101, 157), (614, 617, 101, 157),
+        ):
+            end = pose(first, -1)[joint][12:15]
+            rest = pose(idle, 0)[joint][12:15]
+            assert math.dist(end, rest) > 2800, first
+            assert math.dist(end, pose(recovery, 0)[joint][12:15]) < 45, recovery
+            assert math.dist(pose(recovery, -1)[joint][12:15], rest) < 8, idle
+        for clip, frame, y, expected in ((573, 197, -14539, 2035), (576, 81, -17949, -313)):
+            local = pose(clip, frame)[0][13]
+            assert local > 16000 and abs(local + y - expected) < 1, (clip, local)
+    finally:
+        for pc in (0x13EFDDC, 0x13F0ED4):
+            g.cpu.hook_del(g.traps.pop(pc))
 
 
 def triangles(sbc, mat):
@@ -175,6 +241,8 @@ def verify_surfaces(g=None):
     front, body, front_sbc = read_actor("em090_00")
     rear, tail, rear_sbc = read_actor("em091_00")
     check_tracks(body, tail)
+    if g is not None:
+        verify_motion_poses(g, front, rear, body)
     faces, shell = [], []
     anchor = reference_pose(front, body[0], 1)[0]
     halves = []

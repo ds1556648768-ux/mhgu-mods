@@ -84,7 +84,7 @@ impl MonsterEntity {
                 && s.sub_kind.get().is_none_or(|sub| sub == id.sub_id())
         };
         if !id.is_valid_large()
-            || (self.replication.is_some() && self.species.base != MonsterBase::CommonLarge)
+            || (self.replication.is_some() && matches!(self.species.base, MonsterBase::Native(_)))
             || (self.hooks.is_some() && !matches(self.selector))
             || self.profile.is_some_and(|p| !matches(p.selector))
             || self.program.is_some_and(|p| p.kind != id)

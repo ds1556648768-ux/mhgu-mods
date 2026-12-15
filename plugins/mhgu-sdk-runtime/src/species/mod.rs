@@ -7,9 +7,9 @@ use mhgu_sdk::{
         MonsterKind,
         species::{
             self, ALERTS_FALSE, ALERTS_INHERIT, ALERTS_TRUE, BASE_KIND_COMMON_LARGE,
-            BASE_KIND_NATIVE, ICON_KIND_ATLAS, ICON_KIND_INHERIT, ICON_KIND_TEXTURE,
-            LANGUAGE_SLOTS, NAME_KIND_INHERIT, NAME_KIND_LOCALIZED, RESOURCE_KIND_CUSTOM,
-            RESOURCE_KIND_NATIVE, SpeciesRegistration,
+            BASE_KIND_COMMON_LARGE_NO_TERRAIN, BASE_KIND_NATIVE, ICON_KIND_ATLAS,
+            ICON_KIND_INHERIT, ICON_KIND_TEXTURE, LANGUAGE_SLOTS, NAME_KIND_INHERIT,
+            NAME_KIND_LOCALIZED, RESOURCE_KIND_CUSTOM, RESOURCE_KIND_NATIVE, SpeciesRegistration,
         },
     },
     sync::Shared,
@@ -72,7 +72,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
     }
 
     let base_template = match reg.base_kind {
-        BASE_KIND_COMMON_LARGE => None,
+        BASE_KIND_COMMON_LARGE | BASE_KIND_COMMON_LARGE_NO_TERRAIN => None,
         BASE_KIND_NATIVE => {
             if !reg.base_template.is_valid_large() {
                 return 2;
@@ -181,6 +181,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
 
     let data = custom::Data {
         base_template,
+        ignore_terrain: reg.base_kind == BASE_KIND_COMMON_LARGE_NO_TERRAIN,
         resource_template,
         keys: keys.clone(),
         names,
@@ -243,7 +244,12 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
         };
 
         let actor_row = data.base_template.map(|(_, row)| row);
-        let actor = match spawn::SpeciesActor::register(reg.id, actor_row, reg.on_create) {
+        let actor = match spawn::SpeciesActor::register(
+            reg.id,
+            actor_row,
+            data.ignore_terrain,
+            reg.on_create,
+        ) {
             Ok(actor) => actor,
             Err(code) => {
                 first_texture = false;

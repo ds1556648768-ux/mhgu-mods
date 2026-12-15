@@ -19,6 +19,7 @@
 - **动态可攀爬身躯**：按逻辑骨拆分 8 份动态 `rCollision`（本体骨 `1..5`，尾部骨 `140..142`），插件把后半身挂在本体的根骨上，独立摆尾时也跟随本体姿势。盘柱时蛇背可站立区域随骨骼移动。俯冲等动作会暂时关闭这些碰撞面。头骨 `5` 攀爬面与头部采矿点在破头一次后解锁。
 - **核心招式与环境机制**：
   - 动作特效按原版选择图层，并随千剑山的破坏进度变化。蓄力和持续特效在招式结束或被打断时停止。离开 1 区后，营地看不到战斗区的攻击特效。
+  - 俯冲和极光的高度由动作控制，前后身依次使用对应的起手、攻击、下潜和回场动作。倒地后按姿态起身，受击中断后恢复原点。
   - 横扫极光（`LMT 576` 第 248 帧从口部发射一束随头部转动的极光，长 12000 / 半径 800，第 380 帧威力从 120 升至 150，第二方向会转身并抬升）与多段俯冲横扫连招（`7:80..85`）。
   - 9 种模式陨石雨，落点先有声音提示，陨石从空中落下，触地时出现撞击特效（含模式 3 的 7200 帧冷却、6 张原版 XZ 落点表与 1800 帧限时可采矿凶星残骸，产出 *凶星的碎片* `40687` 与 GU 原生矿石）。
   - 苍蓝烈焰热伤害光环（怒态骨 `4` / `LMT 3,516` 骨 `101`，22 帧/11 帧扣血，遵守耐暑与猫饭防暑免疫）。
@@ -30,7 +31,9 @@
 
 ## 构建与安装
 
-从旧版升级时，请在 `6-mh4u-monsters/romfs/nativeNX/` 下同时替换 `plugins/em090_dalamadur.nro`、`arc/enemy/em090_00.arc` 和 `arc/enemy/em091_00.arc`。两份怪物资源包含出生时的推挤参数，插件负责在战斗中禁止两段身体互相推挤。猎人仍会被蛇身挡住，也能站上蛇背。
+本版需要同时更新 `0-mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro` 与 `6-mh4u-monsters/romfs/nativeNX/plugins/em090_dalamadur.nro`。旧 SDK 不识别新的物种地形设置，无法登记这两段身体。
+
+如果此前还没更新过蛇身推挤资源，请在 `6-mh4u-monsters/romfs/nativeNX/` 下同时替换 `plugins/em090_dalamadur.nro`、`arc/enemy/em090_00.arc` 和 `arc/enemy/em091_00.arc`。两份怪物资源包含出生时的推挤参数，插件负责在战斗中禁止两段身体互相推挤。猎人仍会被蛇身挡住，也能站上蛇背。
 
 先设置 `MHGU_ROMFS`（GU 1.4 原版 RomFS）和 `MH4U_DAT`（MH4U 3DS 解包 RomFS 根目录），在仓库根目录执行：
 
@@ -55,6 +58,7 @@ python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
 ```sh
 cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml
 python3 -m unittest tools/tests/test_mh4u_monster.py tools/tests/test_package_release.py
+.venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_species_variants.py
 .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_bgm_and_query.py
 .venv/bin/python3 plugins/mh4u-maps/tests/verify_m60.py
 .venv/bin/python3 plugins/em090-dalamadur/tests/verify_dalamadur.py

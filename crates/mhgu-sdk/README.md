@@ -12,7 +12,7 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 | [输入、动作与联机](docs/style.md) | [猎人控制器组](docs/style.md#猎人控制器组)、风格注册、命令、猎人移动、装载、顶层 `particle`/`sound`/`archive` 与远端回放 |
 | [碰撞与结算](docs/combat.md) | 接触、`combat::melee`、`combat::hitstop`、防御、受制和伤害 |
 | [装备与素材](docs/equipment.md) | 武器类型、模型、道具、特效模板和数值词条 |
-| [怪物、任务与地图](docs/monsters.md) | 物种、资源槽、活动对象、EMC、异常与报酬 |
+| [怪物、任务与地图](docs/monsters.md) | 物种、地形校正、双层动作、资源槽、活动对象、EMC、异常与报酬 |
 | [迁移指南](docs/migration.md) | [怪物服务与多实体注册](docs/migration.md#怪物服务迁移)、`Character` / `Hunter`、公共模块与 `Scene` 接口的迁移和验收 |
 
 ## 用法与运行环境

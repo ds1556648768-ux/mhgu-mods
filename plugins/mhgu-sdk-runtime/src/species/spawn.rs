@@ -27,6 +27,7 @@ impl SpeciesActor {
     pub fn register(
         kind: MonsterKind,
         native_actor_row: Option<u32>,
+        ignore_terrain: bool,
         on_create: Option<OnCreate>,
     ) -> Result<Self, i32> {
         let base = forge::mem::text_addr();
@@ -73,6 +74,16 @@ impl SpeciesActor {
         if slots > 133 {
             methods[3 + 133] = emc_query as *const () as u32;
         }
+        // ADB3C calls +680 after A5198 clears the per-frame flags and before
+        // A6298 resolves terrain. The normal behavior hook runs after A8138.
+        // Only replace the common actor's no-op, never a retail implementation.
+        if ignore_terrain {
+            let slot = &mut methods[3 + 680 / 4];
+            if native_actor_row.is_some() || *slot != base + 0x6c028 {
+                return Err(2);
+            }
+            *slot = skip_terrain as *const () as u32;
+        }
         descriptor.actor_table = methods.leak()[3..].as_ptr() as usize;
         let mt_methods = Box::leak(Box::new([
             0,
@@ -106,6 +117,12 @@ impl SpeciesActor {
             descriptor: Box::leak(descriptor),
             on_create,
         })
+    }
+}
+
+unsafe extern "C" fn skip_terrain(actor: u32) {
+    if let Some(mut ctx) = unsafe { MonsterContext::from_raw(actor) } {
+        ctx.suppress_terrain_correction();
     }
 }
 

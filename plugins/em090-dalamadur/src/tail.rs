@@ -1,7 +1,8 @@
 //! Dalamadur rear/tail (`em091_00`, MH4U `uEm083`) behavior state machine.
 use crate::{
     appearance, effects,
-    shared::{self, ENCOUNTER, SOUND_TAIL, STANCE_TRANSITIONS, lunge_beam_src_stance},
+    motion::{self, Dive, Recovery},
+    shared::{self, ENCOUNTER, SOUND_TAIL, STANCE_TRANSITIONS},
     surfaces,
 };
 use mhgu_sdk::{
@@ -21,8 +22,10 @@ struct TailState {
     last_action: ActionId,
     saw_action: bool,
     remote_entry: Option<ActionId>,
-    phase: u8,
-    phase_timer: f32,
+    pending_body: Option<ActionId>,
+    wait: f32,
+    dive: Dive,
+    recovery: Recovery,
     fx: effects::SpanTracker,
 }
 
@@ -33,8 +36,10 @@ impl TailState {
             last_action: ActionId::new(0, 0),
             saw_action: false,
             remote_entry: None,
-            phase: 0,
-            phase_timer: 0.0,
+            pending_body: None,
+            wait: 0.0,
+            dive: Dive::Start,
+            recovery: Recovery::Start,
             fx: effects::SpanTracker::new_const(),
         }
     }
@@ -43,8 +48,9 @@ impl TailState {
         self.fx = effects::SpanTracker::new_const();
         self.last_action = action;
         self.saw_action = true;
-        self.phase = 0;
-        self.phase_timer = 0.0;
+        self.wait = 0.0;
+        self.dive = Dive::Start;
+        self.recovery = Recovery::Start;
     }
 }
 
@@ -56,7 +62,19 @@ pub fn reset_state() {
 
 /// Called from `MonsterReplication::unpack` on remote peers right before GU enters a new action.
 pub fn on_remote_action_change(action: ActionId) {
-    STATE.with(|s| s.remote_entry = Some(action));
+    let pending = ENCOUNTER.with(|e| {
+        if e.body_action == action && matches!((action.group, action.slot), (7, 65..=85)) {
+            // The body's action packet can arrive before the rear's confirmation.
+            Some(action)
+        } else {
+            e.body_sync_target
+                .filter(|_| e.mirror_target() == Some(action))
+        }
+    });
+    STATE.with(|s| {
+        s.remote_entry = Some(action);
+        s.pending_body = pending;
+    });
 }
 
 pub static HOOKS: BehaviorHooks = BehaviorHooks {
@@ -65,35 +83,6 @@ pub static HOOKS: BehaviorHooks = BehaviorHooks {
     on_action_tick: Some(on_action_tick),
     ..BehaviorHooks::EMPTY
 };
-
-const SEG_TRANSITION: [&[MotionSegment<'static>]; 6] = [
-    &[
-        MotionSegment { clip: 102, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 103, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 161, markers: &[], transition: MotionSegment::ON_END },
-    ],
-    &[
-        MotionSegment { clip: 122, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 162, markers: &[], transition: MotionSegment::ON_END },
-    ],
-    &[
-        MotionSegment { clip: 142, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 163, markers: &[], transition: MotionSegment::ON_END },
-    ],
-    &[
-        MotionSegment { clip: 102, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 103, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 164, markers: &[], transition: MotionSegment::ON_END },
-    ],
-    &[
-        MotionSegment { clip: 122, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 165, markers: &[], transition: MotionSegment::ON_END },
-    ],
-    &[
-        MotionSegment { clip: 142, markers: &[], transition: MotionSegment::ON_END },
-        MotionSegment { clip: 166, markers: &[], transition: MotionSegment::ON_END },
-    ],
-];
 
 const SEG_K01: &[MotionSegment<'static>] = &[MotionSegment {
     clip: 623,
@@ -108,25 +97,21 @@ const SEG_K02: &[MotionSegment<'static>] = &[MotionSegment {
 }];
 
 const SEG_K03: &[MotionSegment<'static>] = &[
-    MotionSegment { clip: 663, markers: &[], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 664, markers: &[], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 675, markers: &[], transition: MotionSegment::ON_END },
-];
-
-const SEG_COMBO: &[MotionSegment<'static>] = &[
-    MotionSegment { clip: 674, markers: &[], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 679, markers: &[], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 675, markers: &[], transition: MotionSegment::ON_END },
-];
-
-const SEG_TAIL_SWEEP_1: &[MotionSegment<'static>] = &[
-    MotionSegment { clip: 614, markers: &[0], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 615, markers: &[], transition: MotionSegment::ON_END },
-];
-
-const SEG_TAIL_SWEEP_2: &[MotionSegment<'static>] = &[
-    MotionSegment { clip: 614, markers: &[0], transition: MotionSegment::ON_END },
-    MotionSegment { clip: 617, markers: &[], transition: MotionSegment::ON_END },
+    MotionSegment {
+        clip: 663,
+        markers: &[],
+        transition: MotionSegment::ON_END,
+    },
+    MotionSegment {
+        clip: 664,
+        markers: &[],
+        transition: MotionSegment::ON_END,
+    },
+    MotionSegment {
+        clip: 675,
+        markers: &[],
+        transition: MotionSegment::ON_END,
+    },
 ];
 
 const SEG_DEATH: &[MotionSegment<'static>] = &[MotionSegment {
@@ -158,16 +143,12 @@ unsafe extern "C" fn on_spawn(ctx: &mut MonsterContext<'_>) {
     });
     // Re-apply full draw-group mask after GU's post-create model reset (decompiled.c:210516).
     appearance::init_draw_groups(ctx, false);
-    record_clip(101, 0.0);
+    record_clip(101);
     ctx.play_clip(101, 0);
 }
 
-fn record_clip(clip: u16, sample: f32) {
+fn record_clip(clip: u16) {
     STATE.with(|s| s.clip = clip);
-    ENCOUNTER.with(|e| {
-        e.tail_clip = clip;
-        e.tail_sample = sample;
-    });
 }
 
 fn idle_clip_for_stance(stance: u8) -> u16 {
@@ -184,15 +165,6 @@ fn behavior_clip_for_stance(stance: u8) -> u16 {
         1 => 122,
         _ => 142,
     }
-}
-
-fn tail_flinch_clip(stance: u8, slot: u8) -> u16 {
-    let base: u16 = match stance {
-        0 => 869,
-        1 => 889,
-        _ => 909,
-    };
-    base + u16::from(slot % 3)
 }
 
 fn try_sever_tail(ctx: &mut MonsterContext<'_>) {
@@ -230,10 +202,56 @@ fn follow_body(rear: &mut MonsterContext<'_>, body: &MonsterContext<'_>) {
 pub fn on_body_spawn(body: &MonsterContext<'_>) {
     if STATE.with(|s| s.saw_action) {
         let actor = ENCOUNTER.with(|e| e.tail_actor);
-        if actor != 0 && let Some(mut rear) = unsafe { MonsterContext::from_raw(actor) } {
+        if actor != 0
+            && let Some(mut rear) = unsafe { MonsterContext::from_raw(actor) }
+        {
             follow_body(&mut rear, body);
         }
     }
+}
+
+fn wait_elapsed(dt: f32) -> bool {
+    STATE.with(|s| {
+        s.wait -= dt;
+        s.wait <= 0.0
+    })
+}
+
+// 8A030C checks the body's actual action. The GU handshake confirms a
+// request first, so don't consume the entry or its timers while it retries.
+fn waiting_for_body(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
+    let Some(target) = STATE.with(|s| s.pending_body) else {
+        return false;
+    };
+    let (started, waiting, stance) = ENCOUNTER.with(|e| {
+        (
+            e.body_actor != 0 && e.body_action == target,
+            e.body_sync_ready && e.body_sync_target == Some(target),
+            e.stance,
+        )
+    });
+    if shared::Encounter::tail_mirror_for(target) != Some(action) {
+        STATE.with(|s| s.pending_body = None);
+        return false;
+    }
+    if started {
+        if !matches!((action.group, action.slot), (7, 65..=85)) {
+            STATE.with(|s| s.pending_body = None);
+        }
+        return false;
+    }
+    if !waiting {
+        // The front left a paired dive early. Do not finish the old attack
+        // attached to a joint that has already returned to its normal origin.
+        let displaced = STATE.with(|s| core::mem::replace(&mut s.dive, Dive::Start).displaced());
+        if displaced {
+            let clip = idle_clip_for_stance(stance);
+            record_clip(clip);
+            ctx.play_clip_blended(clip, 0, 0.0);
+        }
+        ctx.resume_emc();
+    }
+    true
 }
 
 unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
@@ -243,27 +261,44 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     let ended = ctx.character().motion_ended();
     // GU 76154 resets status +417 even on identical consecutive actions.
     // Only custom phases consume it here. The sequence helpers own their cursor.
-    let custom = matches!((action.group, action.slot), (7, 65..=79));
-    let entering = if custom { ctx.take_action_entry() } else { ctx.entering_action() };
-    STATE.with(|s| {
+    let waiting = waiting_for_body(ctx, action);
+    let custom = matches!((action.group, action.slot),
+        (0, 0..=1) | (1, 0..=8 | 50..=52) | (7, 1 | 2 | 65..=85) | (10, _));
+    let entering = if custom && !waiting {
+        ctx.take_action_entry()
+    } else {
+        ctx.entering_action()
+    };
+    let (action_changed, interrupted) = STATE.with(|s| {
+        if waiting {
+            return (false, false);
+        }
         let remote_entry = s.remote_entry.take() == Some(action) && !ctx.locally_owned();
         let changed = !s.saw_action || s.last_action != action || entering || remote_entry;
+        let interrupted = changed && s.dive.displaced();
         if changed {
             s.reset_action_locals(action);
         }
+        (changed, interrupted)
     });
+    let blend = if interrupted {
+        0.0
+    } else {
+        motion::ENTRY_BLEND
+    };
 
     let stance = ENCOUNTER.with(|e| {
         if e.tail_action != action {
             e.tail_action = action;
+            e.tail_sync_ack = false;
             e.tail_net_dirty = true;
         }
-        e.tail_sample = sample;
         e.stance
     });
 
     let parent = ENCOUNTER.with(|e| e.body_actor);
-    if parent != 0 && parent != ctx.actor_address()
+    if parent != 0
+        && parent != ctx.actor_address()
         && let Some(body) = unsafe { MonsterContext::from_raw(parent) }
     {
         follow_body(ctx, &body);
@@ -283,7 +318,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
     let live_clip = ctx.character().packed_motion();
     let cur_clip = if live_clip != 0 {
-        record_clip(live_clip, sample);
+        record_clip(live_clip);
         live_clip
     } else {
         STATE.with(|s| s.clip)
@@ -297,39 +332,59 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         let _ = ctx.request_action(ActionId::new(11, 0), TransitionMode::Interrupt);
         return;
     }
+    if waiting {
+        return;
+    }
 
     match (action.group, action.slot) {
-        // Idle (`0:0..1`, `1:0..2`, `1:6..8`) and behavior (`1:3..5`).
-        (0, 0..=1) | (1, 0..=2) | (1, 6..=8) => {
-            let clip = idle_clip_for_stance(stance);
-            let segs = [MotionSegment { clip, markers: &[], transition: MotionSegment::ON_END }];
-            ctx.tick_motion_sequence(0, &segs, |_, c, _, _| record_clip(c, 0.0));
-        }
-        (1, 3..=5) => {
-            let clip = behavior_clip_for_stance(stance);
-            let segs = [MotionSegment { clip, markers: &[], transition: MotionSegment::ON_END }];
-            ctx.tick_motion_sequence(0, &segs, |_, c, _, _| record_clip(c, 0.0));
+        (0, 0..=1) | (1, 0..=8) => {
+            let clip = match (action.group, action.slot) {
+                (1, 3..=5) => behavior_clip_for_stance(action.slot - 3),
+                (1, slot) => idle_clip_for_stance(slot % 3),
+                _ => idle_clip_for_stance(0),
+            };
+            let poll = action.group == 1 && action.slot >= 6;
+            if action_changed {
+                if poll {
+                    STATE.with(|s| s.wait = 60.0);
+                }
+                if live_clip != clip || interrupted || (ended && !poll) {
+                    record_clip(clip);
+                    ctx.play_clip_blended(clip, 0, blend);
+                }
+            } else if (poll && wait_elapsed(dt)) || (!poll && ended) {
+                ctx.resume_emc();
+            }
         }
 
         // Sync wait (`1:50..52`, MH4U `0x8A030C` + `0xFF5CD8` sync table).
         // Only ACK after `request_action` actually succeeds.
         (1, 50..=52) => {
-            let clip = idle_clip_for_stance(stance);
-            let segs = [MotionSegment { clip, markers: &[], transition: MotionSegment::ON_END }];
-            ctx.tick_motion_sequence_with(0, &segs, |_, _| 4.0, |_, _, _, _| {}, |_| {});
-            let mirror = ENCOUNTER.with(|e| {
-                let seq = e.sync_seq & 0x1F;
-                if e.body_sync_ready && !(e.tail_sync_ack && e.tail_ack_seq == seq) {
-                    e.body_sync_target
-                        .and_then(shared::Encounter::tail_mirror_for)
-                        .map(|next| (next, seq))
-                } else {
-                    None
+            if action_changed {
+                STATE.with(|s| s.wait = shared::SYNC_WAIT);
+                let clip = idle_clip_for_stance(action.slot - 50);
+                if live_clip != clip || interrupted {
+                    record_clip(clip);
+                    ctx.play_clip_blended(clip, 0, blend);
                 }
+            }
+            if !ctx.locally_owned() {
+                return;
+            }
+            if !action_changed && wait_elapsed(dt) {
+                ctx.resume_emc();
+                return;
+            }
+            let mirror = ENCOUNTER.with(|e| {
+                if !e.body_sync_ready || e.mirror_confirmed() {
+                    return None;
+                }
+                Some((e.mirror_target()?, e.sync_seq, e.body_sync_target?))
             });
-            if let Some((next, seq)) = mirror {
+            if let Some((next, seq, target)) = mirror {
                 if ctx.request_action(next, TransitionMode::Normal) && ctx.current_action() == next
                 {
+                    STATE.with(|s| s.pending_body = Some(target));
                     ENCOUNTER.with(|e| {
                         e.tail_action = next;
                         e.tail_sync_ack = true;
@@ -337,23 +392,13 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                         e.tail_net_dirty = true;
                     });
                 }
-            } else if ended {
-                ctx.resume_emc();
             }
         }
 
-        // Directed stance transitions (`2:0..5`, MH4U `0x89FB34`).
         (2, slot) if (slot as usize) < STANCE_TRANSITIONS.len() => {
-            ctx.tick_motion_sequence_with(
-                0,
-                SEG_TRANSITION[slot as usize],
-                |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
-                },
-                |_, _, _, _| {},
-                MonsterContext::resume_emc,
-            );
+            if let Some(clip) = motion::transition(ctx, slot, blend) {
+                record_clip(clip);
+            }
         }
 
         // Stage destruction 1 (`7:60`, LMT `623`, breaks `k01` @ frame `1238` -> Phase 2 BGM!).
@@ -362,8 +407,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 SEG_K01,
                 |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
+                    record_clip(c);
+                    blend
                 },
                 |ctx, _, stamp, _| {
                     if stamp == 1238 && ctx.locally_owned() {
@@ -386,8 +431,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 SEG_K02,
                 |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
+                    record_clip(c);
+                    blend
                 },
                 |ctx, _, stamp, _| {
                     if stamp == 810 && ctx.locally_owned() {
@@ -410,229 +455,27 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 SEG_K03,
                 |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
+                    record_clip(c);
+                    if c == 663 { blend } else { 0.0 }
                 },
                 |_, _, _, _| {},
                 MonsterContext::resume_emc,
             );
         }
 
-        // Synced lunges (exact MH4U `0x8A1604` & `0x8A0C3C`):
-        // `65..=67` (stance 2, `663`, 540f), `70..=72` (stance 0, keep motion, 420f),
-        // `75..=77` (stance 1, `679`, 480f) -> `673` -> 420f -> `674` -> `675`.
-        (7, 65..=67 | 70..=72 | 75..=77) => {
-            let src_stance = lunge_beam_src_stance(action.slot);
-            let phase = STATE.with(|s| s.phase);
-            match phase {
-                0 => {
-                    let wait = match src_stance {
-                        0 => 420.0,
-                        1 => {
-                            record_clip(679, 0.0);
-                            ctx.play_clip(679, 0);
-                            480.0
-                        }
-                        _ => {
-                            record_clip(663, 0.0);
-                            ctx.play_clip(663, 0);
-                            540.0
-                        }
-                    };
-                    STATE.with(|s| {
-                        s.phase = 1;
-                        s.phase_timer = wait;
-                    });
-                }
-                1 => {
-                    let done = STATE.with(|s| {
-                        s.phase_timer -= dt;
-                        if s.phase_timer <= 0.0 {
-                            s.phase_timer = 0.0;
-                            s.phase = 2;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if done && ended {
-                        STATE.with(|s| s.phase = 3);
-                        record_clip(673, 0.0);
-                        ctx.play_clip(673, 0);
-                    }
-                }
-                2 => {
-                    if ended {
-                        STATE.with(|s| s.phase = 3);
-                        record_clip(673, 0.0);
-                        ctx.play_clip(673, 0);
-                    }
-                }
-                3 => {
-                    if ended {
-                        STATE.with(|s| {
-                            s.phase = 4;
-                            s.phase_timer = 420.0;
-                        });
-                    }
-                }
-                4 => {
-                    let done = STATE.with(|s| {
-                        s.phase_timer -= dt;
-                        if s.phase_timer <= 0.0 {
-                            s.phase_timer = 0.0;
-                            s.phase = 5;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if done {
-                        record_clip(674, 0.0);
-                        ctx.play_clip(674, 0);
-                    }
-                }
-                5 => {
-                    if ended {
-                        STATE.with(|s| s.phase = 6);
-                        record_clip(675, 0.0);
-                        ctx.play_clip(675, 0);
-                    }
-                }
-                _ => {
-                    if ended {
-                        ctx.resume_emc();
-                    }
-                }
+        (7, slot @ 65..=85) => {
+            let mut dive = STATE.with(|s| s.dive);
+            if let Some(clip) = dive.tick(ctx, slot, dt, interrupted) {
+                record_clip(clip);
             }
+            STATE.with(|s| s.dive = dive);
         }
-
-        // Synced single hyperbeams (exact MH4U `0x8A1604` & `0x8A0ED0`):
-        // `68..=69` (stance 2, `663`, 660f), `73..=74` (stance 0, keep motion, 540f),
-        // `78..=79` (stance 1, `679`, 600f) -> `676` -> 480f -> `677` -> `675`.
-        (7, 68..=69 | 73..=74 | 78..=79) => {
-            let src_stance = lunge_beam_src_stance(action.slot);
-            let phase = STATE.with(|s| s.phase);
-            match phase {
-                0 => {
-                    let wait = match src_stance {
-                        0 => 540.0,
-                        1 => {
-                            record_clip(679, 0.0);
-                            ctx.play_clip(679, 0);
-                            600.0
-                        }
-                        _ => {
-                            record_clip(663, 0.0);
-                            ctx.play_clip(663, 0);
-                            660.0
-                        }
-                    };
-                    STATE.with(|s| {
-                        s.phase = 1;
-                        s.phase_timer = wait;
-                    });
-                }
-                1 => {
-                    let done = STATE.with(|s| {
-                        s.phase_timer -= dt;
-                        if s.phase_timer <= 0.0 {
-                            s.phase_timer = 0.0;
-                            s.phase = 2;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if done && ended {
-                        STATE.with(|s| s.phase = 3);
-                        record_clip(676, 0.0);
-                        ctx.play_clip(676, 0);
-                    }
-                }
-                2 => {
-                    if ended {
-                        STATE.with(|s| s.phase = 3);
-                        record_clip(676, 0.0);
-                        ctx.play_clip(676, 0);
-                    }
-                }
-                3 => {
-                    if ended {
-                        STATE.with(|s| {
-                            s.phase = 4;
-                            s.phase_timer = 480.0;
-                        });
-                    }
-                }
-                4 => {
-                    let done = STATE.with(|s| {
-                        s.phase_timer -= dt;
-                        if s.phase_timer <= 0.0 {
-                            s.phase_timer = 0.0;
-                            s.phase = 5;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    if done {
-                        record_clip(677, 0.0);
-                        ctx.play_clip(677, 0);
-                    }
-                }
-                5 => {
-                    if ended {
-                        STATE.with(|s| s.phase = 6);
-                        record_clip(675, 0.0);
-                        ctx.play_clip(675, 0);
-                    }
-                }
-                _ => {
-                    if ended {
-                        ctx.resume_emc();
-                    }
-                }
+        (7, 1 | 2) | (10, _) => {
+            let mut recovery = STATE.with(|s| s.recovery);
+            if let Some(clip) = recovery.tick(ctx, action, stance, dt, interrupted) {
+                record_clip(clip);
             }
-        }
-
-        (7, 80..=85) => {
-            ctx.tick_motion_sequence_with(
-                0,
-                SEG_COMBO,
-                |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
-                },
-                |_, _, _, _| {},
-                MonsterContext::resume_emc,
-            );
-        }
-
-        // Tail melee sweeps & slams (`7:0..3`, `7:20`, `7:21`, `7:40`).
-        (7, 1) => {
-            ctx.tick_motion_sequence_with(
-                0,
-                SEG_TAIL_SWEEP_1,
-                |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
-                },
-                |ctx, _, _, _| ctx.open_attack(2),
-                MonsterContext::resume_emc,
-            );
-        }
-        (7, 2) => {
-            ctx.tick_motion_sequence_with(
-                0,
-                SEG_TAIL_SWEEP_2,
-                |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
-                },
-                |ctx, _, _, _| ctx.open_attack(2),
-                MonsterContext::resume_emc,
-            );
+            STATE.with(|s| s.recovery = recovery);
         }
         (7, slot) => {
             let (clip, row) = match slot {
@@ -652,26 +495,10 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 &segs,
                 |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
+                    record_clip(c);
+                    blend
                 },
                 |ctx, _, _, _| ctx.open_attack(row),
-                MonsterContext::resume_emc,
-            );
-        }
-
-        // Flinch / break (`10:*`).
-        (10, slot) => {
-            let clip = tail_flinch_clip(stance, slot);
-            let segs = [MotionSegment { clip, markers: &[], transition: MotionSegment::ON_END }];
-            ctx.tick_motion_sequence_with(
-                0,
-                &segs,
-                |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
-                },
-                |_, _, _, _| {},
                 MonsterContext::resume_emc,
             );
         }
@@ -682,8 +509,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 SEG_DEATH,
                 |_, c| {
-                    record_clip(c, 0.0);
-                    4.0
+                    record_clip(c);
+                    blend
                 },
                 |_, _, _, _| surfaces::teardown_tail(),
                 MonsterContext::finish_slain_motion,
@@ -692,8 +519,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
         _ => {
             let clip = idle_clip_for_stance(stance);
-            let segs = [MotionSegment { clip, markers: &[], transition: MotionSegment::ON_END }];
-            ctx.tick_motion_sequence(0, &segs, |_, c, _, _| record_clip(c, 0.0));
+            ctx.tick_motion_action(clip, 0);
         }
     }
 }

@@ -19,6 +19,7 @@
 `MonsterEntity::new(&SPECIES)` 默认按完整物种号匹配，保护 GU 原版基础种和原生变种。单独登记物种时仍可使用 `SpeciesManager::register`。选择 `MonsterBase` 和 `ResourceSource` 时分别考虑行为与资源来源。
 
 - **`MonsterBase::CommonLarge`**：使用 GU 公共大型怪底座（`uFestaEnemy`），适合移植怪或全自定义怪物。
+- **`MonsterBase::CommonLargeNoTerrain`** 适用于完全由动作给定世界坐标的公共大型怪。GU 不再用地面或墙壁修正该物种的根坐标。对普通移动、寻路或需要落地的怪物保留默认的 `CommonLarge`。
 - **`MonsterBase::Native(template)`**：复用指定 GU 原生物种（含原版变种，如金雷公 `0x0439`）的构造器与虚表行为。注意原版怪类内部会读取 `actor + 46581`（`sub_id`）决定原生变种分支。
 - **`ResourceSource::Custom(&[Resource])`**：全自定义资源槽（须提供 `ResourceSlot::Model`）。
 - **`ResourceSource::Native { base, overrides }`**：继承指定 GU 原生物种的全部 51 个资源槽，仅覆盖 `overrides` 中声明的槽位；当 `overrides` 为空且名称/HR 均继承时直接复用原版行，不消耗自定义行槽位。
@@ -53,6 +54,8 @@
 
 在 [monster::when_ready](../src/monster/registration.rs) 回调中提交定义。扩展原生物种或注册自定义谓词时使用 `BehaviorRegistry`。无登记或不匹配时沿用 GU 行为。
 
+`CommonLargeNoTerrain` 的地形标志在每帧 GU 处理地形前设置。在动作被接受后的 `on_action_tick` 中可用 `set_motion_pose(position, heading)` 同步调整当前坐标、前一帧坐标与朝向。两端都要根据已接受的动作和采样帧计算同一姿态。切换坐标原点时用 `play_clip_blended(clip, 0, 0.0)` 避免混合两个原点下的局部骨骼。控制端的普通移动仍用 `set_simulation_position` 和 `set_yaw`。
+
 在 `on_action_tick` 中调用 [`MonsterContext::suppress_monster_push()`](../src/monster/context.rs) 可让该怪物在本次 GU 推挤检查中跳过与其他怪物的互推。它只设置 `status + 1321`，保留猎人接触标志 `+1320`。GU `A5198` 会清除该标志，持续禁用时需在每个模拟帧调用，包括客机。出生时仍需提供有效的 DTB 推挤球。
 
 | 需要的能力 | 登记对象 |
@@ -73,6 +76,8 @@
 
 GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入同一动作。自行维护阶段的插件可在 `on_action_tick` 调用 `MonsterContext::take_action_entry()`，仅在游标为零时返回 `true` 并将它推进到 1。使用 SDK 动作序列时由序列函数自行推进游标。请求回调发生在 GU 决定是否切换之前。
 
+两条 LMT 需要按目标方向同时混合时，用 `play_clip_pair([primary, secondary], first_frame, blend_frames, flags, weight)`。GU `B0170` 在两个动作层设置相同的起始采样、过渡时长和标志，`726DC` 设置第二层权重。权重限制在 0 到 1。只有一层或权重非有限时只播放主片段。
+
 用 `play_clip` 切片。`set_motion_speed(speed)` 通过 GU `B0870` 同步更新 `status+920`、`actor+1292` 和 `actor+1612`。同一动作的多段 LMT 可交给 `tick_motion_sequence`。每段使用自己的采样帧，`transition` 指定切换帧，末段结束后续行。
 
 联机时，每台机器在 `on_action_tick` 中按同步动作的标记开关本机攻击通道。每个通道维护独立的命中序号和绑骨形状。GU `16B15C` 的猎人分支按同区、命中履历、无敌时间等条件决定是否进入 `16BB38`。不要用 `locally_owned()` 跳过客机的攻击标记。选招、目标切换和 EMC 续行仍由怪物控制端负责。
@@ -90,7 +95,7 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 
 ### 联机动作与物种状态
 
-`CommonLarge` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
+`CommonLarge` 与 `CommonLargeNoTerrain` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
 
 需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
 

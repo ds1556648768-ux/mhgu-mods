@@ -94,6 +94,25 @@ def alloc_keys(g: Game, slots: list[tuple[int, str]]) -> int:
     return buf
 
 
+def verify_terrain(g, actor, scripted):
+    status = g.get(actor + 5160)
+    callback = g.get(g.get(actor) + 680)
+    assert (callback != 0x6C028) == scripted
+    for owner in (0, 1):
+        g.cpu.mem_write(actor + 29728, bytes([owner]))
+        for offset in (1468, 2328, 23765):
+            g.cpu.mem_write(status + offset, bytes(1))
+        g.cpu.mem_write(status + 64, struct.pack("<3f", 10., -2000., 20.))
+        g.cpu.mem_write(status + 1460, struct.pack("<f", 50.))
+        g.run(callback, actor)
+        for offset in (1468, 2328, 23765):
+            assert g.cpu.mem_read(status + offset, 1) == bytes([scripted])
+        g.run(0xBF340, actor)
+        assert struct.unpack("<3f", g.cpu.mem_read(status + 64, 12)) == (
+            10., -2000. if scripted else 50., 20.
+        )
+
+
 def build_enemy_arc_path(g: Game, packed_id: int) -> str:
     # Call GU 0x15339C case 48 with a minimal output buffer receiving the formatted path.
     out_obj = g.alloc(16)
@@ -207,6 +226,9 @@ def main():
     fn_hunting_record = g.get(svc + 12)
 
     # 1. Zero-registration passthrough: no species hooks installed yet.
+    plain = g.alloc(49152)
+    make_festa(plain)
+    verify_terrain(g, plain, False)
     assert 0x50B64 not in g.hooks
     assert 0x4EBFC not in g.hooks
     assert 0x560CA4 not in g.hooks
@@ -404,7 +426,21 @@ def main():
     assert struct.unpack("<4H", bytes(g.cpu.mem_read(rec, 8))) == (0, 0, 0, 1)
     assert g.run(fn_hunting_record, 57, rec) == 0  # retail species untouched
 
-    print("verified SPC7 species & variant registration, slot inheritance, localization, DTI, and hunting records")
+    # Only the explicitly selected common actor gets its own pre-terrain callback.
+    scripted_id = (2 << 8) | 108
+    config = dict(species_id=scripted_id, resource_kind=1, resource_template=57, keys=empty_keys)
+    assert g.run(fn_register, pack_reg(g, base_kind=3, **config)) == 2
+    assert g.run(fn_register, pack_reg(g, base_kind=2, **config)) == 0
+    assert g.run(fn_register, pack_reg(g, base_kind=2, **config)) == 0
+    assert g.run(fn_register, pack_reg(g, base_kind=0, **config)) == 1
+    scripted = g.run(0x4EBCC, scripted_id, 0, 0, 0, 0, 0)
+    assert scripted
+    verify_terrain(g, scripted, True)
+    verify_terrain(g, v_actor, False)
+    verify_terrain(g, plain, False)
+    assert g.get(g.get(hybrid_actor) + 680) == g.get(zinogre_vtbl + 680)
+
+    print("verified SPC7 registration, terrain isolation, slot inheritance, localization, DTI, and hunting records")
 
 
 if __name__ == "__main__":

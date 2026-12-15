@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from frontier_quest import EXT, LINK, members
 from gu_replay import MANAGER, SDK_NRO, StrictGame as Game
 from verify_equipment_registry import install_fake_heap
+from verify_motion import MotionReplay
 from verify_surfaces import read_actor, reference_pose, verify_surfaces
 
 DALAMADUR_DIST = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX"
@@ -306,7 +307,14 @@ def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
         p = g.alloc(len(dti_str))
         g.cpu.mem_write(p, dti_str)
         h = g.run(0x7CBDB4, p, 0xFFFFFFFF) & 0x7FFFFFFF
-        assert g.run(0x7AEF68, h) != 0, f"missing DTI {dti_str!r} (sdk_first={sdk_first})"
+        desc = g.run(0x7AEF68, h)
+        assert desc, f"missing DTI {dti_str!r} (sdk_first={sdk_first})"
+        actor, status = g.alloc(51904), g.alloc(24576)
+        g.put(actor, g.get(desc + 32))
+        g.put(actor + 5160, status)
+        g.run(g.get(g.get(actor) + 680), actor)
+        assert all(g.cpu.mem_read(status + i, 1) == b"\1" for i in (1468, 2328, 23765))
+    assert g.get(0x1734D44 + 680) == 0x6C028
     return g
 
 
@@ -379,6 +387,7 @@ def verify_monster_push(g, assets, body, tail):
         g.cpu.hook_del(g.traps.pop(pc))
     g.put(0x188CA48, 0)
     g.put(0x1851FE0, 0)
+    return g.get(body + 30184), g.get(tail + 30184)
 
 
 def main():
@@ -603,10 +612,11 @@ def main():
         g.cpu.mem_write(actor + 272, b"\xff" * 64)
         g.put(actor + 1172, joint_data)
         g.put(actor + 1176, remap_mem)
+        g.put(actor + 1188, 2)  # ACD9C -> 957480 allocates two motion layers
         g.cpu.mem_write(actor + 4180, bytes([1]))   # area = 1
         g.cpu.mem_write(actor + 29728, bytes([1]))  # locally owned
         g.put(actor + 30188, 1)                     # hitzone table present
-        g.put(actor + 30192, 1)                     # DTP parts table present
+        g.put(actor + 30192, g.alloc(160))          # DTP, no additional tracking joints
         for ci in range(5):
             g.put(actor + 30260 + ci * 4, 1)        # Carve0..4 present
         g.cpu.mem_write(actor + 35732, bytes([1]))  # tail model ready
@@ -619,14 +629,14 @@ def main():
         return actor, status
 
     # Stub GU native helpers and record hitzone / detach_tail / koware / motion calls.
-    played_clips = []
+    motion = MotionReplay(g)
+    played_clips = motion.clips
     hitzone_calls = {0: []}
     current_hz = {}
     detach_calls = []
     koware_triggers = []
     env_damages = []
 
-    g.stub(0xAFF40, lambda a, clip, *_: (played_clips.append((a, clip)), 0)[1])
     g.stub(0xBABF4, lambda a, *_: (current_hz.__setitem__(a, []), 0)[1])
     g.stub(0xBABB8, lambda a, slot, alt, *_: (current_hz.setdefault(a, []).append((slot, alt)), 0)[1])
     g.stub(0xA3C94, lambda *_: 0)
@@ -663,9 +673,6 @@ def main():
     g.stub(g.trampolines[0x6FB14], lambda *_: 1)
     g.stub(g.trampolines[0xC9D98], lambda *_: 0)
     g.stub(g.trampolines[0x9D6F8], lambda _a, _p, amt, *_: amt)
-    # GU A5198 clears the per-tick monster push flag before the plugin runs.
-    g.stub(g.trampolines[0xADB3C], lambda actor, *_: g.cpu.mem_write(g.get(actor + 5160) + 1321, b"\0"))
-
     dispatched = []
     reject_next_action = [False]
     def orig_action_dispatch(actor, group, slot, mode, *_):
@@ -721,7 +728,7 @@ def main():
     assert g.cpu.mem_read(ts_first + 23599, 1) == b"\x04"
     assert g.get(ts_first + 23600) == b_second and g.get(ts_first + 23604) == 0
     assert g.cpu.mem_read(t_first + 58, 2) == b"\x01\x00"
-    verify_monster_push(g, assets, b_second, t_first)
+    body_dtb, tail_dtb = verify_monster_push(g, assets, b_second, t_first)
     g.run(0xC9D98, b_second)
     assert g.get(ts_first + 23600) == 0 and g.cpu.mem_read(ts_first + 23599, 1) == b"\0"
     assert g.get(t_first + 48) == 0 and g.cpu.mem_read(t_first + 58, 2) == bytes(2)
@@ -732,6 +739,10 @@ def main():
     # --- TEST B (Finding #1 & #2 & #4): BODY-FIRST + partial HP init + NaN matrix + null SBC slot ---
     body_actor, body_status = make_actor(vtbl_body, 90)
     tail_actor, tail_status = make_actor(vtbl_tail, 91)
+    g.put(body_actor + 30184, body_dtb)
+    g.put(tail_actor + 30184, tail_dtb)
+    for status in (body_status, tail_status):
+        g.cpu.mem_write(status + 428, struct.pack("<2f", 1., 1.))
     g.run(0x6FB14, body_actor, 90)
     g.run(0x6FB14, tail_actor, 91)
     g.cpu.mem_write(body_actor + 272, b"\xff" * 64)
@@ -1112,11 +1123,15 @@ def main():
     # Must wait full 540f prelude timer before switching to 573/673!
     advance_timer_ticks(body_actor, 536.0)
     assert played_clips[-1] != (body_actor, 573), "Finding #9: 7:65 jumped to 573 before 540f timer elapsed!"
-    g.run(0xADB3C, body_actor)  # 540f reached + ended -> pose[0] + 573!
+    g.run(0xADB3C, body_actor)  # 540f timer -> check prelude end next tick
+    assert played_clips[-1] == (tail_actor, 663)
+    g.run(0xADB3C, body_actor)
     assert played_clips[-1] == (body_actor, 573)
     sx, sy, sz = struct.unpack("<3f", bytes(g.cpu.mem_read(body_status + 64, 12)))
     assert (round(sx), round(sy), round(sz)) == (8921, -14539, 1773), f"Finding #9: wrong 7:65 pose {(sx, sy, sz)}"
+    motion.verify_height(body_actor, 573, (8921., -14539., 1773.))
     advance_timer_ticks(tail_actor, 540.0)
+    g.run(0xADB3C, tail_actor)
     assert played_clips[-1] == (tail_actor, 673)
     # 573/673 ends -> 420f wait -> 574/674 -> reset root + 575/675 -> resume_emc!
     g.run(0xADB3C, body_actor)  # phase 3 -> phase 4 (420f)
@@ -1155,6 +1170,7 @@ def main():
     )
     g.cpu.mem_write(body_actor + 1206, bytes([4]))
     advance_timer_ticks(body_actor, 420.0)
+    g.run(0xADB3C, body_actor)
     assert played_clips[-1] == (body_actor, 573)
     sx, sy, sz = struct.unpack("<3f", bytes(g.cpu.mem_read(body_status + 64, 12)))
     assert (round(sx), round(sy), round(sz)) == (-1474, -14250, 11693)
@@ -1265,6 +1281,9 @@ def main():
             g.run(0xADB3C, body_actor)
         g.cpu.mem_write(body_actor + 1206, bytes([4]))
         advance_timer_ticks(body_actor, wait)
+        g.run(0xADB3C, body_actor)
+        if slot == 79:
+            motion.verify_height(body_actor, 576, (-3321., -17949., 10261.))
         assert played_clips[-1] == (body_actor, 576)
         second = slot in (69, 74, 79)
         if second:
@@ -1291,17 +1310,10 @@ def main():
         assert root() == (0, 0, 0, 0)
         assert all(u in stopped for r, u in emitted if r == fx_route("HYPERBEAM"))
 
-    # Combo 7:80 poses 2 -> 3 -> 4. Only pose 4 turns and rises.
-    assert g.run(0x76154, body_actor, 7, 80, 0, 0) == 1
-    g.run(0xADB3C, body_actor)
-    assert played_clips[-1] == (body_actor, 573)
-    g.cpu.mem_write(body_actor + 1206, bytes([4]))
-    g.run(0xADB3C, body_actor)
-    for second in (False, True):
-        assert played_clips[-1] == (body_actor, 576)
-        check_beam(second)
-        sample_beam(750, ended=True)
-    assert played_clips[-1] == (body_actor, 575) and root() == (0, 0, 0, 0)
+    motion.verify_dives(body_actor, tail_actor, q_body, resumes, check_beam)
+    motion.verify_recoveries(body_actor, tail_actor, q_body, resumes)
+    motion.verify_waits(body_actor, tail_actor, q_tail, resumes)
+    motion.verify_idle_wrap(body_actor, tail_actor)
     for actor in (body_actor, tail_actor):
         assert g.run(0x76154, actor, 0, 0, 0, 0) == 1
         g.cpu.mem_write(actor + 1204, bytes(3))
@@ -1336,7 +1348,12 @@ def main():
     reject_next_action[0] = True  # rejects body's first request_action(7:60)!
     g.run(0xADB3C, body_actor)
     assert not any(a == body_actor and grp_id == 7 and sl == 60 for a, grp_id, sl, _ in dispatched)
+    before = len(played_clips)
+    g.run(0xADB3C, tail_actor)
+    assert len(played_clips) == before, "rear started 623 while the front was still retrying"
     g.run(0xADB3C, body_actor)  # RETRIES and succeeds!
+    g.run(0xADB3C, tail_actor)
+    assert len(played_clips) == before, "rear consumed its entry before the front's first tick"
     tail_req = [m for a, gr, sl, m in dispatched if a == tail_actor and (gr, sl) == (7, 60)]
     body_req = [m for a, gr, sl, m in dispatched if a == body_actor and (gr, sl) == (7, 60)]
     assert tail_req == [0] and body_req == [0], f"Finding #7: expected Normal(0) transitions, got tail={tail_req} body={body_req}"
@@ -1408,6 +1425,7 @@ def main():
     g.cpu.mem_write(body_actor + 1206, bytes([4]))
     g.run(0xADB3C, body_actor)  # phase 0 -> 563
     advance_timer_ticks(body_actor, 540.0)  # -> 573 (phase 3)
+    g.run(0xADB3C, body_actor)
     g.run(0xADB3C, body_actor)  # -> phase 4 (420f)
     advance_timer_ticks(body_actor, 420.0)  # -> 574 (phase 5)
     assert played_clips[-1] == (body_actor, 574)
@@ -1572,6 +1590,9 @@ def main():
             g.run(0xADB3C, actor)
             assert native_entries == [65] and played_clips[-1] == (actor, clips[0])
             advance_timer_ticks(actor, 540)
+            g.run(0xADB3C, actor)
+            if actor == body_actor:
+                assert root() == (8921, -14539, 1773, 49014)
             assert played_clips[-1] == (actor, clips[1])
             g.cpu.mem_write(actor + 1206, bytes(1))
             before = len(played_clips)
@@ -1602,6 +1623,8 @@ def main():
                 g.cpu.mem_write(actor + 1206, bytes([4]))
                 # The duplicate packet above already consumed the first 4f.
                 advance_timer_ticks(actor, 596)
+                g.run(0xADB3C, actor)
+                assert root() == (-3321, -17949, 10261, 32258)
                 assert played_clips[-1] == (actor, 576)
                 sample_beam(248)
                 assert len(emitted) == before
@@ -1613,12 +1636,18 @@ def main():
                 sample_beam(256)
                 assert peer_beam[0] in stopped
 
+                sample_beam(480)
+                assert root() == (-3321, -17949 + 33 * 16.896484375, 10261, 29258)
+                sample_beam(506)
+                assert root() == (-3321, -16969, 10261, 29258)
                 # 7:20 at this HP schedules a shower. Enter after launch,
                 # leave while falling, and return before impact.
                 before = len(emitted)
                 link.action(action_packet(20, 4))
                 assert native_entries[-1] == 20
                 advance_timer_ticks(actor, 36)
+                assert root() == (0, 0, 0, 0)
+                assert played_clips[-1] == (actor, 533) and motion.blends[-1] == 0
                 assert len(emitted) == before
                 display_area(1)
                 g.run(0xADB3C, actor)

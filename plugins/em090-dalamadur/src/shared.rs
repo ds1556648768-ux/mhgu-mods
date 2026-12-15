@@ -22,6 +22,7 @@ pub const RAGE_DURATION_FRAMES: f32 = 4200.0;
 pub const RAGE_ATTACK_MUL: f32 = 1.3;
 pub const RAGE_HP_MULTIPLIERS: [f32; 10] = [1.0, 3.0, 3.0, 2.0, 2.0, 3.5, 3.5, 5.0, 3.0, 5.0];
 const NET_SNAPSHOT_INTERVAL: f32 = 30.0;
+pub const SYNC_WAIT: f32 = 1800.0;
 
 pub static SOUND_BODY: Bank = Bank::new(port::SOUND_BODY);
 pub static SOUND_TAIL: Bank = Bank::new(port::SOUND_TAIL);
@@ -31,8 +32,7 @@ pub static SOUND_TAIL: Bank = Bank::new(port::SOUND_TAIL);
 pub struct StanceTransition {
     pub from: u8,
     pub to: u8,
-    pub body_clips: &'static [u16],
-    pub tail_clips: &'static [u16],
+    pub clips: [u16; 3],
     pub meteor_mode: u8,
     pub meteor_duration: f32,
 }
@@ -41,88 +41,46 @@ pub const STANCE_TRANSITIONS: [StanceTransition; 6] = [
     StanceTransition {
         from: 0,
         to: 1,
-        body_clips: &[2, 3, 61],
-        tail_clips: &[102, 103, 161],
+        clips: [2, 3, 61],
         meteor_mode: 4,
         meteor_duration: 1680.0,
     },
     StanceTransition {
         from: 1,
         to: 2,
-        body_clips: &[22, 62],
-        tail_clips: &[122, 162],
+        clips: [22, 62, 0],
         meteor_mode: 5,
         meteor_duration: 1440.0,
     },
     StanceTransition {
         from: 2,
         to: 0,
-        body_clips: &[42, 63],
-        tail_clips: &[142, 163],
+        clips: [42, 63, 0],
         meteor_mode: 6,
         meteor_duration: 2580.0,
     },
     StanceTransition {
         from: 0,
         to: 2,
-        body_clips: &[2, 3, 64],
-        tail_clips: &[102, 103, 164],
+        clips: [2, 3, 64],
         meteor_mode: 7,
         meteor_duration: 2460.0,
     },
     StanceTransition {
         from: 1,
         to: 0,
-        body_clips: &[22, 65],
-        tail_clips: &[122, 165],
+        clips: [22, 65, 0],
         meteor_mode: 5,
         meteor_duration: 1380.0,
     },
     StanceTransition {
         from: 2,
         to: 1,
-        body_clips: &[42, 66],
-        tail_clips: &[142, 166],
+        clips: [42, 66, 0],
         meteor_mode: 9,
         meteor_duration: 1560.0,
     },
 ];
-
-/// Multi-segment lunge & hyperbeam poses (MH4U `0x770954`, `0x770EC0`, `0x7759E8`).
-#[derive(Clone, Copy)]
-pub struct ComboPose {
-    pub position: [f32; 3],
-    pub yaw: u16,
-    pub is_beam: bool,
-}
-
-pub const COMBO_POSES: [ComboPose; 5] = [
-    ComboPose { position: [8921.0, -14539.0, 1773.0], yaw: 49014, is_beam: false },
-    ComboPose { position: [-1474.0, -14250.0, 11693.0], yaw: 31175, is_beam: false },
-    ComboPose { position: [-9810.0, -14100.0, 4360.0], yaw: 18933, is_beam: false },
-    ComboPose { position: [5224.0, -17332.0, -3455.0], yaw: 60111, is_beam: true },
-    ComboPose { position: [-3321.0, -17949.0, 10261.0], yaw: 32258, is_beam: true },
-];
-
-/// Exact MH4U `7:80..85` combo sequences (sub-attack indices into `COMBO_POSES`).
-pub const COMBO_SEQUENCES: [&[u8]; 6] = [
-    &[2, 3, 4],       // 7:80
-    &[2, 3, 0],       // 7:81
-    &[1, 3, 0],       // 7:82
-    &[2, 1, 2],       // 7:83
-    &[2, 3, 4, 2],    // 7:84
-    &[2, 4, 3, 2],    // 7:85
-];
-
-/// Exact MH4U `0x771E60` & `0x8A1604` source-stance mapping for lunges & single hyperbeams:
-/// `65..=69` -> stance `2`, `70..=74` -> stance `0`, `75..=79` -> stance `1`.
-pub const fn lunge_beam_src_stance(slot: u8) -> u8 {
-    match slot {
-        65..=69 => 2,
-        70..=74 => 0,
-        _ => 1,
-    }
-}
 
 // A controller can leave and return while other controllers continue sending.
 // Keep its receive watermark for the entire encounter, including while it is absent.
@@ -164,10 +122,6 @@ pub struct Encounter {
     pub body_action: ActionId,
     pub body_action_timer: f32,
     pub tail_action: ActionId,
-    pub body_clip: u16,
-    pub body_sample: f32,
-    pub tail_clip: u16,
-    pub tail_sample: f32,
     /// `P+0` body-ready sync flag polled by tail `1:50..52` and EMC `6F(1)`.
     pub body_sync_ready: bool,
     pub body_sync_timeout: f32,
@@ -216,10 +170,6 @@ impl Encounter {
             body_action: ActionId::new(0, 0),
             body_action_timer: 0.0,
             tail_action: ActionId::new(0, 0),
-            body_clip: 0,
-            body_sample: 0.0,
-            tail_clip: 0,
-            tail_sample: 0.0,
             body_sync_ready: false,
             body_sync_timeout: 0.0,
             body_sync_target: None,
@@ -494,6 +444,17 @@ impl Encounter {
         }
     }
 
+    pub fn mirror_target(&self) -> Option<ActionId> {
+        self.body_sync_target.and_then(Self::tail_mirror_for)
+    }
+
+    pub fn mirror_confirmed(&self) -> bool {
+        self.tail_actor != 0
+            && self.tail_sync_ack
+            && self.tail_ack_seq == self.sync_seq
+            && self.mirror_target() == Some(self.tail_action)
+    }
+
     fn next_body_seq(&mut self) -> u16 {
         let mut next = self.body_net_seq.wrapping_add(1);
         if next == 0 {
@@ -569,7 +530,7 @@ impl Encounter {
             self.max_hp = words[1];
             self.shared_hp = words[0].min(words[1]);
         }
-        self.stance = ((word2 & 3) as u8).min(2);
+        self.set_stance((word2 & 3) as u8);
         self.enraged = (word2 & (1 << 2)) != 0;
         self.body_sync_ready = (word2 & (1 << 3)) != 0;
         if (word2 & (1 << 4)) != 0 {
@@ -590,6 +551,7 @@ impl Encounter {
         if sync_seq != self.sync_seq {
             self.sync_seq = sync_seq;
             self.tail_sync_ack = false;
+            self.body_sync_timeout = SYNC_WAIT;
         }
         for i in 0..8 {
             let c = ((word3 >> (3 * i)) & 0x7) as u8;

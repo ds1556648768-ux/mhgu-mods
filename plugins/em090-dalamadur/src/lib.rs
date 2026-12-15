@@ -17,7 +17,7 @@ use mhgu_sdk::{
         self, MonsterDefinition, MonsterEntity, Replication,
         ailments::{AilmentRules, HitAilment},
         species::{
-            SpeciesDefinition, SpeciesIcon, SpeciesName,
+            MonsterBase, SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
         },
     },
@@ -33,6 +33,7 @@ mod heat;
 mod hyperbeam;
 mod meteors;
 mod mining;
+mod motion;
 #[allow(dead_code)]
 #[path = "../target/assets/bindings.rs"]
 pub(crate) mod port;
@@ -60,6 +61,7 @@ const fn note_text(
 }
 
 static SPECIES_BODY_DEF: SpeciesDefinition = SpeciesDefinition {
+    base: MonsterBase::CommonLargeNoTerrain,
     alerts_hunters: Some(true),
     hunter_rank_points: Some(1500),
     on_create: Some(body::on_create),
@@ -80,6 +82,7 @@ static SPECIES_BODY_DEF: SpeciesDefinition = SpeciesDefinition {
 };
 
 static SPECIES_TAIL_DEF: SpeciesDefinition = SpeciesDefinition {
+    base: MonsterBase::CommonLargeNoTerrain,
     alerts_hunters: Some(false),
     hunter_rank_points: Some(0),
     on_create: Some(tail::on_create),
