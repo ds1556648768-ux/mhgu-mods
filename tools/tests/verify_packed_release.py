@@ -22,17 +22,49 @@ from gu_replay import SDK_NRO
 from verify_item_registry import verify_item_manifests
 from verify_style import MANAGER, boot
 
-def verify_particle_alpha(name, data):
-    count, = struct.unpack_from("<I", data, 8)
+
+def verify_particle_material(name, data):
+    assert data[:8] == b"MRL\0\x22\0\0\0", name
+    count, textures, package = struct.unpack_from("<3I", data, 8)
+    assert count == textures > 0 and package == 0xb2d34c60, name
     table, = struct.unpack_from("<I", data, 24)
+    frontier = name.startswith(r"effect\frontier_")
     for index in range(count):
         row = table + 60 * index
         commands, = struct.unpack_from("<I", data, row + 24)
         block, = struct.unpack_from("<I", data, row + 52)
         params = struct.iter_unpack("<3I", data[block:block + 12 * (commands & 0xfff)])
-        features = {key: value for kind, value, key in params if kind & 15 == 0}
-        assert features.get(0x1c76e57d) == 0xa826a57e, (name, index, "FAlbedoMap")
-        assert features.get(0x171dd572) == 0x8e54a573, (name, index, "FTransparencyAlpha")
+        entries = {key: (kind & 15, value) for kind, value, key in params}
+        assert entries[0x1c76e57d] == (0, 0xa826a57e), (name, index, "FAlbedoMap")
+        assert entries[0x171dd572] == (0, 0x8e54a573), (name, index, "FTransparencyAlpha")
+        assert entries[0xfdb6f5a7] == (0, 0xd41875c0), (name, index, "FDiffuseVertexColorMD")
+        assert entries[0x870175e8] == (0, 0x5bbc25ea), (name, index, "FEmissionConstantEflEmu")
+        assert entries[0xcd06f371] == (3, index + 1), (name, index, "tAlbedoMap")
+        material = block + entries[0x6c801214][1]
+        globals_at = block + entries[0x7b2c216d][1]
+        assert struct.unpack_from("<3f", data, material) == (1., 1., 1.), (name, index)
+        emission = struct.unpack_from("<3f", data, globals_at + 192)
+        raster, = struct.unpack_from("<I", data, row + 20)
+        if frontier:
+            assert emission == (0.,) * 3 and raster == 0x923331d0, (name, index)
+        elif name.startswith(r"effect\mh4u_"):
+            opaque = name.endswith("_qe000_001")
+            assert emission == (0. if opaque else 1.,) * 3, (name, index)
+            assert raster == (0x108cf1c2 if opaque else 0x923331d0), (name, index)
+        else:
+            assert emission in ((0.,) * 3, (1.,) * 3), (name, index)
+            assert raster in (0x108cf1c2, 0x2ab011cf, 0x923331d0), (name, index)
+            if count == 9:  # XR qe010_000 mixes wrap/clamp and emission within a single mesh.
+                assert emission == (0. if index in (4, 5, 6) else 1.,) * 3
+                sampler = 0x7100317e if index in (6, 8) else 0x11dae184
+                assert entries[0xcaa79222] == (2, sampler), (name, index)
+                assert raster == (0x108cf1c2 if index == 8 else 0x923331d0)
+        name_crc, = struct.unpack_from("<I", data, row + 4)
+        if frontier and name_crc == (zlib.crc32(b"blade") ^ 0xffffffff):
+            # The three bank-4 strips use linear wrap, including the foot seam at V=1.
+            assert entries[0xcaa79222] == (2, 0x7100317e), name
+        if name == r"effect\frontier_ls\m501":
+            assert data[globals_at + 4:globals_at + 16] == struct.pack("<3f", 0.982, 0.963, 1.)
 
 
 def assets(path):
@@ -44,8 +76,12 @@ def assets(path):
         key = name.rstrip(b"\0").decode(), k
         v = zlib.decompress(b[p : p + cs])
         assert len(v) == ds & 0x1FFFFFFF and key not in result
-        if k == KINDS[".mrl"] and key[0].startswith(r"effect\frontier_"):
-            verify_particle_alpha(key[0], v)
+        if k == KINDS[".mrl"] and key[0].startswith(
+            (r"effect\frontier_", "effect\\xr_ax\\", r"effect\mh4u_")
+        ):
+            verify_particle_material(key[0], v)
+        if k == KINDS[".efl"] and key[0].startswith(r"effect\frontier_"):
+            verify_frontier_shading(key[0], v, result)
         result[key] = v
     return result
 
@@ -58,6 +94,43 @@ def material_refs(data):
     count, _, table = struct.unpack_from("<3I", data, 12)
     return [data[at + 12:at + 76].split(b"\0", 1)[0].decode()
             for at in range(table, table + count * 76, 76)]
+
+
+def verify_frontier_shading(name, efl, resources):
+    model = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+    flags = efl[model + 119]
+    count = (flags >> 2) & 3
+    assert count in (0, 1, 3) and flags & 0xc0 == 0, name
+    if flags & 0x3c == 0:
+        return
+    assert efl[model + 136:model + 139] == b"FZF", name
+    assert struct.unpack_from("<I", efl, 8)[0] == len(efl) - 48
+    if flags & 0x10:
+        # GU can skip fully transparent nodes before submitting their model.
+        # Only the optional lead-in can be transparent on a fixed-tint layer.
+        curve = model + struct.unpack_from("<H", efl, model + 66)[0]
+        keys = [efl[at:at + 8] for at in range(curve + 8, curve + 8 + 12 * efl[curve], 12)]
+        hidden = keys.count(bytes(8))
+        assert hidden <= 2 and hidden < len(keys), name
+        assert keys == [bytes(8)] * hidden + [b"\xff" * 8] * (len(keys) - hidden), name
+    mesh = efl[model + 80:efl.index(0, model + 80)].decode()
+    mod = resources[mesh, KINDS[".mod"]]
+    rows, = struct.unpack_from("<H", mod, 8)
+    table, vertices, indices = struct.unpack_from("<3I", mod, 48)
+    if count:
+        assert indices > vertices, name
+        for i in range(rows):
+            draw = table + 48 * i
+            assert mod[draw + 10] == 24 and struct.unpack_from("<I", mod, draw + 20)[0] == 0x207d603b
+            assert struct.unpack_from("<H", mod, draw + 2)[0] * 24 == indices - vertices
+            assert struct.unpack_from("<I", mod, draw + 4)[0] & 0xffffff == i << 12
+    if flags & 0x20:
+        offset = model + struct.unpack_from("<H", efl, model + 112)[0]
+        assert count and offset == 48 + struct.unpack_from("<I", efl, 64)[0] + 112
+        assert struct.unpack_from("<I", efl, offset)[0] == rows
+        assert offset + 4 + 24 * rows == len(efl)
+        for weights in struct.iter_unpack("<6f", efl[offset + 4:]):
+            assert all(0 <= x <= 1 for x in weights), (name, weights)
 
 
 def sound_refs(data):
@@ -238,6 +311,10 @@ def verify_payloads(
         assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == files
         for relative in files:
             assert (mh4u_mon / relative).read_bytes() == (source / relative).read_bytes(), relative
+        for species in ("em090_00", "em091_00"):
+            resources = assets(mh4u_mon / f"arc/enemy/{species}.arc")
+            assert any(kind == KINDS[".mrl"] and name.startswith(rf"effect\mh4u_{species}")
+                       for name, kind in resources), species
         verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
         expected_files += len(files)
     if include_mh4u_maps:
@@ -269,6 +346,9 @@ def verify_payloads(
                  "table/equipment/weapon/w18/accel_axe.json"}
         for relative in files:
             assert (xr / relative).read_bytes() == (source / relative).read_bytes(), relative
+        resources = assets(xr / "arc/xr/accel_axe.arc")
+        assert any(kind == KINDS[".mrl"] and name.startswith("effect\\xr_ax\\")
+                   for name, kind in resources)
         expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:

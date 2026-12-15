@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 blowfish = "0.9"
+crc32fast = "1"
 flate2 = "1"
 glam = "0.33"
 mhgu-resource = { path = "../../crates/mhgu-resource" }

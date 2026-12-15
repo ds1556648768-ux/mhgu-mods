@@ -157,6 +157,10 @@ fn draws(compiler: &mut ParticleCompiler, rig: &Rig, vita: Option<&Vita<'_>>) ->
     }
     names.push_str("];\n");
 
+    // 81E59DD8 writes the room colour to both material RGB terms and
+    // the shared tint. FMOD 41 disables the latter. All quests use room 246.
+    let arena = vita.area_color(246)?;
+    compiler.set_material_rgb(0, 41, arena)?;
     let mut emit = |name: &str, particle: ModelParticle<'_>| -> Result<String> {
         let symbol = format!("FX_COMMON_{name}");
         let route = compiler.model_particle(particle)?;
@@ -198,9 +202,6 @@ fn draws(compiler: &mut ParticleCompiler, rig: &Rig, vita: Option<&Vita<'_>>) ->
         )?);
     }
 
-    // 81E59DD8 tints the flying ball with the active room's colour. All three
-    // GU quests use the battle area of the original 21985d0 encounter, room 246.
-    let arena = vita.area_color(246)?;
     emit(
         "41",
         model(0, 41, 121, &[(0, [1.; 3])], &[(0, arena)], Blend::Alpha),

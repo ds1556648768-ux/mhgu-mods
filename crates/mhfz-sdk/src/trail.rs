@@ -97,18 +97,7 @@ unsafe fn skin(
             .iter_mut()
             .find(|b| **b == 0 || read::<i32>(**b, 4) < retired)?;
         if *slot == 0 {
-            let alloc: unsafe extern "C" fn(u32, u32) -> u32 =
-                core::mem::transmute(entry(0xb0b26c));
-            let allocation = alloc(120, 16);
-            if allocation == 0 {
-                return None;
-            }
-            let init: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
-                core::mem::transmute(entry(0xb0b2a8));
-            *slot = init(allocation, SIZE as u32, 0, 0);
-            if *slot == 0 {
-                return None;
-            }
+            *slot = crate::effects::vertices::allocate(SIZE as u32)?;
         }
         let dest = read::<u32>(*slot, 24);
         if dest == 0 {

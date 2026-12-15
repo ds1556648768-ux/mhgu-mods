@@ -1,16 +1,16 @@
 # mhxr-weapon-port
 
-基于 **knivesphere** 的爆速斧转换工具。归档、模型、动作轨道、贴图和声音由 [mhxr-resource](../mhxr-resource/README.md) 解析，本工具负责资源选择、骨骼适配和成品组装。见[许可](../../plugins/accel-axe/LICENSE)与[致谢](../../plugins/accel-axe/CREDITS.md)。正常构建从[插件入口](../../plugins/accel-axe/README.md#构建与验证)运行，工具单独调用时传入三个目录。
+基于 **knivesphere** 的探险武器转换库。归档、模型、材质、动作轨道、贴图和声音由 [mhxr-resource](../mhxr-resource/README.md) 解析，本库负责骨骼适配、特效格式转换和成品组装。见[许可](../../plugins/accel-axe/LICENSE)与[致谢](../../plugins/accel-axe/CREDITS.md)。正常构建从[插件入口](../../plugins/accel-axe/README.md#构建与验证)运行，单独构建资源时向[爆速斧资源入口](../../plugins/accel-axe/assets/src/main.rs)传入三个目录。
 
 旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
 
 ```sh
-cargo run --release --manifest-path tools/mhxr-weapon-port/Cargo.toml -- "$MHXR_DAT" "$MHGU_ROMFS" "$OUT"
+cargo run --release --manifest-path plugins/accel-axe/assets/Cargo.toml -- "$MHXR_DAT" "$MHGU_ROMFS" "$OUT"
 ```
 
 - Android 资源根包含 `arc_cmn` 和 `arc_adrd`。工具只在临时目录展开所需的 ARCC v7，按[探险原版的解码方式](../../plugins/accel-axe/docs/implementation.md#音频)读取单声道 FWSE v3。源表中 5 个武器音和 20 个共用音按文件名排序，开合音用同一采样的两种音高，最终音库分别为 5、21 个请求。
 - 也接受已展开的 `weapon/acaxe`、`player/mot/w15`、`effect` 和 `sound`，支持原工具的 `ios_v0316` 与 `android_v0282` 贴图补充目录，以及 CAFF 音频。
-- GU 1.4 RomFS 提供 `nativeNX/arc/enemy/em030_00.arc`、`em003_00.arc` 和 `nativeNX/arc/player/quest/w00.arc` 模板。
+- GU 1.4 RomFS 的 `nativeNX/arc/enemy/em030_00.arc` 提供装备材质，`nativeNX/arc/player/quest/w00.arc` 提供 PEL 记录。
 - 转换器编译时嵌入 [64×64 类型图标](icon_64x64.rgba) 和 [Plan D 双槽图集](hud_plan_d_atlas.rgba)。如需自定义 HUD，可用 `$MHXR_DAT/hud_plan_d_atlas.rgba` 覆盖内置图集。格式为 1280×1024 的无头 RGBA8，按 8 列、16 行排列 160×64 的单元。
 
 ## 收招回正
@@ -39,8 +39,10 @@ cargo run --release --manifest-path tools/mhxr-weapon-port/Cargo.toml -- "$MHXR_
 
 生成 `accel_axe.arc`、`icon.tex`、`routes.bin` 和 `routes.rs`。打包器将后两份放在插件 `target/assets/`，由 Rust 编译进 NRO。更新路由或判定后同批替换 NRO 与 ARC。游戏文件和生成资源只留本地。
 
-[fx_gen.rs](src/fx_gen.rs) 用一张表声明逻辑名、源 EFL、发生器遮罩和动作接入帧。输出遵循边境武器的 `particles`、`e编号`、`m编号`、`t编号` 约定，另用 `a编号` 表示 EAN。路由记录为两个小端 u16，依次为首个选择器与数量。37 条路由引用 30 份 EFL。选择器 36–45 留空，47、46、6 分别为冲刺气流内、中、外层，尺寸系数为 0.82、1、1.32，透明通道系数为 0.12、1、1.36，亮度系数为 0.75、1、1.28。外层单独生成模型，顶点颜色和透明通道分别乘以 1.45 和 1.65，保留透明边缘。动作库 0 的槽 28 与 PEL 选择器 7 留空，其他选择器的编号保持不变。31–35 按动作接入帧缩短四份 EFL 的关节等待，拔刀爆破的两种遮罩共用同一份。贴图、动画、材质、模型、EFL、PEL 按依赖顺序入包。亮度与月牙宽度按源资源判断，不依赖转换后的编号。环境变量 `VFX_PRESET` 可选 A、B、C，默认 A+。
+[爆速斧插件](../../plugins/accel-axe/assets/src/main.rs)声明路由、选择器、发生器遮罩、接入帧和局部调整。[转换器](src/fx_gen.rs)按路径和变体分别收集依赖，按贴图、动画、材质、模型、EFL、PEL 的顺序入包。输出使用 `particles`、`e编号`、`m编号`、`t编号` 和 `a编号`。每条路由写入两个小端 u16，分别为首个选择器与数量。选择器 31–35 按动作接入帧缩短四份 EFL 的关节等待，拔刀爆破的两种遮罩共用同一份。
 
-模型粒子用 `mhgu_resource::model::static_colored_parts` 保留每个部件的组号及材质索引。MOD v5 的顶点地址为顶点缓冲起点加流的字节偏移，再加流内首顶点序号乘步长。喷口、喷射循环及起步闪光贴图的全透明像素清除残留 RGB。原始色调和选择器的回放检查见[粒子时序与模型](../../plugins/accel-axe/docs/implementation.md#粒子时序与模型)。
+模型粒子按 MOD 材质名查找 [XR MRL](../mhxr-resource/src/mrl.rs)，由 [GU 粒子材质写入器](../../crates/mhgu-resource/src/mrl/particle.rs)直接生成贴图绑定、采样、剔除、透明度和自发光。XR `0x26C5EB0` 在提交时用粒子颜色写入漫反射，转换后保留 EFL 的动态颜色，光照、混合和深度由 GU 的模型粒子绘制处理。转换器不再对贴图、发生器或顶点施加全局亮度和透明度预设。
 
-运行 `cargo test --manifest-path tools/mhxr-resource/Cargo.toml` 检查 FWSE 采样数、预测值、截断输入和 DSP 编码。成品检查见 [verify_port.py](../../plugins/accel-axe/tests/verify_port.py)。扩展素材时要同时检查材质引用、判定挂点、音库请求、私有命名空间和实际加载顺序。
+MOD v5 的顶点地址为缓冲起点加流的字节偏移，再加流内首顶点序号乘步长。`particle_rgba` 将线性颜色编码为 GU 顶点色，`particle_parts` 保留各组及材质索引。冲刺气流、喷口和月牙的调整及对应回放见[爆速斧粒子时序与模型](../../plugins/accel-axe/docs/implementation.md#粒子时序与模型)。
+
+运行 `cargo test --manifest-path tools/mhxr-resource/Cargo.toml` 检查 MRL 材质绑定、FWSE 采样数、预测值、截断输入和 DSP 编码。成品检查见 [verify_port.py](../../plugins/accel-axe/tests/verify_port.py)。扩展素材时要同时检查材质引用、判定挂点、音库请求、私有命名空间和实际加载顺序。

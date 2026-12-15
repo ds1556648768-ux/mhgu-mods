@@ -46,4 +46,4 @@ cargo test --release --manifest-path tools/mhfz-monster-port/Cargo.toml --test s
 
 霸种冥雷龙的源动画通道及特殊轨道布局见[移植调查](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作包与转换状态)。
 
-转换读取 GU 武器包中的材质和粒子格式模板。源模型包含反源色层时还读取原版场景包 `m02d/a00.arc` 中的无光照材质模板。材质名与纹理引用在资源转换时生成，EMC 表随物种行为入口生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。极吼的攻击和充电回调见[插件源代码](../../../plugins/em108-howling-zinogre/src/combat.rs)。极吼构建入口为回调导出任务变种 `SOURCE_VARIANT` 和初始充电等级 `INITIAL_CHARGE`。
+本体材质以 GU `weapon/w00/005.arc` 为模板。粒子转换从 `player/quest/w00.arc` 读取 PEL 记录和 EFL 布局，[粒子材质](presentation.md#粒子与原生回调)按源网格独立生成。源模型包含反源色层时还读取原版场景包 `m02d/a00.arc` 中的无光照材质模板。材质名与纹理引用在资源转换时生成，EMC 表随物种行为入口生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。极吼的攻击和充电回调见[插件源代码](../../../plugins/em108-howling-zinogre/src/combat.rs)。极吼构建入口为回调导出任务变种 `SOURCE_VARIANT` 和初始充电等级 `INITIAL_CHARGE`。

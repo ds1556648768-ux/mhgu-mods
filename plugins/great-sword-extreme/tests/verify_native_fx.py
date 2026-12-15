@@ -133,7 +133,7 @@ def check_fade(original, near, far):
         assert worst(far.alpha) < worst(original.alpha - near.alpha) / 2
 
 
-def model_renderer(g, nx, depth_scene=False):
+def model_renderer(g, nx, depth_scene=False, *, on_submit=None):
     # Only host memory, resource lookup and math imports are supplied here.
     # The EFL loader, joint setup, emitter allocation and particle ticks are GU code.
     for addr in (0x13EFD7C, 0x13EFDAC, 0x13EFDC4):
@@ -176,7 +176,7 @@ def model_renderer(g, nx, depth_scene=False):
     effects = obj(640)
     g.put(0x2126554, effects)
     slot(effects, 108, lambda *_: 1)
-    model = obj(256)
+    model = obj(560)
     g.put(model + 80, 1)
     g.put(model + 116, g.alloc(48))
     g.put(model + 120, 1)
@@ -198,6 +198,8 @@ def model_renderer(g, nx, depth_scene=False):
     submissions = []
 
     def submit(effect, ctx, mesh, matrix):
+        if on_submit is not None:
+            on_submit(effect, ctx, mesh, matrix)
         sp = g.cpu.reg_read(arm.UC_ARM_REG_SP)
         uv = g.get(sp + 16)
         red, green, blue, alpha = g.cpu.mem_read(g.get(sp), 4)
@@ -244,6 +246,8 @@ def model_renderer(g, nx, depth_scene=False):
         return tuple(submissions)
 
     draw.context = context
+    draw.model = model
+    draw.cache = cache
     return load_efl, camera, draw
 
 

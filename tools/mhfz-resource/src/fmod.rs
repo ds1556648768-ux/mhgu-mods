@@ -41,7 +41,7 @@ pub const COLOR_SOURCE_WORD: usize = 1;
 pub const SPECULAR_WORD: usize = 2;
 /// Word 3: 0 none, 1 clockwise, 2 counter-clockwise, 3 unchanged.
 pub const CULL_WORD: usize = 3;
-/// Word 5: 0 off, 1 one light, 2 and 3 three lights.
+/// Word 5: 0 off, 1 one light, 2 through 4 three lights (8258BCA0).
 pub const LIGHTING_WORD: usize = 5;
 /// Word 7: 0 original UVs, 1 UV transform from effects. With no such effect
 /// running the runtime matrix stays all zeros, which flattens the UVs and

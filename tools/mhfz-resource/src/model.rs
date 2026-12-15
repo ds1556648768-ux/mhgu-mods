@@ -13,10 +13,6 @@ pub enum TextureV {
     Flip,
 }
 
-pub fn static_mesh(o: &Object<'_>) -> Result<MeshGroup> {
-    extract_mesh(o, None, TextureV::Flip)
-}
-
 pub fn extract_mesh(o: &Object<'_>, rig: Option<&Rig>, texture_v: TextureV) -> Result<MeshGroup> {
     o.validate_geometry()?;
     let positions = &o.positions().context("missing FMOD positions")?.values;

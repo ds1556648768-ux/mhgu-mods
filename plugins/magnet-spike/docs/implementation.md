@@ -14,7 +14,7 @@ MHF-Z 的 `mhfdat.bin` 近战装备记录 16881 指向模型 6451，类别为 13
 
 磁斩锤的 FZ 武器编号为 13。打包时用 `magnet-spike-battle` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的部件动作与近战 HTS 写入同一个武器 ARC。部件动作和相应的近战挂点使用 `wk451.bin` 的骨架。控制器从打包时生成的 `magnet_spike.fmsa` 读取原版动作、形态分类和近战判定参数。[转换器命令](../../../tools/mhfz-weapon-port/README.md)
 
-离线验收遍历 165 个状态槽，逐项核对 244 行动作步骤、1,784 行派生和 598 行事件与原始数据的内容。`tests/verify_battle.py` 通过 GU 的输入、动作、碰撞和 HUD 入口回放，并直接执行 Vita 的蓄力与磁力自然恢复函数。`tests/verify_fx.py` 逐层加载成品 ARC 的 1,347 个粒子层，检查 GU 的绘制输出。
+离线验收遍历 165 个状态槽，逐项核对 244 行动作步骤、1,784 行派生和 598 行事件与原始数据的内容。`tests/verify_battle.py` 通过 GU 的输入、动作、碰撞和 HUD 入口回放，并直接执行 Vita 的蓄力与磁力自然恢复函数。`tests/verify_fx.py` 逐层加载成品 ARC 的全部粒子，检查 GU 的绘制输出。
 
 试作型使用模型 6400 和武器音库 wk400，幻影神威使用模型 6451 和武器音库 wk416。两套模型的 11 节点骨架相同，共用 w13w 部件动作。试作型的独立音库由插件向 `EEF1` 登记 `frontier_ms:sound_bank` 模板，并在 [equipment.json](../equipment.json) 为装备 `4097` 绑定预设 `frontier_ms:trial_sound`（覆写音库槽 2 为 `frontier_ms/trial`），其余装备默认使用 `frontier_ms/weapon`；脚步和护甲声由 GU 按地面材质和穿戴装备播放。
 
@@ -34,7 +34,7 @@ GU 切入受击动作组时，磁斩锤部件立即切到当前形态的公共�
 
 强化磁冲击使用 4038 组第 45–48 项及本地的 4037 组第 84 项。普通磁冲击使用 4038 组第 50–52 项及本地的 4037 组第 83 项。
 
-转换后的模型、贴图、EFL 与 PEL 存入同一 ARC。打包脚本从 GU `arc/player/quest/w00.arc` 读取粒子定义和材质模板。
+转换后的模型、贴图、EFL 与 PEL 存入同一 ARC。打包脚本从 GU `arc/player/quest/w00.arc` 读取 PEL 记录和 EFL 布局。[粒子材质](../../../tools/mhfz-resource/README.md#粒子转换与换模验证)由转换器按 FMOD 网格直接生成。
 
 磁缚起手片段 1421 和终结片段 1488 从 FZ 动作特效表读取发射帧、偏移和挂点，转换原粒子。终结蓄势火花随武器和手部关节播放，第 184 帧在猎人前方发出冲击。
 

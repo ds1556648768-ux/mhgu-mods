@@ -7,13 +7,14 @@ use mh4u_resource::{
     arc::{self as m4_arc, Asset as ArcAsset},
     effect::{self, EflDep, MefDef, PelEntry},
     model::ModFile,
-    mrl::MrlFile,
+    mrl::{self, MrlFile},
     tex,
 };
 use mhgu_resource::{
     arc::{self as gu_arc, Asset as GuAsset},
-    model::{StaticPart, Vertex, static_colored_parts_grouped},
-    mrl as gu_mrl, tex as gu_tex,
+    model::{StaticPart, Vertex, particle_parts},
+    mrl::{self as gu_mrl, EffectCull},
+    tex as gu_tex,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +39,95 @@ fn sanitize_leaf(path: &str) -> String {
     s
 }
 
+fn convert_model(
+    orig: &str,
+    parsed_mod: &ModFile,
+    parsed_mrl: &MrlFile,
+    mut texture: impl FnMut(Option<&str>, bool) -> Result<String>,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut materials = Vec::with_capacity(parsed_mod.material_names.len());
+    let mut vertex_alpha = Vec::with_capacity(parsed_mod.material_names.len());
+    for mname in &parsed_mod.material_names {
+        let m = parsed_mrl
+            .find_by_name(mname)
+            .with_context(|| format!("missing effect material {orig}/{mname}"))?;
+        let std = m
+            .standard
+            .with_context(|| format!("missing CBMaterialStd {orig}/{mname}"))?;
+        let albedo = mrl_albedo(parsed_mrl, m);
+        ensure!(
+            albedo.is_none() || m.albedo_sampler == Some(mrl::SS_ALBEDO),
+            "unsupported MH4U effect sampler on {orig}/{mname}"
+        );
+        // 625428 multiplies the emitter by CBMaterialStd.diffuse.
+        // The EFL still owns blend and depth on each submission.
+        let cull = match m.raster_state {
+            mrl::RS_MESH => EffectCull::Back,
+            mrl::RS_MESH_CF => EffectCull::Front,
+            mrl::RS_MESH_CN => EffectCull::None,
+            rs => anyhow::bail!("unsupported MH4U effect raster state {rs:#x}"),
+        };
+        vertex_alpha.push(std.vertex_alpha);
+        materials.push(gu_mrl::EffectMaterial {
+            name: mname,
+            atlas: texture(albedo, std.albedo_alpha)?,
+            wrap: true,
+            cull,
+            color: std::array::from_fn(|i| std.albedo[i] * std.diffuse[i]),
+            emission: std.emission,
+        });
+    }
+    let gu_mrl = gu_mrl::encode_effects(&materials)?;
+
+    let mut verts = Vec::new();
+    let mut colors = Vec::new();
+    let mut parts_owned: Vec<(u16, u32, Vec<u16>)> = Vec::new();
+    for mesh in &parsed_mod.meshes {
+        let base = u16::try_from(verts.len())?;
+        let use_alpha = *vertex_alpha
+            .get(usize::from(mesh.material_index))
+            .context("invalid MH4U effect material slot")?;
+        for v in &mesh.vertices {
+            verts.push(Vertex {
+                position: v.position,
+                normal: v.normal,
+                uv: v.uv,
+                tangent: Vec3::ZERO,
+                bitangent: Vec3::ZERO,
+                bones: [0; 4],
+                weights: [0.0; 4],
+            });
+            let mut color = v.color;
+            if !use_alpha {
+                color[3] = 255;
+            }
+            colors.push(color);
+        }
+        let strip: Vec<u16> = mesh
+            .strip_indices
+            .iter()
+            .map(|&idx| {
+                if idx == u16::MAX {
+                    u16::MAX
+                } else {
+                    idx + base
+                }
+            })
+            .collect();
+        parts_owned.push((mesh.group_id, u32::from(mesh.material_index), strip));
+    }
+    let parts: Vec<StaticPart<'_>> = parts_owned
+        .iter()
+        .map(|(g, m, s)| StaticPart {
+            group: *g,
+            material: *m,
+            strip: s.as_slice(),
+        })
+        .collect();
+    let gu_mod = particle_parts(&verts, &parts, &parsed_mod.material_names, Some(&colors))?;
+    Ok((gu_mod, gu_mrl))
+}
+
 pub(super) struct ConvertedEffects {
     pub(super) assets: Vec<GuAsset>,
     pub(super) pel_path: String,
@@ -53,7 +143,6 @@ pub(super) fn convert_effects(
     em_arc: &[ArcAsset],
     core_common: &[ArcAsset],
     core_quest: &[ArcAsset],
-    fx_mrl_tpl: &[u8],
     proof: &[u8; 160],
     effect_routes: &[EffectRoute],
     tag_name: &str,
@@ -138,23 +227,46 @@ pub(super) fn convert_effects(
     let mut mrl_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut mod_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-    let add_tex =
-        |tex_assets: &mut BTreeMap<String, Vec<u8>>, orig: &str, gu_path: &str| -> Result<()> {
-            if tex_assets.contains_key(gu_path) {
-                return Ok(());
+    // EFL sprites and models can share the same image. Only reuse it when
+    // the material uses its alpha, otherwise make a separate opaque copy.
+    let mut texture_paths = BTreeMap::<_, String>::new();
+    let mut texture = |orig: Option<&str>, alpha: bool| -> Result<String> {
+        let Some(orig) = orig else {
+            let white = format!(r"{ns}\white4");
+            if !tex_assets.contains_key(&white) {
+                tex_assets.insert(white.clone(), gu_tex::rgba8_unmipped(4, 4, &[255; 64])?);
             }
-            let asset = find_in_pool(&pools, orig, m4_arc::TEXTURE)
-                .with_context(|| format!("missing effect TEX {orig}"))?;
-            let dec = tex::decode(&asset.data)?;
-            let bytes = gu_tex::rgba8(dec.width, dec.height, dec.rgba())?;
-            tex_assets.insert(gu_path.to_owned(), bytes);
-            Ok(())
+            return Ok(white);
         };
-
+        let key = (orig.to_owned(), alpha);
+        if let Some(path) = texture_paths.get(&key) {
+            return Ok(path.clone());
+        }
+        let path = dep_paths
+            .get(&EflDep::Texture(orig.to_owned()))
+            .filter(|_| alpha)
+            .cloned()
+            .unwrap_or_else(|| format!(r"{ns}\mt{:03}", tex_assets.len() + 100));
+        let asset = find_in_pool(&pools, orig, m4_arc::TEXTURE)
+            .with_context(|| format!("missing effect TEX {orig}"))?;
+        let mut dec = tex::decode(&asset.data)?;
+        if !alpha {
+            // GU samples alpha even on volume draws. Clear the mask before generating mips.
+            for px in dec.face_rgba[0].as_chunks_mut::<4>().0 {
+                px[3] = 255;
+            }
+        }
+        let bytes = gu_tex::rgba8(dec.width, dec.height, dec.rgba())?;
+        tex_assets.insert(path.clone(), bytes);
+        texture_paths.insert(key, path.clone());
+        Ok(path)
+    };
     for dep in &all_deps {
         let gu_path = dep_paths[dep].clone();
         match dep {
-            EflDep::Texture(orig) => add_tex(&mut tex_assets, orig, &gu_path)?,
+            EflDep::Texture(orig) => {
+                texture(Some(orig), true)?;
+            }
             EflDep::Ean(orig) => {
                 let asset = find_in_pool(&pools, orig, effect::EAN_KIND)
                     .with_context(|| format!("missing effect EAN {orig}"))?;
@@ -168,90 +280,9 @@ pub(super) fn convert_effects(
                 let parsed_mod = ModFile::parse(&mod_raw.data)?;
                 let parsed_mrl = MrlFile::parse(&mrl_raw.data)?;
 
-                // Convert each material texture for this effect model.
-                let mut mat_names = Vec::with_capacity(parsed_mod.material_names.len());
-                let mut mat_tex_paths = Vec::with_capacity(parsed_mod.material_names.len());
-                for (mi, mname) in parsed_mod.material_names.iter().enumerate() {
-                    let crc = !crc32fast::hash(mname.as_bytes());
-                    let m = parsed_mrl
-                        .materials
-                        .iter()
-                        .find(|x| x.name_crc == crc)
-                        .or_else(|| parsed_mrl.materials.get(mi));
-                    let t_path = if let Some(orig_t) = m.and_then(|x| mrl_albedo(&parsed_mrl, x)) {
-                        let key = EflDep::Texture(orig_t.to_owned());
-                        let tp = dep_paths.get(&key).cloned().unwrap_or_else(|| {
-                            let idx = tex_assets.len() + 100;
-                            format!(r"{ns}\mt{idx:03}")
-                        });
-                        add_tex(&mut tex_assets, orig_t, &tp)?;
-                        tp
-                    } else {
-                        // Fallback 4x4 white texture if an effect material has no explicit albedo.
-                        let tp = format!(r"{ns}\white4");
-                        if !tex_assets.contains_key(&tp) {
-                            let white = vec![255u8; 4 * 4 * 4];
-                            tex_assets.insert(tp.clone(), gu_tex::rgba8_unmipped(4, 4, &white)?);
-                        }
-                        tp
-                    };
-                    mat_names.push(mname.clone());
-                    mat_tex_paths.push(t_path);
-                }
-
-                let gu_mrl_bytes =
-                    gu_mrl::effect_set(fx_mrl_tpl, &mat_names, &mat_tex_paths, true)?;
-                mrl_assets.insert(gu_path.clone(), gu_mrl_bytes);
-
-                let mut verts = Vec::new();
-                let mut colors = Vec::new();
-                let mut parts_owned: Vec<(u16, u32, Vec<u16>)> = Vec::new();
-                for mesh in &parsed_mod.meshes {
-                    let base = u16::try_from(verts.len())?;
-                    for v in &mesh.vertices {
-                        verts.push(Vertex {
-                            position: v.position,
-                            normal: v.normal,
-                            uv: v.uv,
-                            tangent: Vec3::ZERO,
-                            bitangent: Vec3::ZERO,
-                            bones: [0; 4],
-                            weights: [0.0; 4],
-                        });
-                        colors.push([
-                            f32::from(v.color[0]) / 127.0,
-                            f32::from(v.color[1]) / 127.0,
-                            f32::from(v.color[2]) / 127.0,
-                            f32::from(v.color[3]) / 255.0,
-                        ]);
-                    }
-                    let strip: Vec<u16> = mesh
-                        .strip_indices
-                        .iter()
-                        .map(|&idx| {
-                            if idx == u16::MAX {
-                                u16::MAX
-                            } else {
-                                idx + base
-                            }
-                        })
-                        .collect();
-                    parts_owned.push((mesh.group_id, u32::from(mesh.material_index), strip));
-                }
-                let parts: Vec<StaticPart<'_>> = parts_owned
-                    .iter()
-                    .map(|(g, m, s)| StaticPart {
-                        group: *g,
-                        material: *m,
-                        strip: s.as_slice(),
-                    })
-                    .collect();
-                let gu_mod = static_colored_parts_grouped(
-                    &verts,
-                    &parts,
-                    &parsed_mod.material_names,
-                    Some(&colors),
-                )?;
+                let (gu_mod, gu_mrl) = convert_model(orig, &parsed_mod, &parsed_mrl, &mut texture)
+                    .with_context(|| format!("convert MH4U particle model {orig}"))?;
+                mrl_assets.insert(gu_path.clone(), gu_mrl);
                 mod_assets.insert(gu_path, gu_mod);
             }
         }

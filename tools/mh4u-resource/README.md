@@ -7,7 +7,7 @@ MH4U（3DS MT Framework Mobile）资源解析与 MHGU Switch 转换基础库，�
 - `arc`：MH4U ARC v19 读取与按路径/类型查找
 - `tex`：3DS PICA200 8×8 分块 ETC1（`0x0B`）与 ETC1A4（`0x0C`）解码（含 6 面立方体贴图 `TEX 0xA5`）
 - `model`：MOD `0xE6` 静态地形（`82917009` / `59DC400B` / `3F78800C`）、静态切线（`6180300A`）与二至四权重蒙皮（`D6784014`、`01B36016`、`F606F017`、`866B6018`、`CE5A801C`）解析，保留稀疏绘制组号、骨骼重映射表及顶点 RGBA。模型 UV 在解析时统一转为 GU 的 `(U, 1 − V)`，贴图解码和 UI 图集不翻转
-- `mrl`：MRL `0x20` 材质、贴图绑定、混合/深度状态与 UV 滚动动画解析
+- [mrl](src/mrl.rs) 读取 MRL `0x20` 的贴图绑定、采样、混合、深度、剔除和 UV 滚动。`CBMaterialStd` 提供漫反射、底色、自发光及顶点与贴图的 Alpha 开关。
 - `sbc`：MH4U `SBC v2010091000` → MHGU `SBC v2015021600` 无损分组重建
 - `sdl`：MH4U `SDL v21` → MHGU `SDL v22` 转换（节点行扩充、类型重映射、保留资源路径 4 字节类型哈希前缀与 16 字节对齐）
 - `effect` 解析 MEF v9 与 LMT 动作事件，转换 EFL 与 EAN，重写粒子模型、纹理及动画路径，并按生成器遮罩写入 GU PEL v15。

@@ -1862,9 +1862,9 @@ def replay():
     g, api, _ = load(elf, (PLUGIN, PROVIDER), save)
     verify_manual(g)
     models = [name.encode() for name, kind in arc if kind == KINDS[".mod"] and name.startswith("effect\\xr_ax\\")]
-    assert len(models) == 15
+    assert len(models) == 16
     binding_stack(g, [(4, name) for name in models])
-    print("XR model particle state restored for all 15 model paths")
+    print(f"XR model particle state restored for all {len(models)} model paths")
     verify_models(g, arc)
     verify_draw_timing(boot(elf, save, ()), arc, effects)
     g, api, callbacks = load(elf, (PROVIDER, PLUGIN), save)

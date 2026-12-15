@@ -4,7 +4,7 @@
 mod tracks;
 mod wide;
 use super::{
-    half,
+    MeshDraw, half,
     sheet::{Sheet, TileSheet},
 };
 use anyhow::{Context, Result, ensure};
@@ -19,6 +19,9 @@ const MESH_WINDOW: u8 = 1 << 4;
 const NO_FOG: u8 = 1 << 5;
 const NO_DEPTH_WRITE: u8 = 1 << 6;
 const SINGLE_FALLBACK: u8 = 1 << 7;
+// +119 bits 0 and 1 remain the FZR birth and wide-track flags.
+const FIXED_TINT: u8 = 1 << 4;
+const MATERIAL_LIGHT: u8 = 1 << 5;
 pub type V3 = [f32; 3];
 pub type Keys = Vec<(u32, V3)>;
 
@@ -51,6 +54,73 @@ fn particle_block(data: &mut Vec<u8>, slot: usize, kind: u8, block: &[u8]) {
     let offset = append(data, block) as u32;
     put(data, slot, (offset << 8) | u32::from(kind));
 }
+
+impl MeshDraw {
+    fn write(&self, efl: &mut Vec<u8>, delay: u32) -> Result<()> {
+        let model = 48 + (word(efl, 52) >> 8) as usize;
+        let params = &mut efl[model..];
+        ensure!(
+            params[80..119].contains(&0),
+            "model path overlaps draw flags"
+        );
+        params[136..139].copy_from_slice(b"FZF");
+        if !self.fog {
+            params[139] |= NO_FOG;
+        }
+        if self.lights == 0 && self.runtime_tint {
+            return Ok(());
+        }
+        params[119] |= self.lights << 2;
+        if !self.runtime_tint {
+            params[119] |= FIXED_TINT;
+            // GU can cull zero-alpha nodes in A956D8 before our draw callback.
+            // Keep the hidden lead-in inserted by delay_visible_keys, but
+            // neutralize both RGBA endpoints of every authored colour key.
+            let offset = usize::from(half(params, 66)?);
+            let curve = &mut params[offset..];
+            let end = 4 + usize::from(curve[0]) * 12;
+            for key in curve[4..end].as_chunks_mut::<12>().0 {
+                if word(key, 0) >= delay {
+                    key[4..].fill(255);
+                }
+            }
+        }
+        if !self.lighting.is_empty() {
+            // B5C5CC copies the entire EFL payload. Append the table after
+            // the joint so no GU curve, wide spread or joint offset moves.
+            ensure!(
+                params[80..112].contains(&0),
+                "model path overlaps light table"
+            );
+            params[119] |= MATERIAL_LIGHT;
+            let offset = u16::try_from(params.len())?;
+            short(params, 112, offset);
+            efl.extend(u32::try_from(self.lighting.len())?.to_le_bytes());
+            for &value in self.lighting.iter().flatten().flatten() {
+                efl.extend(value.to_le_bytes());
+            }
+            let size = u32::try_from(efl.len() - 48)?;
+            put(efl, 8, size);
+        }
+        Ok(())
+    }
+}
+
+fn color_keys(model: &mut Vec<u8>, mut keys: Vec<(u32, [u8; 4])>, delay: u32) -> Result<()> {
+    ensure!(!keys.is_empty(), "empty EFL colour curve");
+    delay_visible_keys(&mut keys, delay);
+    ensure!(keys.len() < 256, "too many EFL colour keys");
+    let offset = model.len().try_into()?;
+    short(model, 66, offset);
+    model.extend((keys.len() as u32 | 0x200).to_le_bytes());
+    for (time, rgba) in keys {
+        model.extend(time.to_le_bytes());
+        model.extend(rgba);
+        model.extend(rgba);
+    }
+    Ok(())
+}
+
 fn vector_keys(
     b: &mut Vec<u8>,
     keys: &[(u32, V3)],
@@ -660,7 +730,8 @@ pub struct Compiler {
     count: u16,
     routes: Vec<u8>,
     assets: Vec<Asset>,
-    layer_meshes: Vec<u16>,
+    mesh_layers: BTreeMap<usize, Vec<(usize, u32)>>,
+    material_colors: BTreeMap<usize, V3>,
     pub meshes: BTreeSet<usize>,
     pub sheets: Vec<Sheet>,
     pub tile_sheets: Vec<TileSheet>,
@@ -717,7 +788,8 @@ impl Compiler {
             count: 0,
             routes: vec![],
             assets: vec![],
-            layer_meshes: vec![],
+            mesh_layers: BTreeMap::new(),
+            material_colors: BTreeMap::new(),
             meshes: BTreeSet::new(),
             sheets: Vec::new(),
             tile_sheets: Vec::new(),
@@ -807,7 +879,7 @@ impl Compiler {
         }
         if draw_flags != 0 || layer.soft_particle > 0. || !layer.wide_spread.is_empty() {
             // Private fields after the NUL-terminated model path and FZD1 data.
-            ensure!(mesh.len() < 48, "model name overlaps Frontier draw fields");
+            ensure!(mesh.len() < 39, "model name overlaps Frontier draw fields");
             model[136..139].copy_from_slice(b"FZF");
             model[139] = draw_flags;
             float(&mut model, 140, layer.soft_particle);
@@ -874,22 +946,10 @@ impl Compiler {
             true,
         )?;
         short(&mut model, 306, sc);
-        let col: u16 = model.len().try_into()?;
         if sheet.is_some() {
             layer.color = vec![(0, [255; 4])];
         }
-        delay_visible_keys(&mut layer.color, delay);
-        ensure!(
-            !layer.color.is_empty() && layer.color.len() < 256,
-            "invalid EFL colour curve"
-        );
-        model.extend((layer.color.len() as u32 | 0x200).to_le_bytes());
-        for (t, rgba) in layer.color {
-            model.extend(t.to_le_bytes());
-            model.extend(rgba);
-            model.extend(rgba);
-        }
-        short(&mut model, 66, col);
+        color_keys(&mut model, layer.color, delay)?;
         primary_uv(
             &mut model,
             sheet.as_ref(),
@@ -1008,7 +1068,10 @@ impl Compiler {
         short(&mut efl, 18, 1);
         put(&mut efl, 20, 0x100);
         efl.extend(data);
-        self.layer_meshes.push(layer.mesh);
+        self.mesh_layers
+            .entry(usize::from(layer.mesh))
+            .or_default()
+            .push((self.assets.len(), delay));
         self.assets.push(Asset {
             name: path.clone(),
             kind: EFL,
@@ -1694,18 +1757,34 @@ impl Compiler {
         Ok(route)
     }
 
-    // Resolve after the mesh banks are known, using the original object ID
-    // even when the layer now addresses a generated UV atlas or a tile sheet.
-    pub(super) fn apply_mesh_fog(&mut self, disabled: &BTreeSet<usize>) {
-        debug_assert_eq!(self.layer_meshes.len(), self.assets.len());
-        for (mesh, asset) in self.layer_meshes.iter().zip(&mut self.assets) {
-            if disabled.contains(&usize::from(*mesh)) {
-                let body = &mut asset.data[48..];
-                let model = (word(body, 4) >> 8) as usize;
-                body[model + 136..model + 139].copy_from_slice(b"FZF");
-                body[model + 139] |= NO_FOG;
-            }
+    /// Model callbacks may replace the diffuse and ambient RGB of a whole
+    /// object in this bank. Neither alpha nor the shared tint changes.
+    pub fn set_material_rgb(&mut self, bank: u16, object: u16, argb: u32) -> Result<()> {
+        let mesh = usize::from(self.mesh_id(bank, object)?);
+        let [r, g, b, _] = argb_as_rgba(argb);
+        let rgb = [r, g, b].map(|v| f32::from(v) / 255.);
+        ensure!(
+            *self.material_colors.entry(mesh).or_insert(rgb) == rgb,
+            "conflicting material overrides for FX mesh {mesh}"
+        );
+        Ok(())
+    }
+
+    pub(super) fn material_rgb(&self, id: usize) -> Option<V3> {
+        self.material_colors.get(&id).copied()
+    }
+
+    // A layer can address a generated sheet or one window of a mesh track.
+    // Resolve by its original bank-qualified object, never by the final path.
+    pub(super) fn bind_mesh(&mut self, id: usize, draw: &MeshDraw) -> Result<()> {
+        if draw.fog && draw.lights == 0 && draw.runtime_tint {
+            return Ok(());
         }
+        for &(index, delay) in self.mesh_layers.get(&id).into_iter().flatten() {
+            draw.write(&mut self.assets[index].data, delay)
+                .with_context(|| format!("FX mesh {id}, layer {index}"))?;
+        }
+        Ok(())
     }
 
     pub fn finish(mut self) -> (Vec<Asset>, Vec<u8>) {
@@ -1727,6 +1806,72 @@ impl Compiler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_table_coexists_with_birth_wide_camera_and_depth_fields() -> Result<()> {
+        let model = 80;
+        let mut efl = vec![0; model + 512];
+        put(&mut efl, 52, ((model - 48) as u32) << 8 | 5);
+        put(&mut efl, 64, 432);
+        let params = &mut efl[model..];
+        short(params, 66, 400);
+        put(params, 400, 0x201);
+        params[408..416].fill(255);
+        short(params, 114, 320);
+        params[116..120].copy_from_slice(b"FZR\x03");
+        params[120..128].copy_from_slice(&[4, 5, 6, 7, 1, 0, 2, 0]);
+        params[128..132].copy_from_slice(b"FZD1");
+        put(params, 132, 352);
+        params[136..139].copy_from_slice(b"FZF");
+        params[139] = MESH_WINDOW | NO_DEPTH_WRITE | 3;
+        float(params, 140, 0.03);
+        let original = efl.clone();
+        let draw = MeshDraw {
+            lights: 3,
+            runtime_tint: false,
+            fog: false,
+            lighting: vec![[[0.5; 3], [1.; 3]], [[0.3; 3], [1.; 3]]],
+        };
+        draw.write(&mut efl, 0)?;
+        assert_eq!(word(&efl, 8) as usize, efl.len() - 48);
+        assert_eq!(word(&efl, 64), 432);
+        let params = &efl[model..];
+        assert_eq!(half(params, 112)?, 512);
+        assert_eq!(params[114..119], original[model + 114..model + 119]);
+        assert_eq!(params[119], 3 | 3 << 2 | FIXED_TINT | MATERIAL_LIGHT);
+        assert_eq!(params[120..139], original[model + 120..model + 139]);
+        assert_eq!(params[139], MESH_WINDOW | NO_DEPTH_WRITE | NO_FOG | 3);
+        assert_eq!(params[140..512], original[model + 140..]);
+        assert_eq!(word(params, 512), 2);
+        assert_eq!(vec(params, 516), [0.5; 3]);
+        assert_eq!(vec(params, 540), [0.3; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_tint_preserves_delayed_birth_but_replaces_zero_alpha_keys() -> Result<()> {
+        let model = 80;
+        let mut efl = vec![0; model];
+        put(&mut efl, 52, ((model - 48) as u32) << 8 | 5);
+        let mut params = vec![0; 320];
+        color_keys(&mut params, vec![(0, [25, 100, 0, 0]), (8, [75; 4])], 4)?;
+        efl.extend(params);
+        MeshDraw {
+            lights: 0,
+            runtime_tint: false,
+            fog: true,
+            lighting: vec![],
+        }
+        .write(&mut efl, 4)?;
+        assert_eq!(efl[model + 119], FIXED_TINT);
+        let curve = &efl[model + 320..];
+        assert_eq!(word(curve, 0), 0x204);
+        for (key, frame) in curve[4..].as_chunks::<12>().0.iter().zip([0, 3, 4, 12]) {
+            assert_eq!(word(key, 0), frame);
+            assert_eq!(key[4..], [if frame < 4 { 0 } else { 255 }; 8]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn uv_holds_and_adjacent_tick_changes_do_not_turn_scrolls_into_tiles() {

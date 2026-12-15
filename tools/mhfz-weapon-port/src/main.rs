@@ -42,7 +42,7 @@ enum Command {
     /// Extract the original great sword emitters, their GU meshes and effect atlases.
     GreatSwordEffects {
         dat: PathBuf,
-        /// GU quest/w00.arc, which supplies the native particle material
+        /// GU quest/w00.arc for the PEL proof and EFL generator layout.
         #[arg(long)]
         gu_weapon: PathBuf,
         #[arg(short, long)]
@@ -109,7 +109,7 @@ enum Command {
         /// Also include the trial weapon model in magnet_spike.arc.
         #[arg(long)]
         material_template: Option<PathBuf>,
-        /// Include effects using the particle proof and material from the GU great sword archive.
+        /// Include effects using the PEL proof and EFL layout from the GU great sword archive.
         #[arg(long)]
         gu_weapon: Option<PathBuf>,
         #[arg(short, long)]

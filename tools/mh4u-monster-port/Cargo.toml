@@ -8,7 +8,6 @@ publish = false
 monster-port = { path = "../monster-port" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-crc32fast = "1"
 glam = "0.33"
 mh4u-resource = { path = "../mh4u-resource" }
 mhgu-resource = { path = "../../crates/mhgu-resource" }

@@ -202,10 +202,9 @@ pub(super) fn convert(
     if banks.is_empty() && extensions.particles.is_none() {
         return Ok(names);
     }
-    // GU common model-particle format templates. The emitted mesh, texture,
-    // lifetime, curves and layer list come from the Frontier monster PAC.
-    let template = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))?;
-    let gu = arc::entries(&template)?;
+    // The GU archive supplies the PEL proof and EFL generator layout.
+    let weapon = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))?;
+    let gu = arc::entries(&weapon)?;
     let ns = format!("frontier_{}", monster.tag);
     let mut compiler = Compiler::new(&gu, particle_proof(&gu)?, &ns)?;
     let geometry = pac::optional_member(pac_data, 3)?
@@ -284,17 +283,11 @@ pub(super) fn convert(
     if compiler.meshes.is_empty() {
         return Ok(names);
     }
-    let mrl = gu
-        .iter()
-        .find(|e| e.kind == arc::MATERIAL && e.name == r"effect\base\cm153_000")
-        .context("missing GU effect shader template")?
-        .unpack()?;
     if compiler.meshes.range(..0x8000).next().is_some() {
         let images = pac::member(pac_data, 4)?;
         assets.extend(mesh_bank_assets(
             local.as_ref().context("missing local effect model")?,
             &images,
-            &mrl,
             &mut compiler,
             &ns,
             None,
@@ -310,7 +303,6 @@ pub(super) fn convert(
         assets.extend(mesh_bank_assets(
             &Fmod::parse(&geometry)?,
             &images,
-            &mrl,
             &mut compiler,
             &ns,
             None,

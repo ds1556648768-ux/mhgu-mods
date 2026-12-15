@@ -483,14 +483,6 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     };
     let skin_mrl_tpl = monster_mrl("em030_00")?;
     let sphere_tpl = monster_mrl("em023_00")?;
-    let fx_tpl_raw = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))
-        .context("read GU player/quest/w00.arc template")?;
-    let fx_mrl_tpl = gu_arc::entries(&fx_tpl_raw)?
-        .into_iter()
-        .find(|e| e.kind == gu_arc::MATERIAL && e.name == r"effect\base\cm153_000")
-        .context("missing cm153_000 effect MRL template in player/quest/w00.arc")?
-        .unpack()?;
-
     let mut micon = None;
     let load_icons = || {
         tex::decode(
@@ -503,7 +495,9 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             .data,
         )
     };
-    let native_pel = gu_arc::entries(&fx_tpl_raw)?
+    let weapon = fs::read(args.romfs.join("nativeNX/arc/player/quest/w00.arc"))
+        .context("read GU player/quest/w00.arc for particle proof")?;
+    let native_pel = gu_arc::entries(&weapon)?
         .into_iter()
         .find(|e| e.kind == effect::GU_PEL_KIND && e.name == r"effect\pel\pl\w00_000")
         .context("missing native particle proof")?
@@ -541,7 +535,6 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             &em_arc,
             &core_common,
             &core_quest,
-            &fx_mrl_tpl,
             &proof,
             ext.effect_routes,
             &tag,

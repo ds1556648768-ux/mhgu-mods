@@ -158,7 +158,7 @@ def rendering(g):
         assert attributes[0xCAA79222] == (2, sampler)
         mod = (NX / (mesh + ".mod")).read_bytes()
         draw, vertices, indices = struct.unpack_from("<3I", mod, 48)
-        # Match the retail cm153_000 model that supplies the shader material.
+        # The generated MaterialStd permutation requires the 24-byte colored layout.
         assert struct.unpack_from("<I", mod, 120)[0] == 1
         assert struct.unpack_from("<H", mod, draw)[0] == 0xE4C1
         assert struct.unpack_from("<I", mod, draw + 8)[0] == 0x04189A01
@@ -166,9 +166,12 @@ def rendering(g):
         assert mod[draw + 10] == 24
         assert indices - vertices == 24 * struct.unpack_from("<I", mod, 12)[0]
         if layer in (charge, charge + 2):
-            assert mod[vertices + 20:vertices + 24] == bytes((127, 127, 127, 255))
+            assert mod[vertices + 20:vertices + 24] == bytes((128, 128, 128, 255))
+        globals_offset = block + attributes[0x7B2C216D][1]
+        assert struct.unpack_from("<3f", mrl, globals_offset + 192) == (0., 0., 0.)
         material_offset = block + attributes[0x6C801214][1]
         material_data = mrl[material_offset:material_offset + 128]
+        assert struct.unpack_from("<3f", material_data) == (1., 1., 1.)
         g.cpu.mem_write(base_color, material_data)
         g.put(flags, selector << 5)  # A9958C's per-particle blend selector.
         curve = offset + struct.unpack_from("<H", params, 66)[0]

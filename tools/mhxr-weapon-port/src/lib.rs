@@ -1,14 +1,14 @@
 //! mhxr-weapon-port: Convert extracted MHXR Accel Axe (we15/acaxe) assets into Switch MHGU ARC v17 + icon TEX.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 mod android;
-mod fx_gen;
+pub mod fx_gen;
 mod hts_gen;
 mod hud;
 mod lmt64_to_32;
 mod mod_v5;
 use mhxr_resource::{sound, tex_v9};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use mhgu_resource::{
     arc::{self, Asset},
     mrl, tex,
@@ -232,24 +232,22 @@ fn build_icon(out_path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() != 4 {
-        bail!("Usage: mhxr-weapon-port <mhxr_dir> <mhgu_romfs_dir> <out_dir>");
-    }
-    let extracted_root = PathBuf::from(&args[1]);
-    let romfs_root = PathBuf::from(&args[2]);
-    let out_dir = PathBuf::from(&args[3]);
-    fs::create_dir_all(&out_dir)?;
+pub fn build(
+    extracted_root: &Path,
+    romfs_root: &Path,
+    out_dir: &Path,
+    effects: fx_gen::Effects,
+) -> Result<()> {
+    fs::create_dir_all(out_dir)?;
 
     let temp = tempfile::tempdir()?;
     let extracted_ios = if extracted_root.join("arc_cmn").is_dir() {
-        android::extract(&extracted_root, temp.path())?;
+        android::extract(extracted_root, temp.path())?;
         temp.path().to_owned()
     } else if extracted_root.join("ios_v0316").is_dir() {
         extracted_root.join("ios_v0316")
     } else {
-        extracted_root.clone()
+        extracted_root.to_owned()
     };
     let extracted_and = extracted_root.join("android_v0282");
     let mrl_template = load_mrl_template(&romfs_root.join("nativeNX/arc/enemy/em030_00.arc"))?;
@@ -277,14 +275,9 @@ fn main() -> Result<()> {
     assets.extend(build_sounds(&extracted_ios)?);
 
     // Port native MHXR Accel Axe EFLs, 3D FX MODs/MRLs, EANs, FX TEXs -> Switch PEL
-    assets.extend(fx_gen::build_all(
-        &extracted_ios,
-        &extracted_and,
-        &romfs_root,
-        &out_dir,
-    )?);
+    assets.extend(effects.build(&extracted_ios, &extracted_and, romfs_root, out_dir)?);
 
-    assets.push(hud::build(&extracted_root)?);
+    assets.push(hud::build(extracted_root)?);
 
     // Pack Switch ARC v17
     let arc_bytes = arc::encode(&assets)?;

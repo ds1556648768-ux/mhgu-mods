@@ -24,7 +24,8 @@ cargo run --release --manifest-path tools/mh4u-monster-port/Cargo.toml -- \
 - [外观](src/appearance.rs)保留皮肤权重、逻辑骨、绘制组和阴影通道。自动发现同名 `_tail` 的模型与材质，断尾模型和掉落独立处理。GU 材质模板取自 `em030_00`、`em023_00`。
 - [战斗表](../mh4u-resource/src/etd.rs)优先读取自己的 ETD、EMD。两者都缺失时按共享指令表的归属寻找，例如 `em066` 使用 `em065`。保留所有地面碰撞集合的原始索引，包括空集合和不同姿态。
 - [脚本](../mh4u-resource/src/emc.rs)按 4U 物种折叠 `0x46`。GU 没有的第 21、22 表中有内容的脚本追加到宏表，绑定 `EMC_EVENT_表号_槽号`。触发时机需要插件接入。`em026` 的攻击 56–68 引用原表缺失的碰撞组 25–30，转换器报告并保留空组，未还原这些行的碰撞。
-- [音效](src/sound.rs)转换主音库的 ADPCM、SBKR、SRQR 和可用的 MSS。动作音效请求偏移 4096。主实体按名称发现 `bgm_emNNN.mca` 和连续的 `_2` 等曲目，存在时生成 STQR、Opus。 [特效](src/effects.rs)扫描 MEF、LMT 事件和 EFL 依赖，转换可匹配的生成器、贴图和模型。
+- [音效](src/sound.rs)转换主音库的 ADPCM、SBKR、SRQR 和可用的 MSS。动作音效请求偏移 4096。主实体按名称发现 `bgm_emNNN.mca` 和连续的 `_2` 等曲目，存在时生成 STQR、Opus。
+- [特效](src/effects.rs)扫描 MEF、LMT 事件和 EFL 依赖，转换可匹配的生成器、贴图和模型。按原绘制组和材质名查找 4U MRL，从 `CBMaterialStd` 取得漫反射、底色、自发光和 Alpha 开关，连同贴图、采样与剔除状态[直接生成 GU 粒子材质](../../crates/mhgu-resource/src/mrl/particle.rs)。保留源顶点 RGB。禁用顶点或贴图 Alpha 时只将对应通道设为不透明，共用图集按 Alpha 开关分开生成。光照、混合和深度沿用 GU 模型粒子的绘制流程。GU `w00.arc` 提供 PEL 记录。
 - [绑定](src/bindings.rs)逐实体输出 `SPECIES_*`、`RESOURCES_*`、声音路径和 `SURFACE_SETS_*`。主实体的骨架、特效和脚本常量在顶层，附属实体在 `entity_<角色名>` 模块。包内命令与 `enemy/<目标名>/main.emc` 一致。
 
 ## 内容扩展与验收

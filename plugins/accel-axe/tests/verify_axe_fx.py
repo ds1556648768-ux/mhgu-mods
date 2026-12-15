@@ -30,34 +30,53 @@ def verify_routes(effects, arc):
         assert effects[partial] == data, (original, partial)
     assert effects[34] == effects[35]
 
+    def model_layer(selector, index=0):
+        data = effects[selector]
+        word, = struct.unpack_from("<I", data, 52 + 16 * index)
+        assert word & 255 == 5
+        at = 48 + (word >> 8)
+        name = data[at + 80:at + 144].split(b"\0")[0].decode()
+        return name, data[at:at + 80]
+
+    def vertex_colors(name):
+        model = arc[name, KINDS[".mod"]]
+        vertices, indices = struct.unpack_from("<II", model, 52)
+        return list(struct.iter_unpack("<20x4B", model[vertices:indices]))
+
+    for selector, size, grey, alpha in ((6, 12.54, 238, 255), (46, 9.5, 186, 188), (47, 7.79, 140, 23)):
+        _, layer = model_layer(selector)
+        assert abs(struct.unpack_from("<f", layer, 40)[0] - size) < .001
+        assert layer[72:80] == bytes([grey, grey, grey, alpha]) * 2
+    outer, _ = model_layer(6)
+    inner, _ = model_layer(46)
+    assert outer != inner == model_layer(47)[0]
+
+    # The dive uses the same XR source as all three wakes, with its own original RGBA.
+    dive, layer = model_layer(17, 2)
+    assert dive not in (outer, inner) and layer[72:80] == b"\xff" * 8
+    for name, grey, alpha in ((outer, 127, {0, 193, 255}), (inner, 109, {0, 117, 176, 235}),
+                              (dive, 128, {0, 127, 191, 255})):
+        assert set(vertex_colors(name)) == {(grey, grey, grey, a) for a in alpha}
+    assert all((a[3] == 0) == (b[3] == 0)
+               for a, b in zip(vertex_colors(outer), vertex_colors(inner), strict=True))
+
+    def atlas(name, emission):
+        material = arc[name, KINDS[".mrl"]]
+        path, = material_refs(material)
+        row, = struct.unpack_from("<I", material, 24)
+        count, = struct.unpack_from("<I", material, row + 24)
+        block, = struct.unpack_from("<I", material, row + 52)
+        commands = struct.iter_unpack("<3I", material[block:block + 12 * (count & 0xfff)])
+        globals_at, = (block + off for _, off, key in commands if key == 0x7b2c216d)
+        assert struct.unpack_from("<3f", material, globals_at + 192) == (emission,) * 3
+        tex = arc[path, KINDS[".tex"]]
+        verify_padding(path, tex)
+        return tex
+
+    assert atlas(outer, 1.) == atlas(inner, 1.) != atlas(dive, 0.)
+
     # The same animated texture carries the normal and Full Accel flames.
     burner = effects[0]
-    def wake_alpha(selector):
-        data = effects[selector]
-        return data[48 + (struct.unpack_from("<I", data, 52)[0] >> 8) + 75]
-    def wake_size(selector):
-        data = effects[selector]
-        at = 48 + (struct.unpack_from("<I", data, 52)[0] >> 8)
-        return max(struct.unpack_from("<4f", data, at + 40))
-    assert wake_size(46) > wake_size(47) > 0
-    assert abs(wake_size(6) / wake_size(46) - 1.32) < .001
-    assert wake_alpha(6) >= 1.3 * wake_alpha(46)
-    assert wake_alpha(47) < .15 * wake_alpha(46)
-
-    def vertex_alpha(selector):
-        data = effects[selector]
-        at = 48 + (struct.unpack_from("<I", data, 52)[0] >> 8)
-        name = data[at + 80:at + 144].split(b"\0")[0].decode()
-        model = arc[name, KINDS[".mod"]]
-        count, = struct.unpack_from("<I", model, 12)
-        vertices, = struct.unpack_from("<I", model, 52)
-        return model[vertices + 23:vertices + 24 * count:24]
-
-    outer, normal = vertex_alpha(6), vertex_alpha(46)
-    assert normal == vertex_alpha(47)
-    assert sum(outer) > 1.25 * sum(normal)
-    assert all((x == 0) == (y == 0) for x, y in zip(outer, normal, strict=True))
-    assert wake_alpha(6) > wake_alpha(46) > wake_alpha(47) > 0
     for index in (3, 4, 5, 11, 12, 13):
         common, particle = struct.unpack_from("<II", burner, 48 + index * 16)
         mask, = struct.unpack_from("<I", burner, 48 + (common >> 12) * 16)
@@ -67,6 +86,12 @@ def verify_routes(effects, arc):
         assert burner[at + 72:at + 80] == bytes.fromhex(tint) * 2
         assert burner[at + 112:at + 176].rstrip(b"\0") == rb"effect\xr_ax\t1"
         assert burner[at + 304:at + 368].rstrip(b"\0") == rb"effect\xr_ax\a1"
+
+
+def verify_padding(name, tex):
+    pixels = tex[24:]
+    assert 0 in pixels[3::4] and max(pixels[3::4]) > 0
+    assert all(a or not (r or g or b) for r, g, b, a in struct.iter_unpack("4B", pixels)), name
 
 
 def verify_models(g, arc):
@@ -108,15 +133,13 @@ def verify_models(g, arc):
             start, span = selector >> 12 & 1023, selector >> 22
             assert start + span < group_counts[name], (path, i, name, start, span)
 
-    # The nozzle atlas, jet loop and launch flash need transparent padding.
+    # The nozzle atlas and launch flash also need transparent padding.
     sheets = {r"effect\xr_ax\t1"}
     for model, count in group_counts.items():
-        if count == 37 or model == r"effect\xr_ax\m7":
+        if count == 37:
             sheets.update(material_refs(arc[model, KINDS[".mrl"]]))
     for name in sheets:
-        pixels = arc[name, KINDS[".tex"]][24:]
-        assert 0 in pixels[3::4] and max(pixels[3::4]) > 0
-        assert all(a or not (r or g or b) for r, g, b, a in struct.iter_unpack("4B", pixels)), name
+        verify_padding(name, arc[name, KINDS[".tex"]])
     print("XR model group lookup, jet UVs and transparent padding passed")
 
 

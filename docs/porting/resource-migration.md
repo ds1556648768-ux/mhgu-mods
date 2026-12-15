@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | `mhfz2mhgu` | [mhfz-weapon-port](../../tools/mhfz-weapon-port/README.md) | 边境武器的 `--manifest-path`、可执行文件名和缓存路径 |
 | `mhfz2mhgu/crates/mhf-resource`、`mhfz2mhgu` 的共用模块 | [mhfz-resource](../../tools/mhfz-resource/README.md) | Cargo 路径依赖、Rust 导入和调用 |
-| `mhxr2mhgu` | [mhxr-weapon-port](../../tools/mhxr-weapon-port/README.md) | 探险武器的构建路径和可执行文件名，位置参数仍为 `MHXR_DAT MHGU_ROMFS OUT` |
-| 探险转换器内的归档、模型、纹理、动作、音频模块 | [mhxr-resource](../../tools/mhxr-resource/README.md) | 导入 `mhxr_resource::{arcc, mod_v5, tex_v9, lmt, sound}` |
+| `mhxr2mhgu` | [mhxr-weapon-port](../../tools/mhxr-weapon-port/README.md) | 探险武器转换库由插件的[资源构建包](../../plugins/accel-axe/assets/Cargo.toml)调用，位置参数仍为 `MHXR_DAT MHGU_ROMFS OUT` |
+| 探险转换器内的归档、模型、纹理、动作、音频模块 | [mhxr-resource](../../tools/mhxr-resource/README.md) | 导入 `mhxr_resource::{arcc, mod_v5, mrl, tex_v9, lmt, sound}` |
 
 `mhfz-monster-port`、`mh4u-monster-port` 和场地转换器保留各自的入口。共享读取和转换逻辑放在系列资源库，参考 [MH4U 的分层](../../tools/mh4u-resource/README.md)。例如同在 `tools/` 下的边境转换器使用以下依赖。
 

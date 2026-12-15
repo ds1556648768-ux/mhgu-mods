@@ -3,12 +3,17 @@ pub mod native;
 pub mod sheet;
 use crate::model;
 use crate::{
-    fmod::{ADDRESS_WORD, COLOR_SOURCE_WORD, Component, FILTER_WORD, FOG_WORD, Fmod, RENDERING},
+    fmod::{
+        ADDRESS_WORD, COLOR_SOURCE_WORD, Component, FILTER_WORD, FOG_WORD, Fmod, LIGHTING_WORD,
+        Object, RENDERING, RENDERING_WORDS, TINT_WORD,
+    },
     image, pac,
 };
 use anyhow::{Context, Result, ensure};
 use mhgu_resource::{
     arc::{self, Asset},
+    model::{MeshGroup, particle_mesh, particle_rgba},
+    mrl::{EffectCull, EffectMaterial, encode_effects},
     tex,
 };
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -68,7 +73,6 @@ pub struct MeshMask {
 pub fn mesh_assets(
     bytes: &[u8],
     images: &[u8],
-    mrl: &[u8],
     playback: &mut native::Compiler,
     namespace: &str,
     mask: Option<MeshMask>,
@@ -77,7 +81,6 @@ pub fn mesh_assets(
     mesh_bank_assets(
         &Fmod::parse(bytes)?,
         images,
-        mrl,
         playback,
         namespace,
         mask,
@@ -86,38 +89,132 @@ pub fn mesh_assets(
     )
 }
 
-fn effect_wrap(components: &[Component<'_>]) -> Result<bool> {
-    // 81001712 returns -1 for an absent block. 8172D068 clears the override
-    // flags, so 8172CB68 leaves the active sampler alone. GU needs a fixed
-    // sampler in the MRL. Use the particle bank's normal linear wrap mode.
-    let Some(component) = components
-        .iter()
-        .find(|c| c.block().header.kind == RENDERING)
-    else {
-        return Ok(true);
-    };
-    let Component::Rendering(render) = component else {
-        anyhow::bail!(
-            "invalid FX render state count {}",
-            component.block().header.count
-        );
-    };
-    ensure!(
-        render.words[FILTER_WORD] == 0,
-        "unsupported FX texture filter"
-    );
-    match render.words[ADDRESS_WORD] {
-        0 => Ok(true),
-        1 => Ok(false),
-        mode => anyhow::bail!("unsupported FX texture addressing {mode}"),
+/// Draw state of one FMOD object. Add materials in the same order as MOD
+/// slots, then bind the completed state to the object's EFL layers.
+pub struct MeshStyle {
+    material_color: bool,
+    pub vertex_colors: Option<Vec<[u8; 4]>>,
+    wrap: bool,
+    draw: MeshDraw,
+}
+
+struct MeshDraw {
+    fog: bool,
+    lights: u8,
+    runtime_tint: bool,
+    // One pair of RGB coefficients per material draw. Vertex-colour
+    // meshes use the vertex itself for both terms (81011C08).
+    lighting: Vec<[[f32; 3]; 2]>,
+}
+
+impl MeshStyle {
+    pub fn read(obj: &Object<'_>) -> Result<Self> {
+        // An absent block leaves the sampler alone (81001712, 8172D068,
+        // 8172CB68). Zero overrides select vertex color, fog and linear wrap.
+        let state = obj
+            .components
+            .iter()
+            .find(|c| c.block().header.kind == RENDERING);
+        let words = match state {
+            None => &[0; RENDERING_WORDS],
+            Some(Component::Rendering(render)) => &render.words,
+            Some(other) => anyhow::bail!(
+                "invalid FX render state count {}",
+                other.block().header.count
+            ),
+        };
+        ensure!(words[FILTER_WORD] == 0, "unsupported FX texture filter");
+        let material_color = match words[COLOR_SOURCE_WORD] {
+            0 => false,
+            1 => true,
+            mode => anyhow::bail!("unsupported FX color source {mode}"),
+        };
+        let vertex_colors = match obj.colors() {
+            Some(colors) if !material_color => Some(
+                colors
+                    .values
+                    .iter()
+                    .map(|rgba| particle_rgba(rgba.map(|x| x / 255.)))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        Ok(Self {
+            material_color,
+            vertex_colors,
+            wrap: match words[ADDRESS_WORD] {
+                0 => true,
+                1 => false,
+                mode => anyhow::bail!("unsupported FX texture addressing {mode}"),
+            },
+            draw: MeshDraw {
+                fog: match words[FOG_WORD] {
+                    0 => true,
+                    1 | 2 => false,
+                    mode => anyhow::bail!("unsupported FX fog mode {mode}"),
+                },
+                // 8172CC02 maps the word through 8258BCA0. 81011588
+                // submits one or three directions for states 0x100/0x200.
+                lights: match words[LIGHTING_WORD] {
+                    0 => 0,
+                    1 => 1,
+                    2..=4 => 3,
+                    mode => anyhow::bail!("unsupported FX lighting mode {mode}"),
+                },
+                runtime_tint: match words[TINT_WORD] {
+                    0 => true,
+                    1 => false,
+                    mode => anyhow::bail!("unsupported FX tint mode {mode}"),
+                },
+                lighting: Vec::new(),
+            },
+        })
+    }
+
+    pub fn material<'a>(
+        &mut self,
+        name: &'a str,
+        atlas: String,
+        mut diffuse: [f32; 4],
+        ambient: [f32; 4],
+    ) -> EffectMaterial<'a> {
+        if self.material_color && self.draw.lights != 0 {
+            // 81012112 uses independent ambient and diffuse RGB. Factor
+            // their common scale into fAlbedoColor, including channels with
+            // zero diffuse and nonzero ambient. Leave material alpha alone.
+            let mut weights = [[0.; 3]; 2];
+            for i in 0..3 {
+                let base = diffuse[i].max(ambient[i]);
+                if base > 0. {
+                    weights[0][i] = ambient[i] / base;
+                    weights[1][i] = diffuse[i] / base;
+                }
+                diffuse[i] = base;
+            }
+            self.draw.lighting.push(weights);
+        }
+        EffectMaterial {
+            name,
+            atlas,
+            wrap: self.wrap,
+            cull: EffectCull::None,
+            color: if self.material_color {
+                diffuse
+            } else {
+                [1.; 4]
+            },
+            emission: [0.; 3],
+        }
+    }
+
+    pub fn bind(&self, playback: &mut native::Compiler, mesh: usize) -> Result<()> {
+        playback.bind_mesh(mesh, &self.draw)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn mesh_bank_assets(
     model: &Fmod<'_>,
     images: &[u8],
-    mrl: &[u8],
     playback: &mut native::Compiler,
     namespace: &str,
     mask: Option<MeshMask>,
@@ -130,8 +227,8 @@ pub fn mesh_bank_assets(
     let mut atlases = BTreeMap::new();
     let mut assets = Vec::new();
     let mut white_atlas = false;
-    let mut unfogged = std::collections::BTreeSet::new();
-    for &id in playback.meshes.range(ids.clone()) {
+    let meshes: Vec<_> = playback.meshes.range(ids.clone()).copied().collect();
+    for id in meshes {
         let local = id - ids.start;
         let obj = *objects.get(local).with_context(|| {
             format!(
@@ -140,36 +237,23 @@ pub fn mesh_bank_assets(
                 objects.len()
             )
         })?;
-        let mut mesh = model::static_mesh(obj).with_context(|| format!("effect mesh {id}"))?;
-        // The model converter uses OBJ-style flipped V for skinned assets.
-        // Effect atlases retain the original top-down PNG orientation: flipping
-        // V selects a different sprite, not a vertically mirrored copy.
+        // Effect atlases retain top-down PNG coordinates. Flipping V selects a different sprite.
+        let mut mesh = model::extract_mesh(obj, None, model::TextureV::Source)
+            .with_context(|| format!("effect mesh {id}"))?;
         let original_uv = &obj.uvs().context("missing FX UV")?.values;
-        for (vertex, uv) in mesh.vertices.iter_mut().zip(original_uv) {
-            vertex.uv = glam::Vec2::from_array(*uv);
-        }
-        let render = model.rendering_block(local)?;
-        let material_color = render.is_some_and(|r| r.words[COLOR_SOURCE_WORD] == 1);
-        if let Some(render) = render {
-            match render.words[FOG_WORD] {
-                0 => {}
-                1 | 2 => {
-                    unfogged.insert(id);
-                }
-                mode => anyhow::bail!("unsupported fog mode {mode} for effect mesh {id}"),
-            }
-        }
-        let wrap = effect_wrap(&obj.components).with_context(|| format!("effect mesh {id}"))?;
+        let mut style = MeshStyle::read(obj).with_context(|| format!("effect mesh {id}"))?;
         let path = format!(r"effect\{namespace}\m{id}");
-        let mut names = Vec::new();
-        let mut material_atlases = Vec::new();
-        let mut diffuse = Vec::new();
-        let mut images_used = Vec::new();
-        for (index, strip) in std::mem::take(&mut mesh.strips) {
-            mesh.strips.insert(u32::try_from(names.len())?, strip);
+        let names: Vec<_> = mesh
+            .strips
+            .keys()
+            .map(|&index| model::material_name(index as usize))
+            .collect();
+        let mut materials = Vec::with_capacity(names.len());
+        let mut sheet_image = None;
+        for (slot, (index, strip)) in std::mem::take(&mut mesh.strips).into_iter().enumerate() {
+            mesh.strips.insert(u32::try_from(slot)?, strip);
             let mat = mats.get(index as usize).context("missing FX material")?;
-            diffuse.push(mat.diffuse_rgba());
-            let (material_atlas, image_used, binding_tex) = match mat.texture_indices.as_slice() {
+            let (material_atlas, binding_tex) = match mat.texture_indices.as_slice() {
                 [] => {
                     // Untextured FMOD effect strips modulate solid diffuse/vertex color.
                     let atlas = format!(r"effect\{namespace}\t_white");
@@ -181,7 +265,7 @@ pub fn mesh_bank_assets(
                         });
                         white_atlas = true;
                     }
-                    (atlas, None, "white".to_string())
+                    (atlas, "white".to_string())
                 }
                 [ordinal] => {
                     let img = textures
@@ -213,131 +297,190 @@ pub fn mesh_bank_assets(
                         } else {
                             atlas
                         };
-                    (material_atlas, Some(img), img.to_string())
+                    if names.len() == 1 {
+                        sheet_image = Some(img);
+                    }
+                    (material_atlas, img.to_string())
                 }
                 _ => anyhow::bail!("expected at most one effect atlas"),
             };
-            let name = model::material_name(index as usize);
-            names.push(name);
-            images_used.push(image_used);
-            material_atlases.push(material_atlas);
+            let mut diffuse = mat.diffuse_rgba();
+            let mut ambient = mat.ambient_rgba();
+            if let Some(rgb) = playback.material_rgb(id) {
+                ensure!(
+                    style.material_color,
+                    "material override on vertex-colour mesh {id}"
+                );
+                diffuse[..3].copy_from_slice(&rgb);
+                ambient[..3].copy_from_slice(&rgb);
+            }
+            materials.push(style.material(&names[slot], material_atlas, diffuse, ambient));
             bindings.push_str(&format!("{id}\t{index}\t0\t{binding_tex}\n"));
         }
-        // FMOD selects a single colour source. Store normalized material
-        // diffuse per strip; vertex RGBA is in the 0..255 range instead.
-        let material = |mut data: Vec<u8>| -> Result<Vec<u8>> {
-            if material_color {
-                mhgu_resource::mrl::set_effect_diffuse(&mut data, &diffuse)?;
-            }
-            Ok(data)
+        let sheet_source = || {
+            sheet_image
+                .and_then(|img| atlases.get(&img))
+                .with_context(|| {
+                    format!("animated atlas needs one textured material on FX mesh {id}")
+                })
         };
-        assets.push(Asset {
-            name: path.clone(),
-            kind: arc::MATERIAL,
-            data: material(mhgu_resource::mrl::effect_set(
-                mrl,
-                &names,
-                &material_atlases,
-                wrap,
-            )?)?,
-        });
-        let colors = obj.colors().filter(|_| !material_color).map(|c| {
-            c.values
-                .iter()
-                .map(|rgba| rgba.map(|x| x / 255.))
-                .collect::<Vec<_>>()
-        });
-        assets.push(Asset {
-            name: path,
-            kind: arc::MODEL,
-            data: mhgu_resource::model::static_colored(&mesh, &names, colors.as_deref())?,
-        });
-        for sheet in playback.sheets.iter().filter(|s| usize::from(s.mesh) == id) {
-            let [Some(img)] = images_used.as_slice() else {
-                anyhow::bail!(
-                    "animated atlas spans multiple or untextured materials on FX mesh {id}"
-                );
+        let mut emit = |path: String, mesh: &MeshGroup, sheet: Option<Vec<u8>>| -> Result<()> {
+            let mrl = if let Some(data) = sheet {
+                assets.push(Asset {
+                    name: path.clone(),
+                    kind: arc::TEXTURE,
+                    data,
+                });
+                // A baked sheet has its own UV bounds, independent of the original atlas.
+                encode_effects(&[EffectMaterial {
+                    atlas: path.clone(),
+                    wrap: false,
+                    ..materials[0]
+                }])?
+            } else {
+                encode_effects(&materials)?
             };
-            let png = atlases.get(img).context("missing FX sheet image")?;
-            let path = sheet.path(namespace);
-            assets.push(Asset {
-                name: path.clone(),
-                kind: arc::TEXTURE,
-                data: sheet.texture(&mut mesh, original_uv, png, wrap)?,
-            });
             assets.push(Asset {
                 name: path.clone(),
                 kind: arc::MATERIAL,
-                data: material(mhgu_resource::mrl::effect(mrl, &names[0], &path, false)?)?,
+                data: mrl,
             });
             assets.push(Asset {
                 name: path,
                 kind: arc::MODEL,
-                data: mhgu_resource::model::static_colored(&mesh, &names, colors.as_deref())?,
+                data: particle_mesh(mesh, &names, style.vertex_colors.as_deref())?,
             });
+            Ok(())
+        };
+        emit(path, &mesh, None)?;
+        for sheet in playback.sheets.iter().filter(|s| usize::from(s.mesh) == id) {
+            let png = sheet_source()?;
+            let data = sheet.texture(
+                &mut mesh,
+                original_uv,
+                png,
+                style.wrap,
+                style.draw.runtime_tint,
+            )?;
+            emit(sheet.path(namespace), &mesh, Some(data))?;
         }
         for sheet in playback
             .tile_sheets
             .iter()
             .filter(|s| usize::from(s.mesh) == id)
         {
-            let [Some(img)] = images_used.as_slice() else {
-                anyhow::bail!(
-                    "animated atlas spans multiple or untextured materials on FX mesh {id}"
-                );
-            };
-            let png = atlases.get(img).context("missing FX sheet image")?;
-            let path = sheet.path(namespace);
-            assets.push(Asset {
-                name: path.clone(),
-                kind: arc::TEXTURE,
-                data: sheet.texture(&mut mesh, original_uv, png)?,
-            });
-            assets.push(Asset {
-                name: path.clone(),
-                kind: arc::MATERIAL,
-                data: material(mhgu_resource::mrl::effect(mrl, &names[0], &path, false)?)?,
-            });
-            assets.push(Asset {
-                name: path,
-                kind: arc::MODEL,
-                data: mhgu_resource::model::static_colored(&mesh, &names, colors.as_deref())?,
-            });
+            let png = sheet_source()?;
+            let data = sheet.texture(&mut mesh, original_uv, png)?;
+            emit(sheet.path(namespace), &mesh, Some(data))?;
         }
+        style.bind(playback, id)?;
     }
-    playback.apply_mesh_fog(&unfogged);
     Ok(assets)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fmod::{FILE, MAIN, OBJECT, RENDERING_VERSION, RENDERING_WORDS};
+    use crate::fmod::{COLORS, FILE, MAIN, OBJECT, RENDERING_VERSION};
+    use crate::test_support::{block, words};
+
+    fn mesh(count: u32, fields: &[(usize, u32)]) -> Vec<u8> {
+        let mut state = [0u32; RENDERING_WORDS];
+        state[0] = RENDERING_VERSION;
+        for &(field, value) in fields {
+            state[field] = value;
+        }
+        let mut body = block(RENDERING, count, &words(&state));
+        body.extend(block(
+            COLORS,
+            1,
+            &words(&[255f32, 192., 0., 128.].map(f32::to_bits)),
+        ));
+        block(FILE, 1, &block(MAIN, 1, &block(OBJECT, 2, &body)))
+    }
+
+    #[test]
+    fn color_source_applies_one_tint_and_preserves_alpha() -> Result<()> {
+        let diffuse = [0.75, 0.25, 0.5, 0.125];
+        for source in [0, 1] {
+            let data = mesh(1, &[(COLOR_SOURCE_WORD, source), (FOG_WORD, 2)]);
+            let model = Fmod::parse(&data)?;
+            let obj = model.objects().next().unwrap();
+            let mut style = MeshStyle::read(obj)?;
+            let mat = style.material("test", "atlas".into(), diffuse, [0.; 4]);
+            assert!(!style.draw.fog);
+            assert_eq!(mat.emission, [0.; 3]);
+            if source == 1 {
+                assert_eq!(mat.color, diffuse);
+                assert!(style.vertex_colors.is_none());
+            } else {
+                assert_eq!(mat.color, [1.; 4]);
+                assert_eq!(style.vertex_colors.unwrap(), [[128, 110, 0, 128]]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn lighting_and_runtime_tint_are_independent_of_the_color_source() -> Result<()> {
+        for (word, expected) in [(0, 0), (1, 1), (2, 3), (3, 3), (4, 3)] {
+            for source in [0, 1] {
+                for tint in [0, 1] {
+                    let data = mesh(
+                        1,
+                        &[
+                            (COLOR_SOURCE_WORD, source),
+                            (LIGHTING_WORD, word),
+                            (TINT_WORD, tint),
+                        ],
+                    );
+                    let model = Fmod::parse(&data)?;
+                    let mut style = MeshStyle::read(model.objects().next().unwrap())?;
+                    let diffuse = [0., 0.75, 0., 0.25];
+                    let mat = style.material("a", "t".into(), diffuse, [0.5, 0.375, 0., 1.]);
+                    assert_eq!(style.draw.lights, expected);
+                    assert_eq!(style.draw.runtime_tint, tint == 0);
+                    if source == 1 && expected != 0 {
+                        assert_eq!(mat.color, [0.5, 0.75, 0., 0.25]);
+                        assert_eq!(style.draw.lighting, [[[1., 0.5, 0.], [0., 1., 0.]]]);
+                    } else {
+                        assert_eq!(mat.color, if source == 0 { [1.; 4] } else { diffuse });
+                        assert!(style.draw.lighting.is_empty());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_absent_fx_state_uses_the_default_sampler() -> Result<()> {
         fn sampler(count: u32, filter: u32, address: u32) -> Result<bool> {
-            let mut words = [0u32; RENDERING_WORDS];
-            words[0] = RENDERING_VERSION;
-            words[FILTER_WORD] = filter;
-            words[ADDRESS_WORD] = address;
-            let mut bytes = words
-                .into_iter()
-                .flat_map(u32::to_le_bytes)
-                .collect::<Vec<_>>();
-            for (kind, n) in [(RENDERING, count), (OBJECT, 1), (MAIN, 1), (FILE, 1)] {
-                let size = bytes.len() as u32 + 12;
-                bytes.splice(..0, [kind, n, size].into_iter().flat_map(u32::to_le_bytes));
-            }
-            let fmod = Fmod::parse(&bytes)?;
-            effect_wrap(&fmod.objects().next().unwrap().components)
+            let data = mesh(count, &[(FILTER_WORD, filter), (ADDRESS_WORD, address)]);
+            let fmod = Fmod::parse(&data)?;
+            Ok(MeshStyle::read(fmod.objects().next().unwrap())?.wrap)
         }
-        assert!(effect_wrap(&[])?);
+        let data = block(FILE, 1, &block(MAIN, 1, &block(OBJECT, 0, &[])));
+        let model = Fmod::parse(&data)?;
+        let style = MeshStyle::read(model.objects().next().unwrap())?;
+        assert!(style.wrap && style.draw.fog && !style.material_color);
+        assert_eq!(style.draw.lights, 0);
+        assert!(style.draw.runtime_tint);
         assert!(sampler(1, 0, 0)?);
         assert!(!sampler(1, 0, 1)?);
         assert!(sampler(2, 0, 0).is_err());
         assert!(sampler(1, 1, 0).is_err());
         assert!(sampler(1, 0, 2).is_err());
+        for field in [
+            (COLOR_SOURCE_WORD, 3),
+            (FOG_WORD, 3),
+            (LIGHTING_WORD, 5),
+            (TINT_WORD, 2),
+        ] {
+            let data = mesh(1, &[field]);
+            let model = Fmod::parse(&data)?;
+            assert!(MeshStyle::read(model.objects().next().unwrap()).is_err());
+        }
         Ok(())
     }
 }

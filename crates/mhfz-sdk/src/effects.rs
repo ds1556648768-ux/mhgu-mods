@@ -5,8 +5,12 @@ mod birth;
 mod children;
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod fade;
+#[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod lighting;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod model;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod vertices;
 pub use children::{ChildClock, ChildEmitter};
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

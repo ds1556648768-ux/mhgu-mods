@@ -99,6 +99,8 @@ MHXR_DAT="game_resources/mhxr"
 MHGU_ROMFS="game_resources/mhgu"
 ```
 
+[插件资源入口](assets/src/main.rs)维护特效路由和招式调整。[三档冲刺气流](assets/src/wake.rs)单独生成模型和贴图，保留各档的层数、尺寸、颜色和透明度。空中下砸沿用探险源材质。
+
 构建默认使用仓库内的 [Plan D 双槽图集](../../tools/mhxr-weapon-port/hud_plan_d_atlas.rgba)。常态燃料为青色，爆速为橙色。Full Accel 期间主槽变为橙红边框，左侧六角晶变红。自定义图集的格式和覆盖路径见[资源转换](../../tools/mhxr-weapon-port/README.md)。
 
 ```sh

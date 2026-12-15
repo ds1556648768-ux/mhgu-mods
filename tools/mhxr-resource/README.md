@@ -8,6 +8,7 @@
 | --- | --- |
 | [arcc](src/arcc.rs) | 读取 ARCC v7 目录，按调用方提供的类型和路径筛选成员，校验输出路径与解压长度 |
 | [mod_v5](src/mod_v5.rs) | 读取 MOD v5 骨架、原始材质名和独立网格，支持 24 和 28 字节蒙皮顶点 |
+| [mrl](src/mrl.rs) | 按材质名 CRC 解析 MRL v0x32，读取 `tAlbedoMap` 的一基贴图槽、采样、面剔除、透明度和自发光，处理可选的 `bEmissionEnable` |
 | [lmt](src/lmt.rs) | 解码 LMT v67 的 64 位偏移、旋转轨和位移轨 |
 | [tex_v9](src/tex_v9.rs) | 将 TEX v9 纹理解码为 RGBA |
 | [sound](src/sound.rs) | 解码 FWSE 和 CAFF 音频，生成 GU 音库与 DSP ADPCM 波形 |

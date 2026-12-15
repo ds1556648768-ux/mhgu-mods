@@ -24,6 +24,8 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 
 `weapon-model` 从 MHA 武器包按成员名取出 PAC，将 FMOD 网格、FSKL 骨骼和原贴图转换为 GU 的 MOD、MRL 和 TEX。磁斩锤打包脚本提供资源路径与材质模板。[磁斩锤构建](../../plugins/magnet-spike/README.md)
 
+[武器粒子和刀轨](src/hunter_fx.rs)按 FMOD 的颜色来源和采样状态直接生成 GU 粒子 MRL。EFL 按[源网格的光照和染色开关](../mhfz-resource/README.md#粒子转换与换模验证)设置绘制参数，换模时各段独立取值。刀带组 4 的手轨和脚轨都使用线性过滤与重复寻址，脚轨合并接缝后保留跨整数边界的 UV。`--gu-weapon` 指向的 `w00.arc` 仍提供 PEL 记录和 EFL 布局。`--material-template` 只用于装备本体。
+
 ## 各武器的转换依据
 
 - [磁斩锤的动作、贴图和音库](../../plugins/magnet-spike/docs/implementation.md#模型音库与粒子产物)

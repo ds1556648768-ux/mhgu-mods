@@ -3,7 +3,7 @@
 mod weapon;
 use crate::{model, read, save};
 use anyhow::{Context, Result, ensure};
-use mhfz_resource::effects::{MeshMask, half, mesh_assets, native, particle_proof};
+use mhfz_resource::effects::{MeshMask, MeshStyle, half, mesh_assets, native, particle_proof};
 use mhfz_resource::{fmod::Fmod, image, pac};
 use mhgu_resource::{
     arc::{self, Asset},
@@ -501,11 +501,6 @@ fn convert_assets(
     let bytes = pac::member(&pair, 0)?;
     let images = pac::member(&bundle, 1)?;
     let mut assets = vec![];
-    let mrl = weapon
-        .iter()
-        .find(|e| e.kind == arc::MATERIAL && e.name == r"effect\base\cm153_000")
-        .context("missing GU effect material")?
-        .unpack()?;
     let mut bindings = String::from("mesh\tmaterial\ttexture_slot\tatlas\n");
     let main_strip: &[u16] = match weapon_effect {
         WeaponEffect::Tonfa => TONFA_HANDS,
@@ -522,7 +517,7 @@ fn convert_assets(
             &[]
         };
         let strips = [feet, main_strip, extra];
-        let spans = blade_trails(&bundle, &mrl, &mut assets, namespace, strips)?;
+        let spans = blade_trails(&bundle, &mut assets, &mut playback, namespace, strips)?;
         if !feet.is_empty() {
             let bytes = [spans[1], spans[0]]
                 .into_iter()
@@ -539,7 +534,6 @@ fn convert_assets(
     assets.extend(mesh_assets(
         &bytes,
         &images,
-        &mrl,
         &mut playback,
         namespace,
         (!matches!(weapon_effect, WeaponEffect::GreatSword)).then_some(MeshMask {
@@ -631,8 +625,8 @@ fn motion_fx(data: &[u8], weapon_id: usize) -> Result<Vec<u8>> {
 // successive pair of vertices is rigidly bound to one historical pose.
 fn blade_trails(
     bundle: &[u8],
-    mrl: &[u8],
     assets: &mut Vec<Asset>,
+    playback: &mut native::Compiler,
     namespace: &str,
     strips: [&[u16]; 3],
 ) -> Result<[f32; 3]> {
@@ -650,7 +644,8 @@ fn blade_trails(
             .objects()
             .nth(object)
             .context("missing FZ blade trail")?;
-        let mut mesh = model::static_mesh(obj)?;
+        let mut mesh = model::extract_mesh(obj, None, model::TextureV::Source)?;
+        let mut style = MeshStyle::read(obj)?;
         let span = mesh
             .vertices
             .first()
@@ -668,7 +663,6 @@ fn blade_trails(
                 && skin.len() == mesh.vertices.len(),
             "unexpected blade strip size"
         );
-        let uv = &obj.uvs().context("missing blade UVs")?.values;
         for (i, vert) in mesh.vertices.iter_mut().enumerate() {
             let [weight] = skin[i].influences.as_slice() else {
                 anyhow::bail!("unexpected blade skin")
@@ -687,7 +681,6 @@ fn blade_trails(
             // Remove the bind-pose spacing between adjacent bones. The
             // runtime places each vertex pair using that bone's sampled pose.
             vert.position.x = 0.;
-            vert.uv = glam::Vec2::from_array(uv[i]);
         }
         let (mat, mut strip) = mesh.strips.pop_first().context("missing blade strip")?;
         if object == 0 {
@@ -698,6 +691,10 @@ fn blade_trails(
             }
             mesh.vertices.truncate(48);
             mesh.vertices.rotate_right(14);
+            if let Some(colors) = &mut style.vertex_colors {
+                colors.truncate(48);
+                colors.rotate_right(14);
+            }
             for index in strip.iter_mut().filter(|i| **i != u16::MAX) {
                 *index = if *index < 34 {
                     *index + 14
@@ -732,18 +729,15 @@ fn blade_trails(
                 data: tex::rgba8_unmipped(png.width, png.height, &png.rgba)?,
             });
         }
-        let colors = obj.colors().map(|c| {
-            let mut rgba: Vec<_> = c.values.iter().map(|v| v.map(|x| x / 255.)).collect();
-            if object == 0 {
-                rgba.truncate(48);
-                rgba.rotate_right(14);
-            }
-            rgba
-        });
-        let material = mhgu_resource::mrl::effect(mrl, "blade", &atlas, false)?;
-        let strip =
-            mhgu_resource::model::static_colored(&mesh, &["blade".into()], colors.as_deref())?;
+        let blade = style.material("blade", atlas, mat.diffuse_rgba(), mat.ambient_rgba());
+        let material = mhgu_resource::mrl::encode_effects(&[blade])?;
+        let strip = mhgu_resource::model::particle_mesh(
+            &mesh,
+            &["blade".into()],
+            style.vertex_colors.as_deref(),
+        )?;
         for id in ids {
+            style.bind(playback, usize::from(*id))?;
             let name = format!(r"effect\{namespace}\m{id}");
             assets.push(Asset {
                 name: name.clone(),

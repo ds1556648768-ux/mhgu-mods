@@ -187,6 +187,7 @@ impl Sheet {
         original_uv: &[[f32; 2]],
         src: &Image,
         wrap: bool,
+        runtime_tint: bool,
     ) -> Result<Vec<u8>> {
         let size = IVec2::new(src.width as i32, src.height as i32);
         let mut lo = Vec2::splat(f32::INFINITY);
@@ -214,7 +215,10 @@ impl Sheet {
             };
             ((p.y * size.x + p.x) * 4) as usize
         };
-        for (age, rgba) in self.frames.iter().enumerate() {
+        for (age, &frame) in self.frames.iter().enumerate() {
+            // A scrolling sheet already bakes the emitter colour into the
+            // texture. A white shader constant alone cannot undo that bake.
+            let rgba = if runtime_tint { frame } else { [255; 4] };
             let tile = tile(age, grid.x) * cell;
             let scroll = self.scroll * size.as_vec2() * age as f32;
             let delta = scroll.floor();
@@ -242,5 +246,30 @@ impl Sheet {
                 (Vec2::from_array(uv) * size.as_vec2() - start.as_vec2()) / extent.as_vec2();
         }
         tex::rgba8_unmipped(extent.x as u32, extent.y as u32, &pixels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_tint_keeps_scrolling_without_baking_the_emitter_rgba() -> Result<()> {
+        let src = Image {
+            width: 2,
+            height: 1,
+            rgba: vec![10, 80, 200, 107, 50, 31, 49, 232],
+        };
+        let mut mesh = MeshGroup {
+            vertices: Vec::new(),
+            strips: Default::default(),
+        };
+        let uv = [[0., 0.], [1., 1.]];
+        let sheet = Sheet::new(0, 1, 2, &[(0, [20, 40, 0, 0]), (2, [60; 4])], [0.5, 0.]);
+        let white = Sheet::new(0, 1, 2, &[(0, [255; 4])], [0.5, 0.]);
+        let fixed = sheet.texture(&mut mesh, &uv, &src, true, false)?;
+        assert_eq!(fixed, white.texture(&mut mesh, &uv, &src, true, true)?);
+        assert_ne!(fixed, sheet.texture(&mut mesh, &uv, &src, true, true)?);
+        Ok(())
     }
 }
