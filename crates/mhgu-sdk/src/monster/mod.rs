@@ -19,7 +19,14 @@ pub mod direction;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod network;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod registration;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[doc(hidden)]
+pub mod services;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod species;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub use registration::*;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod world;
 

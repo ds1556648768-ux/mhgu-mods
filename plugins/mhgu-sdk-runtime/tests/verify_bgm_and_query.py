@@ -22,7 +22,7 @@ def find_service(g: Game, name: bytes, magic: bytes) -> int:
 
 GATHER_HOOKS = {0x31B6E0, 0x31AAF4, 0x3186D4, 0x319408}
 GATHER_PROBE = r'''#![no_std]
-use mhgu_sdk::{monster::world::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec}, sync::Shared};
+use mhgu_sdk::{gather::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec}, sync::Shared};
 
 #[forge::entry]
 fn start() {}

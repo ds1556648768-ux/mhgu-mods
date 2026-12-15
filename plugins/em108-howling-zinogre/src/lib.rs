@@ -1,11 +1,9 @@
 #![no_std]
 extern crate alloc;
 mod lightning;
-use core::sync::atomic::{AtomicBool, Ordering};
-use mhfz_sdk::monster::{self, MonsterPort};
-use mhgu_sdk::monster::{
-    ActionId, BehaviorEvent, MonsterSelector, behavior, context::MonsterContext, hit, species,
-};
+use mhfz_sdk::monster::register_port;
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
+use mhgu_sdk::monster::{ActionId, BehaviorEvent, behavior, context::MonsterContext, species};
 
 mod ailments;
 mod breaks;
@@ -70,19 +68,24 @@ static NOTE: species::notes::MonsterNote = species::notes::MonsterNote {
     capturable: false,
 };
 
-static SELECTOR: MonsterSelector = MonsterSelector::for_species(port::SPECIES);
 static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
     on_event: Some(event),
     ..behavior::BehaviorHooks::EMPTY
 };
-static PORT: MonsterPort = MonsterPort {
-    hooks: Some((&SELECTOR, &HOOKS)),
-    directions: Some(&port::ATTACK_DIRECTIONS),
-    on_hunter_hit: Some(hunter_status::on_hunter_hit),
-    ailments: Some(&ailments::RULES),
-    ..MonsterPort::new(&SPECIES)
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        hooks: Some(&HOOKS),
+        directions: Some(&port::ATTACK_DIRECTIONS),
+        on_hunter_hit: Some(hunter_status::on_hunter_hit),
+        ailments: Some(&ailments::RULES),
+        note: Some(&NOTE),
+        replication: Some(Replication::Native(&turn::CODEC)),
+        attack_rate_bonus: Some(rage_bonus),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
 };
 unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
     if let BehaviorEvent::PartThresholdCrossed { part } = ev {
@@ -194,8 +197,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
 }
 
-static READY: AtomicBool = AtomicBool::new(false);
-
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     lightning::created(ctx);
     unsafe { port::EFFECTS.preload() };
@@ -203,25 +204,8 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
 }
 
 extern "C" fn bind() {
-    if READY.load(Ordering::Acquire) {
-        return;
-    }
-    match monster::register(&PORT) {
-        Ok(()) => {
-            if !mhgu_sdk::monster::network::register(port::SPECIES, &turn::CODEC) {
-                forge::log::prelude::error!("em108 replication needs the SDK network service");
-            }
-            if !hit::register_attack_rate_bonus(port::SPECIES, rage_bonus) {
-                forge::log::prelude::error!("em108 rage multiplier needs the SDK damage service");
-            }
-            if let Some(manager) = species::SpeciesManager::current()
-                && let Err(error) = manager.register_note(port::SPECIES, &NOTE)
-            {
-                forge::log::prelude::error!("em108-howling-zinogre monster notes: {error:?}");
-            }
-            READY.store(true, Ordering::Release);
-        }
-        Err(error) => forge::log::prelude::error!("em108-howling-zinogre: {error:?}"),
+    if let Err(error) = register_port(&DEFINITION) {
+        forge::log::prelude::error!("em108-howling-zinogre: {error:?}");
     }
 }
 

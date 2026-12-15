@@ -14,24 +14,29 @@ pub enum AttackDirection {
     RelativeToHunter(i16),
 }
 
-const SERVICE: service::Endpoint<Service> =
+pub(in crate::monster) const SERVICE: service::Endpoint<Service> =
     service::Endpoint::new(c"mhgu::MonsterAttackDirections", *b"MAD1");
 
 #[repr(C)]
-struct Service {
+pub struct Service {
     register: unsafe extern "C" fn(MonsterKind, *const AttackDirection, usize) -> bool,
     record: unsafe extern "C" fn(u32, u16, u32),
 }
 
 /// Register directions indexed by HDE row for one species. Unlisted rows use GU
 /// semantics. Covers channels opened via MonsterContext and independent contacts.
+#[deprecated(note = "use monster::MonsterEntity::directions with monster::register")]
 pub fn register(kind: MonsterKind, rows: &'static [AttackDirection]) -> bool {
-    unsafe { SERVICE.find_on_game_thread() }
+    bind(kind, rows)
+}
+
+pub(in crate::monster) fn bind(kind: MonsterKind, rows: &'static [AttackDirection]) -> bool {
+    crate::monster::services::MonsterCombatV1::directions()
         .is_some_and(|s| unsafe { (s.register)(kind, rows.as_ptr(), rows.len()) })
 }
 
 pub(super) fn record_channel(ctx: &MonsterContext<'_>, row: u16, raw: u32) {
-    if let Some(s) = unsafe { SERVICE.find_on_game_thread() } {
+    if let Some(s) = crate::monster::services::MonsterCombatV1::directions() {
         unsafe { (s.record)(ctx.actor_address(), row, raw) };
     }
 }
@@ -62,16 +67,26 @@ static DIRECTIONS: Shared<Directions> = Shared::new(Directions {
     activate: None,
 });
 
+#[doc(hidden)]
+pub static API: Service = Service {
+    register: register_rows,
+    record: record_channel_raw,
+};
+
+/// # Safety
+/// Set the lazy hook installer on the serialized init thread before registration.
+#[doc(hidden)]
+pub unsafe fn set_activation(activate: fn()) {
+    DIRECTIONS.with(|state| state.activate = Some(activate));
+}
+
 /// # Safety
 /// Install once on the serialized Forge init thread.
 #[doc(hidden)]
+#[deprecated(note = "use set_activation and publish MonsterCombatV1")]
 pub unsafe fn publish(activate: fn()) {
-    static SERVICE_API: Service = Service {
-        register: register_rows,
-        record: record_channel_raw,
-    };
-    if unsafe { SERVICE.publish(&SERVICE_API) } {
-        DIRECTIONS.with(|state| state.activate = Some(activate));
+    if unsafe { SERVICE.publish(&API) } {
+        unsafe { set_activation(activate) };
     }
 }
 

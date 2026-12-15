@@ -5,7 +5,7 @@ use mhgu_sdk::{
     monster::{
         ActionId, MonsterKind,
         context::MonsterContext,
-        network::{self, CheckedCodec, CheckedService, Codec, Service, Words},
+        network::{CheckedCodec, CheckedService, Codec, Service, Words},
     },
     scene::MONSTER_CAPACITY,
     service::on_game_thread,
@@ -33,8 +33,12 @@ pub(crate) const SNAPSHOT: u32 = u32::from_le_bytes(*b"MRS1");
 
 pub(super) fn install() {
     unsafe {
-        network::publish(&Service { register, send });
-        network::publish_checked(&CheckedService(register_checked));
+        static NETWORK: mhgu_sdk::monster::services::MonsterNetworkV1 =
+            mhgu_sdk::monster::services::MonsterNetworkV1 {
+                replication: &Service { register, send },
+                checked: &CheckedService(register_checked),
+            };
+        NETWORK.publish();
     }
 }
 

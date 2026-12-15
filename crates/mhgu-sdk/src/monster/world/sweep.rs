@@ -49,7 +49,7 @@ const SERVICE: service::Endpoint<SweepService> = endpoint();
 // The first three entries are the original MWS1 ABI used by existing NROs.
 // A consumer must check the provider's size before borrowing the longer table.
 #[repr(C)]
-struct ExtendedSweepService {
+pub(super) struct ExtendedSweepService {
     base: SweepService,
     spawn_group: unsafe extern "C" fn(u32, &WorldShellAttack, u32, u16) -> u32,
     submit_group: unsafe extern "C" fn(u32, u32, *const WorldCapsuleSweep, u32) -> bool,
@@ -64,6 +64,9 @@ const _: () = {
 };
 
 fn extended_service() -> Option<&'static ExtendedSweepService> {
+    if let Some(api) = unsafe { super::WORLD.find_on_game_thread() } {
+        return Some(api.sweep);
+    }
     let base = unsafe { SERVICE.find_on_game_thread() }?;
     // No live actor or attack can have this pair. Original MWS1 returns -1.
     if (base.contact)(0, 0) < size_of::<ExtendedSweepService>() as i32 {
@@ -108,7 +111,7 @@ impl MonsterContext<'_> {
     /// `attack.hts` must be a live, loaded GU HTS resource for the call.
     /// GU retains a reference. The selected group must contain a single shape.
     pub unsafe fn spawn_world_shell_attack(&self, attack: &WorldShellAttack) -> Option<u32> {
-        let service = unsafe { SERVICE.find_on_game_thread() }?;
+        let service = super::lookup(|api| &api.sweep.base, &SERVICE)?;
         let id = unsafe { (service.spawn)(self.actor_address(), attack) };
         (id != 0).then_some(id)
     }
@@ -116,14 +119,14 @@ impl MonsterContext<'_> {
     /// Replace the capsule and damage values to use in the next GU scan.
     /// Each update is consumed once. The contact keeps its native hit serial.
     pub fn sweep_world_attack(&self, id: u32, sweep: &WorldCapsuleSweep) -> bool {
-        unsafe { SERVICE.find_on_game_thread() }
+        super::lookup(|api| &api.sweep.base, &SERVICE)
             .is_some_and(|s| (s.sweep)(self.actor_address(), id, sweep))
     }
 
     /// Contact byte from the last completed GU scan for this world shell attack.
     /// 255 means a submitted capsule did not hit. None means it was absent.
     pub fn world_attack_contact(&self, id: u32) -> Option<u8> {
-        let service = unsafe { SERVICE.find_on_game_thread() }?;
+        let service = super::lookup(|api| &api.sweep.base, &SERVICE)?;
         u8::try_from((service.contact)(self.actor_address(), id)).ok()
     }
 }
@@ -411,11 +414,16 @@ pub fn sweep_monster_reaction(raw: u32) -> Option<u8> {
     })
 }
 
+pub(super) static API: ExtendedSweepService = ExtendedSweepService {
+    base: SweepService {
+        spawn,
+        sweep,
+        contact,
+    },
+    spawn_group,
+    submit_group,
+};
+
 pub(super) unsafe fn publish() {
-    static API: ExtendedSweepService = ExtendedSweepService {
-        base: SweepService { spawn, sweep, contact },
-        spawn_group,
-        submit_group,
-    };
     unsafe { endpoint().publish(&API) };
 }

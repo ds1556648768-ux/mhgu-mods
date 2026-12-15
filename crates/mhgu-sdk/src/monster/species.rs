@@ -1,5 +1,5 @@
 //! Register independent quest species, custom variants, and their lifecycles.
-use super::{MonsterKind, behavior, context::MonsterContext};
+use super::{MonsterKind, context::MonsterContext};
 use core::{ffi::c_char, marker::PhantomData, ptr};
 pub mod notes;
 mod resources;
@@ -163,7 +163,7 @@ pub struct Service {
     pub hunting_record: unsafe extern "C" fn(MonsterKind, *mut HuntingRecord) -> bool,
 }
 
-const SERVICE: crate::service::Endpoint<Service> =
+pub(in crate::monster) const SERVICE: crate::service::Endpoint<Service> =
     crate::service::Endpoint::new(c"mhgu::Species", *b"SPC7");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -174,8 +174,9 @@ pub enum Error {
 }
 
 /// Defer initialization until the runtime has installed its monster and species services.
+#[deprecated(note = "use monster::when_ready")]
 pub fn when_ready(init: extern "C" fn()) {
-    behavior::when_ready(init);
+    super::when_ready(init);
 }
 
 /// Game-thread handle to `mhgu-sdk-runtime`'s species service.
@@ -185,7 +186,7 @@ pub struct SpeciesManager(&'static Service, PhantomData<*const ()>);
 impl SpeciesManager {
     /// Acquire the species manager on GU's game thread.
     pub fn current() -> Option<Self> {
-        unsafe { SERVICE.find_on_game_thread() }.map(|api| Self(api, PhantomData))
+        crate::monster::services::MonsterRegistryV1::species().map(|api| Self(api, PhantomData))
     }
 
     /// Return whether `kind` belongs to GU's native species table (including retail variants).
@@ -293,6 +294,7 @@ fn status(value: i32) -> Result<(), Error> {
 /// # Safety
 /// Call once during provider initialization with a process-lifetime service.
 #[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterRegistryV1 instead")]
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
 }

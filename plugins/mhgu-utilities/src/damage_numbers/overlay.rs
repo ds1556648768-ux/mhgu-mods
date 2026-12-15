@@ -5,7 +5,7 @@ use forge::{
     sys::imgui::{ImDrawFlags, ImGuiSliderFlags, ImVec2},
 };
 use mhgu_sdk::{
-    monster::hit::{self, HunterDamage},
+    combat::damage::{self, HunterDamage},
     scene::{Scene, camera},
     service::on_game_thread,
     sync::Shared,
@@ -32,7 +32,7 @@ pub fn publish() {
 }
 
 pub fn subscribe() {
-    if !hit::observe_hunter_damage(on_damage) {
+    if !damage::observe_hunter_damage(on_damage) {
         forge::log::prelude::warn!("Damage numbers require mhgu::HunterDamageV2");
     }
 }

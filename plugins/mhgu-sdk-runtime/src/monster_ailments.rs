@@ -203,11 +203,7 @@ extern "C" fn register(kind: MonsterKind, tuning: &'static AilmentRules) -> bool
     registered
 }
 
-pub(super) fn publish() {
-    let _ = unsafe {
-        ailments::publish(&ailments::Service {
-            register,
-            allows_ground_hold,
-        })
-    };
-}
+pub(super) static SERVICE: ailments::Service = ailments::Service {
+    register,
+    allows_ground_hold,
+};

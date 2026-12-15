@@ -6,9 +6,9 @@
 
 事件服务升级为 `mhgu::HunterDamageV2`（`HDM2`），将订阅与显式上报合并为同一服务。`HunterDamage` 包含物理肉质 `hitzone`（未知或固定伤时为 0）、属性会心 `elemental_crit`、特殊会心 `status_crit` 和可选来源标识 `source: DamageSource { namespace, kind }`。前两个会心标记分别表示正属性伤害获得倍率加成和异常蓄积取整后增加，与物理会心倍率分别读取。`source` 默认为 `DamageSource::NONE`（`0, 0`，GU 原生命中及不需要追踪来源的显式上报均使用此值）；需要区分自身追加伤害来源的插件可自行填写非零 `(namespace, kind)`，并可按需配合 [mhgu-utilities-api](../../mhgu-utilities-api/README.md) 或 [mhgu-utilities 的 C ABI](../../../plugins/mhgu-utilities/README.md#外部-mod-样式与开关注册) 为该来源注册专用配色、字号缩放与 Forge UI 开关。使用本次构建的 SDK 与插件，避免混用不同布局。
 
-在 `scene::when_ready` 的初始化回调中调用 [`monster::hit::observe_hunter_damage`](../src/monster/hit.rs)，可订阅 `mhgu::HunterDamageV2`。无需登记风格或物种。缺少服务或不在 GU 游戏线程时返回 `false`。多个插件可以订阅，同一函数重复登记只触发一次。参见[实用插件](../../../plugins/mhgu-utilities/src/damage_numbers/overlay.rs)。
+在 `scene::when_ready` 的初始化回调中调用 [`combat::damage::observe_hunter_damage`](../src/combat/damage.rs)，可订阅 `mhgu::HunterDamageV2`。无需登记风格或物种。缺少服务或不在 GU 游戏线程时返回 `false`。多个插件可以订阅，同一函数重复登记只触发一次。参见[实用插件](../../../plugins/mhgu-utilities/src/damage_numbers/overlay.rs)。
 
-回调接收 `&HunterDamage`，可复制命中位置、会心倍率、正伤害、物种、部位、猎人槽和本机标记。每次原生命中独立派发，含其他成员控制的怪物。位置为命中时的世界坐标。伤害值取 GU `9D6F8` 返回值，包含防御和唤醒修正，尚未按剩余体力截断。对于不经 GU `170968` 的猎人归属直接伤害（如穿龙棍的追击与引爆），内容插件在通过 `Monster::queue_part_damage` / `queue_part_hit` 取得实际入账值后，可调用 `monster::hit::report_hunter_damage` 显式上报；无订阅者、参数无效或不在游戏线程时返回 `false` 且不安装额外钩子。按物种监听其他来源的部位伤害、仇恨归属与攻击倍率加成，统一通过 `mhgu::MonsterDamageV1`（`MDM1`）的 `register_damage_queued`、`register_damage_credit` 与 `register_attack_rate_bonus` 登记。
+回调接收 `&HunterDamage`，可复制命中位置、会心倍率、正伤害、物种、部位、猎人槽和本机标记。每次原生命中独立派发，含其他成员控制的怪物。位置为命中时的世界坐标。伤害值取 GU `9D6F8` 返回值，包含防御和唤醒修正，尚未按剩余体力截断。对于不经 GU `170968` 的猎人归属直接伤害（如穿龙棍的追击与引爆），内容插件在通过 `Monster::queue_part_damage` / `queue_part_hit` 取得实际入账值后，可调用 `combat::damage::report_hunter_damage` 显式上报；无订阅者、参数无效或不在游戏线程时返回 `false` 且不安装额外钩子。按物种监听其他来源的部位伤害、仇恨归属与攻击倍率加成，统一通过 `MonsterEntity` 的 `on_damage_queued`、`on_damage_credit` 与 `attack_rate_bonus` 登记。
 
 ## 碰撞场景与怪物状态
 

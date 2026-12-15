@@ -441,7 +441,7 @@ def test_example_manifest_loads_in_arm32():
 
 def test_compiled_example_plugin(example_nro: Path):
     """Exercise compiled MonsterContext::report_part_break_reward + part_break_reward_reported
-    and MRW1 registration inside species::when_ready across both load orders."""
+    and MRW1 registration inside monster::when_ready across both load orders."""
     item_manifest = make_item_manifest([21001])
 
     for example_first in (True, False):
@@ -475,7 +475,7 @@ def test_compiled_example_plugin(example_nro: Path):
             ex_mod = load_nro(example_nro, 0x9200000)
         g.io_mount = False
 
-        # MRW1 registration inside species::when_ready must succeed (rc == 0) in BOTH load orders!
+        # MRW1 registration inside monster::when_ready must succeed (rc == 0) in BOTH load orders!
         assert g.run(ex_mod["reward_example_mrw_status"]) == 0, f"example_first={example_first}"
         assert 0x3A3874 in g.hooks
 

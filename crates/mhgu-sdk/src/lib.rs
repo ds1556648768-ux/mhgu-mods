@@ -13,6 +13,8 @@ pub mod combat;
 pub mod entity;
 pub mod equipment_effect;
 pub mod equipment_trait;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod gather;
 pub mod geometry;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod hunter;

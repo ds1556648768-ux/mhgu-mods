@@ -28,7 +28,7 @@ pub struct AilmentRules {
     pub on_reaction_enter: Option<extern "C" fn(&mut MonsterContext<'_>, ActionId)>,
 }
 
-const SERVICE: service::Endpoint<Service> =
+pub(in crate::monster) const SERVICE: service::Endpoint<Service> =
     service::Endpoint::new(c"mhgu::MonsterAilments", *b"MAI1");
 
 #[doc(hidden)]
@@ -38,17 +38,24 @@ pub struct Service {
     pub allows_ground_hold: extern "C" fn(MonsterKind) -> bool,
 }
 
+#[deprecated(note = "use monster::MonsterEntity::ailments with monster::register")]
 pub fn register(kind: MonsterKind, rules: &'static AilmentRules) -> bool {
-    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|s| (s.register)(kind, rules))
+    bind(kind, rules)
+}
+
+pub(in crate::monster) fn bind(kind: MonsterKind, rules: &'static AilmentRules) -> bool {
+    crate::monster::services::MonsterCombatV1::ailments().is_some_and(|s| (s.register)(kind, rules))
 }
 
 pub(crate) fn allows_ground_hold(kind: MonsterKind) -> bool {
-    unsafe { SERVICE.find_on_game_thread() }.is_none_or(|s| (s.allows_ground_hold)(kind))
+    crate::monster::services::MonsterCombatV1::ailments()
+        .is_none_or(|s| (s.allows_ground_hold)(kind))
 }
 
 /// # Safety
 /// The provider must remain resident for the process lifetime.
 #[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterCombatV1 instead")]
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
 }

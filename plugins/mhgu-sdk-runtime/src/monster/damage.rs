@@ -4,8 +4,8 @@ use crate::gu::{gu, read};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
+    combat::damage::{self, DamageSource, HunterDamage, HunterDamageFn, HunterDamageService},
     hunter,
-    monster::hit::{self, DamageSource, HunterDamage, HunterDamageFn, HunterDamageService},
     service::on_game_thread,
     sync::Shared,
 };
@@ -90,7 +90,7 @@ pub(super) fn publish() {
         observe: subscribe,
         report,
     };
-    unsafe { hit::publish_hunter_damage(&SERVICE) };
+    unsafe { damage::publish_hunter_damage(&SERVICE) };
 }
 
 // GU 16C0C0 passes eight words. 170968 dispatches to 176AD0 or 173A24

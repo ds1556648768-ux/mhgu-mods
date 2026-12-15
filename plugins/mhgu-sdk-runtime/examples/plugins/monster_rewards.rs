@@ -1,16 +1,14 @@
-//! Standalone Forge mod showing `MRW1` reward registration inside `species::when_ready`
+//! Standalone Forge mod showing `MRW1` reward registration inside `mhgu_sdk::monster::when_ready`
 //! (referencing custom items from `table/item/*.json`) and active part-break reward
 //! reporting through `MonsterContext::report_part_break_reward`.
 #![no_std]
 
 use core::sync::atomic::{AtomicI32, AtomicU8, AtomicU32, Ordering};
 use mhgu_sdk::monster::{
-    MonsterKind,
+    self, MonsterDefinition, MonsterEntity, MonsterKind,
     context::MonsterContext,
     rewards::{self, CONDITION_PART_BREAK_1, CONDITION_PART_BREAK_2, Entry, Group},
-    species::{
-        self, Resource, ResourceSlot, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
-    },
+    species::{Resource, ResourceSlot, SpeciesDefinition, SpeciesIcon, SpeciesName},
 };
 
 const SPECIES: MonsterKind = MonsterKind::base(200).unwrap();
@@ -47,21 +45,24 @@ static LAST_OUTCOME: AtomicU32 = AtomicU32::new(0);
 
 #[forge::entry]
 fn start() {
-    species::when_ready(ready);
+    monster::when_ready(ready);
 }
 
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity::new(&SpeciesDefinition {
+        on_create: Some(on_create_monster),
+        ..SpeciesDefinition::custom(
+            SPECIES,
+            &RESOURCES,
+            SpeciesName::Single(c"Reward Example"),
+            SpeciesIcon::Atlas(1),
+        )
+    })],
+    ..MonsterDefinition::DEFAULT
+};
+
 extern "C" fn ready() {
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
-    let mut def = SpeciesDefinition::custom(
-        SPECIES,
-        &RESOURCES,
-        SpeciesName::Single(c"Reward Example"),
-        SpeciesIcon::Atlas(1),
-    );
-    def.on_create = Some(on_create_monster);
-    if manager.register(&def).is_err() {
+    if monster::register(&DEFINITION).is_err() {
         return;
     }
     let rc = match rewards::register(SPECIES, 4, REWARD_GROUPS) {

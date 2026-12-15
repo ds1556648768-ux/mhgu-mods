@@ -12,10 +12,8 @@ use crate::{
 };
 use alloc::vec::Vec;
 use mhgu_sdk::{
-    monster::{
-        context::MonsterContext,
-        world::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec, WorldAttack},
-    },
+    gather::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec},
+    monster::{context::MonsterContext, world::WorldAttack},
     particle::Anchor,
     sync::Shared,
 };

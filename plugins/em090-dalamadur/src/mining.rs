@@ -9,10 +9,8 @@
 //! - G:  `40679` (Dalamadur Gazer) 20%, `41370` (Dalamadur Glaive+) 80%.
 use crate::shared::{ENCOUNTER, transform_point};
 use mhgu_sdk::{
-    monster::{
-        context::MonsterContext,
-        world::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec},
-    },
+    gather::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec},
+    monster::context::MonsterContext,
     scene::{QuestRank, Scene},
     sync::Shared,
 };

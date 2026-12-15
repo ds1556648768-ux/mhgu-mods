@@ -7,7 +7,7 @@
 //! [`when_ready`] stays idle and [`register_style`] returns `false` without error.
 
 use core::ffi::{CStr, c_char};
-pub use mhgu_sdk::monster::hit::DamageSource;
+pub use mhgu_sdk::combat::damage::DamageSource;
 
 /// MT type-table service name published by `mhgu-utilities`.
 pub const SERVICE_NAME: &CStr = c"mhgu::DamageNumbersV1";

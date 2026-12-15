@@ -2,7 +2,7 @@
 use crate::gu::read;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
-    monster::world::{GatherNodeService, publish_gather},
+    gather::{GatherNodeService, publish_gather},
     service::on_game_thread,
     sync::Shared,
 };

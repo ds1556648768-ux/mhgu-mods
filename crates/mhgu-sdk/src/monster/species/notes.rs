@@ -40,19 +40,21 @@ pub struct Registration {
 pub struct Service {
     pub register: unsafe extern "C" fn(*const Registration) -> i32,
 }
-const SERVICE: crate::service::Endpoint<Service> =
+pub(in crate::monster) const SERVICE: crate::service::Endpoint<Service> =
     crate::service::Endpoint::new(c"mhgu::MonsterNotes", *b"MNT1");
 
 /// # Safety
 /// Publish once during provider initialization with a process-lifetime table.
 #[doc(hidden)]
+#[deprecated(note = "publish monster::services::MonsterRegistryV1 instead")]
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
 }
 
 impl SpeciesManager {
     pub fn register_note(&self, kind: MonsterKind, note: &MonsterNote) -> Result<(), Error> {
-        let service = unsafe { SERVICE.find_on_game_thread() }.ok_or(Error::ServiceUnavailable)?;
+        let service = crate::monster::services::MonsterRegistryV1::notes()
+            .ok_or(Error::ServiceUnavailable)?;
         let pointers = |text: NoteText| text.map(|s| s.map_or(core::ptr::null(), CStr::as_ptr));
         if note.family.is_some_and(|f| f >= 14) {
             return Err(Error::InvalidDefinition);

@@ -12,8 +12,7 @@ use mhgu_sdk::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
         behavior::{
             BehaviorHooks, DestroyServiceV1, EffectFn, EmcQueryFn, EngineMiddleware,
-            MonsterDestroyFn, PredicateFn, QueryServiceV1, ServiceV1, publish, publish_destroy,
-            publish_query,
+            MonsterDestroyFn, PredicateFn, QueryServiceV1, ServiceV1,
         },
         context::MonsterContext,
         emc::{EXT_EFFECT_OP, EXT_PRED_OP, EmcOverlay, skip_ext_pred_branch},
@@ -1306,14 +1305,27 @@ static DESTROY_SERVICE: DestroyServiceV1 = DestroyServiceV1 {
 };
 
 pub(super) fn install(base: u32) {
-    crate::monster_ailments::publish();
+    use mhgu_sdk::monster::{
+        direction,
+        services::{MonsterBehaviorV2, MonsterCombatV1},
+    };
     damage::publish();
     network::install();
-    let _ = unsafe { publish(&SERVICE) };
-    let _ = unsafe { publish_query(&QUERY_SERVICE) };
-    let _ = unsafe { publish_destroy(&DESTROY_SERVICE) };
-    let _ = unsafe { hit::publish(&HIT_SERVICE) };
-    let _ = unsafe { hit::publish_damage(&DAMAGE_SERVICE) };
+    unsafe {
+        static COMBAT: MonsterCombatV1 = MonsterCombatV1 {
+            hit: &HIT_SERVICE,
+            damage: &DAMAGE_SERVICE,
+            ailments: &crate::monster_ailments::SERVICE,
+            directions: &direction::API,
+        };
+        COMBAT.publish();
+        static BEHAVIOR: MonsterBehaviorV2 = MonsterBehaviorV2 {
+            behavior: &SERVICE,
+            query: &QUERY_SERVICE,
+            destroy: &DESTROY_SERVICE,
+        };
+        BEHAVIOR.publish();
+    }
     forge::install_hook!(base, action_dispatch);
     forge::install_hook!(base, enemy_update);
     forge::install_hook!(base, enemy_cmd_tables);

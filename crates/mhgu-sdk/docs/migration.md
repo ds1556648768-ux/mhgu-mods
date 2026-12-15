@@ -2,11 +2,91 @@
 
 [返回 SDK 首页](../README.md) · [场景与活体角色](scene.md) · [武器风格](style.md) · [战斗接口](combat.md) · [怪物与任务](monsters.md)
 
-本页说明 `mhgu-sdk` 引入活体角色句柄（`character::Character`、`hunter::Hunter`）并将场景通用模块提升至顶层后的接口迁移方式，同时汇总历史 `Scene` 查询接口的迁移路径。
+本页记录怪物服务、活体角色句柄、场景公共模块和历史 `Scene` 查询接口的迁移方式。
 
-本次重构**不改变**运行时 C ABI、服务标签（`ARV1`、`PRL1`、`PUR1`、`PMD1`、`AHS1`、`IMEL`、`SCN1`、`SRG4` 等）与原生回退行为。所有旧路径与旧方法当前均已保留并标记 `#[deprecated]`，外部插件可逐步迁移。
+## 怪物服务迁移
+
+**先升级运行时，再逐个迁移内容插件。** 旧 NRO 可继续使用原有服务名称、标签和函数表布局。新 SDK 优先读取分组表，找不到时逐项查询旧端点。旧运行时缺少插件明确要求的能力时，`monster::register` 返回 `RegisterError::Unavailable`。同一进程只加载一份运行时。
+
+### 注册单个物种
+
+用 [MonsterDefinition](../src/monster/registration.rs) 汇总插件的物种，每个 `MonsterEntity` 对应一个完整物种号。下面沿用插件已有的 `SPECIES`、`HOOKS`、`NOTE` 和 `CODEC` 常量。
+
+```rust
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
+
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        hooks: Some(&HOOKS),
+        note: Some(&NOTE),
+        replication: Some(Replication::Native(&CODEC)),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
+};
+
+extern "C" fn bind() {
+    if let Err(error) = monster::register(&DEFINITION) {
+        forge::log::prelude::error!("monster registration failed: {error:?}");
+    }
+}
+
+#[forge::entry]
+fn start() {
+    monster::when_ready(bind);
+}
+```
+
+`MonsterEntity::new` 默认只登记物种，行为选择器精确匹配变种。省略的能力不注册。`SpeciesManager` 仍可用于物种查询、狩猎记录和单独登记。`BehaviorRegistry` 保留原生物种扩展、谓词、效果、中间件和运行时替换接口。
+
+边境插件将上例中的 `monster::register` 换为 [mhfz_sdk::monster::register_port](../../mhfz-sdk/src/monster.rs)，由该入口在物种登记成功后启用边境粒子渲染。`EMD_AILMENTS` 仍由边境插件显式选择。参见[单实体示例](../../../plugins/em108-howling-zinogre/src/lib.rs)。
+
+### 多实体与清理
+
+将本体、尾部等分别放入 `entities`，各自填写物种、回调、异常和同步方式。运行时先检查编号、重复项和所需服务，再按数组顺序登记所有物种，最后绑定回调。`on_destroy` 放在定义顶层，只登记一次。它会收到所有怪物的析构通知，回调必须按实例筛选后再释放句柄。共享血量、联动阶段和所有权仍由插件管理。参见[双实体示例](../../../plugins/em090-dalamadur/src/lib.rs)。
+
+在同一插件中只排队一次。新旧就绪入口共用 `MBS1`，每次调用都会独立排队。不要在 `monster::register` 之后重复登记同一项能力。空清单、重复编号、编号不匹配、已占用物种和缺失能力在写入前返回错误。后续底层注册若拒绝某项配置，已经登记的项目会保留。记录错误并停止后续初始化，修正配置后重启游戏。
+
+### 弃用接口对照
+
+以下 Rust 入口保留并标记为 `#[deprecated]`。迁移时保持回调签名不变，将原来分散的参数填入同一份定义。
+
+| 原调用 | 新调用或字段 |
+| --- | --- |
+| `species::when_ready`、`behavior::when_ready`、`mhfz_sdk::monster::when_ready` | `mhgu_sdk::monster::when_ready` |
+| `mhfz_sdk::monster::MonsterPort`、`register`、`RegisterError` | `MonsterDefinition`、`MonsterEntity`、`mhfz_sdk::monster::register_port` 和 `mhgu_sdk::monster::RegisterError` |
+| `hooks: Some((&SELECTOR, &HOOKS))` | `hooks: Some(&HOOKS)`。有额外地图、等级或变种条件时填写 `selector` |
+| `behavior::register_emc_query`、`behavior::observe_destroy` | `MonsterEntity::emc_query`、`MonsterDefinition::on_destroy` |
+| `direction::register`、`ailments::register`、`hit::register` | `directions`、`ailments`、`on_hunter_hit` |
+| `hit::register_damage_queued`、`register_damage_credit`、`register_attack_rate_bonus` | `on_damage_queued`、`on_damage_credit`、`attack_rate_bonus` |
+| `network::register`、`network::register_checked` | `replication: Some(Replication::Native(&CODEC))` 或 `Some(Replication::Checked(&CODEC))`。`network::send` 不变 |
+| `monster::hit` 的 `HunterDamage`、`DamageSource`、订阅和上报函数 | [combat::damage](../src/combat/damage.rs) |
+| `monster::world` 的 `GatherNodeHandle`、`GatherNodeSpec`、`GatherKind`、`GatherDropRow` | [gather](../src/gather.rs) |
+
+### 运行时 ABI 对照
+
+[分组服务](../src/monster/services.rs)和[世界攻击服务](../src/monster/world.rs)引用旧客户端使用的同一组函数表。兼容期内旧端点仍会发布，注册状态与原生挂钩只有一份。
+
+| 主服务 | 兼容端点 |
+| --- | --- |
+| `MonsterRegistryV1` / `MGR1` | `SPC7` 物种、`MNT1` 图鉴 |
+| `MonsterBehaviorV2` / `MHB2` | `MHB1` 行为、`MHQ1` 查询、`MHD1` 析构 |
+| `MonsterCombatV1` / `MCB1` | `MHH1` 命中、`MDM1` 伤害、`MAI1` 异常、`MAD1` 方向 |
+| `MonsterWorldV1` / `MWD1` | `MWA1`、`MPW1`、`MAA1`、`MAA2`、`MWH2`、`MWS1` |
+| `MonsterNetworkV1` / `MNW1` | `MRP1` 普通编解码和快照、`MRC1` 可拒绝动作的编解码 |
+| `MonsterRewards` / `MRW1` | 原服务和 `monster::rewards::register` 不变 |
+
+`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
+
+构建运行时后，在仓库根目录运行以下[兼容性回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)，检查启动顺序、函数表地址、新旧端点单独可见和能力缺失时的拒绝路径。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/tests/verify_monster_services.py --sdk plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro
+```
 
 ---
+
+以下章节记录活体角色句柄与场景模块迁移。对应的 `ARV1`、`PRL1`、`PUR1`、`PMD1`、`AHS1`、`IMEL`、`SCN1`、`SRG4` 等 ABI 和原生回退保持不变。
 
 ## 一、新模块与句柄结构
 

@@ -5,13 +5,11 @@ use mhgu_sdk::{
     character::Character,
     combat::{
         collision::hurt::{HurtScene, Monster, MonsterSpawn},
+        damage::{self, DamageSource, HunterDamage},
         melee::{self, PartContact},
     },
     hunter,
-    monster::{
-        MonsterKind,
-        hit::{self, DamageSource, HunterDamage},
-    },
+    monster::MonsterKind,
     particle::Anchor,
     sync::Shared,
     weapon::style::remote,
@@ -256,7 +254,7 @@ fn report_burst(
         return;
     }
     let local_slot = unsafe { *((local + 4177) as *const u8) };
-    hit::report_hunter_damage(&HunterDamage {
+    damage::report_hunter_damage(&HunterDamage {
         position,
         affinity: 1.,
         amount,

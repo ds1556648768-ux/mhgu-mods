@@ -38,6 +38,7 @@ const MAX_HEALTH: Field<i32> = Field::at(884);
 const ENRAGED_STATE: Field<u8> = Field::at(1285);
 const ENRAGED_FRAMES: Field<f32> = Field::at(1292);
 const FATIGUED_STATE: Field<u8> = Field::at(1304);
+const SKIP_MONSTER_PUSH: Field<u8> = Field::at(1321);
 const GROUND_Y: Field<f32> = Field::at(1460);
 const STATUS_FLAGS: Field<u32> = Field::at(2392);
 const QUEST_MAP: Field<u8> = Field::at(23734);
@@ -197,6 +198,12 @@ impl<'a> MonsterContext<'a> {
     pub fn in_active_area(&self) -> bool {
         let area = self.character().area();
         area == 255 || Scene::active_area().is_none_or(|active| active == area)
+    }
+
+    /// Skip GU's monster push pass (17CBF0) for this tick. A5198 resets
+    /// this byte independently of the hunter contact flag at status +1320.
+    pub fn suppress_monster_push(&mut self) {
+        self.status.set(SKIP_MONSTER_PUSH, 1);
     }
 
     /// Whether this console owns the monster's AI simulation (`[actor + 29728] != 0`).

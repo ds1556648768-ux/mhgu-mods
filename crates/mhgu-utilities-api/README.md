@@ -9,7 +9,7 @@
 ## Rust 用法
 
 ```rust
-use mhgu_sdk::monster::hit::{self, DamageSource, HunterDamage};
+use mhgu_sdk::combat::damage::{self, DamageSource, HunterDamage};
 use mhgu_utilities_api::damage_numbers::{self, DamageStyle};
 
 const NS: u32 = u32::from_le_bytes(*b"MYMD");
@@ -35,4 +35,4 @@ extern "C" fn register_styles() {
 damage_numbers::when_ready(register_styles);
 ```
 
-随后上报追伤时在 `HunterDamage.source` 中填入 `FIRE_BONUS` 即可通过 `hit::report_hunter_damage` 触发自定义显示。完整 C ABI 布局、标志位和启动队列约定见 [plugins/mhgu-utilities/README.md](../../plugins/mhgu-utilities/README.md#外部-mod-样式与开关注册)。
+随后上报追伤时在 `HunterDamage.source` 中填入 `FIRE_BONUS` 即可通过 `damage::report_hunter_damage` 触发自定义显示。完整 C ABI 布局、标志位和启动队列约定见 [plugins/mhgu-utilities/README.md](../../plugins/mhgu-utilities/README.md#外部-mod-样式与开关注册)。

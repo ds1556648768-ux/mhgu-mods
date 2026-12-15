@@ -10,7 +10,7 @@ use mhgu_sdk::monster::{
     emc::EmcOverlay,
     hit::{self, HunterHitFn},
     policy::BehaviorProfile,
-    species::{self, Error as SpeciesError, SpeciesDefinition, SpeciesManager},
+    species::{Error as SpeciesError, SpeciesDefinition, SpeciesManager},
 };
 
 /// Frontier EMD thresholds are already selected by source quest rank. Poison
@@ -25,7 +25,17 @@ pub const EMD_AILMENTS: AilmentRules = AilmentRules {
     on_reaction_enter: None,
 };
 
+/// Register the GU definition and opt in to the Frontier particle renderer.
+pub fn register_port(
+    definition: &mhgu_sdk::monster::MonsterDefinition,
+) -> Result<(), mhgu_sdk::monster::RegisterError> {
+    mhgu_sdk::monster::register(definition)?;
+    crate::effects::model::install();
+    Ok(())
+}
+
 /// Complete Frontier monster definition registered during [`when_ready`].
+#[deprecated(note = "use mhgu_sdk::monster::{MonsterDefinition, MonsterEntity}")]
 pub struct MonsterPort {
     pub species: &'static SpeciesDefinition,
     pub hooks: Option<(&'static MonsterSelector, &'static BehaviorHooks)>,
@@ -36,6 +46,7 @@ pub struct MonsterPort {
     pub ailments: Option<&'static AilmentRules>,
 }
 
+#[allow(deprecated)]
 impl MonsterPort {
     /// Minimum configuration for a ported monster; optional fields default to `None`.
     pub const fn new(species: &'static SpeciesDefinition) -> Self {
@@ -53,6 +64,7 @@ impl MonsterPort {
 
 /// Error returned when [`register`] fails at a sub-service step.
 #[derive(Debug, PartialEq, Eq)]
+#[deprecated(note = "use mhgu_sdk::monster::RegisterError")]
 pub enum RegisterError {
     Species(SpeciesError),
     BehaviorUnavailable,
@@ -63,12 +75,15 @@ pub enum RegisterError {
 }
 
 /// Defer monster registration until `mhgu-sdk-runtime` is ready.
+#[deprecated(note = "use mhgu_sdk::monster::when_ready")]
 pub fn when_ready(init: extern "C" fn()) {
-    species::when_ready(init);
+    mhgu_sdk::monster::when_ready(init);
 }
 
 /// Register a ported monster's species, behavior, directions, hit hook,
 /// and Frontier particle model renderer on GU's game thread.
+#[deprecated(note = "use mhfz_sdk::monster::register_port")]
+#[allow(deprecated)]
 pub fn register(port: &MonsterPort) -> Result<(), RegisterError> {
     let id = port.species.id;
     SpeciesManager::current()

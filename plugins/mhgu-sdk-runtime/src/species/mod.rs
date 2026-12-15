@@ -16,8 +16,8 @@ use mhgu_sdk::{
 };
 mod custom;
 mod hunt;
-mod notes;
 pub(crate) mod icon;
+mod notes;
 mod spawn;
 mod templates;
 
@@ -45,7 +45,10 @@ pub(crate) fn install_resource_hook() {
 }
 
 pub(crate) fn common_large(id: MonsterKind) -> bool {
-    DEFINITIONS.with(|defs| defs.get(&id).is_some_and(|d| d.data.base_template.is_none()))
+    DEFINITIONS.with(|defs| {
+        defs.get(&id)
+            .is_some_and(|d| d.data.base_template.is_none())
+    })
 }
 
 pub(crate) fn is_retail(id: MonsterKind) -> bool {
@@ -342,8 +345,12 @@ pub(crate) fn install() {
         hunting_record: query_hunting_record,
     };
     unsafe {
-        species::notes::publish(&notes::SERVICE);
-        species::publish(&SERVICE);
+        static REGISTRY: mhgu_sdk::monster::services::MonsterRegistryV1 =
+            mhgu_sdk::monster::services::MonsterRegistryV1 {
+                species: &SERVICE,
+                notes: &notes::SERVICE,
+            };
+        REGISTRY.publish();
     }
 }
 

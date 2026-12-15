@@ -395,7 +395,11 @@ pub(super) fn install(base: u32) {
     if unsafe { guard::publish_impact(&IMPACT) } {
         forge::install_hook!(base, hunter_collision);
     }
-    unsafe { direction::publish(|| forge::install_hook!(forge::mem::text_addr(), attack_direction)) };
+    unsafe {
+        direction::set_activation(|| {
+            forge::install_hook!(forge::mem::text_addr(), attack_direction)
+        })
+    };
     forge::install_hook!(base, block);
     forge::install_hook!(base, settle);
     forge::install_hook!(base, reaction);

@@ -81,6 +81,10 @@ pub(crate) unsafe fn finish_startup(startup: &Endpoint<Startup>) {
 
 macro_rules! startup_queue {
     ($service:expr, $startup_name:literal, $startup_tag:literal, $when_ready_doc:literal, $finish_doc:literal) => {
+        $crate::service::startup_queue!(@ready || unsafe { $service.find() }.is_some(),
+            $startup_name, $startup_tag, $when_ready_doc, $finish_doc);
+    };
+    (@ready $ready:expr, $startup_name:literal, $startup_tag:literal, $when_ready_doc:literal, $finish_doc:literal) => {
         const STARTUP: $crate::service::Endpoint<$crate::service::Startup> =
             $crate::service::Endpoint::new($startup_name, *$startup_tag);
 
@@ -103,7 +107,7 @@ macro_rules! startup_queue {
             $crate::service::when_ready(
                 &STARTUP,
                 &LOCAL,
-                || unsafe { $service.find() }.is_some(),
+                $ready,
                 init,
             );
         }

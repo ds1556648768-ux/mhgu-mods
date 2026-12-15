@@ -5,23 +5,19 @@
 //! - `em091_00` (`MonsterKind::large(91, 0)`, icon `14083`) — Dalamadur rear / severable tail
 //! - Hunter's Notes entry (Elder Dragon family `13`, danger `8`, non-capturable)
 //! - 2-phase battle BGM (`mhgu::BattleBgmV1`: `bgm_em090_00.stqr`, track `1` -> `2` on `k01` break)
-//! - EMC `0x6F` species query handlers (`mhgu::MonsterQueryV1`) for both entities
+//! - EMC `0x6F` species query handlers (`mhgu::MonsterBehaviorV2`) for both entities
 //! - Dual-entity behavior hooks, shared HP pool + lethal gate, Blast-only ailment rules,
 //!   dynamic climbable surfaces, blue-flame heat aura, sweeping hyperbeam, meteor rain,
 //!   and Shattered Omen / head mining nodes.
 #![no_std]
 extern crate alloc;
 
-use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     monster::{
-        MonsterSelector,
-        ailments::{self, AilmentRules, HitAilment},
-        behavior::{self, BehaviorRegistry},
-        hit,
-        network,
+        self, MonsterDefinition, MonsterEntity, Replication,
+        ailments::{AilmentRules, HitAilment},
         species::{
-            self, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName,
+            SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
         },
     },
@@ -123,9 +119,6 @@ static NOTE: MonsterNote = MonsterNote {
     capturable: false,
 };
 
-static SELECTOR_BODY: MonsterSelector = MonsterSelector::for_species(port::SPECIES_BODY);
-static SELECTOR_TAIL: MonsterSelector = MonsterSelector::for_species(port::SPECIES_TAIL);
-
 // MH4U ETD+0x40..0x68: Dalamadur is immune to traps, capture, poison, sleep, paralysis, and tranq;
 // only Blast (initial 140, +75, cap 2015, 300 dmg) applies.
 extern "C" fn filter_ailment(kind: HitAilment, amount: i16) -> i16 {
@@ -145,81 +138,43 @@ static AILMENTS: AilmentRules = AilmentRules {
     on_reaction_enter: None,
 };
 
-static SPECIES_BOUND: AtomicBool = AtomicBool::new(false);
-static BEHAVIOR_BOUND: AtomicBool = AtomicBool::new(false);
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[
+        MonsterEntity {
+            note: Some(&NOTE),
+            hooks: Some(&body::HOOKS),
+            emc_query: Some(emc_query::body_query),
+            ailments: Some(&AILMENTS),
+            on_damage_queued: Some(shared::on_damage_queued),
+            attack_rate_bonus: Some(shared::attack_rate_bonus),
+            replication: Some(Replication::Checked(&shared::BODY_CODEC)),
+            ..MonsterEntity::new(&SPECIES_BODY_DEF)
+        },
+        MonsterEntity {
+            hooks: Some(&tail::HOOKS),
+            emc_query: Some(emc_query::tail_query),
+            ailments: Some(&AILMENTS),
+            on_damage_queued: Some(shared::on_damage_queued),
+            attack_rate_bonus: Some(shared::attack_rate_bonus),
+            replication: Some(Replication::Checked(&shared::TAIL_CODEC)),
+            ..MonsterEntity::new(&SPECIES_TAIL_DEF)
+        },
+    ],
+    on_destroy: Some(shared::on_actor_destroyed),
+};
 
-extern "C" fn bind_species() {
-    if SPECIES_BOUND.load(Ordering::Acquire) {
+extern "C" fn bind() {
+    if let Err(err) = monster::register(&DEFINITION) {
+        forge::log::prelude::error!("em090-dalamadur: {err:?}");
         return;
-    }
-    let Some(manager) = SpeciesManager::current() else {
-        return;
-    };
-    if let Err(err) = manager.register(&SPECIES_BODY_DEF) {
-        forge::log::prelude::error!("em090-dalamadur body species: {err:?}");
-        return;
-    }
-    if let Err(err) = manager.register(&SPECIES_TAIL_DEF) {
-        forge::log::prelude::error!("em090-dalamadur tail species: {err:?}");
-        return;
-    }
-    if let Err(err) = manager.register_note(port::SPECIES_BODY, &NOTE) {
-        forge::log::prelude::error!("em090-dalamadur note: {err:?}");
     }
     if !sdk_bgm::register(port::SPECIES_BODY, port::BGM_STQR, bgm::select_track) {
         forge::log::prelude::error!("em090-dalamadur BattleBgmV1 unavailable");
     }
-    if !ailments::register(port::SPECIES_BODY, &AILMENTS)
-        || !ailments::register(port::SPECIES_TAIL, &AILMENTS)
-    {
-        forge::log::prelude::error!("em090-dalamadur ailments registration failed");
-    }
-    if !hit::register_damage_queued(port::SPECIES_BODY, shared::on_damage_queued)
-        || !hit::register_damage_queued(port::SPECIES_TAIL, shared::on_damage_queued)
-        || !hit::register_attack_rate_bonus(port::SPECIES_BODY, shared::attack_rate_bonus)
-        || !hit::register_attack_rate_bonus(port::SPECIES_TAIL, shared::attack_rate_bonus)
-    {
-        forge::log::prelude::error!("em090-dalamadur damage hooks unavailable");
-    }
-    if !network::register_checked(port::SPECIES_BODY, &shared::BODY_CODEC)
-        || !network::register_checked(port::SPECIES_TAIL, &shared::TAIL_CODEC)
-    {
-        forge::log::prelude::error!("em090-dalamadur MonsterReplication registration failed");
-    }
-    SPECIES_BOUND.store(true, Ordering::Release);
-    bind_behavior();
-}
-
-extern "C" fn bind_behavior() {
-    if BEHAVIOR_BOUND.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(registry) = BehaviorRegistry::current() else {
-        return;
-    };
-    if let Err(err) = registry.register_hooks(&SELECTOR_BODY, &body::HOOKS) {
-        forge::log::prelude::error!("em090-dalamadur body hooks: {err:?}");
-        return;
-    }
-    if let Err(err) = registry.register_hooks(&SELECTOR_TAIL, &tail::HOOKS) {
-        forge::log::prelude::error!("em090-dalamadur tail hooks: {err:?}");
-        return;
-    }
-    if !behavior::register_emc_query(port::SPECIES_BODY, emc_query::body_query)
-        || !behavior::register_emc_query(port::SPECIES_TAIL, emc_query::tail_query)
-    {
-        forge::log::prelude::error!("em090-dalamadur MonsterQueryV1 unavailable");
-        return;
-    }
-    if !behavior::observe_destroy(shared::on_actor_destroyed) {
-        forge::log::prelude::error!("em090-dalamadur MonsterDestroyV1 unavailable");
-    }
-    BEHAVIOR_BOUND.store(true, Ordering::Release);
 }
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[forge::entry]
 fn start() {
-    species::when_ready(bind_species);
-    behavior::when_ready(bind_behavior);
+    monster::when_ready(bind);
 }

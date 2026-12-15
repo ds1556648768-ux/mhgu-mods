@@ -69,7 +69,7 @@ mod entry {
         }
         item::scan_romfs();
         unsafe {
-            mhgu_sdk::monster::behavior::finish_startup();
+            mhgu_sdk::monster::finish_startup();
             mhgu_sdk::equipment_effect::finish_startup();
         }
         crate::monster_rewards::scan_romfs();
