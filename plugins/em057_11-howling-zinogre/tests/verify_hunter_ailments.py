@@ -338,6 +338,6 @@ if __name__ == "__main__":
     source = frontier(args.sdt.read_bytes(), args.emd.read_bytes())
     bindings = args.arc.with_suffix(".bindings.rs")
     if not bindings.exists():
-        bindings = ROOT / "plugins/em108-howling-zinogre/target/assets/bindings.rs"
+        bindings = ROOT / "plugins/em057_11-howling-zinogre/target/assets/bindings.rs"
     gu(converted_rows(args.arc, source, bindings.read_text()), args.sdk, args.plugin)
-    print("Vita variant 11 and GU em108 hunter launch, hit history, thunderblight, stun and paralysis verified")
+    print("Vita variant 11 and GU em057_11 hunter launch, hit history, thunderblight, stun and paralysis verified")

@@ -30,7 +30,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 复制 [em143.toml](examples/em143.toml)，按[公共配置](../monster-port/README.md)填写 `source`、`target` 和可选 `target_variant`。`source = "em146_b"` 自动定位 `emmodel/em146_b.pac`。
 
 - `--output` 指定主实体 ARC。附属实体按目标名写入同一目录。每份 ARC 都有独立的 `*.bindings.rs`，声明 `SPECIES` 和 `RESOURCES`。打包时主实体写入 `target/assets/bindings.rs`，其他角色写入 `target/assets/bindings.<角色名>.rs`。
-- 在 [port.toml](../../plugins/em108-howling-zinogre/port.toml) 的 `[combat]` 或 `[entities.<角色名>.combat]` 指定源 EMD 等级和可选基础体力。此时自动提取根位移，并使用 GU 空区域表，保留单区地图的巡逻回退。只导出模型和动作时可省略 `[combat]`。两种模式都无需 `quest.json`。
+- 在 [port.toml](../../plugins/em057_11-howling-zinogre/port.toml) 的 `[combat]` 或 `[entities.<角色名>.combat]` 指定源 EMD 等级和可选基础体力。此时自动提取根位移，并使用 GU 空区域表，保留单区地图的巡逻回退。只导出模型和动作时可省略 `[combat]`。两种模式都无需 `quest.json`。
 - [剥取清单](docs/rewards.md)只配置次数和物品。转换器按骨架和权重查找独立的尾部对象。姿态、动作、粒子和声音规则见[行为与战斗](docs/behavior.md)。需要 Vita 动作跟踪的插件使用可导入 Unicorn 2 的 Python。
 
 ## 验证转换结果

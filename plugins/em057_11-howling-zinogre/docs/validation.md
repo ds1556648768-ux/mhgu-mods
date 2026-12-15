@@ -7,9 +7,9 @@
 先按[构建与使用](../README.md#构建与使用)生成运行时、古迹与怪物插件。以下命令从仓库根目录执行。[本地输入](../../../docs/build.md#本地输入和构建)列出各解码文件的来源。
 
 ```sh
-base=plugins/em108-howling-zinogre/dist/em108-howling-zinogre/romfs/nativeNX
-export EM108_PLUGIN="$base/plugins/em108_howling_zinogre.nro"
-export EM108_ARC="$base/arc/enemy/em057_11.arc"
+base=plugins/em057_11-howling-zinogre/dist/em057_11-howling-zinogre/romfs/nativeNX
+export EM057_11_PLUGIN="$base/plugins/em057_11_howling_zinogre.nro"
+export EM057_11_ARC="$base/arc/enemy/em057_11.arc"
 export MHGU_SDK_NRO=plugins/mhgu-sdk-runtime/dist/mhgu-sdk/romfs/nativeNX/plugins/mhgu-sdk.nro
 ```
 
@@ -18,12 +18,12 @@ export MHGU_SDK_NRO=plugins/mhgu-sdk-runtime/dist/mhgu-sdk/romfs/nativeNX/plugin
 完成打包后，在可导入 Unicorn 2 的环境运行。音轨对照使用解码后的 `mhfdat.bin` 和本次 Forge 构建的 `bindings.rs`。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_motion_audio.py "$MHFZ_DECODED_DAT" plugins/em108-howling-zinogre/target/assets/bindings.rs
-python3 plugins/em108-howling-zinogre/tests/verify_identity.py "$MHGU_ROMFS"
-python3 plugins/em108-howling-zinogre/tests/verify_hunt.py "$MHGU_ROMFS" "$MHFZ_DECODED_EMD"
-python3 plugins/em108-howling-zinogre/tests/verify_quest_icon.py
-python3 plugins/em108-howling-zinogre/tests/verify_notes.py
-python3 plugins/em108-howling-zinogre/tests/verify_selection.py "$MHFZ_DECODED_EMD"
+python3 plugins/em057_11-howling-zinogre/tests/verify_motion_audio.py "$MHFZ_DECODED_DAT" plugins/em057_11-howling-zinogre/target/assets/bindings.rs
+python3 plugins/em057_11-howling-zinogre/tests/verify_identity.py "$MHGU_ROMFS"
+python3 plugins/em057_11-howling-zinogre/tests/verify_hunt.py "$MHGU_ROMFS" "$MHFZ_DECODED_EMD"
+python3 plugins/em057_11-howling-zinogre/tests/verify_quest_icon.py
+python3 plugins/em057_11-howling-zinogre/tests/verify_notes.py
+python3 plugins/em057_11-howling-zinogre/tests/verify_selection.py "$MHFZ_DECODED_EMD"
 ```
 
 `verify_notes.py` 验证首次讨伐、翻页、图标、记录及角色切换。感知用例由 `verify_identity.py` 调用，怪物耐性由 `verify_hunt.py` 调用。双猎人回放检查开场远处识别、背后 1001 与 1000 的边界、计时过期、离区、随从猫保留及再次接战时仅补一次仇恨。
@@ -44,21 +44,21 @@ GU 成品回放可用 `verify_identity.py "$MHGU_ROMFS" --selection-only` 单独
 
 `verify_thunderbugs.py` 核对 151 生成当刻的实际球心、156 和 164 的三组轨迹、193 两个入口各 12 批的数量与方向，以及旧动作在换区后不会继续发射。音效请求按基础库和 plus 库分别记录。`verify_callbacks.py` 保留原版 `817333AA` 和 `81733142`，直接检查两个入口的批次和方向。
 
-技能雷光虫的独立回放使用成品 NRO 或 ARM release 的 `.so`、匹配的 ARC 和绑定。它通过公开行为注册表驱动动作，在 GU 猎人碰撞入口检查移动球、雷抗和扣血，并回放地面虫列的间距与延后子粒子。雷球子层另走 GU 的 EFL 加载、UV 更新与绘制参数提交路径，检查四格透边、mip 层数、逐帧采样及每层的绘制提交次数。若绑定就在 ARC 旁，可省略 `--bindings`；`package.py` 会将本次生成的绑定保留在 `plugins/em108-howling-zinogre/target/assets/bindings.rs`。
+技能雷光虫的独立回放使用成品 NRO 或 ARM release 的 `.so`、匹配的 ARC 和绑定。它通过公开行为注册表驱动动作，在 GU 猎人碰撞入口检查移动球、雷抗和扣血，并回放地面虫列的间距与延后子粒子。雷球子层另走 GU 的 EFL 加载、UV 更新与绘制参数提交路径，检查四格透边、mip 层数、逐帧采样及每层的绘制提交次数。若绑定就在 ARC 旁，可省略 `--bindings`；`package.py` 会将本次生成的绑定保留在 `plugins/em057_11-howling-zinogre/target/assets/bindings.rs`。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_thunderbugs.py "$EM108_PLUGIN" "$EM108_ARC" --bindings plugins/em108-howling-zinogre/target/assets/bindings.rs
+python3 plugins/em057_11-howling-zinogre/tests/verify_thunderbugs.py "$EM057_11_PLUGIN" "$EM057_11_ARC" --bindings plugins/em057_11-howling-zinogre/target/assets/bindings.rs
 ```
 
 离体回归使用同次转换生成的 ARC 与同名 `.bindings.rs`，以及匹配的 ARM release 物种插件和 SDK runtime（支持 ELF 或 NRO）。`MHFZ_DECODED_SDT` 指向解码后的原版 `mhfsdt.bin`。回归先执行 Vita 分派、壳体初始化和原生形状函数，再通过 GU 插件公开的更新回调核对 25 次接触。155 的九条胶囊覆盖水平和非零俯仰，另验证了重复采样、跳过完整窗口与 SDK 单独加载时的原生碰撞路径。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_detached.py "$MHFZ_DECODED_EMD" "$MHFZ_DECODED_SDT" "$EM108_PLUGIN" "$EM108_ARC" --sdk "$MHGU_SDK_NRO" --bindings plugins/em108-howling-zinogre/target/assets/bindings.rs
+python3 plugins/em057_11-howling-zinogre/tests/verify_detached.py "$MHFZ_DECODED_EMD" "$MHFZ_DECODED_SDT" "$EM057_11_PLUGIN" "$EM057_11_ARC" --sdk "$MHGU_SDK_NRO" --bindings plugins/em057_11-howling-zinogre/target/assets/bindings.rs
 ```
 
 ### 身体攻击、雷击与伤害
 
-单独运行 `python3 plugins/em108-howling-zinogre/tests/verify_body_callbacks.py` 可从本地 Vita ELF 回放[31 个身体窗口](combat.md#已接入的身体攻击)、两个 b 包空槽回调及 128/149 的落点调用，输出开始帧和原生持续时间。
+单独运行 `python3 plugins/em057_11-howling-zinogre/tests/verify_body_callbacks.py` 可从本地 Vita ELF 回放[31 个身体窗口](combat.md#已接入的身体攻击)、两个 b 包空槽回调及 128/149 的落点调用，输出开始帧和原生持续时间。
 
 [成品身份回放](../tests/verify_identity.py)还使用同次 Forge 构建的带符号 ELF 和生成绑定，核对 GU 的开放帧、持续时间（含首刻扣减后的活跃帧数与 `(now - sample) / clip_speed` 补偿）、场景时钟通道（`7DC2C a4=5`）、动作倍速（`B0870`）、`177` 前置 `1:0` 转向、属性、防御与击退字段（`HDE +8/+9/+11`）、`POUNCE_WAVE` 短震反应 `18`、形状组、断尾条件和关闭。回放还在模式 8 窗口内实际切换 GU 动作，核对骨骼移动、同一猎人的命中记录、满 64 槽时的碰撞和 `16919C` 场景时钟到期。
 
@@ -80,19 +80,19 @@ python3 plugins/em108-howling-zinogre/tests/verify_detached.py "$MHFZ_DECODED_EM
 
 ## 部位与断尾
 
-`EM146_FMOD` 指向解包后的 `em146_b.pac` 成员 `0 → 0`。`EM108_PREVIOUS_ARC` 指向单独保存的旧版 ARC，供断尾回放对照。
+`EM146_FMOD` 指向解包后的 `em146_b.pac` 成员 `0 → 0`。`EM057_11_PREVIOUS_ARC` 指向单独保存的旧版 ARC，供断尾回放对照。
 
 离线回放直接执行两作的 ARM 程序，输入解码后的 `mhfemd.bin` 和上述 FMOD 成员。它在倍率 1 下逐点跨越耐久边界，核对原版登记、GU 剩余耐久、GU 绘制掩码及对应网格。断尾回放还检查 111 在重复和跳帧采样下仅按序提交 15 条基础音效。回放覆盖所有 40 个本体绘制项，含断面与尾尖互换，并以同一初始随机数对照原版眼睑计时、暂停和跨刻采样。
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_breaks.py \
-  "$EM108_PLUGIN" "$EM108_ARC" "$MHFZ_DECODED_EMD" "$EM146_FMOD"
+python3 plugins/em057_11-howling-zinogre/tests/verify_breaks.py \
+  "$EM057_11_PLUGIN" "$EM057_11_ARC" "$MHFZ_DECODED_EMD" "$EM146_FMOD"
 ```
 
 ```sh
-python3 plugins/em108-howling-zinogre/tests/verify_tail.py \
-  --arc "$EM108_ARC" --plugin "$EM108_PLUGIN" --sdk "$MHGU_SDK_NRO" \
-  --baseline "$EM108_PREVIOUS_ARC"
+python3 plugins/em057_11-howling-zinogre/tests/verify_tail.py \
+  --arc "$EM057_11_ARC" --plugin "$EM057_11_PLUGIN" --sdk "$MHGU_SDK_NRO" \
+  --baseline "$EM057_11_PREVIOUS_ARC"
 ```
 
 ## 常驻背光
@@ -107,12 +107,12 @@ python3 plugins/em108-howling-zinogre/tests/verify_tail.py \
 
 | 日志关键词 | 能确认的事实 |
 | --- | --- |
-| `em108 created`、`em108 active` | 出场槽与区域，首次更新的坐标、模型绑定、三轴缩放和体力 |
-| `em108 entry hunter`、`em108 thunderbugs` | 触发开场的猎人，GU 接受的首批虫群粒子数 |
-| `em108 motion`、`em108 frame=` | 前 32 次换片的朝向和双方坐标。第 1、60、180 个有效模拟帧的动作、EMC 状态、片段和采样，区分静止和待机 |
-| `em108 detected hunters`、`em108 combat macro` | 首次进入战斗子脚本前的发现掩码变化与首次战斗调用 |
+| `em057_11 created`、`em057_11 active` | 出场槽与区域，首次更新的坐标、模型绑定、三轴缩放和体力 |
+| `em057_11 entry hunter`、`em057_11 thunderbugs` | 触发开场的猎人，GU 接受的首批虫群粒子数 |
+| `em057_11 motion`、`em057_11 frame=` | 前 32 次换片的朝向和双方坐标。第 1、60、180 个有效模拟帧的动作、EMC 状态、片段和采样，区分静止和待机 |
+| `em057_11 detected hunters`、`em057_11 combat macro` | 首次进入战斗子脚本前的发现掩码变化与首次战斗调用 |
 
-排查吸收防御后被击飞时，`em108 contact` 记录每只极吼前 64 次进入猎人受击处理的接触，含当前片段、动作采样、猎人动作、GU 回避无敌剩余时间、接触序号、攻击威力、反应编号、来袭方向、猎人朝向和坐标。`em108 burst` 同时记录升空爆点球心和当时的目标坐标，每只极吼最多 44 条。该记录表示进入受击处理，最终扣血与格挡结果还需结合猎人动作核对。
+排查吸收防御后被击飞时，`em057_11 contact` 记录每只极吼前 64 次进入猎人受击处理的接触，含当前片段、动作采样、猎人动作、GU 回避无敌剩余时间、接触序号、攻击威力、反应编号、来袭方向、猎人朝向和坐标。`em057_11 burst` 同时记录升空爆点球心和当时的目标坐标，每只极吼最多 44 条。该记录表示进入受击处理，最终扣血与格挡结果还需结合猎人动作核对。
 
 实机曾记录片段 173 第 58 帧斧吸收防御成功，第 73 帧另一序号的爆点在旧版保护已到期时命中。斩斧插件现在按原版顺序执行成功动作的保护事件，SDT 14 按 `81E1B136` 计入生成时消耗的一刻。离线检查覆盖原版壳体退休、GU 最后一个爆点的寿命及斩斧重叠时的受击资格。
 

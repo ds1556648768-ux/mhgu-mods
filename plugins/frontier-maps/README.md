@@ -25,4 +25,4 @@ python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
 ```
 
-在已构建极吼时再执行[任务与场景回放](../em108-howling-zinogre/docs/validation.md#任务图标与选招)，验证营地交互、地图依赖和[陷阱与爆弹的放置限制](docs/ancient-ruins.md#陷阱与爆弹)。
+在已构建极吼时再执行[任务与场景回放](../em057_11-howling-zinogre/docs/validation.md#任务图标与选招)，验证营地交互、地图依赖和[陷阱与爆弹的放置限制](docs/ancient-ruins.md#陷阱与爆弹)。

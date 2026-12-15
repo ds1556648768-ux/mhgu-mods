@@ -16,7 +16,7 @@
 
 Vita `81F482A4` 将定义号 `0xFFFF` 作为父发射器的循环标记。纯标记组跳过，混合组输出所有绘制层并按最后延迟与原版双帧时钟设置发射间隔。模型键按 `81F4BF40` 和 `81F4ED5E` 的取样时点自动切换。`81F4E4C2` 和 `81F4FF30` 逐键检查本地模型数，源库 1 超出本地范围的编号按原编号查共用 `effect.bin`。共用库也缺少该模型时构建失败。类型 2 成员记录动作、帧、关节与引用的 `bank:selector`（`81F4A8D2`）；同一绘制定义可被多行引用。原生壳体绘制继续由对应的动作回调提交。
 
-插件在 `Extensions::motion_effect_clips` 列出需要的主通道片段，转换器按有符号 MOT 范围和首行索引生成 `motion_effects(clip)`。同帧保持表序，每行带帧号、GU 关节、局部偏移、标志和发射路由。当前支持 `0x00 / 0x01 / 0x02 / 0x03 / 0x08 / 0x09 / 0x12 / 0x29 / 0xC1 / 0xC9`。[极吼雷狼龙的动作电光](../../../plugins/em108-howling-zinogre/docs/presentation.md#动作电光与放电)按表区分跟随关节、地面点和沿关节方向发射的世界坐标。关节、路由缺失，或指定片段出现未知标志时构建失败。未指定片段时保留原有目录，不生成动作事件。见[霸种冥雷龙的挂点和爆破](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作挂点和普通爆破)和[红莲狮子的动作特效](../../../plugins/em111-voljang/docs/research.md#6-粒子音效与转换器适配)。
+插件在 `Extensions::motion_effect_clips` 列出需要的主通道片段，转换器按有符号 MOT 范围和首行索引生成 `motion_effects(clip)`。同帧保持表序，每行带帧号、GU 关节、局部偏移、标志和发射路由。当前支持 `0x00 / 0x01 / 0x02 / 0x03 / 0x08 / 0x09 / 0x12 / 0x29 / 0xC1 / 0xC9`。[极吼雷狼龙的动作电光](../../../plugins/em057_11-howling-zinogre/docs/presentation.md#动作电光与放电)按表区分跟随关节、地面点和沿关节方向发射的世界坐标。关节、路由缺失，或指定片段出现未知标志时构建失败。未指定片段时保留原有目录，不生成动作事件。见[霸种冥雷龙的挂点和爆破](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作挂点和普通爆破)和[红莲狮子的动作特效](../../../plugins/em111-voljang/docs/research.md#6-粒子音效与转换器适配)。
 
 本地网格和共用网格都按 FMOD 的颜色来源、光照模式、运行时染色、雾和寻址状态[直接生成粒子材质](../../mhfz-resource/README.md#粒子转换与换模验证)。分格图和烘焙图集保留对应网格的颜色，边境自发光常量为零。宽定义每刻按倍率轨推进速度、角速度和缩放增量，随机偏差在出生后保持。物种插件的 `single_pass_fallback` 只限制缺少场景深度图时的绘制次数，保留源阈值。形状、姿态和材质要在相同镜头距离与动作帧下比较。
 
@@ -51,4 +51,4 @@ Vita `81F482A4` 将定义号 `0xFFFF` 作为父发射器的循环标记。纯标
 
 Vita `81D93B1C` 将音轨挂点传给 `816A1844`，后者按 384 字节步长读取运行时姿势。挂点可能超出 PAC 的 FSKL 范围。例如 `em104`、`em112` 均只有 0–46 号骨骼，片段 37、38、122 请求挂点 58，`em104` 的片段 125 还请求挂点 60。独立导出时保留请求号、帧和顺序，报告缺失挂点并写入 `u16::MAX`，使 [`play_monster_event`](../../../crates/mhfz-sdk/src/sound.rs) 按怪物位置播放。此位置是近似值。物种插件构建仍要求挂点可解析。
 
-[极吼的音库与动作回调](../../../plugins/em108-howling-zinogre/docs/presentation.md#音效) · [霸种的变种选库与觉醒分支](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作音轨)
+[极吼的音库与动作回调](../../../plugins/em057_11-howling-zinogre/docs/presentation.md#音效) · [霸种的变种选库与觉醒分支](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作音轨)

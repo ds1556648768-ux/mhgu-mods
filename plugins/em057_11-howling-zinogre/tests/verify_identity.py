@@ -19,11 +19,11 @@ from gu_replay import MANAGER, PLAYER, QUEST, SDK_NRO, StrictGame as Game
 from verify_species_variants import check_inherited_points
 
 HOWLING = (11 << 8) | 57
-MOD = Path(__file__).resolve().parents[1] / "dist/em108-howling-zinogre/romfs/nativeNX"
+MOD = Path(__file__).resolve().parents[1] / "dist/em057_11-howling-zinogre/romfs/nativeNX"
 MAP = ROOT / "plugins/frontier-maps/dist/frontier-maps/romfs/nativeNX"
 MAP_PLUGIN = MAP / "plugins/frontier_maps.nro"
 ENEMY = MOD / "arc/enemy/em057_11.arc"
-PLUGIN = MOD / "plugins/em108_howling_zinogre.nro"
+PLUGIN = MOD / "plugins/em057_11_howling_zinogre.nro"
 QUEST_MANIFEST = MOD / "table/quest/howling_zinogre.json"
 
 
@@ -2960,7 +2960,7 @@ def check_custom(g, service):
             ),
         )
 
-    assert reg_custom(111, 2, 10145, path, 1) == 1  # em108 owns code 10146 (tile 10145)
+    assert reg_custom(111, 2, 10145, path, 1) == 1  # em057_11 owns code 10146 (tile 10145)
     assert reg_custom(111, 2, 33, path, 1) == 2   # private tile requires >= 196
     assert reg_custom(111, 1, 196, 0, 1) == 2     # GU atlas tile requires < 196
     assert reg_custom(HOWLING, 1, 33, 0, 1) == 1
@@ -3120,7 +3120,7 @@ def check_custom(g, service):
         (zlib.crc32(path.encode()) ^ 0xFFFFFFFF, kind) for _, path, kind in hashes
     ], requests
     assert bound == [(receiver, b"MOD\0"), (receiver, b"LMT\0")], bound
-    # GU marks the loader complete at +6. Start a fresh load for em108.
+    # GU marks the loader complete at +6. Start a fresh load for em057_11.
     g.cpu.mem_write(loader + 4, struct.pack("<HB", HOWLING, 0))
     received = {}
 
@@ -3391,7 +3391,7 @@ def check(reverse, quest, native, *, selection_only=False):
     callback = g.alloc(4)
     calls = []
     g.stub(callback, lambda ctx, *_: calls.append(ctx))
-    assert 0x6FB14 in g.hooks  # em108 registers a per-spawn initializer
+    assert 0x6FB14 in g.hooks  # em057_11 registers a per-spawn initializer
     assert reg_native(109, 57, callback) == 0
     assert reg_native(109, 57, callback) == 0
     assert reg_native(109, 57, 0) == 1

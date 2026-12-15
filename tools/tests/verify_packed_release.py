@@ -217,7 +217,7 @@ def verify_payloads(
     monster_files = set()
     if include_howling_zinogre:
         source = PLUGINS / HOWLING_ZINOGRE / "dist" / HOWLING_ZINOGRE / native
-        files = {"plugins/em108_howling_zinogre.nro", "arc/enemy/em057_11.arc",
+        files = {"plugins/em057_11_howling_zinogre.nro", "arc/enemy/em057_11.arc",
                  "GUI/frontier/species/em057_11.tex",
                  "enemy/em057_11/main.emc",
                  "table/quest/howling_zinogre.json",

@@ -16,7 +16,7 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 
 REPO = Path(__file__).resolve().parents[3]
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
+sys.path.insert(0, str(REPO / "plugins/em057_11-howling-zinogre/tests"))
 from verify_identity import (
     Game, QUEST, SDK_NRO, boot, create, decode, load_attack_shapes, load_defense,
     verify_contact_and_recognition, verify_rewards, initialize_ailments,

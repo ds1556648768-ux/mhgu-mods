@@ -821,7 +821,7 @@ def check(plugin, arc, sdk, bindings):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plugin", type=Path, help="ARM release .so or packaged content NRO")
-    parser.add_argument("arc", type=Path, help="converted em108 ARC")
+    parser.add_argument("arc", type=Path, help="converted em057_11 ARC")
     parser.add_argument("--sdk", type=Path, default=SDK_NRO)
     parser.add_argument("--bindings", type=Path, help="matching generated Rust bindings (defaults to the ARC sidecar)")
     args = parser.parse_args()

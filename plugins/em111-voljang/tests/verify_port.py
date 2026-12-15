@@ -14,7 +14,7 @@ from verify_vita import verify as replay_vita
 
 REPO = Path(__file__).resolve().parents[3]
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "plugins/em108-howling-zinogre/tests"))
+sys.path.insert(0, str(REPO / "plugins/em057_11-howling-zinogre/tests"))
 sys.path.insert(0, str(REPO / "plugins/em110-supremacy-doragyurosu/tests"))
 sys.path.insert(0, str(REPO / "tools/tests"))
 

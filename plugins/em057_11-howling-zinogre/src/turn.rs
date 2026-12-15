@@ -399,7 +399,7 @@ fn bugs(ctx: &mut MonsterContext<'_>) {
             });
             if ctx.in_active_area() && !s.logged_bugs {
                 forge::log::prelude::info!(
-                    "em108 thunderbugs bank=1231 selector=13 accepted={units}"
+                    "em057_11 thunderbugs bank=1231 selector=13 accepted={units}"
                 );
                 s.logged_bugs = true;
             }
@@ -584,7 +584,7 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
                     })
                     .unwrap_or_else(|| {
                         forge::log::prelude::warn!(
-                            "em108 opening floor_at missed; falling back to trigger y={}",
+                            "em057_11 opening floor_at missed; falling back to trigger y={}",
                             p[1] as i32
                         );
                         [trigger[0], p[1], trigger[2]]
@@ -603,7 +603,7 @@ pub(super) fn opening(ctx: &mut MonsterContext<'_>) {
                     },
                 );
                 forge::log::prelude::info!(
-                    "em108 entry hunter={slot} start={:?}",
+                    "em057_11 entry hunter={slot} start={:?}",
                     start.map(|v| v as i32)
                 );
             }

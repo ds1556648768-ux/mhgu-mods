@@ -78,7 +78,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
     required_species = targets if len(targets) > 1 else species
     source = source_species(primary.profile["source"])
     plugin = root.name.replace("-", "_")
-    name = plugin.split("_", 1)[1]
+    name = root.name.split("-", 1)[1].replace("-", "_")
     romfs, dat, vita = (path.resolve() for path in (args.romfs, args.dat, args.vita))
     env = dict(os.environ, MHFZ_PYTHON=args.python)
     env.pop("RUSTUP_TOOLCHAIN", None)

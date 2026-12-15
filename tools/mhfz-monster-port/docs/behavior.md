@@ -16,7 +16,7 @@
 
 ## 战斗资源
 
-在 `port.toml` 中按实体选择战斗数据，主实体使用 `[combat]`，附属实体使用 `[entities.<角色名>.combat]`。必填的 `rank` 取原版任务的 EMD 等级（0–11），用于肉质、部位耐久和耐性。`base_hp` 可按 GU 任务平衡覆盖基础体力，省略时使用 EMD 原值。任务 EXT 选取的倍率仍由 GU 的 NAN 表结算。只转换模型和动作时可以省略此段。以[极吼雷狼龙](../../../plugins/em108-howling-zinogre/port.toml)为例，所有任务共用这份战斗资源。
+在 `port.toml` 中按实体选择战斗数据，主实体使用 `[combat]`，附属实体使用 `[entities.<角色名>.combat]`。必填的 `rank` 取原版任务的 EMD 等级（0–11），用于肉质、部位耐久和耐性。`base_hp` 可按 GU 任务平衡覆盖基础体力，省略时使用 EMD 原值。任务 EXT 选取的倍率仍由 GU 的 NAN 表结算。只转换模型和动作时可以省略此段。以[极吼雷狼龙](../../../plugins/em057_11-howling-zinogre/port.toml)为例，所有任务共用这份战斗资源。
 
 ```toml
 [combat]
@@ -55,6 +55,6 @@ Vita `8168D472` 从 `mhfemd.bin` 的 `root[2]` 按物种号取 52 字节公共�
 
 ## 选表示例
 
-- [极吼的 EMD 和前置动作](../../../plugins/em108-howling-zinogre/docs/behavior.md)
+- [极吼的 EMD 和前置动作](../../../plugins/em057_11-howling-zinogre/docs/behavior.md)
 - [霸种的变种描述符与旧式攻击表](../../../plugins/em110-supremacy-doragyurosu/docs/research.md)
 - [红莲狮子的 8 桶选招与壳体链](../../../plugins/em111-voljang/docs/research.md)

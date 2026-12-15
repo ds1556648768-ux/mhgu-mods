@@ -22,7 +22,7 @@
 
 [物种配置](port.toml) · [任务与主报酬](quest.json) · [部位破坏报酬](rewards.json) · [剥取](gathering.json) · [插件入口](src/lib.rs)
 
-源物种 146 的变种 11 在 GU 注册为 `em057_11`（`0x0B39`），使用公共大型怪底座和独立资源。目录名 `em108` 沿用旧称。任务使用地图 70，沿用天廻龙模板的开放条件和补给。下位、上位分组为 `[0, 0, 0]`，G 位为 `[0, 0, 1]`。三档均无支线目标，主报酬与[剥取](#任务结算物品)使用 GU 普通雷狼龙素材。
+源物种 146 的变种 11 在 GU 注册为 `em057_11`（`0x0B39`），使用公共大型怪底座和独立资源。任务使用地图 70，沿用天廻龙模板的开放条件和补给。下位、上位分组为 `[0, 0, 0]`，G 位为 `[0, 0, 1]`。三档均无支线目标，主报酬与[剥取](#任务结算物品)使用 GU 普通雷狼龙素材。
 
 | 位阶 | 极吼任务 ID | 天廻龙模板 | GU 主怪强度三项原始档值（模板 → 极吼） |
 | --- | --- | --- | --- |
@@ -36,19 +36,19 @@
 
 ## 构建与使用
 
-古迹的出生登记使用地图巡逻路线。升级时同时替换 `em108_howling_zinogre.nro` 和 `em057_11.arc`，使区域槽、空区域表和首次仇恨距离表配套。
+从旧版升级时，先移出旧的极吼插件，避免重复登记同一物种。古迹的出生登记使用地图巡逻路线。升级时同时替换 `em057_11_howling_zinogre.nro` 和 `em057_11.arc`，使区域槽、空区域表和首次仇恨距离表配套。
 
-联机时所有玩家都要同步更新 `mhgu-sdk.nro` 和 `em108_howling_zinogre.nro`。主控同步出场倒计时、蓄雷决定、特殊肉质状态和换位落点，客机据此播放动作并生成对应的近身攻击、雷光虫和落雷判定。
+联机时所有玩家都要同步更新 `mhgu-sdk.nro` 和 `em057_11_howling_zinogre.nro`。主控同步出场倒计时、蓄雷决定、特殊肉质状态和换位落点，客机据此播放动作并生成对应的近身攻击、雷光虫和落雷判定。
 
 先按[环境准备](../../docs/build.md#本地输入和构建)设置变量。动作跟踪需要 Unicorn 2，可用 `--python` 指定解释器。下面的命令准备完整任务环境。单独更新极吼时，只需执行最后一条。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py
 python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
-python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+python3 plugins/em057_11-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 ```
 
-将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`、`plugins/frontier-maps/dist/frontier-maps/` 和 `plugins/em108-howling-zinogre/dist/em108-howling-zinogre/` 作为三个模组启用。任务分组通过 SDK 追加到 `rQuestGroup`。
+将 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`、`plugins/frontier-maps/dist/frontier-maps/` 和 `plugins/em057_11-howling-zinogre/dist/em057_11-howling-zinogre/` 作为三个模组启用。任务分组通过 SDK 追加到 `rQuestGroup`。
 
 [合包](../../docs/build.md#整合包与归档)时，`--include-howling-zinogre` 只加入极吼和任务。需要随包提供古迹时，同时指定 `--include-frontier-maps`。运行[任务与场景回放](docs/validation.md#任务图标与选招)前需备好地图成品。
 

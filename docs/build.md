@@ -90,7 +90,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/accel-axe/package.py
   python3 plugins/mhgu-utilities/package.py
   python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
-  python3 plugins/em108-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
+  python3 plugins/em057_11-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em111-voljang/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"

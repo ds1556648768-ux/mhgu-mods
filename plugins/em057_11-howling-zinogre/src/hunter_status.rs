@@ -3,7 +3,7 @@ use mhgu_sdk::monster::{context::MonsterContext, hit::HunterHit};
 
 pub(super) extern "C" fn on_hunter_hit(ctx: &MonsterContext<'_>, hit: &mut HunterHit<'_>) {
     crate::lightning::trace_contact(ctx, hit);
-    // SDT 14 is em108's only GU 24. Vita's airborne reaction table
+    // SDT 14 is em057_11's only GU 24. Vita's airborne reaction table
     // (81746C66) reduces 151 to 2. Change only this hunter's record.
     if hit.reaction() == 24 && hit.is_hunter_airborne() {
         hit.set_reaction(2);
@@ -20,7 +20,7 @@ pub(super) extern "C" fn on_hunter_hit(ctx: &MonsterContext<'_>, hit: &mut Hunte
         }
     }
     if hit.thunder() > 0 {
-        // E173C(equipment + 4, 24). An eligible em108 thunder hit always
+        // E173C(equipment + 4, 24). An eligible em057_11 thunder hit always
         // has a GU request throughout Frontier's narrower resistance band.
         let resist = hit.thunder_resist();
         hit.set_thunder(match (active, resist) {

@@ -10,10 +10,10 @@
 
 FMOD 的 `SRC_ALPHA / INV_SRC_ALPHA`、`SRC_ALPHA / ONE` 和 `ONE / SRC_ALPHA` 都依赖源 Alpha。贴图存在低于 255 的 Alpha 时选用 `FAlbedoMap` 和 `FTransparencyAlpha`，在半透明通道保留透明度，开启深度测试并关闭深度写入。独立 CLI 和插件生成的各阶段材质都按实际引用的贴图判断。见[霸种翼膜](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#身体材质与部位显隐)。
 
-物种插件还可用 `Plan::opacity` 为指定对象的局部槽提供线性循环曲线，写入对应材质的 `CBMaterial` 漫反射 Alpha。共用材质的槽必须使用相同的混合状态和曲线。未指定曲线时保持静态。见[极吼常驻背光](../../../plugins/em108-howling-zinogre/docs/presentation.md#常驻背光)。
+物种插件还可用 `Plan::opacity` 为指定对象的局部槽提供线性循环曲线，写入对应材质的 `CBMaterial` 漫反射 Alpha。共用材质的槽必须使用相同的混合状态和曲线。未指定曲线时保持静态。见[极吼常驻背光](../../../plugins/em057_11-howling-zinogre/docs/presentation.md#常驻背光)。
 
 - [显隐表读取和绘制组生成](../src/appearance.rs)按 `816B7778` 和 `81D92E74` 遍历当前模型的有效槽位。插件用 `Source::table` 读每张表，把回调的选表条件转为 `Plan::visibility`，通过 `Plan::textures` 选择阶段贴图。共享同一张图的阶段合并成一次绘制，独立显隐的材质分配连续的 GU 绘制组。
-- [极吼构建入口](../../../plugins/em108-howling-zinogre/assets/src/appearance.rs)选择满电、眼睑、头角、前爪和断尾表，另按部位回调指定的地址和条数调用 `Source::break_rows`。插件在运行时分别处理破坏登记和外观。
+- [极吼构建入口](../../../plugins/em057_11-howling-zinogre/assets/src/appearance.rs)选择满电、眼睑、头角、前爪和断尾表，另按部位回调指定的地址和条数调用 `Source::break_rows`。插件在运行时分别处理破坏登记和外观。
 - [霸种构建入口](../../../plugins/em110-supremacy-doragyurosu/assets/src/appearance.rs)按物种回调选择成对的破坏显隐表、阶段图和起身后的叠加层。详见[源表与绘制回放](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#身体材质与部位显隐)。
 
 ## 动作通道与空槽
@@ -46,4 +46,4 @@ cargo test --release --manifest-path tools/mhfz-monster-port/Cargo.toml --test s
 
 霸种冥雷龙的源动画通道及特殊轨道布局见[移植调查](../../../plugins/em110-supremacy-doragyurosu/docs/research.md#动作包与转换状态)。
 
-本体材质以 GU `weapon/w00/005.arc` 为模板。粒子转换从 `player/quest/w00.arc` 读取 PEL 记录和 EFL 布局，[粒子材质](presentation.md#粒子与原生回调)按源网格独立生成。源模型包含反源色层时还读取原版场景包 `m02d/a00.arc` 中的无光照材质模板。材质名与纹理引用在资源转换时生成，EMC 表随物种行为入口生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。极吼的攻击和充电回调见[插件源代码](../../../plugins/em108-howling-zinogre/src/combat.rs)。极吼构建入口为回调导出任务变种 `SOURCE_VARIANT` 和初始充电等级 `INITIAL_CHARGE`。
+本体材质以 GU `weapon/w00/005.arc` 为模板。粒子转换从 `player/quest/w00.arc` 读取 PEL 记录和 EFL 布局，[粒子材质](presentation.md#粒子与原生回调)按源网格独立生成。源模型包含反源色层时还读取原版场景包 `m02d/a00.arc` 中的无光照材质模板。材质名与纹理引用在资源转换时生成，EMC 表随物种行为入口生成。绑定仅登记产物中的资源槽。攻击绑定包含生成的 HDE 行号和持续逻辑刻数。物种插件按原版动作回调决定开启的 MOT 帧和派生条件。极吼的攻击和充电回调见[插件源代码](../../../plugins/em057_11-howling-zinogre/src/combat.rs)。极吼构建入口为回调导出任务变种 `SOURCE_VARIANT` 和初始充电等级 `INITIAL_CHARGE`。

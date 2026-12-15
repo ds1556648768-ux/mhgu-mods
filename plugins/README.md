@@ -38,7 +38,7 @@
 
 | 插件 | 原始资源 | GU 登记 | 入口 |
 | --- | --- | --- | --- |
-| [极吼雷狼龙](em108-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em108-howling-zinogre/docs/behavior.md) · [攻击](em108-howling-zinogre/docs/combat.md) · [验收](em108-howling-zinogre/docs/validation.md) |
+| [极吼雷狼龙](em057_11-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em057_11-howling-zinogre/docs/behavior.md) · [攻击](em057_11-howling-zinogre/docs/combat.md) · [验收](em057_11-howling-zinogre/docs/validation.md) |
 | [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
 | [红莲狮子](em111-voljang/README.md) | 158，变种 0，`em158.pac` | `em111_00`，`0x006F` | [原版调查](em111-voljang/docs/research.md) · [验收](em111-voljang/README.md#验证) |
 | [蛇王龙](em090-dalamadur/README.md) | MH4U `em024` + `em083` | `em090_00` (`0x005A`) + `em091_00` (`0x005B`) | [原版调查](em090-dalamadur/docs/research.md) · [验收](em090-dalamadur/docs/validation.md) |

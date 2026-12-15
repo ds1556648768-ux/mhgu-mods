@@ -424,7 +424,7 @@ fn native_draws_are_only_added_by_the_plugin() -> Result<()> {
 #[test]
 #[ignore = "requires MHFZ_DAT, MHGU_ROMFS, Python with Unicorn and the packaged Howling plugin"]
 fn moving_shell_playback_is_bound_only_by_the_plugin() -> Result<()> {
-    let (bindings, standard, packaged) = compare("em108-howling-zinogre", "em057_11")?;
+    let (bindings, standard, packaged) = compare("em057_11-howling-zinogre", "em057_11")?;
     assert!(!bindings.contains("FLYING_BUG_PARTICLES") && !bindings.contains("SCATTER_FLIGHTS"));
     assert_eq!(bindings.matches("pub const CHILD_").count(), 7);
     assert!(!bindings.contains("CHILD_1231_26:")); // Three controllers.

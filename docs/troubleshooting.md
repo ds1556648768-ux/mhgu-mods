@@ -86,7 +86,7 @@
 
 普通举盾受击与无注册情况仍走 GU。用[大剑回放](../plugins/great-sword-extreme/tests/verify_style.py)、[太刀回放](../plugins/long-sword-extreme/tests/verify_fidelity.py)、[斩斧回放](../plugins/switch-axe-extreme/tests/verify_port.py)与[铳枪成品回放](../plugins/gunlance-extreme/tests/verify_port.py)检查 GP 与普通格挡。
 
-GP 成功后被击飞时，沿 GU `16B15C` 检查后续接触的序号和猎人 `+11072` 的保护余量。大剑精准防御、太刀化解和斩斧吸收先消费格挡结果，再按各自成功动作的入场事件写保护。FZ `81816422` 在检查派生前执行，切招后由下一次武器更新写入成功保护。极吼升空爆点每颗各有序号，壳体生成后当刻即扣一次寿命。对照[极吼接触日志和回放](../plugins/em108-howling-zinogre/docs/validation.md#离线验证)与[斩斧回放](../plugins/switch-axe-extreme/tests/verify_port.py)可检查爆点是否仍有效、猎人当时是否受保护。
+GP 成功后被击飞时，沿 GU `16B15C` 检查后续接触的序号和猎人 `+11072` 的保护余量。大剑精准防御、太刀化解和斩斧吸收先消费格挡结果，再按各自成功动作的入场事件写保护。FZ `81816422` 在检查派生前执行，切招后由下一次武器更新写入成功保护。极吼升空爆点每颗各有序号，壳体生成后当刻即扣一次寿命。对照[极吼接触日志和回放](../plugins/em057_11-howling-zinogre/docs/validation.md#离线验证)与[斩斧回放](../plugins/switch-axe-extreme/tests/verify_port.py)可检查爆点是否仍有效、猎人当时是否受保护。
 
 在任务初始化 `29B7D4` 后检查三组私有 LMT 是否绑定到空闲槽 8–15。缺片或槽满时，私有请求应返回 `0xffff`，由 `954640` 拒绝播放，地面招式调用 `2B6E5C`，空中交给 GU 下落。以私有请求 `0x10579` 为例，经原生 `27C6A0` 会误落入第 5 库第 169 槽。公共动作和狩技继续使用原生编号。见[双武器回放](../plugins/mhgu-sdk-runtime/tests/verify_expanded_motion.py)。
 
@@ -112,9 +112,9 @@ GP 成功后被击飞时，沿 GU `16B15C` 检查后续接触的序号和猎人 
 | 动作有音轨但部分音效无声 | 对每条可播放音轨核对成品 SRQR 请求、SBKR 音区和波形增益，并解码 ADPCM 检查有效信号。铳枪参考音库的 20、28 缺音区，3、12、13 有音区却指向仅 91 个采样的近静音波形。也要分别回放每个发射方向和动作阶段。全弹由原版状态函数提交声音，GU w09 炮弹的 FUP 音轨为空。见[铳枪离线回放](../plugins/gunlance-extreme/tests/verify_port.py)。 |
 | 地面烟尘或水花在场景交界处有硬边，穿过地面时突然被切掉 | 先确认 FZ 源层启用了场景深度淡化，再核对安装的 EFL 是否包含 `FZF` 标记及该层的正阈值（常见 `0.03` 或 `0.01`）。确认模型路径位于 `effect/frontier_<tag>/`，以及风格注册器已加载。主通道有深度图时，每层一次提交。检查 `tDepthMap`、`CBMaterial+28` 及 `DSZTest`。阈值 0.01、0.03、0.05 对应距离 50、150、250。无深度图时再检查回退绘制。见[FZ 模型粒子绘制](../crates/mhfz-sdk/src/effects/model.rs)及[片手粒子离线回放](../plugins/sword-shield-extreme/tests/verify_particles.py)。 |
 | 粒子过亮、过淡或透明度失效 | 分别查贴图和顶点色、粒子 Alpha、MRL 技法、混合状态、重复发射与叠层。核对 MOD 顶点布局和绘制常量，正常粒子使用 `CBPrimEflEmu`，曾误选 `CBTest.fDummyColor`。[共用渲染器](../crates/mhfz-sdk/src/effects/model.rs)保留采样 RGB，固定染色层使用白色。边境 HD 在场景合成后恢复亮度，单独移植粒子着色器的衰减会让龙气等特效偏淡。触发双采样回退时，普通 Alpha 混合要核对两次绘制合成后的覆盖率。先对照源帧与成品颜色，再判断是哪一层失真。[大剑材质检查](../plugins/great-sword-extreme/tests/verify_native_material.py) |
-| 远景电罩泛白或遮掉背景 | 对照同一姿势的近远景，先查模型 35、36、37 的无雾标志及深度写入，再查减法层和透明贴图。运行[极吼绘制回放](../plugins/em108-howling-zinogre/tests/verify_thunderbugs.py)检查提交状态。实机另查地面交界、远景颜色、细纹闪烁及后续场景雾的恢复。 |
+| 远景电罩泛白或遮掉背景 | 对照同一姿势的近远景，先查模型 35、36、37 的无雾标志及深度写入，再查减法层和透明贴图。运行[极吼绘制回放](../plugins/em057_11-howling-zinogre/tests/verify_thunderbugs.py)检查提交状态。实机另查地面交界、远景颜色、细纹闪烁及后续场景雾的恢复。 |
 | 粒子有资源却缺少闪光、换模停在首帧或交界帧过亮 | 对照源父组的全部控制器、子编号、挂点和寿命，验证跨帧发射与回收。换模时核对整数键的倍率、GU 第一次绘制的年龄和上一层的最后一帧，运行[逐帧回放](../tools/tests/verify_frontier_mesh_tracks.py)。 |
-| 极吼出场后背光持续露出三角尖角 | 先查[本体绘制组 14](../plugins/em108-howling-zinogre/docs/presentation.md#常驻背光)。材质 36 即使用了 `BSAddAlpha`，仍须读取贴图 09 的 Alpha。用[成品检查与部位回放](../plugins/em108-howling-zinogre/docs/validation.md#常驻背光)分别核对着色器和材质动画。 |
+| 极吼出场后背光持续露出三角尖角 | 先查[本体绘制组 14](../plugins/em057_11-howling-zinogre/docs/presentation.md#常驻背光)。材质 36 即使用了 `BSAddAlpha`，仍须读取贴图 09 的 Alpha。用[成品检查与部位回放](../plugins/em057_11-howling-zinogre/docs/validation.md#常驻背光)分别核对着色器和材质动画。 |
 | 蓄力边缘发黑或图块可见 | 检查源层的混合方式、透明遮罩、图集 UV 及 mipmap 的跨图块采样。先分清该层的压暗用途、遮罩轮廓和颜色通道。遮罩修正按粒子层处理，辉烈剑及上挑雾气各自核对。 |
 | 某些区发动特效后整屏亮、蓝或地形不可见 | 对照发生前后的模型粒子绘制状态，特别是后续地图雾需要的绑定。注册器在已注册的模型粒子绘制期间保存并恢复 GU 绘制状态。若换区才出现，记录地图区域并检查后续绘制包。见[粒子绘制钩子](../plugins/mhgu-sdk-runtime/src/weapon/style/effect.rs)。 |
 | 刀光反向、拖在原地或与挥刀错帧 | 从源片段的当前帧和下一帧确认是否触发，检查 GU 的混合、回绕和动作变速。定位 FZ 节点、映射后的 GU 节点及发射模式，区分挂点更新和一次性世界坐标取样。复验至少两种猎人朝向。双剑左右刀光分别核对路由和关节，独立光波核对粒子与碰撞的生成位置。见[动作特效游标](../crates/mhfz-sdk/src/effects.rs)及[武器风格移植流程](porting/weapons.md)。 |

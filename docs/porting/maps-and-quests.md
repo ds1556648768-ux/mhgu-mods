@@ -29,7 +29,7 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
 
 | 项目 | 通用服务 | 当前怪物打包器 |
 | --- | --- | --- |
-| 身份与分类 | `quest_id`、`category`、`star`、`prowler` 和三字节 `group` 明确指定柜台位置 | 项目号段、模板和分组见[现有任务](../../plugins/em108-howling-zinogre/quest.json)。避免误继承关键任务分组 |
+| 身份与分类 | `quest_id`、`category`、`star`、`prowler` 和三字节 `group` 明确指定柜台位置 | 项目号段、模板和分组见[现有任务](../../plugins/em057_11-howling-zinogre/quest.json)。避免误继承关键任务分组 |
 | 解锁 | `unlock.kind` 可为 `always`、`mirror` 或 `locked` | 使用 `mirror`，源任务必须存在于 `DIFFICULTY`。当前模板为 10334、10701、11408 |
 | 依赖 | `required_species` 可指定一个或多个物种。`required_map` 使用自定义地图的基础号 | 检查打包物种、图标和地图与实际遭遇一致。默认 GU 场地 16 不填自定义地图依赖 |
 | 图标和文本 | `icons` 按任务图标槽绑定，目标语言文本另写入任务资源 | 当前使用单个源物种的图标。向打包器传入语言标题和主目标，核对各语言 GMD |
@@ -60,4 +60,4 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py
 | 场内实测 | 到达门两侧、边缘、墙面与可破坏物，复核穿透、卡位、相机遮挡和昼夜表现。营地交互可完成 |
 | 结算与重入 | 验证讨伐、放弃、失败、返程再接和多人入场，物品和任务记录无重复或串档 |
 
-参考[极吼任务验收](../../plugins/em108-howling-zinogre/docs/validation.md)跑一条真实遭遇。新增任务换用自己的成品 ID、区域和奖励预期。按[安装流程](../build.md#安装和确认)检查最终文件。
+参考[极吼任务验收](../../plugins/em057_11-howling-zinogre/docs/validation.md)跑一条真实遭遇。新增任务换用自己的成品 ID、区域和奖励预期。按[安装流程](../build.md#安装和确认)检查最终文件。

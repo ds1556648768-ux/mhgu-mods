@@ -318,7 +318,7 @@ def source_windows():
 
 def generated_tables(start=0):
     release = PLUGIN / "target/armv7a-none-eabi/release"
-    lib = release / "libem108_howling_zinogre.so"
+    lib = release / "libem057_11_howling_zinogre.so"
     binding = (PLUGIN / "target/assets/bindings.rs").read_text()
     rows = {name: int(index) for name, index in re.findall(
         r"const ATTACK_(\w+): \(u16, u32\) = \((\d+),", binding)}
@@ -372,7 +372,7 @@ def combat_tick_address(lib):
     symbols = subprocess.check_output(["nm", str(lib)], text=True).splitlines()
     tick, = (
         s for s in symbols
-        if s.split()[1] in ("t", "T") and s.endswith("21em108_howling_zinogre6combat4tick")
+        if s.split()[1] in ("t", "T") and s.endswith("24em057_11_howling_zinogre6combat4tick")
     )
     return 0x5000000 + int(tick.split()[0], 16)
 

@@ -53,7 +53,7 @@ struct State {
 static ACTORS: Shared<[Option<State>; 10]> = Shared::new([const { None }; 10]);
 pub extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
-        "em108 created: set={} area={}",
+        "em057_11 created: set={} area={}",
         ctx.spawn().set_id,
         ctx.character().area()
     );
@@ -172,7 +172,7 @@ pub(super) fn log_motion(ctx: &MonsterContext<'_>, clip: u16) {
     });
     if trace == Some(true) {
         forge::log::prelude::info!(
-            "em108 motion emc={}:{} clip={} yaw={} pos={:?} target={:?}",
+            "em057_11 motion emc={}:{} clip={} yaw={} pos={:?} target={:?}",
             ctx.emc_table(),
             ctx.emc_state(),
             clip,
@@ -196,7 +196,7 @@ pub(super) fn trace_contact(ctx: &MonsterContext<'_>, hit: &mhgu_sdk::monster::h
     let (group, slot) = hit.hunter_action();
     let protection = hit.evade_invulnerability_remaining();
     forge::log::prelude::info!(
-        "em108 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
+        "em057_11 contact clip={clip} sample={} hunter={group}:{slot} evade={protection} serial={} power={} reaction={} incoming_yaw={} hunter_yaw={} hunter_pos={:?}",
         ctx.character().motion_sample(),
         hit.hit_serial(),
         hit.hit_power(),
@@ -417,7 +417,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
                 }) == Some(true)
             {
                 forge::log::prelude::info!(
-                    "em108 burst clip={clip} frame={frame} center={p:?} target={target:?} late={late}",
+                    "em057_11 burst clip={clip} frame={frame} center={p:?} target={target:?} late={late}",
                 );
             }
             if late < 2. {
@@ -573,7 +573,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
         let detected = ctx.detected_hunters();
         if !s.logged_combat_clip && detected != s.detected {
             forge::log::prelude::info!(
-                "em108 detected hunters: {detected:#x} area={}",
+                "em057_11 detected hunters: {detected:#x} area={}",
                 ctx.character().area()
             );
             s.detected = detected;
@@ -582,7 +582,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
             && !s.logged_combat_clip
             && let Some(clip) = clip
         {
-            forge::log::prelude::info!("em108 combat macro={} clip={clip}", ctx.emc_state());
+            forge::log::prelude::info!("em057_11 combat macro={} clip={clip}", ctx.emc_state());
             s.logged_combat_clip = true;
         }
         (
@@ -597,7 +597,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: Option<u16>) {
     if matches!(active_frames, 1 | 60 | 180) {
         let current = ctx.current_action();
         forge::log::prelude::info!(
-            "em108 frame={active_frames} owner={} action={}:{} emc={}:{} clip={clip:?} sample={}",
+            "em057_11 frame={active_frames} owner={} action={}:{} emc={}:{} clip={clip:?} sample={}",
             ctx.locally_owned(),
             current.group,
             current.slot,

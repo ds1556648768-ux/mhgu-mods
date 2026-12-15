@@ -22,7 +22,7 @@ fn packed_selectors_match_pac() -> Result<()> {
     let dat = env::var_os("MHFZ_DAT").context("set MHFZ_DAT to the Frontier dat directory")?;
     let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
     for (plugin, tag, delayed_depth) in [
-        ("em108-howling-zinogre", "em057_11", 0),
+        ("em057_11-howling-zinogre", "em057_11", 0),
         ("em110-supremacy-doragyurosu", "em110_09", 14),
     ] {
         let root = plugins.join(plugin);

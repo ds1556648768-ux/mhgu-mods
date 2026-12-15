@@ -39,7 +39,7 @@ fn start() {
 
 `MonsterEntity::new` 默认只登记物种，行为选择器精确匹配变种。省略的能力不注册。`SpeciesManager` 仍可用于物种查询、狩猎记录和单独登记。`BehaviorRegistry` 保留原生物种扩展、谓词、效果、中间件和运行时替换接口。
 
-边境插件将上例中的 `monster::register` 换为 [mhfz_sdk::monster::register_port](../../mhfz-sdk/src/monster.rs)，由该入口在物种登记成功后启用边境粒子渲染。`EMD_AILMENTS` 仍由边境插件显式选择。参见[单实体示例](../../../plugins/em108-howling-zinogre/src/lib.rs)。
+边境插件将上例中的 `monster::register` 换为 [mhfz_sdk::monster::register_port](../../mhfz-sdk/src/monster.rs)，由该入口在物种登记成功后启用边境粒子渲染。`EMD_AILMENTS` 仍由边境插件显式选择。参见[单实体示例](../../../plugins/em057_11-howling-zinogre/src/lib.rs)。
 
 ### 多实体与清理
 

@@ -94,7 +94,7 @@ unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
 }
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
-        "em108 active: area={} pos={:?} model={} scale={:?} hp={:?}",
+        "em057_11 active: area={} pos={:?} model={} scale={:?} hp={:?}",
         ctx.character().area(),
         ctx.character().position().map(|v| v as i32),
         ctx.character().has_model(),
@@ -201,7 +201,7 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
 
 extern "C" fn bind() {
     if let Err(error) = register_port(&DEFINITION) {
-        forge::log::prelude::error!("em108-howling-zinogre: {error:?}");
+        forge::log::prelude::error!("em057_11-howling-zinogre: {error:?}");
     }
 }
 

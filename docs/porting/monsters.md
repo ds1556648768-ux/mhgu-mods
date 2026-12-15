@@ -23,14 +23,14 @@
 
 - **调查记录**放在新插件 `docs/`。记录源版本、文件成员、函数地址、表索引和单位。区分“存在记录”“某个分支引用”“离线实际请求”和“实机看见”。
 - **目标身份**按[编号约定](../content-ids.md)选未占用的大型怪组合。核对 `target`、`target_variant`、打包物种号、资源名、任务图标和 `required_species`。目录名不参与推断。
-- **选参考实现**。标准 SDT、部位破坏、离体效果参考[极吼](../../plugins/em108-howling-zinogre/README.md)。旧式攻击族、变种专表、觉醒和飞行参考[霸种](../../plugins/em110-supremacy-doragyurosu/docs/research.md)。每一处专用逻辑都要重新找本物种的依据。
+- **选参考实现**。标准 SDT、部位破坏、离体效果参考[极吼](../../plugins/em057_11-howling-zinogre/README.md)。旧式攻击族、变种专表、觉醒和飞行参考[霸种](../../plugins/em110-supremacy-doragyurosu/docs/research.md)。每一处专用逻辑都要重新找本物种的依据。
 
 ## 2. 独立试转换
 
 先按[转换器示例](../../tools/mhfz-monster-port/README.md#转换另一个怪物)跑通已有 PAC，再以 [em143.toml](../../tools/mhfz-monster-port/examples/em143.toml) 为起点填写新插件的 `port.toml`。以下命令中的 `PLUGIN` 指向仓库内的插件目录。试验输出写到临时目录。
 
 ```sh
-export PLUGIN=plugins/em108-howling-zinogre
+export PLUGIN=plugins/em057_11-howling-zinogre
 out="$(mktemp -d)"
 cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
   --profile "$PLUGIN/port.toml" --dat "$MHFZ_DAT" --romfs "$MHGU_ROMFS" \
@@ -86,7 +86,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | 关闭攻击并结束片段时 | 当前角、期望角、根轨偏航、转向上限 | 根运动与程序转向是否叠加 |
 | 下一请求首刻 | EMC 组和槽、新片段起点、朝向、目标槽 | 新招重新取向、跨段继承或旧状态残留 |
 
-按[极吼选招证据](../../plugins/em108-howling-zinogre/docs/behavior.md)的方法比较边界和各分支概率。不同引擎推进随机序列的方式可能不同，需验证目标分布与分支条件。
+按[极吼选招证据](../../plugins/em057_11-howling-zinogre/docs/behavior.md)的方法比较边界和各分支概率。不同引擎推进随机序列的方式可能不同，需验证目标分布与分支条件。
 
 ## 5. 接入战斗与表现
 
@@ -109,13 +109,13 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 | 用例 | 通过条件 | 可参考的检查 |
 | --- | --- | --- |
-| SDK 单独、插件先后加载、变种隔离 | 原版不变，登记一次，资源和笔记指向本个体 | [物种](../../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [任务与身份](../../plugins/em108-howling-zinogre/tests/verify_identity.py) |
+| SDK 单独、插件先后加载、变种隔离 | 原版不变，登记一次，资源和笔记指向本个体 | [物种](../../plugins/mhgu-sdk-runtime/tests/verify_species_variants.py) · [任务与身份](../../plugins/em057_11-howling-zinogre/tests/verify_identity.py) |
 | 出生登记与首次更新 | 逐档核对区域槽、地图巡逻回退和首次仇恨计算。保留初始 EMC 表号 0，覆盖四个距离边界和范围外的同区猎人 | [共用出生回放](../../tools/tests/monster_replay.py) · [低地址检查](../../plugins/mhgu-sdk-runtime/tests/verify_low_memory.py) |
 | 同区多实体 | 以双方成品 DTB 回放 GU `17CBF0`，交换槽位。分别核对推挤球、特殊优先级和动作回调的逐帧标志，另测猎人侧面接触 | [蛇王龙验收](../../plugins/em090-dalamadur/docs/validation.md) |
-| 等待出场、锁定、连续换招与跨阶段 | 边界选招正确，目标变化有依据，无卡招或额外半圈转向 | [选招](../../plugins/em108-howling-zinogre/tests/verify_selection.py) · [霸种回放](../../plugins/em110-supremacy-doragyurosu/tests/verify_port.py) |
-| 身体、壳体与异常 | 命中窗口、伤害次数、硬直和状态与源记录相符，阶段退出无残留 | [扫掠](../../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) · [成品回放](../../plugins/em108-howling-zinogre/docs/validation.md) |
-| 可破坏部位和剥取 | 阈值前后、错误伤害类型、重复打击、尾部落点、次数与背包物品均正确 | [部位](../../plugins/em108-howling-zinogre/tests/verify_breaks.py) · [断尾](../../plugins/em108-howling-zinogre/tests/verify_tail.py) |
-| 完整狩猎 | 各任务体力和倍率正确，讨伐与报酬只计一次，能返程再接。失败与放弃不误结算 | [任务](../../plugins/em108-howling-zinogre/tests/verify_hunt.py) · [产出](../../tools/tests/test_monster_rewards.py) |
+| 等待出场、锁定、连续换招与跨阶段 | 边界选招正确，目标变化有依据，无卡招或额外半圈转向 | [选招](../../plugins/em057_11-howling-zinogre/tests/verify_selection.py) · [霸种回放](../../plugins/em110-supremacy-doragyurosu/tests/verify_port.py) |
+| 身体、壳体与异常 | 命中窗口、伤害次数、硬直和状态与源记录相符，阶段退出无残留 | [扫掠](../../plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py) · [成品回放](../../plugins/em057_11-howling-zinogre/docs/validation.md) |
+| 可破坏部位和剥取 | 阈值前后、错误伤害类型、重复打击、尾部落点、次数与背包物品均正确 | [部位](../../plugins/em057_11-howling-zinogre/tests/verify_breaks.py) · [断尾](../../plugins/em057_11-howling-zinogre/tests/verify_tail.py) |
+| 完整狩猎 | 各任务体力和倍率正确，讨伐与报酬只计一次，能返程再接。失败与放弃不误结算 | [任务](../../plugins/em057_11-howling-zinogre/tests/verify_hunt.py) · [产出](../../tools/tests/test_monster_rewards.py) |
 | 实机与双机 | 同一招在原版、GU 的起手、峰值和收尾可对照。联机双方看到正确目标、阶段和结算，换区或换人后不串个体 | 记录原版与成品片段、站位、持续时间、模拟权和文件版本 |
 
 从仓库根目录先跑公共检查，再用新插件自己的成品重放。`verify_monster_emc.py` 验证 GU 解释器，无法单独验证物种选表。

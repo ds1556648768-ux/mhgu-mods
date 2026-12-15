@@ -284,7 +284,7 @@ def verify_gu(root):
     write(params + 80, b"_")
     assert submit(ball) == vertices
     put(ctx + 4860, 0)
-    zino = monster("em108-howling-zinogre", "em057_11")
+    zino = monster("em057_11-howling-zinogre", "em057_11")
     both = emit(zino, "em057_11", 220, 32823, 15)
     submit(both, fixed, (0, 1))
     # Material 56 uses 0.5 ambient. Material 57 uses 0.3 with blue diffuse 0.957.

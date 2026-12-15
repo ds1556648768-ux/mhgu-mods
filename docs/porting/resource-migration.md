@@ -28,7 +28,7 @@ mhfz-resource = { path = "../mhfz-resource" }
 
 ### 边境
 
-[极吼雷狼龙](../../plugins/em108-howling-zinogre/port.toml)的旧清单指定了源路径、动作和断尾网格。
+[极吼雷狼龙](../../plugins/em057_11-howling-zinogre/port.toml)的旧清单指定了源路径、动作和断尾网格。
 
 ```toml
 pac = "emmodel/em146_b.pac"
