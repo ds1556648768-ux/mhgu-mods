@@ -318,9 +318,59 @@ def verify(emd):
     run(0x816A011E)
     assert not read(ACTOR + 2680, 1)[0] and not word(ACTOR + 2788)
     assert read(ACTOR + 3270, 2) == bytes([95, 1])
+    print("Vita 3:15 world goal, 256-unit turn, gate 40 and awake state after disengagement verified")
+
+    # Relocate the rank-3 ailment row for 8169E5BC. Keep the original
+    # admission check, the finisher's side test and both group-4 handlers.
+    ranks = struct.unpack_from("<I", emd, 16)[0]
+    start = struct.unpack_from("<I", emd, ranks + 3 * 4)[0] + 80 * 95
+    write(common + 16, struct.pack("<I", common + 128))
+    write(common + 128 + 3 * 4, struct.pack("<I", common + 0x2000))
+    write(common + 0x2000 + 80 * 95, emd[start:start + 80])
+    write(ACTOR, bytes(4096))
+    field(3, "B", 95)
+    field(16, "B", 1)
+    field(3414, "h", 1800)
+    for amount in (1799, 1800):
+        field(3420, "h", amount)
+        run(0x811428B2)
+        assert reg(arm.UC_ARM_REG_R0) == (amount == 1800)
+
+    # Skip the common effects and AI reset. Stop at the end of reaction
+    # 30 after it requests the chosen slot via 81D61ACE.
+    write(common, struct.pack("<I", common + 64))  # No effect attachment rows.
+    reaction_hooks = [hook(addr, ret) for addr in (0x8113E368, 0x8113DE6E, 0x816A444C, 0x8122064A)]
+    reaction_hooks.append(hook(0x81D4EA48, lambda: put(arm.UC_ARM_REG_PC, STOP | 1)))
+    for x, slot, expected in ((None, 51, [76, 62]), (-500., 52, [76, 74, 72]), (500., 53, [76, 69, 71])):
+        actions.clear()
+        motions.clear()
+        field(5, "B", 0)
+        field(20, "BB", 51, 4)
+        run(0x81D55F80)
+        assert read(ACTOR + 2088, 1)[0] == 5 and motions == [76]
+        if x is None:
+            field(8, "I", 1)
+            run(0x81D55F80)
+            group, handler = 0, 0x81D51512
+        else:
+            field(3424, "I", hunter - 172)
+            write(hunter, struct.pack("<3f", x, 0., 0.))
+            put(arm.UC_ARM_REG_R6, ACTOR)
+            put(arm.UC_ARM_REG_R5, 30)
+            run(0x81D4EA02)
+            group, handler = 4, 0x81D55F80
+        assert actions == [(group, slot)], actions
+        field(5, "B", 0)
+        field(20, "BB", slot, group)
+        for _ in expected:
+            run(handler)
+        assert motions == expected and actions[-1] == (0, 1), (motions, actions)
+    write(hunter, bytes(12))
+    for handle in reaction_hooks:
+        cpu.hook_del(handle)
+    print("Vita 811428B2 and reaction 30: 4:51 release, both finisher falls, rises and idle verified")
     for handle in pursuit_hooks:
         cpu.hook_del(handle)
-    print("Vita 3:15 world goal, 256-unit turn, gate 40 and awake state after disengagement verified")
     for addr in (0x81E59FE4, 0x818DDBB4, 0x816A2C1E, 0x816A444C, 0x816A141A, 0x816A2DDE, 0x8168E01E):
         hook(addr, ret)
     gates = [hook(addr, lambda: ret(1)) for addr in (0x816A2FEA, 0x8173331C, 0x81733142)]

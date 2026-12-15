@@ -1,5 +1,5 @@
-//! Action seeds and controller-owned awakening state.
-use crate::{ActionId, MonsterContext, State, random_u32, with_state};
+//! Action parameters and controller-owned awakening state.
+use crate::{ActionId, MonsterContext, State, control, random_u32, with_state};
 use mhgu_sdk::monster::network::{self, Codec, Words};
 
 pub(super) static CODEC: Codec = Codec {
@@ -39,19 +39,24 @@ fn randomized(action: ActionId) -> bool {
 }
 
 extern "C" fn pack(ctx: &MonsterContext<'_>, action: ActionId, out: &mut Words) {
-    let seed = randomized(action).then(|| unsafe { random_u32() });
+    let parameter = if action == control::TOPPLE {
+        Some(u32::from(control::topple_right(ctx)))
+    } else {
+        randomized(action).then(|| unsafe { random_u32() })
+    };
     with_state(ctx, |s| {
         *out = snapshot(s);
-        out[3] = seed.unwrap_or(0);
-        s.replica.pending = seed.map(|value| (action, value));
+        out[3] = parameter.unwrap_or(0);
+        s.replica.pending = parameter.map(|value| (action, value));
     });
 }
 
 extern "C" fn unpack(ctx: &MonsterContext<'_>, action: ActionId, words: &Words) {
     // A newer charge snapshot may precede this action. It cannot replace the
-    // seed attached to GU's own action, even when both packets cross in flight.
+    // parameter attached to GU's own action, even when both packets cross in flight.
     with_state(ctx, |s| {
-        s.replica.pending = randomized(action).then_some((action, words[3]));
+        s.replica.pending =
+            (randomized(action) || action == control::TOPPLE).then_some((action, words[3]));
     });
     receive(ctx, words);
 }
@@ -87,12 +92,18 @@ extern "C" fn receive(ctx: &MonsterContext<'_>, words: &Words) {
 }
 
 pub(super) fn begin(s: &mut State, action: ActionId) {
-    s.replica.seed = s
+    let parameter = s
         .replica
         .pending
         .take()
         .filter(|(id, _)| *id == action)
-        .map(|(_, seed)| seed);
+        .map(|(_, value)| value);
+    s.replica.seed = parameter.filter(|_| randomized(action));
+    if action == control::TOPPLE
+        && let Some(right) = parameter
+    {
+        s.control.topple_right = right != 0;
+    }
 }
 
 // Batch all hits of this scene update. Repeat a full snapshot for late peers.

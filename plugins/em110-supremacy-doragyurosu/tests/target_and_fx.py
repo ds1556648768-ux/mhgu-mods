@@ -81,6 +81,103 @@ def check_cart(g, actor, status, patch, tick, skin, rate, baseline):
     print("GU cart, rage restart, revision change and rear re-entry retain awake skin and suppressed charge")
 
 
+def check_ground_hold(g, actor, emc, action, tick, clips):
+    from monster_network import MonsterLink
+    from verify_monster_emc import directories
+    from verify_species_variants import find_service
+
+    status = g.get(actor + 5160)
+    hold = g.get(find_service(g, b"mhgu::GroundHoldV1", b"GHD1"))
+    duration = int.from_bytes(struct.pack("<f", 120.), "little")
+    # Bind the packaged main state and leave the old PC past its decision.
+    length, offset = next(directories(emc))[0]
+    tables, main, entry = g.alloc(84), g.alloc(8), g.alloc(length)
+    g.cpu.mem_write(entry, emc[offset:offset + length])
+    g.put(main, entry)
+    g.put(tables, main)
+    g.put(actor + 29428, tables)
+    empty = g.alloc(28)
+    g.stub(0x48CBA4, lambda *_: empty)  # Empty scene records for 82F80.
+
+    def resume():
+        assert action()[0] == 0 and g.run(0x82538, actor, 0) == 1, (action(), clips[-3:])
+        assert g.get(actor + 29432) == entry
+        g.run(0x82DDC, actor)
+        assert action() == (3, 128), action()
+        tick()
+        assert action() == (3, 140), action()  # roll zero, target 300 units ahead
+        tick()
+        assert clips[-1] == 16
+
+    def bind():
+        start = len(clips)
+        g.put(actor + 29432, entry + 3)
+        assert g.run(hold, actor, duration) == 1
+        assert action() == (10, 31) and g.get(status + 24076) == duration
+        assert not g.half(status + 24072) & 4
+        tick()
+        tick(True)
+        assert clips[start:] == [76]
+
+    def finish(direction):
+        # Magnet Spike's verify_battle.py checks the hit through reaction 33.
+        # Dispatch it with GU and clear the hit direction before the first tick.
+        g.put(status + 24076, 0)
+        g.cpu.mem_write(status + 1158, struct.pack("<H", direction))
+        g.cpu.mem_write(status + 942, struct.pack("<H", 33))
+        assert g.run(0x9A828, actor) == 1 and action() == (10, 167)
+        g.run(0x9D67C, actor)
+
+    for direction, expected in ((None, [76, 62]), (0x4000, [76, 69, 71]), (0xc000, [76, 74, 72])):
+        start = len(clips)
+        bind()
+        if direction is None:
+            delta = g.get(actor + 28)
+            g.put(actor + 28, 0x3F800000)
+            for frame in range(120):
+                g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+                assert g.run(0x72128, actor, status + 24076) == (frame == 119)
+                if frame < 119:
+                    tick()
+                    assert action() == (10, 31) and clips[-1] == 76
+            g.put(actor + 28, delta)
+        else:
+            finish(direction)
+        tick()
+        for clip in expected[1:]:
+            assert clips[-1] == clip, (action(), clips[start:])
+            tick(True)
+        assert clips[start:] == expected
+        resume()
+
+    # Deliver the controller's actual packet with the opposite local hit
+    # direction. Take over before or after the sole end signal of the rise.
+    with MonsterLink(g, actor) as link, link.snapshots():
+        for late, direction, fall, rise in ((False, 0x4000, 69, 71), (True, 0xc000, 74, 72)):
+            bind()
+            finish(direction)
+            assert [tuple(p[89:91]) for p in link.actions[-2:]] == [(10, 31), (10, 167)]
+            tick()  # Consume the sender's pending parameter before replaying the packet.
+            assert clips[-1] == fall
+            link.action(link.actions[-1])
+            g.cpu.mem_write(status + 1158, struct.pack("<H", direction ^ 0x8000))
+            g.run(0x76154, actor, 10, 167, 4, 0)
+            g.run(0x82524, actor, 0)
+            tick()
+            tick(True)
+            assert clips[-2:] == [fall, rise], clips[-2:]
+            if late:
+                tick(True)
+                assert action() == (10, 167) and not g.cpu.mem_read(actor + 29424, 1)[0]
+            g.run(0xB161C, actor, link.controller)
+            tick(not late)
+            resume()
+    g.put(actor + 29428, 0)
+    g.put(actor + 29432, 0)
+    g.cpu.hook_del(g.traps.pop(0x48CBA4))
+    print("GU restraint release, both finisher sides and replica takeover returned to a fresh attack")
+
+
 def check_target(g, native, actor, status, patch, tick, clips):
     emc = (native / "enemy/em110_09/main.emc").read_bytes()
     group = struct.unpack_from("<I", emc, 20)[0]
@@ -236,6 +333,8 @@ def check_target(g, native, actor, status, patch, tick, clips):
         position(1, 0., y, 300.)
         idle()
         assert action() == (3, expected), (y, action())
+    position(1, 0., 0., 300.)
+    check_ground_hold(g, actor, emc, action, tick, clips)
     for x, roll, slot, clip in (
         (-600., 3, 5, 112), (600., 3, 4, 111),
         (-600., 6, 8, 114), (600., 6, 7, 113),

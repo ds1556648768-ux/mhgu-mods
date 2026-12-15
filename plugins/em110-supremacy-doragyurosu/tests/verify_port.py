@@ -172,7 +172,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         0x1EB1E8, 0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }
     classify = {3: 0x3B9B60, 7: 0x3B9CCC, 14: 0x3B9E50}
-    game.grid_hooks |= AILMENT_HOOKS
+    game.grid_hooks |= AILMENT_HOOKS | {0xA2C04}
     game.grid_hooks |= {0x3D7E90, 0x3C47A0}
     game.inline_hooks |= game.grid_hooks | set(classify.values()) | {0x16B15C}
     cpu = game.cpu
@@ -314,11 +314,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     # Supply world and renderer services absent from the bounded replay.
     for address in (
-        0xC46C8, 0x4EEAA4, 0xBCAA0, 0x194E8, 0x31B16C, 0x887648,
+        0xC46C8, 0x4EEAA4, 0xBCAA0, 0x19384, 0x194E8, 0x31B16C, 0x887648,
         0x887660, 0x53A0F8, 0x53A154, 0x16ABAC, game.trampolines[0xADB3C],
     ):
         patch(address, lambda *_: 0)
     patch(0xAFF40, play)
+    patch(0x13EFDAC, lambda dest, count, *_: cpu.mem_write(dest, bytes(count)))
     patch(game.trampolines[0x9DD40], lambda *_: 0)
     patch(0x13EFDC4, lambda dest, length, *_: cpu.mem_write(dest, bytes(length)) or dest)
     write(status + 416, "2B", 1, 0)
@@ -1302,12 +1303,11 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     # Supply the scene services around native damage settlement and corpse creation.
     for address in (
-        0xAAB9C, 0xBCC04, 0x8172C, 0x9DD40, 0x49858, 0x274CE4, 0x19384,
+        0xAAB9C, 0xBCC04, 0x8172C, 0x9DD40, 0x49858, 0x274CE4,
         0x227B3C, 0x49624, 0x276278, 0x526F70, 0x65DD68, 0x88F524, 0xC4354,
         0x69BFC,
     ):
         patch(address, lambda *_: 0)
-    patch(0x13EFDAC, lambda dest, count, *_: cpu.mem_write(dest, bytes(count)))
     game.put(0x18570D0, game.alloc(8192))
     game.put(0x1896F5C, game.alloc(8192))
     parts = load(rf"enemy\dt_base\{TAG}_dtbparts", 216, 0x5575C, 0x1733020)
