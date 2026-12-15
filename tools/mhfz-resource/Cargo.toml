@@ -1,0 +1,12 @@
+[package]
+name = "mhfz-resource"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+glam = "0.33"
+lewton = "0.10"
+mhgu-resource = { path = "../../crates/mhgu-resource" }
+png = "0.17"

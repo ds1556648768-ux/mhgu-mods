@@ -10,3 +10,4 @@ crc32fast = "1"
 flate2 = "1"
 glam = "0.33"
 mhgu-resource = { path = "../../crates/mhgu-resource" }
+mhgu-sdk = { path = "../../crates/mhgu-sdk" }

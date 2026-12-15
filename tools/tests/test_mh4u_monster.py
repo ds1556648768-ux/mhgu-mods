@@ -10,6 +10,85 @@ import mh4u_monster as m4
 
 
 class Mh4uMonsterValidation(unittest.TestCase):
+    def test_shared_roster_uses_named_entities_and_preserves_packed_variants(self):
+        from tempfile import TemporaryDirectory
+        from monster_port import actors
+
+        text = """source='em024'
+target=90
+[entities.wing]
+source='em002'
+target=91
+target_variant=2
+[entities.core]
+source='em083'
+target=91
+"""
+        with TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "port.toml"
+            profile.write_text(text)
+            self.assertEqual([(a.role, a.species) for a in actors(profile)],
+                             [("body", 90), ("core", 91), ("wing", 603)])
+            for invalid in (
+                "[entities.extra]\nsource='em003'\ntarget=91",
+                "[entities.body]\nsource='em003'\ntarget=92",
+                "[entities.X]\nsource='em003'\ntarget=93",
+                "[entities.leg]\ntarget=94",
+            ):
+                profile.write_text(text + invalid)
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    actors(profile)
+
+    def test_rejects_legacy_profiles_and_mixed_fields(self):
+        from tempfile import TemporaryDirectory
+        from monster_port import actors
+
+        with TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "port.toml"
+            for text in (
+                "target=90",
+                "source=24\ntarget=90",
+                "source='em024'\ntarget=90\n[companion]\nsource='em083'\ntarget=91",
+                "target=111\npac='emmodel/em158.pac'\n[quest]\nrank=7",
+                "source='em158'\ntarget=111\nroot_motion=true",
+                "source='em024'\ntarget=90\n[entities.tail]\nsource='em083'\ntarget=91\nrelative_root=200",
+            ):
+                with self.subTest(text=text), self.assertRaises(ValueError):
+                    profile.write_text(text)
+                    actors(profile)
+
+    def test_arena_template_all_five_slots_and_overflow(self):
+        import os
+        import struct
+        from tempfile import TemporaryDirectory
+        from monster_port import Actor
+        from frontier_quest import BOSS_SET, EXT, LINK, build_slay_quests, members, reward_table
+
+        repo = Path(__file__).resolve().parents[2]
+        native = Path(os.getenv("MHGU_ROMFS", repo / "game_resources/mhgu")) / "nativeNX"
+        if not native.is_dir():
+            self.skipTest("requires GU romfs")
+        additional = [Actor(f"role{i}", i, f"em{i:03}_00", {}) for i in range(91, 96)]
+        quests = [(10701, 14000099, 5, 47, reward_table([], set()))]
+        titles = {lang: ("Example", "Slay") for lang in ("eng", "fre", "ita", "ger", "spa", "chS", "chT")}
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            def build(count):
+                build_slay_quests(native, out, quests, 90, "em090_00", 60, (10, 20, 30),
+                                  titles, additional=additional[:count])
+
+            build(4)
+            rows = list(members((out / "loc/arc/quest/q14000099.arc").read_bytes()))
+            sets = [name.split("\\")[-1] for name, k, _, _, _ in rows if k == BOSS_SET and not name.endswith("b_m00em000_00")]
+            self.assertEqual(sets, [f"b_m60em{i:03}_00" for i in range(90, 95)])
+            ext = next(f() for _, k, _, _, f in rows if k == EXT)
+            qdl = next(f() for _, k, _, _, f in rows if k == LINK)
+            for i, name in enumerate(sets):
+                self.assertEqual(struct.unpack_from("<H", ext, 100 + 13*i)[0], 90 + i)
+                self.assertEqual(qdl[12 + 20*i:28 + 20*i].strip(b"\0").decode(), name)
+            with self.assertRaises(ValueError):
+                build(5)
+
     def test_material_id_range(self):
         good = json.dumps({"items": [{"id": 40677}, {"id": 41376}]})
         self.assertEqual(m4.material_ids(good), {40677, 41376})
@@ -137,7 +216,7 @@ class Mh4uMonsterValidation(unittest.TestCase):
         import struct
         import tempfile
         import zlib
-        import mh4u_quest as mq
+        import frontier_quest as mq
         from frontier_quest import LINK, members
 
         # Build a synthetic minimal GU ARC with BossSet at 0 and QDL at 1.
@@ -168,7 +247,7 @@ class Mh4uMonsterValidation(unittest.TestCase):
                     ]
                 return None
 
-            out = mq._repack_archive(src, tx)
+            out = mq.archive(src, tx)
             out_entries = [(n, k) for n, k, *_ in members(bytes(out))]
             self.assertEqual([n for n, _ in out_entries], [
                 r"quest\boss\setEmMain\b_m60em090_00",

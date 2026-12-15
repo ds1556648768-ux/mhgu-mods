@@ -17,7 +17,7 @@ def read_actor(tag):
             model = unpack()
         elif kind == 0x76820D81:
             motions[int(name.rsplit("_", 1)[1])] = unpack()
-        elif kind == 0x51FC779F:
+        elif kind == 0x51FC779F and "surf_1_" in name:
             surfaces[int(name[-3:])] = unpack()
     assert model and motions.keys() == {0, 2, 3}
     return model, motions, surfaces

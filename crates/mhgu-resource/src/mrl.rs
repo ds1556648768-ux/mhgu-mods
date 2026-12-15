@@ -221,6 +221,8 @@ pub enum SkinBlend {
     Add,
     ReverseSubtract,
     InverseComposite,
+    /// Native translucent monster overlay (GU em003_00 and em013_02).
+    MonsterOverlay,
     /// A complemented map with the vertex intensity in RGB and alpha yields
     /// D * (1 - T * V) using GU's (DST_COLOR, INV_SRC_ALPHA) RGB blend.
     InverseSourceColor,
@@ -228,7 +230,7 @@ pub enum SkinBlend {
 
 impl SkinBlend {
     pub fn uses_source_alpha(self) -> bool {
-        matches!(self, Self::Alpha | Self::AddAlpha | Self::InverseComposite)
+        matches!(self, Self::Alpha | Self::AddAlpha | Self::InverseComposite | Self::MonsterOverlay)
     }
 }
 
@@ -274,7 +276,16 @@ pub fn encode_skin_with_maps(
     let choices = templates(template, SkinTemplate::Standard)?;
     let unlit = unlit_template.map(|src| templates(src, SkinTemplate::Unlit)).transpose()?;
     let sphere = maps.map(|m| templates(m.template, SkinTemplate::Sphere)).transpose()?;
-    let constant = maps.map(|m| templates(m.template, SkinTemplate::ConstantFog)).transpose()?;
+    let mut constant = maps.map(|m| templates(m.template, SkinTemplate::ConstantFog)).transpose()?;
+    if let Some(variants) = &mut constant
+        && maps.is_some_and(|m| !m.constant_fog.is_empty())
+    {
+        for (dst, src) in variants.iter_mut().zip(templates(template, SkinTemplate::ConstantFog)?) {
+            if dst.is_none() {
+                *dst = src;
+            }
+        }
+    }
     let mat_start = 28 + 76 * paths.len();
     ensure!(specular < paths.len(), "missing specular texture");
     let mut out = b"MRL\0".to_vec();
@@ -325,6 +336,7 @@ pub fn encode_skin_with_maps(
         out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
         if let Some(blend) = blend {
             let state = match blend {
+                SkinBlend::MonsterOverlay => 0xc406_419f,
                 SkinBlend::Alpha => BS_BLEND_ALPHA,
                 SkinBlend::AddAlpha => BS_ADD_ALPHA,
                 SkinBlend::Add => 0x04f9_218c, // BSAdd (ONE, ONE)

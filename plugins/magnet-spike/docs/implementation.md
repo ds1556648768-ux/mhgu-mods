@@ -12,7 +12,7 @@ MHF-Z 的 `mhfdat.bin` 近战装备记录 16881 指向模型 6451，类别为 13
 
 ## 动作、挂点与音库
 
-磁斩锤的 FZ 武器编号为 13。打包时用 `magnet-spike-battle` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的部件动作与近战 HTS 写入同一个武器 ARC。部件动作和相应的近战挂点使用 `wk451.bin` 的骨架。控制器从打包时生成的 `magnet_spike.fmsa` 读取原版动作、形态分类和近战判定参数。[转换器命令](../../../tools/mhfz2mhgu/README.md)
+磁斩锤的 FZ 武器编号为 13。打包时用 `magnet-spike-battle` 将 `motion/w13.mot` 的猎人动作、`motion/w13w.mot` 的部件动作与近战 HTS 写入同一个武器 ARC。部件动作和相应的近战挂点使用 `wk451.bin` 的骨架。控制器从打包时生成的 `magnet_spike.fmsa` 读取原版动作、形态分类和近战判定参数。[转换器命令](../../../tools/mhfz-weapon-port/README.md)
 
 离线验收遍历 165 个状态槽，逐项核对 244 行动作步骤、1,784 行派生和 598 行事件与原始数据的内容。`tests/verify_battle.py` 通过 GU 的输入、动作、碰撞和 HUD 入口回放，并直接执行 Vita 的蓄力与磁力自然恢复函数。`tests/verify_fx.py` 逐层加载成品 ARC 的 1,347 个粒子层，检查 GU 的绘制输出。
 

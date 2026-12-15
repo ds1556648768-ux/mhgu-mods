@@ -6,12 +6,33 @@ use mhgu_resource::{
     lmt::{Track, Usage, Writer},
     model::{self, MeshGroup},
 };
-use serde::Deserialize;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Profile {
-    pub object: usize,
+/// The detached object is skinned exclusively to a separate FSKL tree.
+/// Reject ambiguous extra rigs instead of assuming an object number.
+pub(super) fn detached_object(rig: &super::Rig, groups: &[MeshGroup]) -> Result<usize> {
+    let body = *rig.roots.first().context("missing main skeleton")?;
+    let mut roots = Vec::new();
+    for mut joint in 0..rig.joints.len() {
+        while let Some(parent) = rig.joints[joint].parent {
+            joint = parent;
+        }
+        roots.push(joint);
+    }
+    let mut candidates = groups.iter().enumerate().filter(|(_, group)| {
+        let mut used = group
+            .vertices
+            .iter()
+            .flat_map(|v| v.bones.into_iter().zip(v.weights))
+            .filter_map(|(joint, w)| (w > 0.).then_some(roots[usize::from(joint)]));
+        used.next()
+            .is_some_and(|root| root != body && used.all(|other| other == root))
+    });
+    let (index, _) = candidates.next().context("no independent tail mesh")?;
+    anyhow::ensure!(
+        candidates.next().is_none(),
+        "ambiguous independent tail meshes"
+    );
+    Ok(index)
 }
 
 pub(super) fn model_assets(

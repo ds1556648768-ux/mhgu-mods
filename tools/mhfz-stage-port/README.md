@@ -21,14 +21,14 @@ cargo run --release --manifest-path tools/mhfz-stage-port/Cargo.toml -- \
 依次验证源格式、GU 编解码和场地转换。
 
 ```sh
-cargo test --manifest-path tools/mhfz2mhgu/crates/mhf-resource/Cargo.toml
+cargo test --manifest-path tools/mhfz-resource/Cargo.toml
 cargo test --manifest-path crates/mhgu-resource/Cargo.toml
 cargo test --manifest-path tools/mhfz-stage-port/Cargo.toml
 ```
 
 ## 编解码入口
 
-源格式由 [mhf-resource](../mhfz2mhgu/crates/mhf-resource) 解析，目标格式由 [mhgu-resource](../../crates/mhgu-resource) 编码并往返核对。
+源格式由 [mhfz-resource](../mhfz-resource/README.md) 解析，目标格式由 [mhgu-resource](../../crates/mhgu-resource) 编码并往返核对。
 
 | 环节 | 关键数据 |
 | --- | --- |

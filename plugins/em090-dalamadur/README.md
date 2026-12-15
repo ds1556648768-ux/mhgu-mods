@@ -8,6 +8,10 @@
 - **后半身 / 可断尾 `em091_00`**（物种 ID `91`，图标 `14083`，对应 MH4U `uEm083`）
 - **专用场地**：千剑山 `m60`（由独立插件 [`mh4u-maps`](../mh4u-maps/README.md) 提供）
 
+[物种配置](port.toml)只声明本体与 `entities.tail` 的来源和目标。[构建入口](assets/src/main.rs)提供相对骨架根、断尾模型归属、剥取位置、图标格及原版回调触发的世界攻击和特效。[本体掉落](gathering.json)和[后半身掉落](gathering.tail.json)分别配置次数和物品。转换器扫描两套 ARC、所有攀爬面和专用曲目。插件使用第 1 套攀爬面，按战斗状态控制挂接与阶段切换。
+
+本体和后半身的源 ETD 都给出 17,600 基础体力，构建时直接读取。三档[讨伐任务](quest.json)各自使用 `hp_rank` 43、49、80。要调整共享体力的基础值时，在 `port.toml` 的 `[combat]` 和 `[entities.tail.combat]` 填写相同的 `base_hp`。
+
 ## 特性与机制
 
 - **双实体联动**：本体与后半身共享同一 HP 池、怒气蓄积与三态姿态机（姿态 `0 / 1 / 2` 六条有向转场 `2:0..5`）；致死许可严格遵循原版 `0x773174`（仅在姿态 `2` 且三处地形均破坏时允许 HP 归零，双方同步播放 749 帧死亡动作 `829` / `929`）。
@@ -26,6 +30,8 @@
 
 ## 构建与安装
 
+从旧版升级时，请在 `6-mh4u-monsters/romfs/nativeNX/` 下同时替换 `plugins/em090_dalamadur.nro`、`arc/enemy/em090_00.arc` 和 `arc/enemy/em091_00.arc`。两份怪物资源包含出生时的推挤参数，插件负责在战斗中禁止两段身体互相推挤。猎人仍会被蛇身挡住，也能站上蛇背。
+
 先设置 `MHGU_ROMFS`（GU 1.4 原版 RomFS）和 `MH4U_DAT`（MH4U 3DS 解包 RomFS 根目录），在仓库根目录执行：
 
 ```sh
@@ -34,7 +40,7 @@ python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 ```
 
-联机各端需同时更新蛇王龙、千剑山和 SDK 运行时，使用 `GTN1` 采集点代次与 `MRC1` 动作包校验。单独测试时同时启用 `0-mhgu-sdk`、`plugins/mh4u-maps/dist/mh4u-maps/` 和 `plugins/em090-dalamadur/dist/em090-dalamadur/`。
+联机各端需同时更新蛇王龙、千剑山和 SDK 运行时，使用 `GTN1` 采集点代次与 `MNW1` 的动作包校验（兼容 `MRC1`）。单独测试时同时启用 `0-mhgu-sdk`、`plugins/mh4u-maps/dist/mh4u-maps/` 和 `plugins/em090-dalamadur/dist/em090-dalamadur/`。
 
 整合包组装请使用：
 

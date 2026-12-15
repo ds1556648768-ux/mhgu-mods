@@ -2,15 +2,14 @@
 
 import argparse
 import json
+import re
 import os
 from pathlib import Path
-import shutil
 import subprocess
-import tomllib
 
 from frontier_package import REPO, build_forge, stage_overlay
-from frontier_quest import emit, members, reward_table
-from mh4u_quest import build_slay_quests
+from frontier_quest import build_slay_quests, emit, members, reward_table
+from monster_port import actors, reward_manifest
 
 # Compact MH4U ID reservations (see docs/content-ids.md).
 MH4U_SPECIES_BASE_MIN = 90
@@ -44,39 +43,6 @@ def material_ids(raw):
             raise ValueError(f"invalid or duplicate MH4U material ID {item}")
         ids.add(item)
     return ids
-
-
-def reward_manifest(raw, valid_species, ids):
-    allowed = {valid_species} if isinstance(valid_species, int) else set(valid_species)
-    doc = json.loads(raw)
-    rows = doc["rewards"] if isinstance(doc, dict) else doc
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("rewards.json must contain a non-empty rewards list")
-    seen = set()
-    for row in rows:
-        sp = row["species"]
-        packed = (sp["sub"] << 8) | sp["base"] if isinstance(sp, dict) else sp
-        if packed not in allowed:
-            raise ValueError(f"rewards.json species {packed} not in {sorted(allowed)}")
-        rank = row["rank"]
-        if type(rank) is not int or not 0 <= rank <= 4 or (packed, rank) in seen:
-            raise ValueError(f"invalid or duplicate reward (species={packed}, rank={rank})")
-        seen.add((packed, rank))
-        groups = row["groups"]
-        if not groups or len(groups) > 18:
-            raise ValueError(f"invalid reward group count for rank {rank}")
-        for group in groups:
-            entries = group["entries"]
-            if not entries or sum(e["weight"] for e in entries) != 100:
-                raise ValueError(
-                    f"reward group {group['condition']} weights must sum to 100"
-                )
-            for entry in entries:
-                item = entry["item"]
-                if not (1 <= item <= 2990 or item in ids):
-                    raise ValueError(f"unknown reward item ID {item}")
-                if entry["quantity"] <= 0:
-                    raise ValueError(f"invalid reward quantity {entry['quantity']}")
 
 
 def quest_data(config, species, icon, map_id, ids):
@@ -119,7 +85,14 @@ def quest_data(config, species, icon, map_id, ids):
     return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
 
-def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="MH4U"):
+def source_icon(stem):
+    match = re.fullmatch(r"em([0-9]{3})", stem)
+    if not match or int(match[1]) + MH4U_ICON_BASE > MH4U_ICON_MAX:
+        raise ValueError(f"invalid 4U icon source {stem!r}")
+    return MH4U_ICON_BASE + int(match[1])
+
+
+def package_monster(root, titles, *, map_id, spawn, client="MH4U"):
     parser = argparse.ArgumentParser(description=f"Build the {root.name} overlay")
     parser.add_argument("romfs", type=Path, help="MHGU romfs directory (containing nativeNX/)")
     parser.add_argument(
@@ -137,50 +110,23 @@ def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="M
         raise ValueError(f"map_id {map_id} outside MH4U range {MH4U_MAP_MIN}..={MH4U_MAP_MAX}")
 
     profile = root / "port.toml"
-    port = tomllib.loads(profile.read_text())
-    target = port["target"]
-    variant = port.get("target_variant", 0)
-    if not (MH4U_SPECIES_BASE_MIN <= target <= MH4U_SPECIES_BASE_MAX and 0 <= variant <= 15):
-        raise ValueError(
-            f"species em{target:03}_{variant:02} outside MH4U range "
-            f"{MH4U_SPECIES_BASE_MIN}..={MH4U_SPECIES_BASE_MAX}"
-        )
-    source = port["source"]
-    icon_code = MH4U_ICON_BASE + source
-    if not MH4U_ICON_BASE <= icon_code <= MH4U_ICON_MAX:
-        raise ValueError(f"icon code {icon_code} outside MH4U range")
-
-    tag = f"em{target:03}_{variant:02}"
-    species = (variant << 8) | target
-    comp = port.get("companion")
-    comp_species = None
-    comp_tag = None
-    if comp is not None:
-        c_target = comp["target"]
-        c_variant = comp.get("target_variant", 0)
-        if not (
-            MH4U_SPECIES_BASE_MIN <= c_target <= MH4U_SPECIES_BASE_MAX
-            and 0 <= c_variant <= 15
-        ):
-            raise ValueError(
-                f"companion species em{c_target:03}_{c_variant:02} outside MH4U range"
-            )
-        c_icon = MH4U_ICON_BASE + comp["source"]
-        if not MH4U_ICON_BASE <= c_icon <= MH4U_ICON_MAX:
-            raise ValueError(f"companion icon code {c_icon} outside MH4U range")
-        comp_species = (c_variant << 8) | c_target
-        comp_tag = f"em{c_target:03}_{c_variant:02}"
-
-    required_species = [species, comp_species] if comp_species is not None else species
-    valid_reward_species = (
-        {species, comp_species} if comp_species is not None else {species}
-    )
-
+    roster = actors(profile)
+    primary = roster[0]
+    tag, species = primary.tag, primary.species
+    targets = [actor.species for actor in roster]
+    required_species = targets if len(targets) > 1 else species
+    for actor in roster:
+        if not MH4U_SPECIES_BASE_MIN <= actor.profile["target"] <= MH4U_SPECIES_BASE_MAX:
+            raise ValueError(f"{actor.tag} outside MH4U range")
+    icon_code = source_icon(primary.profile["source"])
     plugin = root.name.replace("-", "_")
     name = plugin.split("_", 1)[1]
     romfs, dat = args.romfs.resolve(), args.dat.resolve()
     env = dict(os.environ)
     env.pop("RUSTUP_TOOLCHAIN", None)
+    builder = root / "assets/Cargo.toml"
+    if not builder.is_file():
+        builder = REPO / "tools/mh4u-monster-port/Cargo.toml"
     run = ["cargo", "run", "--quiet", "--release", "--manifest-path"]
 
     def build(native):
@@ -193,7 +139,7 @@ def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="M
         rewards = root / "rewards.json"
         if rewards.exists():
             raw = rewards.read_bytes()
-            reward_manifest(raw, valid_reward_species, ids)
+            reward_manifest(raw, targets, ids)
             emit(native, f"table/monster_reward/{name}.json", raw)
         quests, manifest = quest_data(
             json.loads((root / "quest.json").read_bytes()),
@@ -212,9 +158,7 @@ def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="M
             spawn,
             titles,
             client=client,
-            companion_species=comp_species,
-            companion_tag=comp_tag,
-            companion_spawn=spawn,
+            additional=roster[1:],
         )
         emit(native, f"table/quest/{name}.json", manifest)
 
@@ -225,7 +169,7 @@ def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="M
         subprocess.run(
             [
                 *run,
-                REPO / "tools/mh4u-monster-port/Cargo.toml",
+                builder,
                 "--",
                 "--profile",
                 profile,
@@ -242,14 +186,18 @@ def package_monster(root, titles, *, map_id=60, spawn=(0.0, 0.0, 0.0), client="M
             env=env,
             check=True,
         )
-        for cur_tag in [tag] + ([comp_tag] if comp_tag else []):
+        if not (native / f"GUI/mh4u/species/{tag}.tex").is_file():
+            raise ValueError(f"{tag} quest icon missing, supply its atlas tile in the plugin builder")
+        for actor in roster:
+            cur_tag = actor.tag
             cur_arc = native / f"arc/enemy/{cur_tag}.arc"
             [commands] = [
                 unpack()
                 for path, kind, _, _, unpack in members(cur_arc.read_bytes())
                 if path == rf"enemy\cmd_tbl\{cur_tag}_cmdtbl" and kind == 0x3AABBA02
             ]
-            emit(native, f"enemy/{cur_tag}/main.emc", commands)
+            if (native / f"enemy/{cur_tag}/main.emc").read_bytes() != commands:
+                raise ValueError(f"{cur_tag} command table differs from the ARC")
         build_forge(root)
         emit(native, f"plugins/{plugin}.nro", (root / f"{plugin}.nro").read_bytes())
 

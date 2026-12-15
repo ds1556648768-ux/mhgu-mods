@@ -1,11 +1,11 @@
 use crate::{Extensions, MonsterTables, Vita};
 use anyhow::{Context, Result, ensure};
-use mhf_resource::{fmod::Fmod, pac};
-use mhfz2mhgu::effects::{
+use mhfz_resource::effects::{
     half, mesh_bank_assets,
     native::{Compiler, MonsterEmitter, monster_child_keys, monster_emitters},
     particle_proof,
 };
+use mhfz_resource::{fmod::Fmod, pac};
 use mhgu_resource::arc::{self, Asset};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -297,7 +297,7 @@ pub(super) fn convert(
             &mrl,
             &mut compiler,
             &ns,
-            false,
+            None,
             &mut String::new(),
             0..0x8000,
         )?);
@@ -313,7 +313,7 @@ pub(super) fn convert(
             &mrl,
             &mut compiler,
             &ns,
-            false,
+            None,
             &mut String::new(),
             0x8000..0x10000,
         )?);

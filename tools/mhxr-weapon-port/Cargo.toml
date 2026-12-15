@@ -1,0 +1,15 @@
+[package]
+name = "mhxr-weapon-port"
+version = "0.1.0"
+edition = "2024"
+authors = ["knivesphere (Bilibili)"]
+description = "Convert MHXR weapon assets to MHGU Switch 1.4"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+glam = "0.33"
+mhgu-resource = { path = "../../crates/mhgu-resource" }
+mhxr-resource = { path = "../mhxr-resource" }
+tempfile = "3"

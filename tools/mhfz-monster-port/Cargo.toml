@@ -6,13 +6,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
+monster-port = { path = "../monster-port" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 glam = "0.33"
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+mhfz-resource = { path = "../mhfz-resource" }
+mhgu-resource = { path = "../../crates/mhgu-resource" }
+
+[dev-dependencies]
 serde_json = "1"
 toml = "0.8"
-tempfile = "3"
-mhf-resource = { path = "../mhfz2mhgu/crates/mhf-resource" }
-mhgu-resource = { path = "../../crates/mhgu-resource" }
-mhfz2mhgu = { path = "../mhfz2mhgu" }

@@ -1,0 +1,9 @@
+[package]
+name = "dalamadur-assets"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+mh4u-monster-port = { path = "../../../tools/mh4u-monster-port" }

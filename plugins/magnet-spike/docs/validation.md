@@ -9,7 +9,7 @@ python3 plugins/magnet-spike/tests/verify_lobby_model.py
 python3 plugins/magnet-spike/tests/verify_battle.py
 python3 plugins/magnet-spike/tests/verify_inputs.py
 python3 plugins/magnet-spike/tests/verify_swing_frames.py
-cargo test --release --manifest-path tools/mhfz2mhgu/Cargo.toml --test magnet_trajectory -- --ignored --nocapture
+cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml --test magnet_trajectory -- --ignored --nocapture
 python3 plugins/magnet-spike/tests/verify_fx.py
 ```
 

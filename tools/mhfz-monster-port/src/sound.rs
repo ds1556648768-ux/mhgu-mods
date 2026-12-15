@@ -2,10 +2,10 @@
 use crate::{
     Extensions, Monster,
     combat::{common_row, word},
-    motion::{CLIPS_PER_CHANNEL, Clips},
+    motion::Clips,
 };
 use anyhow::{Context, Result, ensure};
-use mhfz2mhgu::sound::MonsterRequests;
+use mhfz_resource::sound::MonsterRequests;
 use mhgu_resource::arc::Asset;
 use std::{
     collections::BTreeSet,
@@ -31,11 +31,11 @@ pub(super) fn convert(
     extensions: &Extensions,
     assets: &mut Vec<Asset>,
 ) -> Result<String> {
-    let species = monster.profile.source_species()?;
+    let species = monster.species;
     // 818DF67A reads the file number at +2, not the default program at +3.
     let bank = common_row(emd, species)?[2];
     let dir = dat.join("sound");
-    let banks = bank_files(&dir, &monster.profile.pac, species, bank, extensions)?;
+    let banks = bank_files(&dir, monster.source, species, bank, extensions)?;
     if banks[0].is_none() {
         eprintln!("No standard sound bank for species {species} (EMD bank {bank})");
         return Ok(String::new());
@@ -79,7 +79,7 @@ pub(super) fn convert(
 // matching files without making that suffix a universal loader rule.
 fn bank_files(
     dir: &Path,
-    pac: &str,
+    source: &str,
     species: u8,
     bank: u8,
     extensions: &Extensions,
@@ -87,10 +87,8 @@ fn bank_files(
     let mut files = [None, None];
     let suffix = extensions.sound_bank_suffix;
     let required = extensions.needs_sound();
-    let variant = Path::new(pac)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(|s| s.split_once('_'))
+    let variant = source
+        .split_once('_')
         .map(|(_, suffix)| suffix)
         .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase()));
     for (index, tail) in [".snp", "_plus.snp"].into_iter().enumerate() {
@@ -168,11 +166,8 @@ fn read_timeline(
         if table == 0 {
             break;
         }
-        // Explicit group exports retain the raw MOT number, whereas the
-        // sound table always has 200 slots with a separate channel byte.
-        let slot = clip % CLIPS_PER_CHANNEL;
-        let start = word(data, table + 8 * slot)?;
-        let count = word(data, table + 8 * slot + 4)?;
+        let start = word(data, table + 8 * clip)?;
+        let count = word(data, table + 8 * clip + 4)?;
         if count == 0 {
             continue;
         }
@@ -186,12 +181,7 @@ fn read_timeline(
             let frame = u16::from_le_bytes([row[0], row[1]]);
             let cue = u16::from_le_bytes([row[2], row[3]]);
             let channel = usize::from(row[5]);
-            let active = if monster.profile.motion_groups.is_some() {
-                channel == clip / CLIPS_PER_CHANNEL
-            } else {
-                motion.active.contains(&channel)
-            };
-            if !active {
+            if !motion.active.contains(&channel) {
                 continue;
             }
             if u32::from(frame) >= motion.frames {
@@ -270,57 +260,57 @@ mod tests {
 
     #[test]
     fn profiles_cannot_select_banks() {
-        let input = "target = 1\npac = 'em001.pac'\nsound = { banks = [] }";
-        assert!(toml::from_str::<crate::Profile>(input).is_err());
+        let input = "target = 1\nsource = 'em001'\nsound = { banks = [] }";
+        assert!(toml::from_str::<crate::Entity>(input).is_err());
     }
 
     #[test]
     fn shared_bank_variant_and_native_selection_are_distinct() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
-        let pac = "emmodel/em007_b.pac";
+        let source = "em007_b";
         let default = Extensions::default();
         for name in ["em002.snp", "em007_plus.snp"] {
             fs::write(dir.join(name), [])?;
         }
-        let [base, plus] = bank_files(dir, pac, 7, 2, &default)?;
+        let [base, plus] = bank_files(dir, source, 7, 2, &default)?;
         assert_eq!(base, Some(dir.join("em002.snp")));
         assert_eq!(plus, Some(dir.join("em007_plus.snp")));
         fs::write(dir.join("em007b.snp"), [])?;
         assert_eq!(
-            bank_files(dir, pac, 7, 2, &default)?[0],
+            bank_files(dir, source, 7, 2, &default)?[0],
             Some(dir.join("em007b.snp"))
         );
         let native = Extensions {
             sound_bank_suffix: "c",
             ..default
         };
-        assert!(bank_files(dir, pac, 7, 2, &native).is_err());
+        assert!(bank_files(dir, source, 7, 2, &native).is_err());
         fs::write(dir.join("em002c.snp"), [])?;
         assert_eq!(
-            bank_files(dir, pac, 7, 2, &native)?,
+            bank_files(dir, source, 7, 2, &native)?,
             [Some(dir.join("em002c.snp")), None]
         );
         Ok(())
     }
 
     #[test]
-    fn explicit_groups_use_their_source_channel_and_local_slot() -> Result<()> {
-        let profile = toml::from_str("target = 1\npac = 'em001.pac'\nmotion_groups = [2]")?;
+    fn timeline_uses_local_slot_and_only_active_motion_channels() -> Result<()> {
         let rig = crate::Rig {
             joints: vec![],
             roots: vec![],
             by_id: [(3, 7)].into(),
         };
         let monster = Monster {
-            profile: &profile,
+            source: "em001",
+            species: 1,
             rig: &rig,
             tag: "test",
         };
         let clips = Clips::from([(
-            207,
+            7,
             crate::motion::Clip {
-                active: vec![0],
+                active: vec![1],
                 frames: 12,
             },
         )]);
@@ -331,7 +321,7 @@ mod tests {
         data[96..102].copy_from_slice(&[4, 0, 115, 0, 3, 1]);
         data[110] = 1;
         let timeline = read_timeline(&monster, &data, &clips, 8, true, true)?;
-        assert!(timeline.bindings.contains("207 => &[(4, true, 115, 7)]"));
+        assert!(timeline.bindings.contains("7 => &[(4, true, 115, 7)]"));
         assert_eq!(timeline.cues, [BTreeSet::new(), BTreeSet::from([115])]);
         assert!(read_timeline(&monster, &data, &clips, 8, false, true).is_err());
         data[100] = 58;
@@ -340,7 +330,7 @@ mod tests {
         assert!(
             standalone
                 .bindings
-                .contains("207 => &[(4, true, 115, 65535)]")
+                .contains("7 => &[(4, true, 115, 65535)]")
         );
         assert_eq!(standalone.cues, timeline.cues);
         data[100] = 3;

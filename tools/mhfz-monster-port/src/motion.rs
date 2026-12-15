@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use glam::Vec4;
-use mhf_resource::{
+use mhfz_resource::{
     motion::{Channel, Keyframe, Motion, MotionArchive},
     rig::{Rig, rotation},
 };
@@ -18,7 +18,7 @@ pub(super) struct Clip {
     pub active: Vec<usize>,
 }
 
-pub(super) const CLIPS_PER_CHANNEL: usize = 200;
+const CLIPS_PER_CHANNEL: usize = 200;
 
 struct Curve {
     keys: Vec<Key>,
@@ -257,10 +257,10 @@ fn joint_order(rig: &Rig, root: usize, channel: usize) -> Vec<usize> {
 pub(super) fn convert(
     bytes: &[u8],
     rig: &Rig,
-    profile: &super::Profile,
+    extract_root_motion: bool,
 ) -> Result<Option<(Vec<u8>, Clips)>> {
     let root = *rig.roots.first().context("missing monster skeleton root")?;
-    let travel = if profile.root_motion {
+    let travel = if extract_root_motion {
         Some(
             rig.joints[root]
                 .child
@@ -270,17 +270,7 @@ pub(super) fn convert(
         None
     };
     let bank = MotionArchive::from_directory(bytes)?;
-    let selected = profile.motion_groups.as_deref();
-    if let Some(groups) = selected {
-        ensure!(!groups.is_empty(), "motion_groups is empty");
-        for (i, &group) in groups.iter().enumerate() {
-            ensure!(group < bank.groups.len(), "missing MOT group {group}");
-            ensure!(!groups[..i].contains(&group), "duplicate MOT group {group}");
-        }
-    }
-
-    // An explicit group selection exports raw slot IDs on the primary tag.
-    // Otherwise fold channel-local slots together, ignoring empty directories.
+    // Each pair of directories shares one channel. Merge their local slots.
     let mut orders = BTreeMap::new();
     let mut sources = BTreeMap::<usize, Vec<usize>>::new();
     let mut slots = 0;
@@ -290,14 +280,8 @@ pub(super) fn convert(
             "overlapping source clip groups"
         );
         slots = group * 100 + dir.motion_offsets.len();
-        if selected.is_some_and(|groups| !groups.contains(&group)) {
-            continue;
-        }
-        let (channel, base) = if selected.is_some() {
-            (0, group * 100)
-        } else {
-            (group / 2, group % 2 * 100)
-        };
+        let channel = group / 2;
+        let base = group % 2 * 100;
         for (index, offset) in dir.motion_offsets.iter().enumerate() {
             if offset.is_none() {
                 continue;
@@ -310,7 +294,7 @@ pub(super) fn convert(
     }
     // Some auxiliary actors have a valid directory consisting entirely of
     // null offsets. A model export has no motion resource to register.
-    if sources.is_empty() && selected.is_none() && !profile.root_motion {
+    if sources.is_empty() && !extract_root_motion {
         return Ok(None);
     }
     if orders.keys().any(|&channel| channel != 0) {

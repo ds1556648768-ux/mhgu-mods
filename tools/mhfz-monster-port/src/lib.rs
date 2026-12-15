@@ -2,9 +2,9 @@
 pub mod appearance;
 pub mod behavior;
 mod bindings;
+mod carve;
 mod combat;
 mod effects;
-mod gathering;
 mod motion;
 mod sound;
 mod tail;
@@ -12,14 +12,14 @@ mod vita;
 
 pub use combat::{ActionRow, Attack, Combat, LegacyStrikes, MonsterTables, ShellRow};
 pub use effects::ParticleBank;
-pub use mhf_resource::rig::Rig;
-pub use mhfz2mhgu::effects::native::{Blend, Compiler as ParticleCompiler, ModelParticle};
+pub use mhfz_resource::effects::native::{Blend, Compiler as ParticleCompiler, ModelParticle};
+pub use mhfz_resource::rig::Rig;
 pub use vita::Vita;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use glam::{Vec2, Vec3};
-use mhf_resource::{
+use mhfz_resource::{
     fmod::{Component, Fmod, Object},
     image, pac,
 };
@@ -82,20 +82,100 @@ struct Args {
     #[arg(long)]
     vita: Option<PathBuf>,
 }
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Profile {
-    target: u8,
-    #[serde(default)]
-    target_variant: u8,
-    pac: String,
-    tail: Option<tail::Profile>,
-    motion_groups: Option<Vec<usize>>,
-    #[serde(default)]
-    root_motion: bool,
-    #[serde(default)]
-    empty_area_tables: bool,
-    quest: Option<combat::Quest>,
+
+type Entity = monster_port::Entity<combat::Parameters>;
+
+#[test]
+fn combat_is_local_to_each_port_entity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("port.toml");
+    fs::write(
+        &path,
+        r#"
+        source = "em146_b"
+        target = 57
+        target_variant = 11
+        [combat]
+        rank = 7
+        base_hp = 7200
+
+        [entities.core]
+        source = "em095_c"
+        target = 110
+        [entities.core.combat]
+        rank = 3
+
+        [entities.wing]
+        source = "em143"
+        target = 109
+    "#,
+    )?;
+    let mut profiles: BTreeMap<_, _> = monster_port::load::<combat::Parameters>(&path)?
+        .into_iter()
+        .collect();
+    let body = profiles.remove("body").unwrap();
+    assert_eq!(body.target.tag(), "em057_11");
+    let params = body.combat.unwrap();
+    assert_eq!((params.rank, params.base_hp), (7, Some(7200)));
+    let core = profiles.remove("core").unwrap().combat.unwrap();
+    assert_eq!((core.rank, core.base_hp), (3, None));
+    let wing = profiles.remove("wing").unwrap();
+    assert!(wing.combat.is_none());
+    Ok(())
+}
+
+#[test]
+fn rejects_legacy_fields_and_incomplete_combat_settings() {
+    for invalid in [
+        "pac='emmodel/em158.pac'",
+        "motion_groups=[0]",
+        "root_motion=true",
+        "empty_area_tables=true",
+        "[tail]\nobject=1",
+        "rank = 7",
+        "[combat]\nbase_hp = 7200",
+        "[combat]\nrank=3\nhp_rank=80",
+        "[quest]\nrank=7",
+    ] {
+        let text = format!("source='em158'\ntarget=111\n{invalid}");
+        assert!(toml::from_str::<Entity>(&text).is_err(), "{invalid}");
+    }
+    let old = "pac='emmodel/em158.pac'\ntarget=111\n[quest]\nrank=7";
+    assert!(toml::from_str::<Entity>(old).is_err());
+}
+
+/// Resolve the standard-detail Frontier PAC stem, including variants such as em146_b.
+pub fn pac_path(source: &str) -> Result<String> {
+    Ok(resolve_source(source)?.0)
+}
+
+fn resolve_source(source: &str) -> Result<(String, u8)> {
+    let (base, variant) = source
+        .split_once('_')
+        .map_or((source, None), |(base, v)| (base, Some(v)));
+    let digits = base
+        .strip_prefix("em")
+        .context("expected Frontier emNNN or emNNN_variant")?;
+    ensure!(
+        digits.len() == 3
+            && digits.bytes().all(|c| c.is_ascii_digit())
+            && variant.is_none_or(|v| v.split('_').all(|part| !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))),
+        "invalid Frontier PAC stem {source}"
+    );
+    let species = digits.parse().context("invalid Frontier species number")?;
+    Ok((format!("emmodel/{source}.pac"), species))
+}
+
+#[test]
+fn pac_names_are_frontier_specific() {
+    assert_eq!(pac_path("em146_b").unwrap(), "emmodel/em146_b.pac");
+    assert_eq!(pac_path("em158").unwrap(), "emmodel/em158.pac");
+    for bad in ["em158_", "em146_b.pac", "em001/other", "em999", "1", ""] {
+        assert!(pac_path(bad).is_err());
+    }
 }
 
 // 8168ED54's standard 40-byte body row and the independent ten-word
@@ -105,19 +185,6 @@ fn body_descriptor(species: u8) -> u32 {
 }
 fn species_tables(species: u8) -> u32 {
     0x8257f99c + 40 * u32::from(species)
-}
-
-impl Profile {
-    fn source_species(&self) -> Result<u8> {
-        let stem = Path::new(&self.pac).file_stem().and_then(|s| s.to_str());
-        let digits = stem
-            .and_then(|s| s.strip_prefix("em"))
-            .filter(|s| s.as_bytes().get(3).is_none_or(|c| !c.is_ascii_digit()))
-            .and_then(|s| s.get(..3))
-            .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))
-            .context("source tables require a standard Frontier emNNN monster PAC name")?;
-        Ok(digits.parse()?)
-    }
 }
 
 fn mesh(object: &Object<'_>, rig: &Rig) -> Result<MeshGroup> {
@@ -252,50 +319,72 @@ fn publish(path: &Path, arc: &[u8], bindings: &str) -> Result<()> {
 struct Monster<'a> {
     tag: &'a str,
     rig: &'a Rig,
-    profile: &'a Profile,
+    source: &'a str,
+    species: u8,
 }
 
 /// Convert a monster with the standard CLI arguments and explicit content build extensions.
 pub fn run(extensions: Extensions) -> Result<()> {
+    let mut primary = Some(extensions);
+    run_entities(|_| Ok(primary.take().unwrap_or_default()))
+}
+
+/// Each actor has its own source, native callbacks and generated bindings.
+pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> Result<()> {
     let args = Args::parse();
-    let profile: Profile = toml::from_str(
-        &fs::read_to_string(&args.profile)
-            .with_context(|| format!("read profile {}", args.profile.display()))?,
-    )
-    .with_context(|| format!("parse profile {}", args.profile.display()))?;
+    for (role, entity) in monster_port::load(&args.profile)? {
+        let output = if role == "body" {
+            args.output.clone()
+        } else {
+            args.output
+                .with_file_name(format!("{}.arc", entity.target.tag()))
+        };
+        ensure!(
+            role == "body" || output != args.output,
+            "entity overwrites primary output"
+        );
+        build(&args, entity, &role, &output, extensions(&role)?)
+            .with_context(|| format!("convert {role}"))?;
+    }
+    Ok(())
+}
+
+fn build(
+    args: &Args,
+    entity: Entity,
+    role: &str,
+    output_path: &Path,
+    extensions: Extensions,
+) -> Result<()> {
     ensure!(
-        extensions.combat.is_none() || profile.quest.is_some(),
-        "native attacks require [quest]"
+        extensions.combat.is_none() || entity.combat.is_some(),
+        "native attacks require [combat] with an EMD rank"
     );
-    ensure!(profile.target != 0, "invalid target species ID");
-    ensure!(profile.target_variant <= 15, "invalid target variant ID");
-    let gathering = gathering::load(&args.profile, profile.tail.is_some())?;
+    let gathering = monster_port::gathering::Gathering::load(&args.profile, role, 20000..=39999)?;
+    let has_tail = gathering.as_ref().is_some_and(|g| g.has_tail());
+    let (pac_path, species) = resolve_source(&entity.source)?;
     let elf = args.vita.as_deref().map(fs::read).transpose()?;
     let image = elf.as_deref().map(Vita::new).transpose()?;
     let vita = image.as_ref();
-    let em = format!("em{:03}", profile.target);
-    let em_var = format!("{em}_{:02}", profile.target_variant);
+    let em = format!("em{:03}", entity.target.base);
+    let em_var = entity.target.tag();
     let dir = format!(r"enemy\{em}\{em_var}");
-    let pac =
-        pac::decode(fs::read(args.dat.join(&profile.pac)).with_context(|| profile.pac.clone())?)?;
+    let pac = pac::decode(fs::read(args.dat.join(&pac_path)).with_context(|| pac_path)?)?;
     let pair = pac::member(&pac, 0)?;
     let geometry = pac::member(&pair, 0)?;
     let f = Fmod::parse(&geometry)?;
     let rig = Rig::parse(&pac::member(&pair, 1)?)?;
-    let object_count = f.objects().count();
-    let tail_object = profile.tail.as_ref().map(|tail| tail.object);
-    let detached = tail_object.as_slice();
-    ensure!(
-        tail_object.is_none_or(|index| index < object_count),
-        "invalid detached tail object"
-    );
-    ensure!(object_count > detached.len(), "no body objects remain");
     let mut groups = f
         .objects()
         .enumerate()
-        .filter(|(i, _)| !detached.contains(i))
         .map(|(i, o)| mesh(o, &rig).with_context(|| format!("model object {i}")))
         .collect::<Result<Vec<_>>>()?;
+    let tail_object = has_tail
+        .then(|| tail::detached_object(&rig, &groups))
+        .transpose()?;
+    let detached = tail_object.as_slice();
+    let detached_mesh = tail_object.map(|index| groups.remove(index));
+    ensure!(!groups.is_empty(), "no body objects remain");
     let bones = rig
         .joints
         .iter()
@@ -336,7 +425,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
         .map(|build| {
             build(&appearance::Source::new(
                 vita.context("native appearance requires --vita")?,
-                profile.source_species()?,
+                species,
                 &f,
             )?)
         })
@@ -425,9 +514,10 @@ pub fn run(extensions: Extensions) -> Result<()> {
     let monster = Monster {
         tag: &em_var,
         rig: &rig,
-        profile: &profile,
+        source: &entity.source,
+        species,
     };
-    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, &profile)?;
+    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, entity.combat.is_some())?;
     // A PAC-only export may have no sound installation. A playable plugin
     // requires its source banks and must not silently lose them.
     let audio = motion.is_some()
@@ -439,17 +529,17 @@ pub fn run(extensions: Extensions) -> Result<()> {
         Vec::new()
     };
     let tail_offset = if let Some(gathering) = &gathering {
-        gathering::assets(&monster, gathering, &mhfdat, &mut assets)?
+        carve::assets(&monster, gathering, &mhfdat, &mut assets)?
     } else {
         None
     };
     let mut tail_bindings = String::new();
-    if let Some(tail) = &profile.tail {
+    if let Some(detached) = detached_mesh {
         let offset = tail_offset.context("missing tail carve offset")?;
         let vita = vita.context("tail joint requires --vita")?;
         let joint = u16::from_le_bytes(
             *vita
-                .at(body_descriptor(profile.source_species()?) + 34)?
+                .at(body_descriptor(species) + 34)?
                 .first_chunk()
                 .context("short sever joint")?,
         );
@@ -458,18 +548,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
         tail_bindings.push_str(&format!(
             "pub const TAIL_JOINT: u8 = {joint};\npub const TAIL_CARVE_OFFSET: [i16; 3] = {offset:?};\n"
         ));
-        let detached = f
-            .objects()
-            .nth(tail.object)
-            .context("missing detached tail")?;
-        tail::model_assets(
-            &name,
-            mesh(detached, &rig)?,
-            &names,
-            material,
-            offset,
-            &mut assets,
-        )?;
+        tail::model_assets(&name, detached, &names, material, offset, &mut assets)?;
     }
     let clips = if let Some((lmt, clips)) = motion {
         assets.push(Asset {
@@ -480,13 +559,13 @@ pub fn run(extensions: Extensions) -> Result<()> {
         clips
     } else {
         ensure!(
-            !extensions.needs_sound() && profile.quest.is_none() && profile.tail.is_none(),
+            !extensions.needs_sound() && entity.combat.is_none() && !has_tail,
             "empty MOT directory cannot supply monster actions"
         );
         eprintln!("MOT directory contains no motions, exporting model without a body LMT");
         motion::Clips::new()
     };
-    if profile.tail.is_some() {
+    if has_tail {
         assets.push(tail::motion(&em_var)?);
     }
     let motion_end = assets.len();
@@ -500,14 +579,19 @@ pub fn run(extensions: Extensions) -> Result<()> {
             )
         })
         .transpose()?;
-    let tables = MonsterTables::load(&profile, &args.dat, native.as_ref(), audio)?;
-    if profile.quest.is_some() {
+    let tables = MonsterTables::load(
+        entity.combat.map(|_| species),
+        &args.dat,
+        native.as_ref(),
+        audio,
+    )?;
+    if let Some(params) = &entity.combat {
         attack_bindings.push_str(&combat::convert(
-            &profile,
+            &monster,
+            params,
             native,
-            &em_var,
-            &rig,
-            vita.context("quest combat requires --vita")?,
+            has_tail,
+            vita.context("combat conversion requires --vita")?,
             &tables,
             &mut assets,
         )?);
@@ -516,7 +600,7 @@ pub fn run(extensions: Extensions) -> Result<()> {
         &extensions,
         &tables,
         &pac,
-        &args,
+        args,
         vita,
         &monster,
         &mut assets,
@@ -527,8 +611,8 @@ pub fn run(extensions: Extensions) -> Result<()> {
             vita: vita.context("behavior requires --vita")?,
             elf: args.vita.as_deref().context("behavior requires --vita")?,
             emd: &tables.emd,
-            species: profile.source_species()?,
-            rank: profile.quest.as_ref().map(|quest| quest.rank),
+            species,
+            rank: entity.combat.as_ref().map(|params| params.rank),
         })?;
         program.validate_motions(&clips)?;
         // Keep motion-bound commands next to the LMT and standalone scripts last.
@@ -546,30 +630,10 @@ pub fn run(extensions: Extensions) -> Result<()> {
             },
         );
     }
-    if profile.empty_area_tables {
-        // GU 4BEFC binds slots 40..44 only as a complete set. On maps with
-        // patrol data 5B508 queries the species table even for stationary hunts.
-        let source = fs::read(args.romfs.join("nativeNX/arc/enemy/em013_00.arc"))?;
-        let entries = arc::entries(&source)?;
-        for &(dir, kind, _) in bindings::AREA_TABLES {
-            let path = format!(r"enemy\{dir}\em013_00");
-            let entry = entries
-                .iter()
-                .find(|e| e.kind == kind && e.name == path)
-                .with_context(|| format!("missing GU area template {path}"))?;
-            assets.push(Asset {
-                name: format!(r"enemy\{dir}\{em_var}"),
-                kind,
-                data: entry.unpack()?,
-            });
-        }
+    if entity.combat.is_some() {
+        assets.extend(monster_port::empty_area_tables(&args.romfs, entity.target)?);
     }
-    let mut bindings = bindings::encode(
-        profile.target,
-        profile.target_variant,
-        &assets,
-        &program.motions,
-    )?;
+    let mut bindings = bindings::encode(entity.target, &assets, &program.motions)?;
     bindings.push_str(&program.bindings);
     bindings.push_str(&layout.bindings);
     bindings.push_str(&tail_bindings);
@@ -586,17 +650,9 @@ pub fn run(extensions: Extensions) -> Result<()> {
             &mut assets,
         )?);
     }
-    let output = arc::encode(&assets)?;
-    for (entry, source) in arc::entries(&output)?.into_iter().zip(&assets) {
-        ensure!(
-            entry.name == source.name
-                && entry.kind == source.kind
-                && entry.unpack()? == source.data,
-            "ARC round trip failed"
-        );
-    }
-    publish(&args.output, &output, &bindings)
-        .with_context(|| format!("publish {}", args.output.display()))?;
+    let output = monster_port::encode_arc(&assets)?;
+    publish(output_path, &output, &bindings)
+        .with_context(|| format!("publish {}", output_path.display()))?;
     println!(
         "{} objects, {} bones, {} materials, {image_count} images, {} populated motion slots",
         groups.len(),

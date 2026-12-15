@@ -1,10 +1,10 @@
 //! Convert MHF-Z Ancient Ruins (`st460` camp + `st461` boss arena) into an
 //! independent MHGU 1.4 custom stage (`m70` by default) on top of typed
-//! `mhf-resource` and `mhgu-resource` codecs.
+//! `mhfz-resource` and `mhgu-resource` codecs.
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
 use glam::{EulerRot, Mat3, Mat4, Vec2, Vec3};
-use mhf_resource::{
+use mhfz_resource::{
     fmod::{
         ADDRESS_WORD, BLEND_OP_WORD, COLOR_SOURCE_WORD, CULL_WORD, Component, DEST_BLEND_WORD,
         FOG_WORD, FaceGroup, Faces, Fmod, Object, SRC_BLEND_WORD, UV_MATRIX_WORD,
@@ -2887,7 +2887,7 @@ mod tests {
 
     #[test]
     fn resolves_stage_scroll_flipbook_and_monotonic_cloud_animations() {
-        use mhf_resource::stage::NsoTransformKey;
+        use mhfz_resource::stage::NsoTransformKey;
 
         let make_sub = |flags: u32, uv_period: [i16; 2], uv_seed: u8, rot_track: u8| NsoSubObject {
             pos: [0.0; 3],

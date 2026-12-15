@@ -10,7 +10,7 @@
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
-| `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr2mhgu/README.md) |
+| `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
 | `MH4U_DAT` | 仅[蛇王龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
 | `MHGU_ROMFS` | 指向 GU 1.4 原版 RomFS 根，下一层为 `nativeNX/` |
@@ -143,7 +143,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 ## 解码原表
 
-已有匹配的解码文件时直接设置相应变量即可。没有时可在临时目录用仓库的 [pac::decode](../tools/mhfz2mhgu/crates/mhf-resource/src/pac.rs) 逐层解开 ECD、EXF 和 JKR。此例在本机保留副本，原文件不变。
+已有匹配的解码文件时直接设置相应变量即可。没有时可在临时目录用仓库的 [pac::decode](../tools/mhfz-resource/src/pac.rs) 逐层解开 ECD、EXF 和 JKR。此例在本机保留副本，原文件不变。
 
 <details>
 <summary>用仓库里的 Rust 解析器生成三份解码表</summary>
@@ -157,7 +157,7 @@ name = "local-tables"
 version = "0.1.0"
 edition = "2024"
 [dependencies]
-mhf-resource = { path = "$PWD/tools/mhfz2mhgu/crates/mhf-resource" }
+mhfz-resource = { path = "$PWD/tools/mhfz-resource" }
 EOF
 cat > "$tables/src/main.rs" <<'EOF'
 use std::{env, fs, path::PathBuf};
@@ -165,7 +165,7 @@ fn main() {
     let dat = PathBuf::from(env::var_os("MHFZ_DAT").unwrap());
     let out = PathBuf::from(env::args_os().nth(1).unwrap());
     for name in ["mhfdat.bin", "mhfemd.bin", "mhfsdt.bin"] {
-        let data = mhf_resource::pac::decode(fs::read(dat.join(name)).unwrap()).unwrap();
+        let data = mhfz_resource::pac::decode(fs::read(dat.join(name)).unwrap()).unwrap();
         fs::write(out.join(name), data).unwrap();
     }
 }

@@ -1,7 +1,7 @@
 //! Compile native material choices into per-instance GU PartsDisp groups.
 use super::Vita;
 use anyhow::{Context, Result, bail, ensure};
-use mhf_resource::fmod::{self, Component, Fmod, Object};
+use mhfz_resource::fmod::{self, Component, Fmod, Object};
 use mhgu_resource::{
     model::{MeshGroup, SkinLayers, StageVertex},
     mrl::{Material, SkinBlend},
@@ -485,12 +485,12 @@ mod tests {
     #[test]
     fn profiles_do_not_select_native_material_rules() {
         for field in ["attached_object=2", "attached_materials=[3]"] {
-            let input = format!("target=1\npac='em001.pac'\n[tail]\nobject=1\n{field}\n");
-            assert!(toml::from_str::<crate::Profile>(&input).is_err());
+            let input = format!("target=1\nsource='em001'\n{field}\n");
+            assert!(toml::from_str::<crate::Entity>(&input).is_err());
         }
         for section in ["appearance", "body_phases"] {
-            let input = format!("target=1\npac='em001.pac'\n[{section}]\n");
-            let error = toml::from_str::<crate::Profile>(&input).err().unwrap();
+            let input = format!("target=1\nsource='em001'\n[{section}]\n");
+            let error = toml::from_str::<crate::Entity>(&input).err().unwrap();
             assert!(error.message().contains("unknown field") && error.message().contains(section));
         }
     }

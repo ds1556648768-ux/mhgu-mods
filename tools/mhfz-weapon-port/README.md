@@ -1,0 +1,31 @@
+# mhfz-weapon-port
+
+转换 Frontier 武器的动作、粒子、音频和 HUD，供 GU 1.4 风格插件打包使用。支持震动的武器各自包含 `feedback.vib`，其中的三种手柄波形按 FZ 原版的强度和持续时间生成。CLI 还支持检查 PAC、导出通用模型和动作，以及构建包含外观资源的 ARC。
+
+旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
+
+```sh
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- --help
+cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
+```
+
+武器资源的选择、动作编排、[自定义粒子](src/hunter_fx/weapon.rs)、音效映射和手柄震动在本工具中实现。底层格式、通用模型与动作转换、音库和[粒子编译](../mhfz-resource/README.md#粒子转换与换模验证)由 [mhfz-resource](../mhfz-resource/README.md) 提供。
+
+武器构建使用各插件的打包脚本，输入为 Frontier 的 `dat` 目录及 GU RomFS。见[开发指引](../../docs/build.md#本地输入和构建)和[武器风格移植流程](../../docs/reference/weapon-runtime.md#动作资源与时序)。
+
+## 主要子命令与模块
+
+| 子命令 / 模块 | 用途 |
+| --- | --- |
+| `weapon-model` | 从 MHA 武器包按成员名取出 PAC，将 FMOD/FSKL/贴图转为 GU 的 MOD/MRL/TEX。 |
+| `magnet-spike-icon` | 从 `mhf.bin` 导出磁斩锤 64×64 武器图标 TEX。 |
+| `magnet-spike-battle` | 导出磁斩锤动作/武器 ARC、HTS、音效表 `frontier_ms_sound.flse`、状态表 `magnet_spike.fmsa` 及粒子路由。 |
+| 通用武器转换（`src/hunter.rs` 等） | 导出各极之型武器动作、音效、粒子、HUD 与 `feedback.vib` 手柄震动波形。 |
+
+`weapon-model` 从 MHA 武器包按成员名取出 PAC，将 FMOD 网格、FSKL 骨骼和原贴图转换为 GU 的 MOD、MRL 和 TEX。磁斩锤打包脚本提供资源路径与材质模板。[磁斩锤构建](../../plugins/magnet-spike/README.md)
+
+## 各武器的转换依据
+
+- [磁斩锤的动作、贴图和音库](../../plugins/magnet-spike/docs/implementation.md#模型音库与粒子产物)
+- [穿龙棍的循环与握把](../../plugins/tonfa/docs/implementation.md#动画转换)
+- [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)

@@ -283,24 +283,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mhf-resource"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "glam",
- "png",
-]
-
-[[package]]
 name = "mhfz-monster-port"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "glam",
- "mhf-resource",
- "mhfz2mhgu",
+ "mhfz-resource",
  "mhgu-resource",
+ "monster-port",
  "serde",
  "serde_json",
  "tempfile",
@@ -308,15 +299,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "mhfz2mhgu"
+name = "mhfz-resource"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "glam",
  "lewton",
- "mhf-resource",
  "mhgu-resource",
+ "png",
 ]
 
 [[package]]
@@ -348,6 +338,17 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "monster-port"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mhgu-resource",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

@@ -69,7 +69,7 @@ GU `0x282DA8` 优先检查猎人 `+9493 & 4`。强制接管时输入过滤和装
 
 ### 收招回正
 
-[回正处理](../../../tools/mhxr2mhgu/src/lmt64_to_32/recovery.rs) 以持刀待机 1001 首帧为目标。地面冲刺斩和移植招式共用 `Pose::align_recovery`。躯干从承重姿势逐渐转到待机倾角，骨盆保留绕竖直轴的转动，锁骨补偿躯干调整。转换器把根位移计入脚踝目标坐标，按 GU 身体 001 的腿长反解髋、膝和踝关节。动作总长和根位移保持不变。
+[回正处理](../../../tools/mhxr-weapon-port/src/lmt64_to_32/recovery.rs) 以持刀待机 1001 首帧为目标。地面冲刺斩和移植招式共用 `Pose::align_recovery`。躯干从承重姿势逐渐转到待机倾角，骨盆保留绕竖直轴的转动，锁骨补偿躯干调整。转换器把根位移计入脚踝目标坐标，按 GU 身体 001 的腿长反解髋、膝和踝关节。动作总长和根位移保持不变。
 
 | 片段 | 开始回正的时机 |
 | --- | --- |
@@ -174,7 +174,7 @@ GU `0xA99A38` 从模型发生器 `+256` 的第 12–21 位读取起始组号，�
 
 ### 双槽 HUD
 
-[转换器](../../../tools/mhxr2mhgu/src/hud.rs) 将内置的 [Plan D 图集](../../../tools/mhxr2mhgu/hud_plan_d_atlas.rgba) 或本地覆盖图集写入 `accel_axe.arc` 的 `GUI\xr_ax\gauge`，保留 1280×1024 RGBA8 单层贴图。装备图标 `GUI\xr_accel_axe\icon.tex` 独立加载。[双槽回放](../tests/verify_port.py) 检查燃料、六角晶、内弧、外弧、爆速五层的选帧，包括命中回槽、满槽待机、Full Accel 和大回旋消耗后的状态。
+[转换器](../../../tools/mhxr-weapon-port/src/hud.rs) 将内置的 [Plan D 图集](../../../tools/mhxr-weapon-port/hud_plan_d_atlas.rgba) 或本地覆盖图集写入 `accel_axe.arc` 的 `GUI\xr_ax\gauge`，保留 1280×1024 RGBA8 单层贴图。装备图标 `GUI\xr_accel_axe\icon.tex` 独立加载。[双槽回放](../tests/verify_port.py) 检查燃料、六角晶、内弧、外弧、爆速五层的选帧，包括命中回槽、满槽待机、Full Accel 和大回旋消耗后的状态。
 
 ## 攻击判定
 
@@ -195,7 +195,7 @@ Android `we15_setShotShell`（`0x2263254`）用 `0x29C47D0` 的关节表选择�
 
 ## 音频
 
-Android `w15` 的 [FWSE v3 解码](../../../tools/mhxr2mhgu/src/sound.rs) 对照 `rSoundSourceADPCM::decodeMono`（`0x2716260`）。从头部 `+0x0C` 指定的偏移开始，高半字节优先，按 `+0x14` 的采样数停止。奇数长度的填充半字节和末尾的 `tIME`、`ver.` 块不参与解码。步长索引表和步长表分别在 `0x2A02F50`、`0x2A02F90`。按原精度累加预测值，输出时才按 `NativeVoiceSeAndroid::updateAdpcmBuffer`（`0x25BFCBC`）除以 15。
+Android `w15` 的 [FWSE v3 解码](../../../tools/mhxr-resource/src/sound.rs) 对照 `rSoundSourceADPCM::decodeMono`（`0x2716260`）。从头部 `+0x0C` 指定的偏移开始，高半字节优先，按 `+0x14` 的采样数停止。奇数长度的填充半字节和末尾的 `tIME`、`ver.` 块不参与解码。步长索引表和步长表分别在 `0x2A02F50`、`0x2A02F90`。按原精度累加预测值，输出时才按 `NativeVoiceSeAndroid::updateAdpcmBuffer`（`0x25BFCBC`）除以 15。
 
 变调后，峰值超过 −1 dBFS 的录音整条等比衰减到该上限，为 Switch DSP ADPCM 量化留出余量。保留音库增益。连续回旋斩第二次爆破音随判定调整至第 50 帧。专项脚本从成品 ARC 解码 26 条音效，检查帧头、削波、均方根电平和末尾 128 个采样，防止挥斧声过小或尾音爆响。
 

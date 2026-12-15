@@ -1,6 +1,6 @@
 """Offline ARM32 Unicorn & asset verification for Dalamadur (em090_00 + em091_00).
 
-Covers all static assets, dual-order plugin boot, real 0x6FB14 -> 0xB8C54 -> on_spawn HP init
+Covers all static assets, dual-order plugin boot, simulated creation and native monster push
 in both body-first and tail-first orders, real em090_00.mod 256-byte bone remap + GU 0x53AAD8,
 all 4 world-attack HDE rows (69..72), post-create 0xFF draw-group mask recovery, exact calm &
 enraged hitzone slots, directional lunges/hyperbeams + interrupt root restore, wait-for-tail
@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 from frontier_quest import EXT, LINK, members
-from gu_replay import MANAGER, SDK_NRO, Game
+from gu_replay import MANAGER, SDK_NRO, StrictGame as Game
 from verify_equipment_registry import install_fake_heap
 from verify_surfaces import read_actor, reference_pose, verify_surfaces
 
@@ -111,6 +111,7 @@ def verify_effects(by_kind):
         assert any(mask & gen for gen in layers[path]), (index, path, mask, layers[path])
         rows.append((path, struct.unpack_from("<3f", row, 32), mask))
         pos += 160
+    assert BINDINGS.count("MefSpan { clip:") >= 310
     charge = re.findall(r"clip: 576, start: (?:0|94), end: (?:80|216), route: (\d+)", BINDINGS)
     assert len(charge) == 2
     path, scale, _ = rows[fx_route("010")]
@@ -140,6 +141,7 @@ def verify_static_assets():
             first_idx.setdefault(kind, idx)
             last_idx[kind] = idx
         assert first_idx[0x241F5DEB] < first_idx[0x2749C8A8]
+        loaded_assets[tag] = next(u() for n, u in by_kind[0x59D9C3DA] if n == rf"enemy\dt_base\{tag}_dtbase")
         mrl = next(u() for n, u in by_kind[0x2749C8A8] if n.endswith(tag))
         count, textures, _, tex, mat = struct.unpack_from("<5I", mrl, 8)
         assert count == 8
@@ -171,7 +173,9 @@ def verify_static_assets():
             if name.endswith((tag, tag + "_tail")):
                 verify_draw_passes(unpack(), name.endswith("_tail"))
         sbcs = [n for n, _ in by_kind[0x51FC779F]]
-        expected_sbc_count = 5 if tag == "em090_00" else 3
+        expected_sbc_count = 9 if tag == "em090_00" else 3
+        assert sum("surf_1_" in n for n in sbcs) == (5 if tag == "em090_00" else 3)
+        assert sum("surf_2_" in n for n in sbcs) == (4 if tag == "em090_00" else 0)
         assert len(sbcs) == expected_sbc_count, f"{tag} SBC count {len(sbcs)}"
 
         # DTP body carve joint must use logical bone IDs (5 on body, 101 on tail), not physical.
@@ -309,6 +313,72 @@ def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
 def grp(g: Game, actor: int, gid: int) -> bool:
     word = g.get(actor + 272 + 4 * (gid >> 5))
     return bool((word >> (gid & 31)) & 1)
+
+
+def verify_monster_push(g, assets, body, tail):
+    """Decode both DTBs and exercise the same-area GU pair pass after attachment."""
+    from unicorn import UC_HOOK_CODE, arm_const as arm
+
+    def stream(buf, _src, *_):
+        g.put(buf + 12, 0)
+        return buf
+
+    def read(buf, out, size, *_):
+        offset = g.get(buf + 12)
+        assert offset + size <= len(data)
+        g.cpu.mem_write(out, data[offset:offset + size])
+        g.put(buf + 12, offset + size)
+        return size
+
+    g.stub(0x8260D4, stream)
+    g.stub(0x82710C, read)
+    g.stub(0x826130, lambda *_: 0)
+    for pc in (0x7AF37C, 0x7AF3A0):
+        g.stub(pc, lambda size, *_: g.alloc(max(1, size)))
+    # Both actors have yaw zero in the initial pose.
+    g.stub(0x13EFDE8, lambda *_: g.cpu.reg_write(arm.UC_ARM_REG_S0, 0))
+    g.stub(0x13EFDF4, lambda *_: g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000))
+    scene, roster, manager = g.alloc(8192), g.alloc(12000), g.alloc(16000)
+    g.put(0x188CA48, scene)
+    g.put(scene + 72, 16)  # m60 carrier
+    g.put(0x1851FE0, roster)
+    for actor, tag in ((body, "em090_00"), (tail, "em091_00")):
+        data = assets[tag]
+        base, blob = g.alloc(208), g.alloc(len(data))
+        g.put(base, 0x1732FEC)
+        g.cpu.mem_write(blob, data)
+        assert g.run(0x538BC, base, blob) == 1
+        g.put(actor + 30184, base)
+        g.cpu.mem_write(actor + 30290, b"\1")
+        g.cpu.mem_write(actor + 46585, b"\1")
+        status = g.get(actor + 5160)
+        g.put(status + 1348, 0x3F800000)
+        assert g.cpu.mem_read(status + 1320, 3) == b"\0\1\0"
+        assert g.run(0xAA278, actor) == 11
+        sphere = g.run(0x712E8, actor)
+        assert sphere
+        assert struct.unpack("<13f", g.cpu.mem_read(sphere, 52)) == (0., 100.) + (0.,) * 10 + (100.,)
+        assert struct.unpack("<2H", g.cpu.mem_read(g.run(0x71304, actor), 4)) == (2700, 3600)
+
+    calls = []
+    watch = g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: calls.append(c.reg_read(arm.UC_ARM_REG_R0)),
+                           begin=0x712E8, end=0x712E8)
+    for first, second in ((body, tail), (tail, body)):
+        g.put(roster + 28, first)
+        g.put(roster + 32, second)
+        # Isolate the per-tick flag, the pre-tick priority and the sphere itself.
+        for skip, priority in ((1, 9), (0, 11), (0, 9), (1, 11)):
+            for actor in (first, second):
+                g.cpu.mem_write(g.get(actor + 5160) + 1321, bytes([skip]))
+                g.cpu.mem_write(g.get(actor + 30184) + 104, bytes([priority]))
+            calls.clear()
+            g.run(0x17CBF0, manager)
+            assert calls == ([] if skip or priority == 11 else [first, second]), calls
+    g.cpu.hook_del(watch)
+    for pc in (0x8260D4, 0x82710C, 0x826130, 0x7AF37C, 0x7AF3A0, 0x13EFDE8, 0x13EFDF4):
+        g.cpu.hook_del(g.traps.pop(pc))
+    g.put(0x188CA48, 0)
+    g.put(0x1851FE0, 0)
 
 
 def main():
@@ -524,8 +594,8 @@ def main():
         g.put(vt + 1056, resume_stub)
 
     def make_actor(vtbl: int, kind: int):
-        actor = g.alloc(47000)
-        status = g.alloc(24200)
+        actor = g.alloc(51904)
+        status = g.alloc(24576)
         g.put(actor, vtbl)
         g.put(actor + 12, 2)  # active parent for GU 8A8448
         g.put(actor + 5160, status)
@@ -593,7 +663,8 @@ def main():
     g.stub(g.trampolines[0x6FB14], lambda *_: 1)
     g.stub(g.trampolines[0xC9D98], lambda *_: 0)
     g.stub(g.trampolines[0x9D6F8], lambda _a, _p, amt, *_: amt)
-    g.stub(g.trampolines[0xADB3C], lambda *_: 0)
+    # GU A5198 clears the per-tick monster push flag before the plugin runs.
+    g.stub(g.trampolines[0xADB3C], lambda actor, *_: g.cpu.mem_write(g.get(actor + 5160) + 1321, b"\0"))
 
     dispatched = []
     reject_next_action = [False]
@@ -622,20 +693,20 @@ def main():
     def set_part_stage(status: int, part: int, stage: int):
         g.cpu.mem_write(status + 957 + 12 * part, bytes([stage]))
 
-    # --- TEST A (Finding #1 & #5 & #6): TAIL-FIRST creation with real 0x6FB14 (HP=0/0 -> 20000/20000) ---
+    # --- TEST A: tail ticks before the body is created (HP=0/0 -> 20000/20000). ---
     t_first, ts_first = make_actor(vtbl_tail, 91)
     b_second, bs_second = make_actor(vtbl_body, 90)
-    g.run(0x6FB14, t_first)   # HP still 0/0!
-    g.run(0x6FB14, b_second)  # HP still 0/0!
+    g.run(0x6FB14, t_first, 91)
     # Simulate GU post-create 0xFF draw-group reset (decompiled.c:210516) AND 0xB8C54 HP init!
     g.cpu.mem_write(t_first + 272, b"\xff" * 64)
-    g.cpu.mem_write(b_second + 272, b"\xff" * 64)
     g.put(ts_first + 880, 20000)
     g.put(ts_first + 884, 20000)
-    g.put(bs_second + 880, 20000)
-    g.put(bs_second + 884, 20000)
     g.run(0xADB3C, t_first)
     assert g.get(ts_first + 23600) == 0
+    g.run(0x6FB14, b_second, 90)
+    g.cpu.mem_write(b_second + 272, b"\xff" * 64)
+    g.put(bs_second + 880, 20000)
+    g.put(bs_second + 884, 20000)
     g.run(0xADB3C, b_second)
     assert g.get(bs_second + 880) == 20000, f"Finding #1 regression (tail-first): body HP={g.get(bs_second + 880)}"
     assert g.get(ts_first + 880) == 20000, f"Finding #1 regression (tail-first): tail HP={g.get(ts_first + 880)}"
@@ -650,6 +721,7 @@ def main():
     assert g.cpu.mem_read(ts_first + 23599, 1) == b"\x04"
     assert g.get(ts_first + 23600) == b_second and g.get(ts_first + 23604) == 0
     assert g.cpu.mem_read(t_first + 58, 2) == b"\x01\x00"
+    verify_monster_push(g, assets, b_second, t_first)
     g.run(0xC9D98, b_second)
     assert g.get(ts_first + 23600) == 0 and g.cpu.mem_read(ts_first + 23599, 1) == b"\0"
     assert g.get(t_first + 48) == 0 and g.cpu.mem_read(t_first + 58, 2) == bytes(2)
@@ -660,8 +732,8 @@ def main():
     # --- TEST B (Finding #1 & #2 & #4): BODY-FIRST + partial HP init + NaN matrix + null SBC slot ---
     body_actor, body_status = make_actor(vtbl_body, 90)
     tail_actor, tail_status = make_actor(vtbl_tail, 91)
-    g.run(0x6FB14, body_actor)
-    g.run(0x6FB14, tail_actor)
+    g.run(0x6FB14, body_actor, 90)
+    g.run(0x6FB14, tail_actor, 91)
     g.cpu.mem_write(body_actor + 272, b"\xff" * 64)
     g.cpu.mem_write(tail_actor + 272, b"\xff" * 64)
     # Edge case: body initialized to 20000/20000 while tail is still 0/0 -> tail must NOT become 20000/0!
@@ -684,6 +756,8 @@ def main():
     g.run(0xADB3C, body_actor)
     g.run(0xADB3C, tail_actor)
     assert g.get(body_status + 880) == 20000 and g.get(tail_status + 880) == 20000
+    for status in (body_status, tail_status):
+        assert g.cpu.mem_read(status + 1320, 3) == b"\0\1\0"
 
     # Verify Finding #2 on dynamic SBC surfaces:
     # Body bones 1..4 -> phys 20, 21, 22, 23 enabled with exact matrices; bone 5 (head) disabled before break!
@@ -1517,6 +1591,7 @@ def main():
                 g.run(0xADB3C, actor)
                 assert len(played_clips) == before
             assert native_entries == [65, 79, 79]
+            assert g.cpu.mem_read(g.get(actor + 5160) + 1321, 1) == b"\1"
 
             if actor == body_actor:
                 # The peer receives 7:79 while in camp. Keep simulating even

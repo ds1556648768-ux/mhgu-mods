@@ -1,6 +1,6 @@
 //! Vita ELF and Frontier effect table readers used by content build tools.
 use anyhow::{Context, Result, ensure};
-use mhf_resource::rig::Rig;
+use mhfz_resource::rig::Rig;
 
 pub(super) fn word(data: &[u8], i: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(

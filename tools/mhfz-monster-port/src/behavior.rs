@@ -37,7 +37,7 @@ impl<'a> Source<'a> {
 
     /// 81699812 / 81699828 use the rank-specific pointer at descriptor +72.
     pub fn rage(&self) -> Result<Rage> {
-        let rank = self.rank.context("rage requires a quest rank")?;
+        let rank = self.rank.context("rage requires an EMD rank in [combat]")?;
         ensure!(rank < 12, "invalid rage rank");
         let directory = word(self.emd, 12)? as usize;
         ensure!(directory != 0, "missing species descriptors");

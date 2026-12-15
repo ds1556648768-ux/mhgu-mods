@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CONVERTER = REPO / "tools/mhfz2mhgu"
+CONVERTER = REPO / "tools/mhfz-weapon-port"
 
 MOTION = {0x76820D81: "lmt"}
 SOUND = {

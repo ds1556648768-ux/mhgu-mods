@@ -6,12 +6,14 @@ MH4U（3DS MT Framework Mobile）资源解析与 MHGU Switch 转换基础库，�
 
 - `arc`：MH4U ARC v19 读取与按路径/类型查找
 - `tex`：3DS PICA200 8×8 分块 ETC1（`0x0B`）与 ETC1A4（`0x0C`）解码（含 6 面立方体贴图 `TEX 0xA5`）
-- `model`：MOD `0xE6` 静态地形（`82917009` / `59DC400B` / `3F78800C`）与骨骼蒙皮（`01B36016`）解析，保留稀疏绘制组号、骨骼重映射表及顶点 RGBA。模型 UV 在解析时统一转为 GU 的 `(U, 1 − V)`，贴图解码和 UI 图集不翻转
+- `model`：MOD `0xE6` 静态地形（`82917009` / `59DC400B` / `3F78800C`）、静态切线（`6180300A`）与二至四权重蒙皮（`D6784014`、`01B36016`、`F606F017`、`866B6018`、`CE5A801C`）解析，保留稀疏绘制组号、骨骼重映射表及顶点 RGBA。模型 UV 在解析时统一转为 GU 的 `(U, 1 − V)`，贴图解码和 UI 图集不翻转
 - `mrl`：MRL `0x20` 材质、贴图绑定、混合/深度状态与 UV 滚动动画解析
 - `sbc`：MH4U `SBC v2010091000` → MHGU `SBC v2015021600` 无损分组重建
 - `sdl`：MH4U `SDL v21` → MHGU `SDL v22` 转换（节点行扩充、类型重映射、保留资源路径 4 字节类型哈希前缀与 16 字节对齐）
 - `effect` 解析 MEF v9 与 LMT 动作事件，转换 EFL 与 EAN，重写粒子模型、纹理及动画路径，并按生成器遮罩写入 GU PEL v15。
-- `emc`：MH4U 23 表 `EMC` → MHGU 21 表 `EMC` 转换与指令校验
+- `emc` 将 4U 23 表脚本转为 GU 21 表。4U `FFE9F4` 与 GU `1732C8C` 的前 `0x92` 项长度描述一致。复用 SDK 解码器，按物种折叠分支，识别嵌套循环跳出，禁止直接丢弃额外事件。
+- `etd` 按 EMD `+0x0C`、`+0x10`、`+0x11` 读取缩放、互推和区域优先级。`+0x50` 与 `+0x54` 分别指向 52 字节墙体与互推球，`+0x58` 指向识别时间。GU `538BC` 读取两条墙体记录、互推球和时间行。特殊优先级 9 转为 11。缺失或无效球体中止转换。
+- ETD 提供部位、切断阈值、肉质、HDE、HTS，以及 `+0x24` 感知、`+0x28` 距离和 `+0x44..0x64` 异常参数。GU `57740` 的 32 字节感知行在源行前四字节后插入一个零字。`BADAC` 初始索敌使用第一组源距离。攻击行第 18 字节的 4U 专用标志未映射。插件补充的攻击不写入解析库。
 - `audio`：单声道 `MADP v5` 无损重打包为 Switch `0x79C47B59` DSP ADPCM，及立体声 `.mca` DSP ADPCM 解码
 - `lmd`：MH4U UTF-16LE `lmd\0` 本地化文本表解析
 
@@ -19,4 +21,5 @@ MH4U（3DS MT Framework Mobile）资源解析与 MHGU Switch 转换基础库，�
 
 ```sh
 cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml
+python3 tools/tests/verify_mh4u_ports.py --all
 ```

@@ -1,9 +1,10 @@
-"""Build Frontier slay quest overlays from the verified GU Sanctuary template."""
+"""Build GU slay quest overlays from the verified GU Sanctuary template."""
 
 import struct
 import zlib
 from pathlib import Path
 
+BOSS_SET = 0x2553701D
 EX_QUEST = 41016
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
 
@@ -43,6 +44,11 @@ def archive(source, transform, *, omit=()):
             continue
         replacement = transform(name, kind, unpack)
         if replacement is not None:
+            if isinstance(replacement, list):
+                for item_name, item_kind, data in replacement:
+                    item_flags = flags & 0xE0000000 | len(data)
+                    records.append((item_name, item_kind, item_flags, zlib.compress(data)))
+                continue
             name, data = replacement
             packed = zlib.compress(data)
             flags = flags & 0xE0000000 | len(data)
@@ -108,38 +114,76 @@ def reward_table(rows, material_ids):
     return data
 
 
-def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles):
+def build_slay_quests(
+    native,
+    dest,
+    quests,
+    species,
+    tag,
+    map_id,
+    spawn,
+    titles,
+    *,
+    client="MHF-Z",
+    additional=(),
+):
+    """Publish one objective and up to four simultaneous additional BossSets."""
     quest_dir = Path("loc/arc/quest")
-    if (native / f"arc/enemy/{tag}.arc").exists():
-        raise ValueError(f"species {tag} is already present")
+    if len(additional) > 4:
+        raise ValueError("GU arena templates have five EXT/QDL boss slots")
+    for actor_tag in [tag, *(a.tag for a in additional)]:
+        if (native / f"arc/enemy/{actor_tag}.arc").exists():
+            raise ValueError(f"species {actor_tag} is already present")
 
     def quest_file(number):
         return quest_dir / f"q{number:07d}.arc"
 
     reference = list(members((native / quest_file(EX_QUEST)).read_bytes()))
     ex = next(unpack() for _, kind, _, _, unpack in reference if kind == EXT)
-    no_sub = {name.split("\\")[0]: quest_messages(unpack())[1][6]
-              for name, kind, _, _, unpack in reference if kind == MESSAGE}
+    no_sub = {
+        name.split("\\")[0]: quest_messages(unpack())[1][6]
+        for name, kind, _, _, unpack in reference
+        if kind == MESSAGE
+    }
     extensions = {EXT: ".ext", LINK: ".qdl", MESSAGE: ".gmd"}
     empty = reward_table([], set())
-    for source, target, increase, hp_rank, main_rewards in quests:
+
+    for qrow in quests:
+        if len(qrow) == 6:
+            source, target, increase, hp_rank, main_rewards, q_titles = qrow
+        else:
+            source, target, increase, hp_rank, main_rewards = qrow
+            q_titles = None
+        active_titles = q_titles or titles
         old, new = f"{source:07d}", f"{target:07d}"
         if (native / quest_file(target)).exists():
             raise ValueError(f"quest ID {target} already occupied")
         original = native / quest_file(source)
-        links = next(unpack() for _, k, _, _, unpack in members(original.read_bytes()) if k == LINK)
-        # First two reward lines and the side-objective reward. Keep the template supplies.
-        reward_names = [links[8 + 20 * i + 4:8 + 20 * i + 20].split(b"\0")[0].decode()
-                        for i in (8, 9, 10)]
-        rewards = {name: f"rem_{7 + lane}{target % 100000:05d}"
-                   for lane, name in enumerate(reward_names)}
-        overrides = {"b_m16em072_00": f"b_m{map_id:02d}{tag}", **rewards}
+        links = next(
+            unpack()
+            for _, k, _, _, unpack in members(original.read_bytes())
+            if k == LINK
+        )
+        # First two reward lines and the side-objective reward; keep template supplies.
+        reward_names = [
+            links[8 + 20 * i + 4 : 8 + 20 * i + 20].split(b"\0")[0].decode()
+            for i in (8, 9, 10)
+        ]
+        rewards = {
+            name: f"rem_{7 + lane}{target % 100000:05d}"
+            for lane, name in enumerate(reward_names)
+        }
+        primary_set_leaf = f"b_m{map_id:02d}{tag}"
+        extra_sets = [f"b_m{map_id:02d}{a.tag}" for a in additional]
+        overrides = {"b_m16em072_00": primary_set_leaf, **rewards}
         seen = set()
+
         def patch_fixed_slot(buf, offset, new_text):
             raw = new_text.encode("ascii")
             if len(raw) >= 16:
                 raise ValueError(f"slot string too long: {new_text}")
-            buf[offset:offset + 16] = raw.ljust(16, b"\0")
+            buf[offset : offset + 16] = raw.ljust(16, b"\0")
+
         def encounter(name, kind, unpack):
             leaf = name.rsplit("\\", 1)[-1]
             if leaf in overrides:
@@ -147,18 +191,30 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles)
                 if leaf in rewards:
                     data = main_rewards if leaf == reward_names[0] else empty
                 else:
-                    data = bytearray(unpack())
+                    raw_set = bytearray(unpack())
                     if spawn is not None:
-                        struct.pack_into("<3f", data, 0x14, *spawn)
-                    data = bytes(data)
+                        struct.pack_into("<3f", raw_set, 0x14, *spawn)
+                    data = bytes(raw_set)
+                    if additional:
+                        if kind != BOSS_SET:
+                            raise ValueError(f"unexpected boss resource in {source}")
+                        return [
+                            (name.replace(leaf, part), kind, data)
+                            for part in [primary_set_leaf, *extra_sets]
+                        ]
                 return name.replace(leaf, overrides[leaf]), data
             if old not in name:
                 return None
             name = name.replace(old, new)
             data = bytearray(unpack())
             if kind == EXT:
-                if (struct.unpack_from("<fI", data) != (203., 1) or data[20] != 16
-                    or struct.unpack_from("<I", data, 12)[0] != source or data[32] != 72 or data[100] != 72):
+                if (
+                    struct.unpack_from("<fI", data) != (203.0, 1)
+                    or data[20] != 16
+                    or struct.unpack_from("<I", data, 12)[0] != source
+                    or data[32] != 72
+                    or data[100] != 72
+                ):
                     raise ValueError(f"unexpected Shagaru template {source}")
                 struct.pack_into("<I", data, 12, target)
                 data[20] = map_id
@@ -168,11 +224,20 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles)
                     raise ValueError(f"unexpected Shagaru quest icons {source}")
                 data[214] = 0  # Extended icon code is declared in the quest manifest.
                 data[40:46] = ex[40:46]  # no optional Shagaru break or mount objective
-                data[105:108] = (ex[105:108] if increase is None
-                                 else bytes(value + increase for value in data[105:108]))
+                data[105:108] = (
+                    ex[105:108]
+                    if increase is None
+                    else bytes(value + increase for value in data[105:108])
+                )
                 data[105] = hp_rank
+                for index, actor in enumerate(additional, 1):
+                    start = 100 + 13 * index
+                    if any(data[start:start + 13]):
+                        raise ValueError(f"occupied EXT boss slot {index} in {source}")
+                    data[start:start + 13] = data[100:113]
+                    struct.pack_into("<H", data, start, actor.species)
                 # Patch the 7 fixed 16-byte `<quest_id>_<lang>` slots in-place to preserve EXT length.
-                for lang in titles:
+                for lang in active_titles:
                     needle = f"{old}_{lang}".encode("ascii")
                     pos = data.find(needle)
                     if pos < 0:
@@ -180,10 +245,16 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles)
                     patch_fixed_slot(data, pos, f"{new}_{lang}")
             elif kind == LINK:
                 link_map = {f"supp_{old}": f"supp_{new}", **overrides}
+                if len(data) < 8 + 20 * (len(extra_sets) + 1):
+                    raise ValueError("incomplete QDL boss slots")
                 matched = set()
-                for off in range(8, len(data), 20):
-                    slot = data[off + 4:off + 20].split(b"\0", 1)[0].decode("ascii")
-                    if slot in link_map:
+                for idx, off in enumerate(range(8, len(data), 20)):
+                    slot = data[off + 4 : off + 20].split(b"\0", 1)[0].decode("ascii")
+                    if 1 <= idx <= len(extra_sets):
+                        if slot != "b_m00em000_00":
+                            raise ValueError(f"unexpected QDL[{idx}] slot {slot!r} in {source}")
+                        patch_fixed_slot(data, off + 4, extra_sets[idx - 1])
+                    elif slot in link_map:
                         patch_fixed_slot(data, off + 4, link_map[slot])
                         matched.add(slot)
                 missing = set(overrides) - matched
@@ -191,9 +262,15 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles)
                     raise ValueError(f"missing link(s) {sorted(missing)}")
             elif kind == MESSAGE:
                 lang = name.split("\\", 1)[0]
-                start, fields = quest_messages(data)
-                fields[0], fields[4] = titles[lang]
-                fields[1], fields[2], fields[6] = "MHF-Z", fields[4], no_sub[lang]
+                _, fields = quest_messages(data)
+                entry = active_titles[lang]
+                title, target_text = entry[0], entry[1]
+                description = entry[2] if len(entry) >= 3 else target_text
+                fields[0] = title
+                fields[1] = client
+                fields[2] = description
+                fields[4] = target_text
+                fields[6] = no_sub[lang]
                 new_label = f"questData_{new}".encode("ascii")
                 payload = "\0".join(fields).encode()
                 data = bytearray(data[:40]) + new_label + b"\0" + payload
@@ -204,6 +281,7 @@ def build_slay_quests(native, dest, quests, species, tag, map_id, spawn, titles)
             if kind in extensions:
                 emit(dest, Path(*name.split("\\")).with_suffix(extensions[kind]), data)
             return name, data
+
         emit(dest, quest_file(target), archive(original, encounter))
         if seen != set(overrides):
             raise ValueError(f"incomplete quest template {source}")

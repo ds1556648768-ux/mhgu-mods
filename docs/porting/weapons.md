@@ -19,7 +19,7 @@
 
 共用的动作时钟、冲刺和弹刀规则由 [mhfz-sdk](../../crates/mhfz-sdk/README.md) 提供。各武器只运行自己的 `update`，按需组合这些能力和本武器派生。`suspend` 清除输入缓存、判定、持续效果和动作游标，保留该武器的形态与资源。`exit` 负责彻底释放。处理 `Retired` 时只用地址识别原记录。
 
-探险武器使用 [mhxr-sdk](../../crates/mhxr-sdk/README.md) 的 `weapon::controller` 和 `weapon::Components`。沿用同一 GU 注册入口和控制器生命周期，按来源选择装备组与绘制规则。参考[爆速斧入口](../../plugins/accel-axe/src/lib.rs)和[特效路由](../../tools/mhxr2mhgu/README.md#输出与特效)。
+探险武器使用 [mhxr-sdk](../../crates/mhxr-sdk/README.md) 的 `weapon::controller` 和 `weapon::Components`。沿用同一 GU 注册入口和控制器生命周期，按来源选择装备组与绘制规则。参考[爆速斧入口](../../plugins/accel-axe/src/lib.rs)和[特效路由](../../tools/mhxr-weapon-port/README.md#输出与特效)。
 
 独立环境或事件需要接管猎人时，定义优先级大于 0 的组和成员。`matches` 声明持续条件，`select` 选择成员，也可从本地事件调用 `start`。在 `keep_native` 里明确允许继续执行的 GU 动作。退出时让管理器恢复仍有效的下层组。参考[独立插件示例](../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)、[接口约定](../../crates/mhgu-sdk/docs/style.md#猎人控制器组)和[联机报文](../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)。运行时与使用方一起重建。
 
@@ -46,7 +46,7 @@
 ## 2. 转换与核对资源
 
 1. **创建构建入口**。参考同类插件的 Cargo、Forge 目标、`build.rs` 和 `package.py`。更新 crate、NRO、入口符号、资源命名空间和生成路径。由[打包工具](../../tools/frontier_package.py)组织转换与 Forge 构建，核对 `include_bytes!` 实际读到本次产物。
-2. **转换动作与程序**。在[宿主转换器](../../tools/mhfz2mhgu/README.md)读取源记录，保留空槽、循环点和提前交接。分别核对男女骨架、根位移、持刀手、副手和武器部件。检查动作程序的版本、段长度和枚举值是否与插件读取端一致。
+2. **转换动作与程序**。在[宿主转换器](../../tools/mhfz-weapon-port/README.md)读取源记录，保留空槽、循环点和提前交接。分别核对男女骨架、根位移、持刀手、副手和武器部件。检查动作程序的版本、段长度和枚举值是否与插件读取端一致。
 3. **转换表现与命中**。按实际图集、音库和形状生成私有资源。检查 LMT 槽、HDP/HTS、PEL → EFL → MOD/MRL → TEX、SRQR → SBKR → ADPCM 的路径及类型。先验证资源存在，再捕获实际播放或提交。
 4. **校正时钟**。分开记 FZ 逻辑刻、MOT 帧和 GU 场景帧。回放 30 与 60 Hz，比较混合结束、半速、循环回绕、非零起播与一次推进多帧。选一个事件验证同帧重复采样只触发一次。具体规则见[动作资源与时序](../reference/weapon-runtime.md#动作资源与时序)。
 

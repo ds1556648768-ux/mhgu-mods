@@ -4,7 +4,7 @@ use crate::{
     vita::word,
 };
 use glam::{Mat4, Vec3};
-use mhf_resource::rig::Joint;
+use mhfz_resource::rig::Joint;
 
 fn body() -> Rig {
     // Tags 1 and 2 have the same size and appear in reverse order.
@@ -29,10 +29,6 @@ fn body() -> Rig {
         joints,
         by_id: BTreeMap::new(),
     }
-}
-
-fn profile() -> crate::Profile {
-    toml::from_str("target = 1\npac = 'em001.pac'").unwrap()
 }
 
 // Each track has one translation key whose X value is the native slot.
@@ -64,7 +60,7 @@ fn channel_pairs_use_matching_tags_and_local_idle_without_extra_audio() -> Resul
         (323, 1),
         (523, 1),
     ]);
-    let (lmt, clips) = convert(&source, &body(), &profile())?.unwrap();
+    let (lmt, clips) = convert(&source, &body(), false)?.unwrap();
     assert_eq!(u16::from_le_bytes(lmt[6..8].try_into()?), 200);
     assert_eq!(clips.len(), 3);
     assert_eq!(clips[&20].active, [1]);
@@ -94,7 +90,7 @@ fn an_incompatible_layer_omits_the_whole_slot_and_rejects_behavior_references() 
         (243, 1),
         (44, 2),
     ]);
-    let (lmt, clips) = convert(&source, &body(), &profile())?.unwrap();
+    let (lmt, clips) = convert(&source, &body(), false)?.unwrap();
     assert_eq!(clips.keys().copied().collect::<Vec<_>>(), [1, 44]);
     let mut program = Program::default();
     program.motions.push(Binding {
@@ -118,26 +114,13 @@ fn an_incompatible_layer_omits_the_whole_slot_and_rejects_behavior_references() 
 }
 
 #[test]
-fn explicit_group_selection_preserves_raw_slots() -> Result<()> {
-    let mut profile = profile();
-    profile.motion_groups = Some(vec![2]);
-    let source = archive(&[(1, 2), (207, 2)]);
-    let (lmt, clips) = convert(&source, &body(), &profile)?.unwrap();
-    assert_eq!(clips[&207].active, [0]);
-    assert_eq!(word(&lmt, 8 + 4)?, 0);
-    assert_ne!(word(&lmt, 8 + 4 * 207)?, 0);
-    Ok(())
-}
-
-#[test]
 fn missing_idle_malformed_motions_and_empty_output_still_fail() {
-    let profile = profile();
     let missing_idle = archive(&[(1, 2), (207, 1)]);
-    assert!(convert(&missing_idle, &body(), &profile).is_err());
+    assert!(convert(&missing_idle, &body(), false).is_err());
     let mut truncated = archive(&[(1, 2), (2, 2)]);
     truncated.pop();
-    assert!(convert(&truncated, &body(), &profile).is_err());
-    assert!(convert(&archive(&[(1, 1)]), &body(), &profile).is_err());
+    assert!(convert(&truncated, &body(), false).is_err());
+    assert!(convert(&archive(&[(1, 1)]), &body(), false).is_err());
 }
 
 #[test]
@@ -145,13 +128,8 @@ fn an_empty_directory_can_only_export_a_model() -> Result<()> {
     let mut source = archive(&[(1, 2)]);
     source[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
     source.truncate(408);
-    let mut profile = profile();
-    assert!(convert(&source, &body(), &profile)?.is_none());
-    profile.root_motion = true;
-    assert!(convert(&source, &body(), &profile).is_err());
-    profile.root_motion = false;
-    profile.motion_groups = Some(vec![0]);
-    assert!(convert(&source, &body(), &profile).is_err());
+    assert!(convert(&source, &body(), false)?.is_none());
+    assert!(convert(&source, &body(), true).is_err());
     Ok(())
 }
 
@@ -161,7 +139,7 @@ fn unbound_tracks_contribute_duration_but_no_pose() -> Result<()> {
     let third = source.len() - 32;
     // The high half of the first 0x12 key word is the frame.
     source[third + 26..third + 28].copy_from_slice(&6u16.to_le_bytes());
-    let (lmt, clips) = convert(&source, &body(), &profile())?.unwrap();
+    let (lmt, clips) = convert(&source, &body(), false)?.unwrap();
     assert_eq!(clips[&1].frames, 7);
     let header = word(&lmt, 12)? as usize;
     assert_eq!(word(&lmt, header + 4)?, 2);
@@ -298,7 +276,7 @@ fn selected_float_hermite_and_fractional_track_ends() -> Result<()> {
 #[test]
 #[ignore = "requires the local MHF-Z emmodel directory"]
 fn all_local_motion_archives() -> Result<()> {
-    use mhf_resource::pac;
+    use mhfz_resource::pac;
     use std::{env, fs, path::Path};
 
     let dat = env::var("MHFZ_DAT")?;
@@ -316,7 +294,7 @@ fn all_local_motion_archives() -> Result<()> {
         }
         let data = pac::decode(fs::read(&path)?)?;
         let rig = Rig::parse(&pac::member(&pac::member(&data, 0)?, 1)?)?;
-        let output = convert(&pac::member(&data, 2)?, &rig, &profile())
+        let output = convert(&pac::member(&data, 2)?, &rig, false)
             .with_context(|| path.display().to_string())?;
         if let Some((lmt, slots)) = output {
             for (&slot, clip) in &slots {

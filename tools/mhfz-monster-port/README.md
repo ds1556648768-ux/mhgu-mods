@@ -2,6 +2,10 @@
 
 `mhfz-monster-port` 从标准画质的 Frontier 怪物 PAC 生成 GU 1.4 敌人 ARC，同时生成物种插件可直接包含的 Rust 绑定。每个怪物使用一份 TOML 资源配置。模型、骨骼动作、战斗表和粒子可独立转换。需要物种原生选招和动作分派时，通过构建入口注册 `Extensions::behavior`，生成 GU EMC 和动作映射。
 
+旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
+
+[mhfz-resource](../mhfz-resource/README.md) 提供 PAC、模型、骨架、动作、粒子和音库的共用读写能力。本工具处理怪物的资源发现、通道绑定、战斗表和插件绑定。
+
 标准画质 PAC 的成员 0–5 依次存放本体模型与骨架、贴图、动作、特效模型、特效贴图和特效库。动作按 MOT 通道绑定到 FSKL 第一棵根骨架上的对应标签。
 
 首次移植按[怪物移植流程](../../docs/porting/monsters.md)推进。本目录记录参数、表结构和转换约束。
@@ -23,20 +27,11 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
   --dat "$MHFZ_DAT" --romfs "$MHGU_ROMFS" --output dist/em109_00.arc
 ```
 
-复制 [em143.toml](examples/em143.toml)，按源 PAC 填写以下字段。通用 CLI 使用 Rust。需要执行 Vita 动作跟踪的插件另需能导入 Unicorn 2 的 Python。
+复制 [em143.toml](examples/em143.toml)，按[公共配置](../monster-port/README.md)填写 `source`、`target` 和可选 `target_variant`。`source = "em146_b"` 自动定位 `emmodel/em146_b.pac`。
 
-| 字段 | 如何选择 |
-| --- | --- |
-| `target` | GU 目标基础物种号（`1..=255`）。任务、插件和归档文件名应使用同一编号。 |
-| `target_variant`（可选） | GU 目标变种号（`0..=15`，默认 `0`）。生成 `emXXX_YY` 资源路径与 `MonsterKind::large(target, target_variant)`。 |
-| `pac` | 相对 Frontier `dat` 根目录的源文件。用任务变种实际加载的标准画质包。 |
-| `motion_groups`（可选） | 仅导出指定的原始 MOT 组时使用，例如 `[0, 1]`。此模式按主标签绑定，保留原始槽号，其他组留空。完整转换省略此项。 |
-| `root_motion`（可选） | 导出骨架根的第一个子节点相对起始姿势的平移到 GU 根轨。局部位移骨使用绑定平移，续段携带的绝对位移只参与根轨差分。 |
-| `empty_area_tables`（可选） | 单区任务无物种专用路线时可启用。读取 GU `enemy/em013_00.arc` 的空区域表，以目标物种路径打包并登记槽 40–44，允许原生查询继续使用地图巡逻路线。默认关闭。 |
-
-`--output` 指定 ARC 文件，旁边的 `*.bindings.rs` 声明 `SPECIES` 和 `RESOURCES`。插件将它们传给 `SpeciesManager::register`。转换后工具逐项解包核对 ARC。
-
-`[tail]`、`[quest]` 及其配套文件见[剥取与任务](docs/rewards.md)和[战斗资源](docs/behavior.md#战斗资源)。自动读取的音效、特效和行为表无需在 TOML 重写。
+- `--output` 指定主实体 ARC。附属实体按目标名写入同一目录。每份 ARC 都有独立的 `*.bindings.rs`，声明 `SPECIES` 和 `RESOURCES`。打包时主实体写入 `target/assets/bindings.rs`，其他角色写入 `target/assets/bindings.<角色名>.rs`。
+- 在 [port.toml](../../plugins/em108-howling-zinogre/port.toml) 的 `[combat]` 或 `[entities.<角色名>.combat]` 指定源 EMD 等级和可选基础体力。此时自动提取根位移，并使用 GU 空区域表，保留单区地图的巡逻回退。只导出模型和动作时可省略 `[combat]`。两种模式都无需 `quest.json`。
+- [剥取清单](docs/rewards.md)只配置次数和物品。转换器按骨架和权重查找独立的尾部对象。姿态、动作、粒子和声音规则见[行为与战斗](docs/behavior.md)。需要 Vita 动作跟踪的插件使用可导入 Unicorn 2 的 Python。
 
 ## 验证转换结果
 

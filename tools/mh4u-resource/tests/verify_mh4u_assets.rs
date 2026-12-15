@@ -12,6 +12,44 @@ fn mh4u_root() -> PathBuf {
 }
 
 #[test]
+fn converts_actor_push_sphere_without_moving_recognition_into_it() {
+    let mut raw = vec![0; 0xc0];
+    raw[..4].copy_from_slice(b"emd\0");
+    raw[12..16].copy_from_slice(&1.0f32.to_le_bytes());
+    raw[0x10] = 8;
+    raw[0x11] = 3;
+    raw[0x20..0x24].copy_from_slice(&0xc0u32.to_le_bytes());
+    raw[0x50..0x54].copy_from_slice(&0xf4u32.to_le_bytes());
+    raw[0x58..0x5c].copy_from_slice(&0x128u32.to_le_bytes());
+    raw[0x54..0x58].copy_from_slice(&0xc0u32.to_le_bytes());
+    raw.extend((1..=13).flat_map(|n| (n as f32).to_le_bytes()));
+    raw.extend((14..=26).flat_map(|n| (n as f32).to_le_bytes()));
+    raw.extend([8, 7, 0, 0]);
+    let emd = etd::EmdFile::parse(&raw).unwrap();
+    let dtb = emd.encode_gu_dtb();
+    assert_eq!(&dtb[25..27], &[8, 3]);
+    assert_eq!(&dtb[54..106], &raw[0xf4..0x128]);
+    assert_eq!(&dtb[106..158], &raw[0xf4..0x128]);
+    assert_eq!(&dtb[17..20], &[2, 1, 1]);
+    assert_eq!(&dtb[158..210], &raw[0xc0..0xf4]);
+    assert_eq!(&dtb[210..212], &1800i16.to_le_bytes());
+
+    raw[0x10] = 9;
+    let special = etd::EmdFile::parse(&raw).unwrap();
+    assert_eq!(special.encode_gu_dtb()[25], 11);
+    raw[0xc0..0xc4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(etd::EmdFile::parse(&raw).is_err());
+    raw[0xc0..0xc4].fill(0);
+    raw[0xc0 + 48..0xf4].fill(0);
+    assert!(etd::EmdFile::parse(&raw).is_err());
+    raw[0xc0 + 48..0xf4].copy_from_slice(&100.0f32.to_le_bytes());
+    raw.pop();
+    assert!(etd::EmdFile::parse(&raw).is_err());
+    raw[0x54..0x58].fill(0);
+    assert!(etd::EmdFile::parse(&raw).is_err());
+}
+
+#[test]
 fn parses_all_speartip_crag_and_dalamadur_resources() {
     let root = mh4u_root();
     if !root.join("data/em024.arc").is_file() {
@@ -98,12 +136,14 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
                     assert!(gu.starts_with(b"SDL\0\x16\0"));
                     if a.name == r"stage\m08d\m08a01d\sdl\m08a01d-k00" {
                         // Verify mpModel resource-path preserves 0x58a15856 rModel prefix and rewritten path.
-                        let needle = [
-                            0x56, 0x58, 0xa1, 0x58,
-                        ];
-                        let pos = gu.windows(4).position(|w| w == needle).expect("rModel hash in SDL v22");
+                        let needle = [0x56, 0x58, 0xa1, 0x58];
+                        let pos = gu
+                            .windows(4)
+                            .position(|w| w == needle)
+                            .expect("rModel hash in SDL v22");
                         let path = std::str::from_utf8(
-                            &gu[pos + 4..gu[pos + 4..].iter().position(|&b| b == 0).unwrap() + pos + 4],
+                            &gu[pos + 4
+                                ..gu[pos + 4..].iter().position(|&b| b == 0).unwrap() + pos + 4],
                         )
                         .unwrap();
                         assert_eq!(path, r"stage\m60d\m60a01d\m60a01d-k00\m60a01d-k00");
@@ -156,27 +196,47 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
 
     // Verify LMD parsing on core_common.arc.
     let core = arc::read_arc(&root.join("eng/data/core_common.arc")).unwrap();
-    let maps = lmd::parse(&arc::find_asset(&core, r"eng\msg\common\mapName_eng", arc::LMD).unwrap().data).unwrap();
+    let maps = lmd::parse(
+        &arc::find_asset(&core, r"eng\msg\common\mapName_eng", arc::LMD)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
     assert_eq!(maps[7], "S. Crag");
-    let monsters = lmd::parse(&arc::find_asset(&core, r"eng\msg\emName_eng", arc::LMD).unwrap().data).unwrap();
+    let monsters = lmd::parse(
+        &arc::find_asset(&core, r"eng\msg\emName_eng", arc::LMD)
+            .unwrap()
+            .data,
+    )
+    .unwrap();
     assert_eq!(monsters[24], "Dalamadur");
     assert_eq!(monsters[83], "Dalamadur");
 
     // Verify 3DS PICA200 RGBA4444 icon sheet decoding (`cmn_micon_BM_MQ_NOMIP`).
     let micon = tex::decode(
-        &arc::find_asset(&core, r"eng\lyt\common\texture\cmn_micon_BM_MQ_NOMIP", arc::TEXTURE)
-            .unwrap()
-            .data,
+        &arc::find_asset(
+            &core,
+            r"eng\lyt\common\texture\cmn_micon_BM_MQ_NOMIP",
+            arc::TEXTURE,
+        )
+        .unwrap()
+        .data,
     )
     .unwrap();
-    assert_eq!((micon.width, micon.height, micon.format), (512, 512, tex::FMT_RGBA4444));
+    assert_eq!(
+        (micon.width, micon.height, micon.format),
+        (512, 512, tex::FMT_RGBA4444)
+    );
     // Dalamadur head icon sits at cell (row=10, col=2) -> x=72..108, y=360..396.
     let micon_rgba = micon.rgba();
     let head_opaque = (360..396usize)
         .flat_map(|y| (72..108usize).map(move |x| micon_rgba[(y * 512 + x) * 4 + 3]))
         .filter(|&a| a > 0)
         .count();
-    assert!(head_opaque > 400, "expected opaque Dalamadur icon pixels, got {head_opaque}");
+    assert!(
+        head_opaque > 400,
+        "expected opaque Dalamadur icon pixels, got {head_opaque}"
+    );
 
     // Verify em024 & em083 ETD/EMD parsing and GU BDD/HDE/HTS/DTT encoding.
     let em_data = arc::read_arc(&root.join("data/em_data.arc")).unwrap();
@@ -195,7 +255,7 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     assert_eq!(hde.len(), 16 + 69 * 32);
     let hts = e24_etd.encode_gu_hts().unwrap();
     assert!(hts.starts_with(b"HTS\0"));
-    let dtt = e24_etd.encode_gu_dtt(None, Some((7, 1000)), Some((180, 120, 900, 500))).unwrap();
+    let dtt = e24_etd.encode_gu_dtt().unwrap();
     assert!(dtt.starts_with(b"DTT\0"));
 
     let e24_emd = etd::EmdFile::parse(
@@ -237,6 +297,11 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     .unwrap();
     assert_eq!(e83_emd.surface_sets.len(), 2);
     assert_eq!(e83_emd.surface_sets[1].len(), 7);
+    for emd in [&e24_emd, &e83_emd] {
+        assert_eq!(emd.push_priority, 9);
+        assert_eq!(&emd.push_sphere[4..8], &100.0f32.to_le_bytes());
+        assert_eq!(&emd.push_sphere[48..], &100.0f32.to_le_bytes());
+    }
     let e83_sbcs = e83_emd.encode_bone_surface_sbcs(1).unwrap();
     assert_eq!(
         e83_sbcs.iter().map(|&(b, _)| b).collect::<Vec<_>>(),
@@ -257,15 +322,24 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     assert_eq!(e24_sub.tables[0][0].len(), 207);
 
     // Verify SNDB -> SBKR, SREQ -> SRQR, MSS -> MSS lossless conversion on em024.arc.
-    let sndb_raw = &arc::find_asset(&em024_arc, r"sound\se\em\em024\snd_em024", sound::MH4U_SNDB_KIND)
-        .unwrap()
-        .data;
-    let (sbkr, waves) = sound::sndb_to_gu_sbkr(sndb_raw, |w| w.replace("em024", "em090_00")).unwrap();
+    let sndb_raw = &arc::find_asset(
+        &em024_arc,
+        r"sound\se\em\em024\snd_em024",
+        sound::MH4U_SNDB_KIND,
+    )
+    .unwrap()
+    .data;
+    let (sbkr, waves) =
+        sound::sndb_to_gu_sbkr(sndb_raw, |w| w.replace("em024", "em090_00")).unwrap();
     assert!(sbkr.starts_with(b"SBKR\x04\0\0\0"));
     assert_eq!(waves.len(), 73);
-    let sreq_raw = &arc::find_asset(&em024_arc, r"sound\se\em\em024\snd_em024", sound::MH4U_SREQ_KIND)
-        .unwrap()
-        .data;
+    let sreq_raw = &arc::find_asset(
+        &em024_arc,
+        r"sound\se\em\em024\snd_em024",
+        sound::MH4U_SREQ_KIND,
+    )
+    .unwrap()
+    .data;
     let srqr = sound::sreq_to_gu_srqr(
         sreq_raw,
         r"sound\se\em\em090_00\snd_em090_00",
@@ -283,8 +357,12 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     let mut mef_defs = Vec::new();
     for name in [r"effect\mef\em\em024_0", r"effect\mef\em\em024_1"] {
         mef_defs.extend(
-            effect::parse_mef(&arc::find_asset(&em024_arc, name, effect::MEF_KIND).unwrap().data)
-                .unwrap(),
+            effect::parse_mef(
+                &arc::find_asset(&em024_arc, name, effect::MEF_KIND)
+                    .unwrap()
+                    .data,
+            )
+            .unwrap(),
         );
     }
     assert_eq!(mef_defs.len(), 70);
@@ -296,7 +374,9 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     ] {
         spans.extend(
             effect::extract_lmt_effect_spans(
-                &arc::find_asset(&em024_arc, name, arc::MOTION_LIST).unwrap().data,
+                &arc::find_asset(&em024_arc, name, arc::MOTION_LIST)
+                    .unwrap()
+                    .data,
                 bank,
             )
             .unwrap(),
@@ -308,7 +388,10 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
         .filter(|a| a.kind == effect::EFL_KIND)
         .map(|a| {
             let (gu, _) = effect::efl_4u_to_gu(&a.data, |_| None).unwrap();
-            assert_eq!(u32::from_le_bytes(gu[4..8].try_into().unwrap()), effect::GU_EFL_VERSION);
+            assert_eq!(
+                u32::from_le_bytes(gu[4..8].try_into().unwrap()),
+                effect::GU_EFL_VERSION
+            );
         })
         .count();
     assert_eq!(efl_count, 23);

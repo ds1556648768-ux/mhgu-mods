@@ -259,6 +259,7 @@ fn body_flinch_clip(stance: u8, slot: u8) -> u16 {
 }
 
 unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    ctx.suppress_monster_push();
     let dt = scene_frames().clamp(0.0, 4.0);
     let sample = ctx.character().motion_sample();
     let ended = ctx.character().motion_ended();

@@ -1,13 +1,7 @@
+source = "em095_c"
 target = 110
 target_variant = 9
-pac = "emmodel/em095_c.pac"
-root_motion = true
-empty_area_tables = true
 
-[tail]
-# 82580874[8] -> 8254E790. Part 7, cutting damage. 8257ECCC+34 gives FSKL 59.
-object = 1
-
-[quest]
-rank = 3 # 21985d0, variant 9
-base_hp = 7200 # Before GU quest multipliers.
+[combat]
+rank = 3
+base_hp = 7200

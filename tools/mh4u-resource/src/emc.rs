@@ -1,6 +1,7 @@
 //! MH4U `EMC\0` (23-table, version `20120804`) reader and GU 21-table converter.
 use crate::u32_le;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use mhgu_sdk::monster::emc::{insn_len, is_block_op};
 
 pub const EMC_VERSION: u32 = 0x2012_0804;
 pub const MH4U_TABLE_COUNT: usize = 23;
@@ -21,14 +22,17 @@ impl EmcFile {
         let version = u32_le(data, 4)?;
         let table_count = u32_le(data, 8)? as usize;
         ensure!(
-            16 + table_count * 16 <= data.len(),
-            "truncated EMC table directory"
+            version == EMC_VERSION
+                && table_count == MH4U_TABLE_COUNT
+                && 16 + table_count * 16 <= data.len(),
+            "invalid MH4U EMC version or table directory"
         );
         let mut tables = Vec::with_capacity(table_count);
         for t in 0..table_count {
             let row = 16 + t * 16;
             let slot_count = u32_le(data, row)? as usize;
             let dir_off = u32_le(data, row + 4)? as usize;
+            ensure!(slot_count <= 256, "oversized EMC table {t}");
             let mut slots = Vec::with_capacity(slot_count);
             if slot_count > 0 {
                 ensure!(
@@ -62,12 +66,13 @@ impl EmcFile {
     /// so folding `0x46` blocks preserves the exact MH4U normal/subspecies control flow.
     pub fn fold_species_checks(&mut self, source_species: u8) -> Result<usize> {
         let mut folded = 0usize;
-        for table in &mut self.tables {
-            for slot in table {
+        for (t, table) in self.tables.iter_mut().enumerate() {
+            for (i, slot) in table.iter_mut().enumerate() {
                 if slot.is_empty() {
                     continue;
                 }
-                let (next, count) = fold_script_species(slot, source_species)?;
+                let (next, count) = fold_script_species(slot, source_species)
+                    .with_context(|| format!("EMC slot {t}:{i}"))?;
                 if count > 0 {
                     *slot = next;
                     folded += count;
@@ -75,6 +80,28 @@ impl EmcFile {
             }
         }
         Ok(folded)
+    }
+
+    /// Keep 4U-only event scripts addressable by content code without
+    /// renumbering native states or claiming a GU dispatcher for the event.
+    pub fn relocate_extra_events(&mut self) -> Result<Vec<(usize, usize, u8)>> {
+        ensure!(self.tables.len() == MH4U_TABLE_COUNT, "missing EMC tables");
+        let mut bindings = Vec::new();
+        let (native, extra) = self.tables.split_at_mut(MHGU_TABLE_COUNT);
+        let macros = &mut native[1];
+        for (i, slots) in extra.iter_mut().enumerate() {
+            for (j, script) in slots
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, bytes)| !bytes.is_empty())
+            {
+                let slot =
+                    u8::try_from(macros.len()).context("no free GU macro slot for 4U event")?;
+                bindings.push((MHGU_TABLE_COUNT + i, j, slot));
+                macros.push(std::mem::take(script));
+            }
+        }
+        Ok(bindings)
     }
 
     /// Repack into GU's 21-table `EMC\0` binary layout, verifying tables 21.. are empty.
@@ -133,116 +160,102 @@ impl EmcFile {
     }
 }
 
-/// Opcode fixed-argument descriptors matching MH4U `0xFFE9F4` / MHGU `0x1732C8C` for all
-/// conditional/simple opcodes appearing in MH4U scripts.
-fn opcode_arg_len(op: u8) -> Result<Option<usize>> {
-    // Returns `Some(fixed_args)` for non-block opcodes, or `None` for block opcodes (`0x80`/`0x81`).
-    match op {
-        0x00 => Ok(Some(2)), // action (group, slot)
-        0x01 => Ok(Some(4)), // target select
-        0x14 => Ok(Some(1)), // macro call (tbl1)
-        0x20 => Ok(Some(1)), // state call (tbl0)
-        0x02 | 0x0A | 0x1C | 0x46 | 0x6A => Ok(None), // 0x80 block (no selector byte on 00)
-        0x11 | 0x6F => Ok(None), // 0x81 block (1-byte selector on 00)
-        _ => anyhow::bail!("unexpected EMC opcode 0x{op:02x} during species folding"),
-    }
-}
-
-fn block_has_selector(op: u8) -> bool {
-    matches!(op, 0x11 | 0x6F)
-}
-
-fn fold_script_species(script: &[u8], source_species: u8) -> Result<(Vec<u8>, usize)> {
+// The 4U descriptor table at FFE9F4 equals the first 0x92 entries of
+// GU 1732C8C. Use the SDK decoder for both fixed and variable-size operands.
+fn fold_script_species(script: &[u8], source: u8) -> Result<(Vec<u8>, usize)> {
     let mut out = Vec::with_capacity(script.len());
-    let mut i = 0usize;
-    let mut folded = 0usize;
-    let mut stack: Vec<(u8, bool)> = Vec::new(); // (block_op, is_folded_0x46)
-
-    // For a folded `0x46` block, track whether we are currently copying the matching branch.
-    let mut active_46: Option<(bool, bool)> = None; // (copying_now, matched_any_case)
-
+    let mut stack = Vec::new();
+    let mut emitting = true;
+    let mut folded = 0;
+    let mut i = 0;
     while i < script.len() {
         let op = script[i];
-        if op == 0xFF {
-            if active_46.is_none() {
-                out.push(0xFF);
-            }
+        ensure!(op <= 0x91 || op == 0xff, "unknown 4U opcode {op:#x} at {i}");
+        let size = insn_len(script, i).context("missing EMC operands")?;
+        let instruction = script.get(i..i + size).context("short EMC instruction")?;
+        i += size;
+        if op == 0xff {
+            ensure!(stack.is_empty(), "premature EMC end");
+            out.extend_from_slice(&script[i - 1..]);
             break;
         }
-        if let Some(arg_len) = opcode_arg_len(op)? {
-            ensure!(i + 1 + arg_len <= script.len(), "truncated EMC op 0x{op:02x}");
-            let copy = active_46.map_or(true, |(copying, _)| copying);
-            if copy {
-                out.extend_from_slice(&script[i..i + 1 + arg_len]);
-            }
-            i += 1 + arg_len;
-            continue;
-        }
-        // Block opcode (0x80 or 0x81): next byte is subcode (0x00 start, 0x01 case, 0x02 else, 0xFF end).
-        ensure!(i + 1 < script.len(), "truncated EMC block op 0x{op:02x}");
-        let sub = script[i + 1];
-        let step = match sub {
-            0x00 => {
-                if block_has_selector(op) {
-                    3
-                } else {
-                    2
-                }
-            }
-            0x01 => 3, // op, 0x01, value/weight
-            0x02 => 2, // op, 0x02 (else)
-            0xFF => 2, // op, 0xFF (end)
-            other => anyhow::bail!("unexpected EMC block subcode 0x{other:02x} for op 0x{op:02x}"),
-        };
-        ensure!(i + step <= script.len(), "truncated EMC block 0x{op:02x} sub 0x{sub:02x}");
-
-        if op == 0x46 {
-            match sub {
-                0x00 => {
-                    ensure!(active_46.is_none(), "nested 0x46 block not supported");
-                    active_46 = Some((false, false));
-                    stack.push((op, true));
+        if is_block_op(op) {
+            let sub = instruction[1];
+            if sub == 0 {
+                stack.push((op, emitting, false));
+                if op == 0x46 {
                     folded += 1;
+                    emitting = false;
                 }
-                0x01 => {
-                    let val = script[i + 2];
-                    let (copying, matched) = active_46.as_mut().expect("0x46 case without start");
-                    if !*matched && val == source_species {
-                        *copying = true;
-                        *matched = true;
-                    } else {
-                        *copying = false;
+            } else if op == 0x31 && sub == 3 {
+                // break targets the enclosing repeat, even inside other branches.
+                ensure!(
+                    stack.iter().any(|&(op, _, _)| op == 0x31),
+                    "break outside repeat"
+                );
+            } else {
+                let (open, parent, matched) = stack.last_mut().context("EMC case outside block")?;
+                ensure!(*open == op, "mismatched EMC block {op:#x}");
+                match sub {
+                    1 | 2 if op == 0x46 => {
+                        let select = !*matched && (sub == 2 || instruction[2] == source);
+                        *matched |= select;
+                        emitting = *parent && select;
                     }
+                    1 | 2 => {}
+                    0xff => {
+                        emitting = *parent;
+                        stack.pop();
+                    }
+                    _ => anyhow::bail!("invalid EMC block selector {sub:#x}"),
                 }
-                0x02 => {
-                    let (copying, matched) = active_46.as_mut().expect("0x46 else without start");
-                    *copying = !*matched;
-                }
-                0xFF => {
-                    let top = stack.pop();
-                    ensure!(top == Some((0x46, true)), "mismatched 0x46 end");
-                    active_46 = None;
-                }
-                _ => unreachable!(),
             }
-            i += step;
-            continue;
         }
-
-        match sub {
-            0x00 => stack.push((op, false)),
-            0xFF => {
-                let top = stack.pop();
-                ensure!(top == Some((op, false)), "mismatched EMC block end for 0x{op:02x}");
-            }
-            _ => {}
+        if emitting && op != 0x46 {
+            out.extend_from_slice(instruction);
         }
-        let copy = active_46.map_or(true, |(copying, _)| copying);
-        if copy {
-            out.extend_from_slice(&script[i..i + step]);
-        }
-        i += step;
     }
-    ensure!(stack.is_empty(), "unclosed EMC block(s)");
+    ensure!(stack.is_empty(), "unclosed EMC block");
     Ok((out, folded))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn break_in_species_case_keeps_repeat_scope() {
+        let script = [
+            0x31, 0, 3, 0, 0x46, 0, 0x46, 1, 2, 0x31, 3, 0x46, 2, 0x19, 0x46, 0xff, 0x31, 0xff,
+            0xff,
+        ];
+        assert_eq!(
+            fold_script_species(&script, 2).unwrap().0,
+            [0x31, 0, 3, 0, 0x31, 3, 0x31, 0xff, 0xff]
+        );
+        assert_eq!(
+            fold_script_species(&script, 1).unwrap().0,
+            [0x31, 0, 3, 0, 0x19, 0x31, 0xff, 0xff]
+        );
+        for bad in [
+            &[0x31, 3][..],
+            &[0x46, 0, 0x46, 1],
+            &[0x46, 0, 0x46, 0xff, 0x31],
+        ] {
+            assert!(fold_script_species(bad, 1).is_err());
+        }
+    }
+
+    #[test]
+    fn extra_events_never_overwrite_macros() {
+        let mut emc = EmcFile {
+            version: EMC_VERSION,
+            tables: vec![vec![]; MH4U_TABLE_COUNT],
+        };
+        emc.tables[1] = vec![vec![0xff], vec![]];
+        emc.tables[21] = vec![vec![], vec![0x19, 0xff]];
+        assert!(emc.encode_gu().is_err());
+        assert_eq!(emc.relocate_extra_events().unwrap(), [(21, 1, 2)]);
+        assert_eq!(emc.tables[1], [vec![0xff], vec![], vec![0x19, 0xff]]);
+        assert!(emc.encode_gu().is_ok());
+    }
 }

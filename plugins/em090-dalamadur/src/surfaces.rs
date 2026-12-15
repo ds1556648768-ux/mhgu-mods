@@ -15,18 +15,22 @@ use mhgu_sdk::{
     sync::Shared,
 };
 
+// The active pose in this encounter uses EMD set 1. Set 2 is a different surface.
+const BODY_SURFACES: &[(u8, &core::ffi::CStr)] = port::SURFACE_SETS_BODY[1];
+const TAIL_SURFACES: &[(u8, &core::ffi::CStr)] = port::SURFACE_SETS_TAIL[1];
+
 static BODY_RESOURCES: [CollisionResource; 5] = [
-    CollisionResource::new(port::SURFACE_SBCS_BODY[0].1),
-    CollisionResource::new(port::SURFACE_SBCS_BODY[1].1),
-    CollisionResource::new(port::SURFACE_SBCS_BODY[2].1),
-    CollisionResource::new(port::SURFACE_SBCS_BODY[3].1),
-    CollisionResource::new(port::SURFACE_SBCS_BODY[4].1),
+    CollisionResource::new(BODY_SURFACES[0].1),
+    CollisionResource::new(BODY_SURFACES[1].1),
+    CollisionResource::new(BODY_SURFACES[2].1),
+    CollisionResource::new(BODY_SURFACES[3].1),
+    CollisionResource::new(BODY_SURFACES[4].1),
 ];
 
 static TAIL_RESOURCES: [CollisionResource; 3] = [
-    CollisionResource::new(port::SURFACE_SBCS_TAIL[0].1),
-    CollisionResource::new(port::SURFACE_SBCS_TAIL[1].1),
-    CollisionResource::new(port::SURFACE_SBCS_TAIL[2].1),
+    CollisionResource::new(TAIL_SURFACES[0].1),
+    CollisionResource::new(TAIL_SURFACES[1].1),
+    CollisionResource::new(TAIL_SURFACES[2].1),
 ];
 
 struct SurfaceHandles {
@@ -132,7 +136,7 @@ pub fn update_body(ctx: &MonsterContext<'_>, clip: u16) {
         }
         h.body_actor = actor;
 
-        for (idx, &(logical_bone, _)) in port::SURFACE_SBCS_BODY.iter().enumerate() {
+        for (idx, &(logical_bone, _)) in BODY_SURFACES.iter().enumerate() {
             update_surface(
                 ctx,
                 &mut h.body[idx],
@@ -163,7 +167,7 @@ pub fn update_tail(ctx: &MonsterContext<'_>, clip: u16) {
         }
         h.tail_actor = actor;
 
-        for (idx, &(logical_bone, _)) in port::SURFACE_SBCS_TAIL.iter().enumerate() {
+        for (idx, &(logical_bone, _)) in TAIL_SURFACES.iter().enumerate() {
             update_surface(
                 ctx,
                 &mut h.tail[idx],

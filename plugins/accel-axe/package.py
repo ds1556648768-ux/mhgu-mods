@@ -41,7 +41,7 @@ def package(mhxr: Path, romfs: Path) -> Path:
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         subprocess.run([
-            "cargo", "run", "--release", "--manifest-path", TOOLS / "mhxr2mhgu/Cargo.toml",
+            "cargo", "run", "--release", "--manifest-path", TOOLS / "mhxr-weapon-port/Cargo.toml",
             "--", mhxr, romfs, stage,
         ], cwd=TOOLS, check=True)
         assets = ROOT / "target/assets"

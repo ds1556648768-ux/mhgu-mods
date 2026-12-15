@@ -1,33 +1,6 @@
-# Dalamadur (em090_00 body + em091_00 rear/tail) MH4U -> MHGU 1.4 conversion profile.
+source = "em024"
 target = 90
-target_variant = 0
-source = 24
-arc = "data/em024.arc"
-icon_tile = [2, 10]
-body_carve_joint = 5
-body_carve_radius = 1200
 
-[effect_routes]
-# uEffect015 row 2 (0xFD16F8). XY curve 0xFD1514 is constant 13.
-# Z is the 12000-unit shell length divided by the 1000-unit EFL reference length.
-hyperbeam = { efl = "em024_009", scale = [13.0, 13.0, 12.0] }
-# 0x326A6C selects just the active heat layer on joint 4 or 101.
-heat_enraged = { efl = "em024_016", mask = 8 }
-heat_coiled = { efl = "em024_016", mask = 16 }
-
-[companion]
-relative_root = 200
+[entities.tail]
+source = "em083"
 target = 91
-target_variant = 0
-source = 83
-arc = "data/em083.arc"
-icon_tile = [3, 10]
-tail_part = 7
-tail_sever_hp = 1000
-rear_carve_joint = 101
-rear_carve_radius = 1700
-tail_carve_radius = 350
-
-[bgm]
-phase1 = "sound/bgm/stage/wav/bgm_em024.mca"
-phase2 = "sound/bgm/stage/wav/bgm_em024_2.mca"

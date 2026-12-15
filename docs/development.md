@@ -6,14 +6,22 @@
 
 | 需求 | 修改位置 | 核对依据 |
 | --- | --- | --- |
-| 识别原文件的新记录或编码目标资源 | [源格式](../tools/mhfz2mhgu/crates/mhf-resource/src) 与 [GU 格式](../crates/mhgu-resource/src) | 原表字段、边界、空槽、解包后逐项比对 |
-| 将共用表转换成可加载的内容 | [武器](../tools/mhfz2mhgu/README.md)、[怪物](../tools/mhfz-monster-port/README.md)、[场地](../tools/mhfz-stage-port/README.md)工具 | 同格式至少对照一个既有样本，确认旧成品是否变化 |
-| 转换 MHXR 资源、复用探险动作与粒子 | [mhxr2mhgu](../tools/mhxr2mhgu/README.md) 与 [mhxr-sdk](../crates/mhxr-sdk/README.md) | 动作库、发生器遮罩、挂点、私有资源与控制器生命周期 |
+| 识别原文件的新记录或编码目标资源 | [边境](../tools/mhfz-resource/README.md)、[探险](../tools/mhxr-resource/README.md)、[4U](../tools/mh4u-resource/README.md) 与 [GU 格式](../crates/mhgu-resource/src) | 原表字段、边界、空槽、解包后逐项比对 |
+| 将共用表转换成可加载的内容 | [武器](../tools/mhfz-weapon-port/README.md)、[怪物](../tools/mhfz-monster-port/README.md)、[场地](../tools/mhfz-stage-port/README.md)工具 | 同格式至少对照一个既有样本，确认旧成品是否变化 |
+| 转换 MHXR 资源、复用探险动作与粒子 | [mhxr-weapon-port](../tools/mhxr-weapon-port/README.md) 与 [mhxr-sdk](../crates/mhxr-sdk/README.md) | 动作库、发生器遮罩、挂点、私有资源与控制器生命周期 |
 | 复用 MHF-Z 时钟、事件、渲染与物种注册 | [mhfz-sdk](../crates/mhfz-sdk/README.md) | 源逻辑刻、跨帧行为、资源归属与登记条件 |
 | 某个招式的条件、某个变种的专表、实际产出 | [内容插件](../plugins/README.md)的构建入口、配置或运行时 | 原生调用链、实际加载的变种、插件的移植取舍 |
 | 增加 GU 的通用服务 | [mhgu-sdk](../crates/mhgu-sdk/README.md) 和 [mhgu-sdk-runtime](../plugins/mhgu-sdk-runtime/README.md) | 服务版本、默认路径、注册路径、加载顺序 |
 
 同一事实只维护一处。文件能给出字段和映射时，由解析器读取。原生函数按物种或战斗状态决定的分支，由插件按调用条件实现。任务平衡、剥取与主报酬等有意选择写入对应内容清单。新增配置前，先回答“换一个资源包，这个值还能从同一张表读到吗”。
+
+## 资源工具分层
+
+更新已有工具调用、Cargo 路径或怪物配置时，按[资源转换器迁移指南](porting/resource-migration.md)核对调用方和转换产物。
+
+`tools/<系列>-resource` 负责源格式解析和跨内容复用的转换。`tools/<系列>-<类型>-port` 选择资源、适配骨架与行为、分配槽位并组装成品。各类型的转换器直接依赖系列资源库。新增共用能力时放入对应库，避免一个转换器引用另一个转换器的可执行包或内部目录。
+
+[monster-port](../tools/monster-port/README.md) 定义跨系列怪物清单。系列转换器解析 `source`，优先从输入资源推导字段。GU 文件的通用读写放在 [mhgu-resource](../crates/mhgu-resource)。
 
 ## SDK 职责边界
 

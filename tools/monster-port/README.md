@@ -1,0 +1,57 @@
+# 怪物移植的公共配置
+
+[边境](../mhfz-monster-port/README.md)和 [MH4U](../mh4u-monster-port/README.md) 使用同一套 `port.toml`。旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
+
+普通怪物只需声明一次源资源和目标身份。
+
+```toml
+source = "em158"
+target = 111
+```
+
+- `source` 是非空字符串。公共层原样传递，系列转换器解释含义。边境的 `"em146_b"` 对应 `emmodel/em146_b.pac`，4U 的 `"em024"` 对应 `data/em024.arc`。
+- `target` 和可选的 `target_variant` 是 GU 的数字编号。变种默认 0，取值 0–15。使用前按[编号约定](../../docs/content-ids.md)核对号段、原生资源和已发布内容。极吼沿用 `target = 57` 和 `target_variant = 11`。
+- 目标路径、SDK 槽、区域空表和 ARC 回读使用同一套 GU 代码。路径与 MT 类型共同标识一个成员。同路径的 MOD 和 MRL 可以共存。同一槽绑定两个成员会报错。
+
+## 战斗参数
+
+影响怪物 ARC 的参数跟随实体写在 `port.toml`。主实体用 `[combat]`，附属实体用 `[entities.<角色名>.combat]`。每个实体独立选择，省略时不继承主实体的值。单个任务的倍率和难度调整留在任务侧。资源转换器独立运行时不读取 `quest.json`。
+
+| 参数 | 边境 | MH4U |
+| --- | --- | --- |
+| `rank` | 导出战斗数据时必填，选择 EMD 的 0–11 级原表 | 不适用，ETD 已按物种提供 |
+| `base_hp` | 可选，省略时从 EMD 读取 | 可选，省略整个 `[combat]` 时从 ETD 读取 |
+
+`base_hp` 为施加 GU 任务倍率前的基础体力。示例见[红莲狮子](../../plugins/em111-voljang/port.toml)和[蛇王龙](../../plugins/em090-dalamadur/port.toml)。
+
+## 多实体
+
+[蛇王龙](../../plugins/em090-dalamadur/port.toml) 使用两个实体。主实体名固定为 `body`，其他角色使用小写字母开头的名称，后续可以用数字和下划线。
+
+```toml
+source = "em024"
+target = 90
+
+[entities.tail]
+source = "em083"
+target = 91
+```
+
+按需增加 `[entities.角色名]`，每个实体都独立定位资源和生成 ARC。主实体排第一，其余按角色名字典序排列。目标编号组合必须唯一。
+
+[打包器](../monster_port.py)按相同的顺序核对 `required_species`、部位报酬和资源路径。单实体沿用一个数字，多实体使用数组。当前单区讨伐模板保留主实体为目标，附属实体复用出生点和难度参数。模板 10334、10701、11408 在 EXT +100 起有五条 13 字节记录，对应 QDL 前五槽。超过五个实体或目标槽已占用时停止构建。模板能容纳的记录数不能证明实机能让五个对象同时活动。
+
+构建插件通过 `run_entities` 按角色选择扩展。运行时的挂接、血量关联、姿态、联机和销毁由插件实现。仅声明一个附属实体不会自动启用这些行为。
+
+## 剥取与掉落
+
+`gathering.json` 属于主实体，`gathering.<角色名>.json` 属于对应附属实体。每份清单都可以包含尸体 `body` 和断尾 `tail`，二者分别提供 `count`、`items` 及可选 `low`、`high`、`g`。角色名和剥取点是两个独立概念。例如[蛇王龙后半身](../../plugins/em090-dalamadur/gathering.tail.json)本身同时有尸体和断尾剥取。
+
+[掉落清单解析和 PSB 写入器](src/gathering.rs)核对物品登记、权重、数量和槽位容量。系列转换器或插件提供 `CarveGeometry`。一个实体的几何点位与掉落必须对应。GU `5575C` 读取 DTP 的点位，`70D20` 读取五个 PSB，`ABA9C` 用第 5、8 字节分别索引本体与断尾。掉落清单不接受 `joint`、`radius` 或 `object`。
+
+## 验证
+
+```sh
+cargo test --release --manifest-path tools/monster-port/Cargo.toml
+python3 -m unittest tools/tests/test_mh4u_monster.py tools/tests/test_monster_rewards.py tools/tests/test_package_release.py
+```

@@ -1,5 +1,9 @@
 # 蛇王龙验收记录
 
+[通用资源回放](../../../tools/tests/verify_mh4u_ports.py)使用不含插件扩展的配置，按 4U 原生目录核对参数归属，再执行 GU 的 DTB、DTT 加载和初始索敌。蛇王龙成品回放另验本体两套非空攀爬面（5、4 个骨）、后半身一套（3 个骨）、剥取逻辑骨和追加的四条世界攻击。普通怪物不附带这些攻击。
+
+[同区互推回放](../tests/verify_dalamadur.py)启用低地址读写检查，用 GU `0x538BC` 解析两份成品 DTB。旧资源在同区双实体检查 `0x17CBF0 → 0x17E26C` 中因 `0x712E8` 返回空指针而在 `0x17E35C` 读零地址。回放交换本体和尾部的槽位，分别验证优先级和逐帧标志可以跳过互推，再临时取消两项限制，确认原生路径能读取双方的推挤球。创建和更新回调由测试驱动，未覆盖完整的实机任务加载流程。
+
 [成品回放](../tests/verify_dalamadur.py)遍历 32 份 EFL 的模型、材质、纹理和动画引用，并通过 GU `0x31CC6C` 合并 105 条 PEL 记录，核对实际遮罩和三轴缩放。回放检查两段蓄力、极光第 248 帧发射、头部转向 90° 和上抬 30°、中断与退场。另覆盖陨石从空中落地后切换撞击特效、热焰保持、跨帧单次事件和首次场地破坏后的特效筛选。
 
 跨区回放在 `sScene` 模式 0、5、6、8 下切换营地和 1 区，核对本体及后半身特效、热焰的停止与恢复。另检查极光跨区回收、营地不出现落石和撞击、1 区判定继续落地，返回后不补播。
@@ -27,7 +31,7 @@
               .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
               .venv/bin/python3 plugins/mh4u-maps/tests/verify_m60.py
               .venv/bin/python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
-安装          本地 MHGURecomp 的 0、6、7 三个模组目录与构建成品逐文件一致。
+安装          更新后核对本地 MHGURecomp 的 0、6、7 三个模组目录与构建成品是否一致。
 实机          未执行（仅完成离线构建、资源核查与 ARM32 Unicorn 回放）
 双机          未执行（联机状态下双实体同步、动态 SBC 攀爬承载、过热材质视觉与陨石采矿需实机复核）
 差异与遗留    1. MH4U 陨石普通矿石（Yoldspar/Gossamite/Cosmicite Ore）在 GU 中映射为等价原生矿石（Carbalite/Fucium/Eltalite），凶星的碎片与 Novacrystal/Purecrystal 保持原样。

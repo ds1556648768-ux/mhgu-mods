@@ -1,6 +1,6 @@
 //! Compare the built bindings with the local game data used by the two port profiles.
 use anyhow::{Context, Result, ensure};
-use mhf_resource::pac;
+use mhfz_resource::pac;
 use mhgu_resource::arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,10 +27,12 @@ fn packed_selectors_match_pac() -> Result<()> {
     ] {
         let root = plugins.join(plugin);
         let profile: toml::Table = toml::from_str(&fs::read_to_string(root.join("port.toml"))?)?;
-        let path = Path::new(&dat).join(profile["pac"].as_str().unwrap());
+        let source = profile["source"]
+            .as_str()
+            .context("expected Frontier PAC stem")?;
+        let path = Path::new(&dat).join(mhfz_monster_port::pac_path(source)?);
         let bank = pac::member(&pac::decode(fs::read(path)?)?, 5)?;
         let dir = pac::member(&bank, 0)?;
-        assert!(!profile.contains_key("effects"));
         let mut drawable = BTreeMap::<_, BTreeSet<usize>>::new();
         let mut referenced = BTreeSet::new();
         let mut events = Vec::new();

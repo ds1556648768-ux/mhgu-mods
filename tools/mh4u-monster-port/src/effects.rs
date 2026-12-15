@@ -1,0 +1,390 @@
+//! Dependency resolution and MEF/LMT to GU particle routes.
+use super::{EffectRoute, appearance::mrl_albedo};
+use crate::source::ResolvedAssets;
+use anyhow::{Context, Result, ensure};
+use glam::Vec3;
+use mh4u_resource::{
+    arc::{self as m4_arc, Asset as ArcAsset},
+    effect::{self, EflDep, MefDef, PelEntry},
+    model::ModFile,
+    mrl::MrlFile,
+    tex,
+};
+use mhgu_resource::{
+    arc::{self as gu_arc, Asset as GuAsset},
+    model::{StaticPart, Vertex, static_colored_parts_grouped},
+    mrl as gu_mrl, tex as gu_tex,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn find_in_pool<'a>(pools: &[&'a [ArcAsset]], name: &str, kind: u32) -> Option<&'a ArcAsset> {
+    for pool in pools {
+        if let Ok(a) = m4_arc::find_asset(pool, name, kind) {
+            return Some(a);
+        }
+    }
+    None
+}
+
+fn sanitize_leaf(path: &str) -> String {
+    let mut s = path
+        .rsplit('\\')
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    if s.len() > 28 {
+        s.truncate(28);
+    }
+    s
+}
+
+pub(super) struct ConvertedEffects {
+    pub(super) assets: Vec<GuAsset>,
+    pub(super) pel_path: String,
+    pub(super) named_routes: BTreeMap<String, usize>,
+    pub(super) mef_defs: BTreeMap<u16, MefDef>,
+    pub(super) mef_routes: BTreeMap<u16, u16>,
+    pub(super) route_count: usize,
+    pub(super) spans: Vec<effect::LmtEffectSpan>,
+}
+
+pub(super) fn convert_effects(
+    source: &ResolvedAssets,
+    em_arc: &[ArcAsset],
+    core_common: &[ArcAsset],
+    core_quest: &[ArcAsset],
+    fx_mrl_tpl: &[u8],
+    proof: &[u8; 160],
+    effect_routes: &[EffectRoute],
+    tag_name: &str,
+) -> Result<ConvertedEffects> {
+    let pools = [em_arc, core_common, core_quest];
+    let ns = format!(r"effect\mh4u_{tag_name}");
+
+    // Parse all MEF defs and LMT group-2 effect spans.
+    let mut mef_defs = BTreeMap::new();
+    for asset in em_arc.iter().filter(|a| a.kind == m4_arc::MOTION_EFFECT) {
+        for def in effect::parse_mef(&asset.data)? {
+            mef_defs.insert(def.key, def);
+        }
+    }
+    let mut spans = Vec::new();
+    for (&bank, lmt) in &source.motions {
+        spans.extend(effect::extract_lmt_effect_spans(&lmt.data, bank)?);
+    }
+
+    // Collect all enemy EFLs + quest common EFLs referenced by MEF defs.
+    let mut efl_sources: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen_efl = BTreeSet::new();
+    for asset in em_arc.iter().filter(|a| a.kind == effect::EFL_KIND) {
+        if seen_efl.insert(asset.name.clone()) {
+            efl_sources.push((asset.name.clone(), asset.data.clone()));
+        }
+    }
+    for def in mef_defs.values() {
+        let name = match def.kind {
+            1 => format!(
+                r"effect\efl\qe\qe{:03}\qe{:03}_{:03}",
+                def.bank, def.bank, def.efl_id
+            ),
+            5 => format!(
+                r"effect\efl\em\em{:03}\em{:03}_{:03}",
+                def.bank, def.bank, def.efl_id
+            ),
+            _ => continue,
+        };
+        if seen_efl.contains(&name) {
+            continue;
+        }
+        if let Some(a) = find_in_pool(&pools, &name, effect::EFL_KIND) {
+            seen_efl.insert(name.clone());
+            efl_sources.push((name, a.data.clone()));
+        }
+    }
+
+    // Rewrite effect dependencies under the target namespace.
+    let mut dep_paths: BTreeMap<EflDep, String> = BTreeMap::new();
+    let mut rewrite_dep = |dep: &EflDep| -> Option<String> {
+        if let Some(p) = dep_paths.get(dep) {
+            return Some(p.clone());
+        }
+        let idx = dep_paths.len();
+        let new_path = match dep {
+            EflDep::Model(orig) => format!(r"{ns}\m{idx:02}_{}", sanitize_leaf(orig)),
+            EflDep::Texture(orig) => format!(r"{ns}\t{idx:02}_{}", sanitize_leaf(orig)),
+            EflDep::Ean(orig) => format!(r"{ns}\a{idx:02}_{}", sanitize_leaf(orig)),
+        };
+        let truncated = if new_path.len() >= 60 {
+            format!(r"{ns}\r{idx:03}")
+        } else {
+            new_path
+        };
+        dep_paths.insert(dep.clone(), truncated.clone());
+        Some(truncated)
+    };
+
+    let mut converted_efls: Vec<(String, String, Vec<u8>)> = Vec::new();
+    let mut all_deps: BTreeSet<EflDep> = BTreeSet::new();
+    for (idx, (orig_name, raw)) in efl_sources.iter().enumerate() {
+        let (gu_efl, deps) = effect::efl_4u_to_gu(raw, &mut rewrite_dep)?;
+        all_deps.extend(deps);
+        let gu_name = format!(r"{ns}\e{idx:02}");
+        converted_efls.push((orig_name.clone(), gu_name, gu_efl));
+    }
+
+    // Convert every referenced dependency (TEX, EAN, MOD+MRL+MOD's TEXs) in strict order.
+    let mut tex_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut ean_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut mrl_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut mod_assets: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+
+    let add_tex =
+        |tex_assets: &mut BTreeMap<String, Vec<u8>>, orig: &str, gu_path: &str| -> Result<()> {
+            if tex_assets.contains_key(gu_path) {
+                return Ok(());
+            }
+            let asset = find_in_pool(&pools, orig, m4_arc::TEXTURE)
+                .with_context(|| format!("missing effect TEX {orig}"))?;
+            let dec = tex::decode(&asset.data)?;
+            let bytes = gu_tex::rgba8(dec.width, dec.height, dec.rgba())?;
+            tex_assets.insert(gu_path.to_owned(), bytes);
+            Ok(())
+        };
+
+    for dep in &all_deps {
+        let gu_path = dep_paths[dep].clone();
+        match dep {
+            EflDep::Texture(orig) => add_tex(&mut tex_assets, orig, &gu_path)?,
+            EflDep::Ean(orig) => {
+                let asset = find_in_pool(&pools, orig, effect::EAN_KIND)
+                    .with_context(|| format!("missing effect EAN {orig}"))?;
+                ean_assets.insert(gu_path, effect::ean_4u_to_gu(&asset.data)?);
+            }
+            EflDep::Model(orig) => {
+                let mod_raw = find_in_pool(&pools, orig, m4_arc::MODEL)
+                    .with_context(|| format!("missing effect MOD {orig}"))?;
+                let mrl_raw = find_in_pool(&pools, orig, m4_arc::MATERIAL)
+                    .with_context(|| format!("missing effect MRL {orig}"))?;
+                let parsed_mod = ModFile::parse(&mod_raw.data)?;
+                let parsed_mrl = MrlFile::parse(&mrl_raw.data)?;
+
+                // Convert each material texture for this effect model.
+                let mut mat_names = Vec::with_capacity(parsed_mod.material_names.len());
+                let mut mat_tex_paths = Vec::with_capacity(parsed_mod.material_names.len());
+                for (mi, mname) in parsed_mod.material_names.iter().enumerate() {
+                    let crc = !crc32fast::hash(mname.as_bytes());
+                    let m = parsed_mrl
+                        .materials
+                        .iter()
+                        .find(|x| x.name_crc == crc)
+                        .or_else(|| parsed_mrl.materials.get(mi));
+                    let t_path = if let Some(orig_t) = m.and_then(|x| mrl_albedo(&parsed_mrl, x)) {
+                        let key = EflDep::Texture(orig_t.to_owned());
+                        let tp = dep_paths.get(&key).cloned().unwrap_or_else(|| {
+                            let idx = tex_assets.len() + 100;
+                            format!(r"{ns}\mt{idx:03}")
+                        });
+                        add_tex(&mut tex_assets, orig_t, &tp)?;
+                        tp
+                    } else {
+                        // Fallback 4x4 white texture if an effect material has no explicit albedo.
+                        let tp = format!(r"{ns}\white4");
+                        if !tex_assets.contains_key(&tp) {
+                            let white = vec![255u8; 4 * 4 * 4];
+                            tex_assets.insert(tp.clone(), gu_tex::rgba8_unmipped(4, 4, &white)?);
+                        }
+                        tp
+                    };
+                    mat_names.push(mname.clone());
+                    mat_tex_paths.push(t_path);
+                }
+
+                let gu_mrl_bytes =
+                    gu_mrl::effect_set(fx_mrl_tpl, &mat_names, &mat_tex_paths, true)?;
+                mrl_assets.insert(gu_path.clone(), gu_mrl_bytes);
+
+                let mut verts = Vec::new();
+                let mut colors = Vec::new();
+                let mut parts_owned: Vec<(u16, u32, Vec<u16>)> = Vec::new();
+                for mesh in &parsed_mod.meshes {
+                    let base = u16::try_from(verts.len())?;
+                    for v in &mesh.vertices {
+                        verts.push(Vertex {
+                            position: v.position,
+                            normal: v.normal,
+                            uv: v.uv,
+                            tangent: Vec3::ZERO,
+                            bitangent: Vec3::ZERO,
+                            bones: [0; 4],
+                            weights: [0.0; 4],
+                        });
+                        colors.push([
+                            f32::from(v.color[0]) / 127.0,
+                            f32::from(v.color[1]) / 127.0,
+                            f32::from(v.color[2]) / 127.0,
+                            f32::from(v.color[3]) / 255.0,
+                        ]);
+                    }
+                    let strip: Vec<u16> = mesh
+                        .strip_indices
+                        .iter()
+                        .map(|&idx| {
+                            if idx == u16::MAX {
+                                u16::MAX
+                            } else {
+                                idx + base
+                            }
+                        })
+                        .collect();
+                    parts_owned.push((mesh.group_id, u32::from(mesh.material_index), strip));
+                }
+                let parts: Vec<StaticPart<'_>> = parts_owned
+                    .iter()
+                    .map(|(g, m, s)| StaticPart {
+                        group: *g,
+                        material: *m,
+                        strip: s.as_slice(),
+                    })
+                    .collect();
+                let gu_mod = static_colored_parts_grouped(
+                    &verts,
+                    &parts,
+                    &parsed_mod.material_names,
+                    Some(&colors),
+                )?;
+                mod_assets.insert(gu_path, gu_mod);
+            }
+        }
+    }
+
+    // Build PEL v15 pointing to every converted EFL.
+    let mut pel_entries = Vec::with_capacity(converted_efls.len());
+    let mut named_routes = BTreeMap::new();
+    for (idx, (orig_name, gu_name, _)) in converted_efls.iter().enumerate() {
+        let leaf = orig_name
+            .rsplit('\\')
+            .next()
+            .unwrap_or(orig_name)
+            .to_owned();
+        named_routes.insert(leaf, idx);
+        pel_entries.push(PelEntry {
+            efl_path: gu_name.clone(),
+            index: idx as u16,
+            offset: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0; 3],
+            generator_mask: u32::MAX,
+        });
+    }
+    let pel_path = format!(r"{ns}\particles");
+    // A single EFL can have several MEF transforms. Keep shell selectors
+    // stable and let each animation definition select its own PEL record.
+    let mut mef_routes = BTreeMap::new();
+    for def in mef_defs.values() {
+        let prefix = match def.kind {
+            1 => "qe",
+            5 => "em",
+            _ => continue,
+        };
+        let leaf = format!("{prefix}{:03}_{:03}", def.bank, def.efl_id);
+        let Some(&base) = named_routes.get(&leaf) else {
+            continue;
+        };
+        let mut entry = pel_entries[base].clone();
+        entry.index = u16::try_from(pel_entries.len())?;
+        entry.generator_mask = def.generator_mask();
+        if def.flags & 0x200 != 0 {
+            entry.scale = def.scale;
+            entry.rotation = def.rotation;
+        }
+        mef_routes.insert(def.key, entry.index);
+        pel_entries.push(entry);
+    }
+    for spec in effect_routes {
+        let name = spec.name;
+        ensure!(
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'),
+            "invalid effect route name {name}"
+        );
+        let &base = named_routes
+            .get(spec.efl)
+            .filter(|&&i| i < converted_efls.len())
+            .with_context(|| format!("missing source EFL {}", spec.efl))?;
+        let mut entry = pel_entries[base].clone();
+        entry.index = u16::try_from(pel_entries.len())?;
+        entry.scale = spec.scale;
+        entry.generator_mask = spec.mask;
+        ensure!(
+            entry.scale.iter().all(|x| x.is_finite() && *x > 0.),
+            "invalid scale for {name}"
+        );
+        ensure!(entry.generator_mask != 0, "empty generator mask for {name}");
+        ensure!(
+            named_routes
+                .insert(name.to_owned(), pel_entries.len())
+                .is_none(),
+            "duplicate effect route {name}"
+        );
+        pel_entries.push(entry);
+    }
+    let route_count = pel_entries.len();
+    let pel_bytes = effect::encode_gu_pel(&pel_entries, proof)?;
+
+    // Assemble in strict GU rArchive dependency order: TEX -> EAN -> MRL -> MOD -> EFL -> PEL.
+    let mut assets = Vec::new();
+    for (name, data) in tex_assets {
+        assets.push(GuAsset {
+            name,
+            kind: gu_arc::TEXTURE,
+            data,
+        });
+    }
+    for (name, data) in ean_assets {
+        assets.push(GuAsset {
+            name,
+            kind: effect::EAN_KIND,
+            data,
+        });
+    }
+    for (name, data) in mrl_assets {
+        assets.push(GuAsset {
+            name,
+            kind: gu_arc::MATERIAL,
+            data,
+        });
+    }
+    for (name, data) in mod_assets {
+        assets.push(GuAsset {
+            name,
+            kind: gu_arc::MODEL,
+            data,
+        });
+    }
+    for (_, name, data) in converted_efls {
+        assets.push(GuAsset {
+            name,
+            kind: effect::EFL_KIND,
+            data,
+        });
+    }
+    if route_count > 0 {
+        assets.push(GuAsset {
+            name: pel_path.clone(),
+            kind: effect::GU_PEL_KIND,
+            data: pel_bytes,
+        });
+    }
+
+    Ok(ConvertedEffects {
+        assets,
+        pel_path,
+        named_routes,
+        mef_routes,
+        route_count,
+        mef_defs,
+        spans,
+    })
+}

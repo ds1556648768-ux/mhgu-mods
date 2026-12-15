@@ -1,0 +1,54 @@
+{
+  "body": {
+    "count": 4,
+    "items": [
+      {"item": 41374, "quantity": 1, "weight": 46},
+      {"item": 41369, "quantity": 1, "weight": 30},
+      {"item": 40685, "quantity": 1, "weight": 16},
+      {"item": 40686, "quantity": 1, "weight": 5},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ],
+    "low": [
+      {"item": 40678, "quantity": 1, "weight": 45},
+      {"item": 40677, "quantity": 1, "weight": 25},
+      {"item": 40685, "quantity": 1, "weight": 27},
+      {"item": 40686, "quantity": 1, "weight": 3}
+    ],
+    "high": [
+      {"item": 40678, "quantity": 1, "weight": 45},
+      {"item": 40677, "quantity": 1, "weight": 25},
+      {"item": 40685, "quantity": 1, "weight": 27},
+      {"item": 40686, "quantity": 1, "weight": 3}
+    ],
+    "g": [
+      {"item": 41374, "quantity": 1, "weight": 46},
+      {"item": 41369, "quantity": 1, "weight": 30},
+      {"item": 40685, "quantity": 1, "weight": 16},
+      {"item": 40686, "quantity": 1, "weight": 5},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ]
+  },
+  "tail": {
+    "count": 1,
+    "items": [
+      {"item": 41375, "quantity": 1, "weight": 75},
+      {"item": 41370, "quantity": 1, "weight": 22},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ],
+    "low": [
+      {"item": 40683, "quantity": 1, "weight": 75},
+      {"item": 40681, "quantity": 1, "weight": 22},
+      {"item": 40686, "quantity": 1, "weight": 3}
+    ],
+    "high": [
+      {"item": 40683, "quantity": 1, "weight": 75},
+      {"item": 40681, "quantity": 1, "weight": 22},
+      {"item": 40686, "quantity": 1, "weight": 3}
+    ],
+    "g": [
+      {"item": 41375, "quantity": 1, "weight": 75},
+      {"item": 41370, "quantity": 1, "weight": 22},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ]
+  }
+}

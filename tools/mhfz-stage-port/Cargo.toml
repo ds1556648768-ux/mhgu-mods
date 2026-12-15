@@ -8,5 +8,5 @@ publish = false
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 glam = "0.33"
-mhf-resource = { path = "../mhfz2mhgu/crates/mhf-resource" }
+mhfz-resource = { path = "../mhfz-resource" }
 mhgu-resource = { path = "../../crates/mhgu-resource" }

@@ -1,0 +1,12 @@
+[package]
+name = "mhfz-weapon-port"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+glam = "0.33"
+mhfz-resource = { path = "../mhfz-resource" }
+mhgu-resource = { path = "../../crates/mhgu-resource" }

@@ -266,10 +266,7 @@ fn motion_archive_regressions() -> Result<()> {
         ("171", 0),
     ] {
         for id in stems.split_whitespace() {
-            fs::write(
-                &profile,
-                format!("target = 109\npac = 'emmodel/em{id}.pac'\n"),
-            )?;
+            fs::write(&profile, format!("target = 109\nsource = 'em{id}'\n"))?;
             let result = Command::new(env!("CARGO_BIN_EXE_mhfz-monster-port"))
                 .arg("--profile")
                 .arg(&profile)
@@ -350,11 +347,17 @@ fn compare(plugin: &str, tag: &str) -> Result<(String, Layers, Layers)> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = repo.join("plugins").join(plugin);
     let temp = tempfile::tempdir()?;
+    // Standalone resource conversion must reproduce combat tables without the quest manifest.
+    for name in ["port.toml", "gathering.json", "materials.json"] {
+        if root.join(name).is_file() {
+            fs::copy(root.join(name), temp.path().join(name))?;
+        }
+    }
     let output = temp.path().join("standalone.arc");
     let status = Command::new(env!("CARGO_BIN_EXE_mhfz-monster-port"))
         .env("MHFZ_PYTHON", temp.path().join("no-tracer"))
         .arg("--profile")
-        .arg(root.join("port.toml"))
+        .arg(temp.path().join("port.toml"))
         .arg("--dat")
         .arg(env::var_os("MHFZ_DAT").context("missing MHFZ_DAT")?)
         .arg("--romfs")

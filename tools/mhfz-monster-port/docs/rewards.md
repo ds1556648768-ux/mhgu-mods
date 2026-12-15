@@ -4,9 +4,9 @@
 
 ## 断尾与剥取
 
-`port.toml` 的 `[tail]` 指定离体对象 `object`，索引从零开始。转换器将该对象独立输出，保留原始对象编号供显隐表使用。切断规则取物种十项表的第八号指针，起始关节取身体描述符 +34，独立耐久从 EMD 写入 DTT。`mhfdat.bin` 偏移 312 所指目录提供剥取点几何数据。标志 1 的本体行提供骨骼和半径（若原表携带尸体局部偏移，因 GU DTP 无对应字段，构建时忽略偏移并保留骨骼与半径），标志 3 的尾巴行提供半径和局部落点偏移。多点和条件尾部行尚不支持。
+配置 `tail` 掉落时，转换器检查所有正权重顶点所属的 FSKL 根骨架。完全属于同一棵非本体骨架的唯一 FMOD 对象用作离体模型，缺失或候选不唯一会停止。转换器将该对象独立输出，保留原始对象编号供显隐表使用。切断规则取物种十项表的第八号指针，起始关节取身体描述符 +34，独立耐久从 EMD 写入 DTT。`mhfdat.bin` 偏移 312 所指目录提供剥取点几何数据。标志 1 的本体行提供骨骼和半径（若原表携带尸体局部偏移，因 GU DTP 无对应字段，构建时忽略偏移并保留骨骼与半径），标志 3 的尾巴行提供半径和局部落点偏移。多点和条件尾部行尚不支持。
 
-在 `--profile` 的同级目录放置 [gathering.json](../../../plugins/em108-howling-zinogre/gathering.json) 即可生成 DTP 和五个 PSB。仅有本体剥取时只写 `body`。`tail` 与 `[tail]` 配套，未配置剥取和断尾的模型仍可独立转换。
+在 `--profile` 的同级目录放置 [gathering.json](../../../plugins/em108-howling-zinogre/gathering.json) 即可生成 DTP 和五个 PSB。仅有本体剥取时只写 `body`。清单只包含次数、物品与各等级覆盖，不能指定骨号、半径或模型对象。附属实体使用 `gathering.<角色名>.json`，见[公共配置](../../monster-port/README.md)。
 
 ```json
 {
@@ -27,7 +27,7 @@
 
 ### 任务与主报酬
 
-两个插件的 `package.py` 共用 [怪物打包脚本](../../frontier_monster.py)，使用 Python 3.11 以上版本。插件的 [quest.json](../../../plugins/em108-howling-zinogre/quest.json) 顶层 `quests` 存放 GU 任务登记项，`main_rewards` 定义共用主报酬。单个任务可用同名字段完整覆盖，空数组表示该任务无主报酬。行格式与剥取相同，最多 39 行。构建时仅将任务登记字段写入 `nativeNX/table/quest/`，主报酬写入各任务 ARC 的第一栏 REM。第二栏和支线报酬保持为空。
+边境插件的 `package.py` 共用 [怪物打包脚本](../../frontier_monster.py)，使用 Python 3.11 以上版本。插件的 [quest.json](../../../plugins/em108-howling-zinogre/quest.json) 顶层 `quests` 存放 GU 任务登记项，`main_rewards` 定义共用主报酬。单个任务可用同名字段完整覆盖，空数组表示该任务无主报酬。行格式与剥取相同，最多 39 行。构建时仅将任务登记字段写入 `nativeNX/table/quest/`，主报酬写入各任务 ARC 的第一栏 REM。第二栏和支线报酬保持为空。
 
 GU `39C8F4` 读取 REM，`381D30 → 38211C` 在讨伐结算时对类型 1 的表固定发放首行，后续格子按全表权重抽选。调整行序会改变首格。运行 `python3 tools/tests/test_monster_rewards.py` 检查逐任务覆盖、引用和容量限制。两插件的成品回放覆盖实际任务选表和 100 个随机值。
 

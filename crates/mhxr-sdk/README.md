@@ -9,7 +9,7 @@ MHXR 内容插件使用的 `no_std` Rust 库，唯一直接依赖为 [mhgu-sdk](
 | [motion](src/motion.rs) | 将导出动作号 1000、1200、1400 三组映射到 GU 的动作库，保留模型变体选择。翻滚在 GU 接受动作前记录方向，拒绝或退出后清除 |
 | [effects](src/effects.rs) | 为 `effect/xr_*` 的模型粒子登记 GU 绘制回调，沿用 XR 转换后的颜色与混合，绘制前后的状态由 GU 运行时保护 |
 
-编号、按键派生、武器槽和资源清单由插件声明。[转换器](../../tools/mhxr2mhgu/README.md)生成资源与选择表。来源及许可见 [knivesphere 的致谢](../../plugins/accel-axe/CREDITS.md)和 [MIT 许可证](../../plugins/accel-axe/LICENSE)。
+编号、按键派生、武器槽和资源清单由插件声明。[转换器](../../tools/mhxr-weapon-port/README.md)生成资源与选择表。来源及许可见 [knivesphere 的致谢](../../plugins/accel-axe/CREDITS.md)和 [MIT 许可证](../../plugins/accel-axe/LICENSE)。
 
 ```sh
 cargo test --manifest-path crates/mhxr-sdk/Cargo.toml

@@ -35,6 +35,11 @@ class Rewards(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<HBBI", data, 24), (item, count, 100, 0xFF000000))
         self.assertEqual(records[2][-1], struct.pack("<fI", 1, 1) + bytes(176))
 
+    def test_quest_rejects_entity_combat_config(self):
+        config = {"quests": [], "main_rewards": [], "combat": {"body": {"rank": 7}}}
+        with self.assertRaisesRegex(ValueError, "port.toml"):
+            quest_data(config, 111, 10158, 16, set())
+
     def test_invalid_rows_and_limits(self):
         for rows in ([drop(0)], [drop(2991)], [drop(1, 0)], [drop(1, 100)], [drop(1, weight=99)],
                      [drop(1), drop(2, weight=0)], [drop(True)], [dict(drop(1), extra=0)]):

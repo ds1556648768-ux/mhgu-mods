@@ -220,7 +220,7 @@ fn follow_body(rear: &mut MonsterContext<'_>, body: &MonsterContext<'_>) {
         return;
     }
     if body.character().area() == rear.character().area() {
-        unsafe { rear.follow_joint(body, crate::port::COMPANION_PARENT_JOINT) };
+        unsafe { rear.follow_joint(body, crate::port::TAIL_PARENT_JOINT) };
     } else {
         rear.release_joint_parent(body.actor_address());
     }
@@ -237,6 +237,7 @@ pub fn on_body_spawn(body: &MonsterContext<'_>) {
 }
 
 unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    ctx.suppress_monster_push();
     let dt = scene_frames().clamp(0.0, 4.0);
     let sample = ctx.character().motion_sample();
     let ended = ctx.character().motion_ended();

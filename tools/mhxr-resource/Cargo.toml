@@ -1,0 +1,16 @@
+[package]
+name = "mhxr-resource"
+version = "0.1.0"
+edition = "2024"
+authors = ["knivesphere (Bilibili)"]
+description = "MHXR asset formats and conversion primitives"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+blowfish = "0.9"
+flate2 = "1"
+glam = "0.33"
+mhgu-resource = { path = "../../crates/mhgu-resource" }
+texture2ddecoder = "0.1"

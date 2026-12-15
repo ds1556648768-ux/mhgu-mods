@@ -1,13 +1,7 @@
+source = "em146_b"
 target = 57
 target_variant = 11
-pac = "emmodel/em146_b.pac"
-root_motion = true
-empty_area_tables = true
 
-[tail]
-object = 1
-# Species 146 descriptor 8258106C[8]; 81F9189E reads joint 30 from 8257F4C4+34.
-
-[quest]
-rank = 7 # 55535 / 55919, variant 11
-base_hp = 7200 # Before GU quest multipliers.
+[combat]
+rank = 7
+base_hp = 7200

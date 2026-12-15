@@ -1,7 +1,7 @@
 //! Convert the Frontier quest picker's species image to a standalone GU sprite.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use mhf_resource::{image, pac};
+use mhfz_resource::{image, pac};
 use std::{fs, path::PathBuf};
 
 #[derive(Parser)]

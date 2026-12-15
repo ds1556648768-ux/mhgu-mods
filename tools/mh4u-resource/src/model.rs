@@ -8,6 +8,12 @@ pub const DECL_STATIC_PNUC: u32 = 0x59dc_400b; // 28B: + rgba(4u8)
 pub const DECL_STATIC_PNUCX: u32 = 0x3f78_800c; // 32B: + extra(4u8)
 pub const DECL_SKINNED_4WT: u32 = 0x01b3_6016; // 36B: norm_pos(3f), norm(4i8), uv(2f), j0,j1,w0,w1,pad4,j2,j3,w2,w3
 
+pub const DECL_STATIC_TANGENT: u32 = 0x6180_300a;
+pub const DECL_SKINNED_2WT: u32 = 0xd678_4014;
+pub const DECL_SKINNED_TANGENT: u32 = 0xf606_f017;
+pub const DECL_SKINNED_UV2: u32 = 0x866b_6018;
+pub const DECL_SKINNED_COLOR: u32 = 0xce5a_801c;
+
 #[derive(Clone, Copy, Debug)]
 pub struct BoneRecord {
     pub id: u8,
@@ -95,8 +101,16 @@ impl ModFile {
             f32_le(data, 0x48)?,
             f32_le(data, 0x4c)?,
         ];
-        let bbox_min = Vec3::new(f32_le(data, 0x50)?, f32_le(data, 0x54)?, f32_le(data, 0x58)?);
-        let bbox_max = Vec3::new(f32_le(data, 0x60)?, f32_le(data, 0x64)?, f32_le(data, 0x68)?);
+        let bbox_min = Vec3::new(
+            f32_le(data, 0x50)?,
+            f32_le(data, 0x54)?,
+            f32_le(data, 0x58)?,
+        );
+        let bbox_max = Vec3::new(
+            f32_le(data, 0x60)?,
+            f32_le(data, 0x64)?,
+            f32_le(data, 0x68)?,
+        );
 
         // Parse skeleton + logical bone remap + bone palettes.
         let mut bones = Vec::with_capacity(bone_count);
@@ -162,10 +176,17 @@ impl ModFile {
 
         let extent = bbox_max - bbox_min;
         let dequant_side = extent.max_element();
-        let dequant_side = if dequant_side == 0.0 { 1.0 } else { dequant_side };
+        let dequant_side = if dequant_side == 0.0 {
+            1.0
+        } else {
+            dequant_side
+        };
 
         // Parse mesh rows (48 bytes each).
-        ensure!(vb_off + vb_size <= data.len(), "truncated MOD vertex buffer");
+        ensure!(
+            vb_off + vb_size <= data.len(),
+            "truncated MOD vertex buffer"
+        );
         let mut meshes = Vec::with_capacity(mesh_count);
         for m in 0..mesh_count {
             let row = meshes_off + m * 48;
@@ -205,8 +226,9 @@ impl ModFile {
                 let uv = Vec2::new(f32_le(data, voff + 16)?, 1.0 - f32_le(data, voff + 20)?);
 
                 match decl {
-                    DECL_STATIC_PNU => {
-                        ensure!(stride == 24, "unexpected PNU stride {stride}");
+                    DECL_STATIC_PNU | DECL_STATIC_TANGENT => {
+                        let expected = if decl == DECL_STATIC_PNU { 24 } else { 32 };
+                        ensure!(stride == expected, "unexpected PNU stride {stride}");
                         vertices.push(ModVertex {
                             position: raw_pos,
                             normal,
@@ -232,31 +254,36 @@ impl ModFile {
                             weights: [1.0, 0.0, 0.0, 0.0],
                         });
                     }
-                    DECL_SKINNED_4WT => {
-                        ensure!(stride == 36, "unexpected skinned stride {stride}");
+                    DECL_SKINNED_2WT | DECL_SKINNED_4WT | DECL_SKINNED_TANGENT
+                    | DECL_SKINNED_UV2 | DECL_SKINNED_COLOR => {
+                        // The second UV set follows the same two pairs of palette
+                        // indices/weights. The varying tangent/color occupies +28.
+                        let expected = match decl {
+                            DECL_SKINNED_2WT => 28,
+                            DECL_SKINNED_UV2 => 44,
+                            _ => 36,
+                        };
+                        ensure!(stride == expected, "unexpected skinned stride {stride}");
                         let position = bbox_min + raw_pos * dequant_side;
-                        let j_raw = [
-                            data[voff + 24],
-                            data[voff + 25],
-                            data[voff + 32],
-                            data[voff + 33],
-                        ];
-                        let w_raw = [
-                            data[voff + 26],
-                            data[voff + 27],
-                            data[voff + 34],
-                            data[voff + 35],
-                        ];
-                        let pal = palettes
-                            .get(pal_idx)
-                            .with_context(|| format!("missing bone palette {pal_idx} for mesh {m}"))?;
+                        let mut j_raw = [data[voff + 24], data[voff + 25], 0, 0];
+                        let mut w_raw = [data[voff + 26], data[voff + 27], 0, 0];
+                        if stride >= 36 {
+                            j_raw[2..].copy_from_slice(&data[voff + 32..voff + 34]);
+                            w_raw[2..].copy_from_slice(&data[voff + 34..voff + 36]);
+                        }
+                        let pal = palettes.get(pal_idx).with_context(|| {
+                            format!("missing bone palette {pal_idx} for mesh {m}")
+                        })?;
                         let mut phys_bones = [0u8; 4];
                         let mut weights = [0.0f32; 4];
                         for k in 0..4 {
                             if w_raw[k] > 0 {
                                 let p_idx = usize::from(j_raw[k]);
                                 phys_bones[k] = *pal.get(p_idx).with_context(|| {
-                                    format!("palette {pal_idx} slot {p_idx} out of range (len {})", pal.len())
+                                    format!(
+                                        "palette {pal_idx} slot {p_idx} out of range (len {})",
+                                        pal.len()
+                                    )
                                 })?;
                                 weights[k] = f32::from(w_raw[k]) / 255.0;
                             }
@@ -265,7 +292,11 @@ impl ModFile {
                             position,
                             normal,
                             uv,
-                            color: [0x7f, 0x7f, 0x7f, 0xff],
+                            color: if decl == DECL_SKINNED_COLOR {
+                                data[voff + 28..voff + 32].try_into()?
+                            } else {
+                                [0x7f, 0x7f, 0x7f, 0xff]
+                            },
                             bones: phys_bones,
                             weights,
                         });
@@ -285,11 +316,9 @@ impl ModFile {
                 if raw_idx == u16::MAX {
                     strip_indices.push(u16::MAX);
                 } else {
-                    let local = usize::from(raw_idx)
-                        .checked_sub(vstart)
-                        .with_context(|| {
-                            format!("index {raw_idx} < vstart {vstart} in mesh {m}")
-                        })?;
+                    let local = usize::from(raw_idx).checked_sub(vstart).with_context(|| {
+                        format!("index {raw_idx} < vstart {vstart} in mesh {m}")
+                    })?;
                     ensure!(
                         local < vcnt,
                         "local index {local} >= vcnt {vcnt} in mesh {m}"
