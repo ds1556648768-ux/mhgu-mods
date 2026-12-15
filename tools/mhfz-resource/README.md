@@ -36,7 +36,7 @@ cargo test --release --manifest-path tools/mhfz-resource/Cargo.toml
 - 第 1 号字为 1 时，顶点填中性白。未受光网格的漫反射 RGB 写入 `$Globals.fAlbedoColor`，Alpha 写入 `CBMaterial.fTransparency`。GU `C90B50` 会将 `CBMaterial.fDiffuseColor` 乘入发射器颜色，因此该项保持白色。
 - 第 5 号字按 Vita `8172CC02` 的 `8258BCA0` 表转换。0 关闭光照，1 取一盏方向光，2、3、4 最多取三盏。`81011C08` 的顶点色路径用顶点 RGB 同时调制环境光和漫反射。`81012112` 的材质色路径分别取 FMOD 的 `color_00` 和 `color_10`。每通道取两者较大值写入 `fAlbedoColor`，两项相对该值的系数按材质槽写入 EFL。两者都为零时系数为零。Alpha 始终取漫反射的原值。
 - 第 8 号字为 1 或 2 的层关闭雾。第 9 号字为 0 时沿用运行时 RGBA，为 1 时按 `81013748` 固定为白色、不透明。固定白色只针对共享染色，纹理、顶点和材质仍能提供颜色和透明度。GU `A956D8` 会在提交前跳过零透明度粒子，所以转换时将生效期的颜色键写成不透明白色，保留出场前的透明等待帧。烘焙滚动图集时也跳过这层染色。
-- `FEmissionConstantEflEmu` 保留发射器的 `CBPrimEflEmu` 绑定，边境自发光常量为零。主通道的 RGB 增益和混合选择独立于网格光照与染色开关。
+- `FEmissionConstantEflEmu` 保留发射器的 `CBPrimEflEmu` 绑定，边境自发光常量为零。混合方式独立于网格光照和染色开关，不改变提交的 RGB。
 
 [边境绘制适配](../../crates/mhfz-sdk/src/effects/model_light.rs)读取 GU 当前场景的环境光和方向光，按粒子最终姿态和法线计算顶点 RGB。沿用 GU 1.4 原有粒子着色器及其雾和体积透明度绑定。场景光源来自 GU，光源数量上限和着色规则来自边境。
 

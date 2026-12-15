@@ -224,38 +224,15 @@ unsafe extern "C" fn frontier_model_packet(
         // A956D8 saves the generator at sp+0x44 in all four submit branches.
         let generator = *stack.add(0x44 / 4);
         let params: u32 = read(generator, 52);
-        if !matches(params) {
+        if !matches(params) || read::<[u8; 3]>(params, 136) != *b"FZF" {
             return submit(&args);
         }
 
-        let main_pass = read::<u32>(context, 360) & 0x2080000 == 0;
-        let blend = read::<u16>(args.particle, 0) >> 5;
-        let frontier_draw = read::<[u8; 3]>(params, 136) == *b"FZF";
-        let shading = if frontier_draw {
-            read::<u8>(params, 119)
-        } else {
-            0
-        };
-        // 81013748 replaces the shared RGBA constant before the shader gain.
-        // Material opacity, vertex colour and atlas alpha remain independent.
-        let color: u32 = if shading & FIXED_TINT != 0 {
-            u32::MAX
-        } else {
-            read(args.color, 0)
-        };
-        let color = if main_pass && matches!(blend, 0 | 1) {
-            // Match the 0.7 RGB gain in FZ HD's particle shader (0x37).
-            // B007FC maps these selectors to additive and alpha blending.
-            let [r, g, b, alpha] = color.to_le_bytes();
-            let scale = |channel: u8| ((7 * u16::from(channel) + 5) / 10) as u8;
-            u32::from_le_bytes([scale(r), scale(g), scale(b), alpha])
-        } else {
-            color
-        };
-        args.color = (&raw const color) as u32;
-
-        if !frontier_draw {
-            return submit(&args);
+        let shading = read::<u8>(params, 119);
+        // 81013748 overrides only the shared tint. Preserve the sampled RGBA otherwise.
+        let white = u32::MAX;
+        if shading & FIXED_TINT != 0 {
+            args.color = (&raw const white) as u32;
         }
         let mut matrix: [[f32; 4]; 4] = read(args.transform, 0);
         args.transform = (&raw const matrix) as u32;
@@ -311,7 +288,7 @@ unsafe extern "C" fn frontier_model_packet(
             }
         }
 
-        if !main_pass {
+        if read::<u32>(context, 360) & 0x2080000 != 0 {
             return submit(&args);
         }
         if matches!((shading >> 2) & 3, 1 | 3) {

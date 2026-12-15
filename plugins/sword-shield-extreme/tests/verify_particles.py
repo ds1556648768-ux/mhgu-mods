@@ -238,14 +238,13 @@ def replay():
         assert len(baseline) == 1, (layer, baseline)
         original = baseline[0]
         adapted = draw(gen)
-        rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
-        assert original.alpha > 0 and original.rgb != rgb, (layer, original)
+        assert original.alpha > 0 and any(original.rgb), (layer, original)
         if threshold:
             near, far = adapted
             assert near.alpha > 0 and far.alpha > 0
             check_fade(original, near, far)
             for sample, fraction in ((near, .25), (far, .75)):
-                assert sample.rgb == rgb and sample.uv == original.uv, (layer, sample, rgb, original)
+                assert sample.uv == original.uv, (layer, sample, original)
                 assert not sample.flags & 0x18
                 assert math.isclose(
                     original.position[2] - sample.position[2],
@@ -254,7 +253,7 @@ def replay():
                 )
         else:
             assert adapted == (original._replace(
-                rgb=rgb, flags=(original.flags & ~0x18) | 0x1000,
+                flags=(original.flags & ~0x18) | 0x1000,
                 category=17 if original.alpha == 255 else original.category),)
     for game, random in zip((native, g), saved):
         game.cpu.mem_write(table, random)
@@ -269,7 +268,7 @@ def replay():
         assert math.isclose(math.hypot(*packet.basis_x), radius, abs_tol=.001), (frame, packet)
         assert math.isclose(math.hypot(*packet.normal), radius, abs_tol=.001)
         assert packet.position == (0., 0., 0.) and packet.alpha > 0
-    print("GU SnS model submissions: depth, vacuum RGB gain and centered expanding ring passed")
+    print("GU SnS model submissions: depth, original vacuum RGB and centered expanding ring passed")
 
 
 def evade_and_shield_slashes():

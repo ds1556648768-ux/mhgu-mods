@@ -193,6 +193,7 @@ def verify_gu(root):
     put(0x2124124, 2)
     ambient, dynamic = scene(game, ctx)
     original, vertices = None, b""
+    sampled = (32, 64, 96, 128)
 
     def emit(resources, tag, layer, mesh, mode):
         nonlocal original, vertices
@@ -207,7 +208,7 @@ def verify_gu(root):
         curve = params + half(data, params + 66)
         for i in range(data[curve]):
             at = curve + 8 + 12*i
-            data[at:at+8] = bytes((32, 64, 96, 128)) * 2
+            data[at:at+8] = bytes(sampled) * 2
         mod = resources[name, 0x58A15856]
         path = root / (name.replace("\\", "/") + ".mod")
         path.parent.mkdir(exist_ok=True, parents=True)
@@ -224,7 +225,7 @@ def verify_gu(root):
         put(draw.model + 164, original)
         return emit_model_layer(game, load, bytes(data), 2)
 
-    def submit(gen, tint=(22, 45, 67, 128), slots=(0,)):
+    def submit(gen, tint=sampled, slots=(0,)):
         streams.clear()
         packets = draw(gen)
         assert [s[0] for s in streams] == list(slots)
@@ -271,9 +272,9 @@ def verify_gu(root):
     write(dynamic + 576 + 32, bytes(12))
     assert submit(three) == full
     put(ctx + 360, 0x80000)  # GU's other pass has no main-pass light bindings
-    assert submit(three, (32, 64, 96, 128)) == vertices
+    assert submit(three) == vertices
     put(ctx + 360, 0x10000)
-    fixed = (179, 179, 179, 255)
+    fixed = (255, 255, 255, 255)
     ball = emit(dora, "em110_09", 3273, 32809, 15)
     assert submit(ball, fixed) != vertices
     params = get(ball + 52)
@@ -281,7 +282,7 @@ def verify_gu(root):
     write(params + 119, b"\x10")
     assert submit(ball, fixed) == vertices
     write(params + 80, b"_")
-    assert submit(ball, (32, 64, 96, 128)) == vertices
+    assert submit(ball) == vertices
     put(ctx + 4860, 0)
     zino = monster("em108-howling-zinogre", "em057_11")
     both = emit(zino, "em057_11", 220, 32823, 15)
@@ -301,6 +302,7 @@ def verify_gu(root):
     soft = emit(dora, "em110_09", 1784, 33191, 3)
     streams.clear()
     near, far = draw(soft)
+    assert near.rgb == far.rgb == sampled[:3]
     assert (near.alpha, far.alpha) == (64, 81)
     assert streams[0] == streams[1] and streams[0][1] != page
     assert read(address, len(first)) == first
@@ -310,7 +312,7 @@ def verify_gu(root):
     put(0x2124120, 15)
     streams.clear()
     packet, = draw(soft)
-    assert packet.volume == 50 and packet.alpha == 128
+    assert packet.volume == 50 and (*packet.rgb, packet.alpha) == sampled
     assert streams[0][1] == page and streams[0][2] == address
     # This 51,600 byte draw fits exactly once on a 64 KiB page. Keep
     # a whole pool in flight, then retire it without touching the source.

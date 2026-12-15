@@ -120,6 +120,7 @@ class ModelDraw(NamedTuple):
 
 def check_fade(original, near, far):
     assert near.blend == far.blend == original.blend
+    assert near.rgb == far.rgb == original.rgb, (original, near, far)
     assert near.alpha == original.alpha // 2
     if original.blend != 1:
         assert near.alpha + far.alpha == original.alpha
@@ -458,12 +459,16 @@ def soft_particles(g):
     g.cpu.mem_write(params + 80, b"_")
     original, = draw(gen)
     g.cpu.mem_write(params + 80, path_start)
-    expected_rgb = tuple((channel * 7 + 5) // 10 for channel in original.rgb)
-    assert expected_rgb != original.rgb
+    assert any(original.rgb)
     original_path = g.string(params + 80).encode()
     g.cpu.mem_write(params + 80, b"effect\\frontier_em057_11\\m0\0")
     variant, = draw(gen)
-    assert variant.rgb == expected_rgb and variant.alpha == original.alpha
+    assert variant == original
+    # The monster namespace must still opt into the depth adapter.
+    g.cpu.mem_write(params + 136, signature)
+    near, far = draw(gen)
+    check_fade(original, near, far)
+    g.cpu.mem_write(params + 136, bytes(3))
     g.cpu.mem_write(params + 80, original_path + b"\0")
     # GU A956D8 passes particle + 24 to the draw. B007FC reads bits 5-15.
     node = g.get(gen + 176)
@@ -471,7 +476,7 @@ def soft_particles(g):
     for selector in (0, 1, 6):
         g.put(node + 24, (particle_flags & ~0xFFE0) | (selector << 5))
         full, = draw(gen)
-        assert full.rgb == (original.rgb if selector == 6 else expected_rgb), (selector, full)
+        assert full.blend == selector and full.rgb == original.rgb, (selector, full)
         assert full.alpha == original.alpha
         g.cpu.mem_write(params + 136, signature)
         near, far = draw(gen)
@@ -483,7 +488,6 @@ def soft_particles(g):
     for threshold in (.03, .01):
         g.cpu.mem_write(params + 140, struct.pack("<f", threshold))
         near, far = draw(gen)
-        assert near.rgb == far.rgb == expected_rgb
         check_fade(original, near, far)
         assert not (near.flags | far.flags) & 0x18
         assert near.uv == far.uv == original.uv
@@ -505,7 +509,7 @@ def soft_particles(g):
             g.put(target + 640, depth)
             sample, = draw(gen)
             assert sample.volume == width and sample.alpha == original.alpha
-            assert sample.rgb == expected_rgb and sample.position == original.position
+            assert sample.rgb == original.rgb and sample.position == original.position
             assert sample.basis_x == original.basis_x
             assert bool(sample.flags & 0x1000) == bool(fog)
             assert sample.flags & 0x18 == 0
@@ -540,7 +544,7 @@ def soft_particles(g):
     assert left.basis_x == tuple(-v for v in right.basis_x)
     assert left.position == right.position
     assert left.alpha == right.alpha == original.alpha
-    print("GU model submissions: RGB gain, blend isolation, depth and stable mirror passed")
+    print("GU model submissions: original RGB, blend isolation, depth and stable mirror passed")
 
 
 def batched_model_draws(elf):

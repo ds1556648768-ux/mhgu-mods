@@ -79,8 +79,7 @@ def verify_thunder_draws(native, sdk):
     submit = game.originals[SUBMIT_MODEL]
     game.cpu.hook_add(UC_HOOK_CODE, observe, begin=submit, end=submit)
     # The FZ draw subtracts the arc and trail colors from the framebuffer.
-    # Alpha-blended clouds and projectiles take the normal model shader gain.
-    arena_rgb = (88, 83, 76)
+    arena_rgb = (126, 118, 109)
     routes = effect_routes((ROOT / "target/assets/bindings.rs").read_text())
     shells = {key.removeprefix("COMMON_"): ids for key, ids in routes.items() if key.startswith("COMMON_")}
     cases = [
@@ -90,9 +89,8 @@ def verify_thunder_draws(native, sdk):
         ("BLAST_21", 9, 2, 6, (150, 255, 255, 255)),
         ("2", 2, 2, 6, (0, 255, 255, 38)),
         *((str(mesh), mesh, 2, 1, (0, 0, 0, 255)) for mesh in range(13, 16)),
-        # 81E59DD8 sets the material to the room colour. Only the white
-        # runtime multiplier is subject to the normal main-pass gain here.
-        ("41", 0x8000 | 41, 2, 1, (179, 179, 179, 255)),
+        # 81E59DD8 applies the room colour to the material and keeps the shared tint white.
+        ("41", 0x8000 | 41, 2, 1, (255, 255, 255, 255)),
         ("74", 0x8000 | 74, 5, 1, (*arena_rgb, 255)),
         ("74", 0x8000 | 74, 10, 1, (*arena_rgb, 180)),
         ("139", 0x8000 | 139, 2, 1, (*arena_rgb, 255)),
@@ -125,7 +123,7 @@ def verify_thunder_draws(native, sdk):
                     globals_at, = (block + value for _, value, slot in struct.iter_unpack(
                         "<3I", mrl[block:block + count * 12]) if slot == 0x7B2C216D)
                     albedo = struct.unpack_from("<3f", mrl, globals_at + 4)
-                    assert tuple(round(x * 255) for x in albedo) == (126, 118, 109)
+                    assert tuple(round(x * 255) for x in albedo) == arena_rgb
                 if mesh in vertices:
                     assert struct.unpack_from("<I", model, 12)[0] == vertices[mesh], mesh
                     mrl = member(arc, rel, 0x2749C8A8)
