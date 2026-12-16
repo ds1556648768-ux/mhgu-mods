@@ -125,6 +125,70 @@
           ]
         }
       ]
+    },
+    {
+      "species": 346,
+      "rank": 4,
+      "groups": [
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 41379, "quantity": 1, "weight": 85},
+            {"item": 41379, "quantity": 2, "weight": 2},
+            {"item": 40686, "quantity": 1, "weight": 8},
+            {"item": 41376, "quantity": 1, "weight": 5}
+          ]
+        },
+        {
+          "condition": "part_break_2",
+          "entries": [
+            {"item": 41380, "quantity": 1, "weight": 70},
+            {"item": 442, "quantity": 2, "weight": 10},
+            {"item": 41378, "quantity": 1, "weight": 20}
+          ]
+        },
+        {
+          "condition": "part_break_3",
+          "entries": [
+            {"item": 41382, "quantity": 1, "weight": 72},
+            {"item": 41382, "quantity": 2, "weight": 2},
+            {"item": 41378, "quantity": 1, "weight": 16},
+            {"item": 40686, "quantity": 1, "weight": 6},
+            {"item": 41376, "quantity": 1, "weight": 4}
+          ]
+        },
+        {
+          "condition": "part_break_4",
+          "entries": [
+            {"item": 41381, "quantity": 1, "weight": 78},
+            {"item": 41381, "quantity": 2, "weight": 2},
+            {"item": 41378, "quantity": 1, "weight": 20}
+          ]
+        }
+      ]
+    },
+    {
+      "species": 347,
+      "rank": 4,
+      "groups": [
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 40685, "quantity": 2, "weight": 30},
+            {"item": 41378, "quantity": 1, "weight": 25},
+            {"item": 41383, "quantity": 1, "weight": 45}
+          ]
+        },
+        {
+          "condition": "part_break_2",
+          "entries": [
+            {"item": 41384, "quantity": 1, "weight": 68},
+            {"item": 41384, "quantity": 2, "weight": 2},
+            {"item": 41383, "quantity": 2, "weight": 20},
+            {"item": 40685, "quantity": 2, "weight": 10}
+          ]
+        }
+      ]
     }
   ]
 }

@@ -1,9 +1,6 @@
 //! Matched front and rear motions. Only the front moves in world space.
 //! The rear inherits its transform from the front's root joint (mode 4).
-use crate::{
-    hyperbeam, port,
-    shared::{ENCOUNTER, STANCE_TRANSITIONS},
-};
+use super::{encounter::STANCE_TRANSITIONS, hyperbeam};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{
@@ -21,8 +18,9 @@ pub fn reset_origin(ctx: &mut MonsterContext<'_>) {
 // 76C7B4 / 89FB34 change stance upon *entering* the last clip. Waiting for
 // resume_emc would leave replicas (and any interruption) in the old stance.
 pub fn transition(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) -> Option<u16> {
+    let pair = crate::pair(ctx);
     let tr = STANCE_TRANSITIONS[slot as usize];
-    let front = ctx.kind() == port::SPECIES_BODY;
+    let front = ctx.kind() == pair.assets.body;
     let offset = if front { 0 } else { 100 };
     let segments = tr.clips.map(|clip| MotionSegment {
         clip: clip + offset,
@@ -40,7 +38,7 @@ pub fn transition(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) -> Option<
         |_, clip| {
             played = Some(clip);
             if front && clip == 61 + u16::from(slot) {
-                ENCOUNTER.with(|e| e.set_stance(tr.to));
+                pair.encounter.with(|e| e.set_stance(tr.to));
             }
             if clip == segments[0].clip {
                 blend
@@ -51,7 +49,7 @@ pub fn transition(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) -> Option<
             }
         },
         |_, _, _, _| {},
-        MonsterContext::resume_emc,
+        |ctx| super::body::finish_transition(ctx, slot),
     );
     played
 }
@@ -133,7 +131,8 @@ impl Dive {
         dt: f32,
         interrupted: bool,
     ) -> Option<u16> {
-        let front = ctx.kind() == port::SPECIES_BODY;
+        let pair = crate::pair(ctx);
+        let front = ctx.kind() == pair.assets.body;
         let (stance, poses) = dive_plan(slot);
         let ended = ctx.character().motion_ended();
         let (clip, blend) = match *self {
@@ -161,7 +160,7 @@ impl Dive {
                 // pulses "ended" only on wrap, so one missed tick can separate
                 // the halves by an entire loop. Follow the front's launch.
                 let ready = if !front && stance == 0 {
-                    crate::body::dive_started(slot).unwrap_or(ended)
+                    super::body::dive_started(pair, slot).unwrap_or(ended)
                 } else {
                     ended
                 };
@@ -216,7 +215,7 @@ impl Dive {
                     *self = Self::Surfacing;
                     if front {
                         reset_origin(ctx);
-                        ENCOUNTER.with(|e| e.set_stance(0));
+                        pair.encounter.with(|e| e.set_stance(0));
                     }
                     (575, 0.0)
                 } else if step == 0 {
@@ -234,7 +233,7 @@ impl Dive {
                 return self.strike(ctx, poses[1], 1);
             }
             Self::Surfacing if ended => {
-                ctx.resume_emc();
+                super::body::finish_transition(ctx, 0);
                 return None;
             }
             _ => return None,
@@ -245,8 +244,9 @@ impl Dive {
     }
 
     fn strike(&mut self, ctx: &mut MonsterContext<'_>, pose: usize, step: usize) -> Option<u16> {
+        let pair = crate::pair(ctx);
         *self = Self::Strike { step, fired: false };
-        let front = ctx.kind() == port::SPECIES_BODY;
+        let front = ctx.kind() == pair.assets.body;
         if front {
             let (pos, yaw) = POSES[pose];
             ctx.set_motion_pose(pos, Angle::from_units(yaw));
@@ -259,9 +259,6 @@ impl Dive {
         };
         // Blending an old local root against the new world origin lifts the whole model.
         ctx.play_clip_blended(clip, 0, 0.0);
-        if clip == 573 {
-            ctx.open_attack(6);
-        }
         Some(clip)
     }
 }
@@ -270,7 +267,9 @@ impl Dive {
 pub fn source_stance(action: ActionId) -> Option<u8> {
     match (action.group, action.slot) {
         (0, 0..=1) => Some(0),
-        (1, slot @ 50..=92) => source_stance(crate::shared::Encounter::body_sync_target_for(slot)?),
+        (1, slot @ 50..=92) => {
+            source_stance(super::encounter::Encounter::body_sync_target_for(slot)?)
+        }
         (1, slot @ 0..=11) => Some(slot % 3),
         (2, slot @ 0..=5) => Some(STANCE_TRANSITIONS[slot as usize].from),
         (7, 0..=4 | 60 | 61 | 86) => Some(0),
@@ -300,9 +299,10 @@ impl Recovery {
         dt: f32,
         interrupted: bool,
     ) -> Option<u16> {
+        let pair = crate::pair(ctx);
         let (clip, blend) = match *self {
             Self::Start => {
-                let front = ctx.kind() == port::SPECIES_BODY;
+                let front = ctx.kind() == pair.assets.body;
                 let (clip, blend) = if action.group == 7 {
                     if front {
                         *self = Self::WaitForEnd {
@@ -370,12 +370,6 @@ impl Recovery {
             }
         };
         ctx.play_clip_blended(clip, 0, blend);
-        match clip {
-            533 => ctx.open_attack(3),
-            614 => ctx.open_attack(2),
-            617 => ctx.open_attack(8),
-            _ => {}
-        }
         Some(clip)
     }
 }

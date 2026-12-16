@@ -25,7 +25,7 @@ python3 plugins/em057_01-stygian-zinogre/package.py "$MHGU_ROMFS" --dat "$MH4U_D
 
 单独使用时，安装 SDK 和本插件 `dist/em057_01-stygian-zinogre/` 下的完整 `romfs/`。插件文件为 `romfs/nativeNX/plugins/em057_01_stygian_zinogre.nro`。任务、模型、指令、战斗音乐、素材和报酬与 NRO 配套。
 
-合包时给 [package_release.py](../../tools/package_release.py) 增加 `--include-stygian-zinogre`，成品位于 `6-mh4u-monsters/`。与蛇王龙合包时同时选择 `--include-dalamadur --include-mh4u-maps`。与极吼合包时同时选择 `--include-howling-zinogre --include-frontier-maps`。同一插件只装一份。
+合包时给 [package_release.py](../../tools/package_release.py) 增加 `--include-stygian-zinogre`，成品位于 `6-mh4u-monsters/`。与蛇王龙、蛇帝龙合包时同时选择 `--include-dalamadur --include-mh4u-maps`。与极吼合包时同时选择 `--include-howling-zinogre --include-frontier-maps`。同一插件只装一份。
 
 ## 验收
 

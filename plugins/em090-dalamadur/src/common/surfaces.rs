@@ -6,61 +6,67 @@
 //! - Tail exposes 3 per-bone ground SBCs (logical bones `140, 141, 142`).
 //! - Surfaces are enabled ONLY in stance `0`, outside transition/dive/death clips,
 //!   and ONLY after a valid world bone matrix is obtained via GU's logical-bone lookup (`0x53AAD8`).
-use crate::{port, shared::ENCOUNTER};
-use mhgu_sdk::{
-    monster::{
-        context::MonsterContext,
-        world::{CollisionResource, DynamicCollisionHandle, DynamicCollisionKind},
-    },
-    sync::Shared,
+use mhgu_sdk::monster::{
+    context::MonsterContext,
+    world::{CollisionResource, DynamicCollisionHandle, DynamicCollisionKind},
 };
 
 // The active pose in this encounter uses EMD set 1. Set 2 is a different surface.
-const BODY_SURFACES: &[(u8, &core::ffi::CStr)] = port::SURFACE_SETS_BODY[1];
-const TAIL_SURFACES: &[(u8, &core::ffi::CStr)] = port::SURFACE_SETS_TAIL[1];
+type Set = &'static [(u8, &'static core::ffi::CStr)];
 
-static BODY_RESOURCES: [CollisionResource; 5] = [
-    CollisionResource::new(BODY_SURFACES[0].1),
-    CollisionResource::new(BODY_SURFACES[1].1),
-    CollisionResource::new(BODY_SURFACES[2].1),
-    CollisionResource::new(BODY_SURFACES[3].1),
-    CollisionResource::new(BODY_SURFACES[4].1),
-];
+pub(crate) struct Resources {
+    body: [(u8, CollisionResource); 5],
+    tail: [(u8, CollisionResource); 3],
+}
 
-static TAIL_RESOURCES: [CollisionResource; 3] = [
-    CollisionResource::new(TAIL_SURFACES[0].1),
-    CollisionResource::new(TAIL_SURFACES[1].1),
-    CollisionResource::new(TAIL_SURFACES[2].1),
-];
+impl Resources {
+    pub const fn new(body: Set, tail: Set) -> Self {
+        const fn load(set: Set, i: usize) -> (u8, CollisionResource) {
+            (set[i].0, CollisionResource::new(set[i].1))
+        }
+        Self {
+            body: [
+                load(body, 0),
+                load(body, 1),
+                load(body, 2),
+                load(body, 3),
+                load(body, 4),
+            ],
+            tail: [load(tail, 0), load(tail, 1), load(tail, 2)],
+        }
+    }
+}
 
-struct SurfaceHandles {
+pub(super) struct SurfaceHandles {
     body_actor: u32,
     body: [Option<DynamicCollisionHandle>; 5],
     tail_actor: u32,
     tail: [Option<DynamicCollisionHandle>; 3],
 }
 
-static HANDLES: Shared<SurfaceHandles> = Shared::new(SurfaceHandles {
-    body_actor: 0,
-    body: [None; 5],
-    tail_actor: 0,
-    tail: [None; 3],
-});
+impl SurfaceHandles {
+    pub(super) const EMPTY: Self = Self {
+        body_actor: 0,
+        body: [None; 5],
+        tail_actor: 0,
+        tail: [None; 3],
+    };
+}
 
-pub fn preload_body() {
-    for res in &BODY_RESOURCES {
+pub fn preload_body(pair: &'static super::Pair) {
+    for (_, res) in &pair.assets.surfaces.body {
         unsafe { res.preload() };
     }
 }
 
-pub fn preload_tail() {
-    for res in &TAIL_RESOURCES {
+pub fn preload_tail(pair: &'static super::Pair) {
+    for (_, res) in &pair.assets.surfaces.tail {
         unsafe { res.preload() };
     }
 }
 
-pub fn teardown_body() {
-    HANDLES.with(|h| {
+pub fn teardown_body(pair: &super::Pair) {
+    pair.handles.with(|h| {
         for slot in &mut h.body {
             if let Some(handle) = slot.take() {
                 handle.unregister();
@@ -70,8 +76,8 @@ pub fn teardown_body() {
     });
 }
 
-pub fn teardown_tail() {
-    HANDLES.with(|h| {
+pub fn teardown_tail(pair: &super::Pair) {
+    pair.handles.with(|h| {
         for slot in &mut h.tail {
             if let Some(handle) = slot.take() {
                 handle.unregister();
@@ -117,16 +123,17 @@ fn update_surface(
 }
 
 pub fn update_body(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
+    let pair = crate::pair(ctx);
+    let (stance, dead) = pair.encounter.with(|e| (e.synced.stance, e.is_dead()));
     let head_broken = ctx.part_break_state(0) >= 1;
     if dead {
-        teardown_body();
+        teardown_body(pair);
         return;
     }
     let allow_base = stance == 0 && !body_clip_disables_surface(clip);
     let actor = ctx.actor_address();
 
-    HANDLES.with(|h| {
+    pair.handles.with(|h| {
         if h.body_actor != 0 && h.body_actor != actor {
             for slot in &mut h.body {
                 if let Some(handle) = slot.take() {
@@ -136,28 +143,29 @@ pub fn update_body(ctx: &MonsterContext<'_>, clip: u16) {
         }
         h.body_actor = actor;
 
-        for (idx, &(logical_bone, _)) in BODY_SURFACES.iter().enumerate() {
+        for (idx, (logical_bone, resource)) in pair.assets.surfaces.body.iter().enumerate() {
             update_surface(
                 ctx,
                 &mut h.body[idx],
-                &BODY_RESOURCES[idx],
-                logical_bone,
-                allow_base && (logical_bone != 5 || head_broken),
+                resource,
+                *logical_bone,
+                allow_base && (*logical_bone != 5 || head_broken),
             );
         }
     });
 }
 
 pub fn update_tail(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
+    let pair = crate::pair(ctx);
+    let (stance, dead) = pair.encounter.with(|e| (e.synced.stance, e.is_dead()));
     if dead {
-        teardown_tail();
+        teardown_tail(pair);
         return;
     }
     let allow = stance == 0 && !tail_clip_disables_surface(clip);
     let actor = ctx.actor_address();
 
-    HANDLES.with(|h| {
+    pair.handles.with(|h| {
         if h.tail_actor != 0 && h.tail_actor != actor {
             for slot in &mut h.tail {
                 if let Some(handle) = slot.take() {
@@ -167,14 +175,8 @@ pub fn update_tail(ctx: &MonsterContext<'_>, clip: u16) {
         }
         h.tail_actor = actor;
 
-        for (idx, &(logical_bone, _)) in TAIL_SURFACES.iter().enumerate() {
-            update_surface(
-                ctx,
-                &mut h.tail[idx],
-                &TAIL_RESOURCES[idx],
-                logical_bone,
-                allow,
-            );
+        for (idx, (logical_bone, resource)) in pair.assets.surfaces.tail.iter().enumerate() {
+            update_surface(ctx, &mut h.tail[idx], resource, *logical_bone, allow);
         }
     });
 }

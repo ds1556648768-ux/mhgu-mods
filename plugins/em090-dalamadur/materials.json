@@ -398,6 +398,174 @@
         "chT": "足以重鑄世界的龍神玉。\n相傳其血化海，其肉成陸，其骨生林。",
         "chS": "足以重铸世界的龙神玉。\n相传其血化海，其肉成陆，其骨生林。"
       }
+    },
+    {
+      "id": 41377,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 16250,
+      "buy_price": 162500,
+      "icon_type": 11,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の厚鋼皮",
+        "eng": "S.Dalamadur Steel+",
+        "chT": "蛇帝龍的厚鋼皮",
+        "chS": "蛇帝龙的厚钢皮"
+      },
+      "description": {
+        "jpn": "硬くしなやかな皮が幾重にも重なり、\n刃を通さぬ鎧となる。",
+        "eng": "Shah Dalamadur hide.\nHardened, flexible layers\nform an impregnable defense.",
+        "chT": "堅韌的厚皮層層交疊，\n形成刀刃也難以穿透的鎧甲。",
+        "chS": "坚韧的厚皮层层交叠，\n形成刀刃也难以穿透的铠甲。"
+      }
+    },
+    {
+      "id": 41378,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 19500,
+      "buy_price": 195000,
+      "icon_type": 12,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の重刃鱗",
+        "eng": "S.Dalamadur Glaive+",
+        "chT": "蛇帝龍的重刃鱗",
+        "chS": "蛇帝龙的重刃鳞"
+      },
+      "description": {
+        "jpn": "破滅の兆しとされる紅い鱗。\n大いなる運命をも断ち切る。",
+        "eng": "A crimson scale that\nheralds ruin and cuts great\ndestinies woefully short.",
+        "chT": "象徵毀滅的赤紅鱗片。\n據說連命運也能一刀斬斷。",
+        "chS": "象征毁灭的赤红鳞片。\n据说连命运也能一刀斩断。"
+      }
+    },
+    {
+      "id": 41379,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 32500,
+      "buy_price": 325000,
+      "icon_type": 13,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の睨眼",
+        "eng": "S.Dalamadur Gazer",
+        "chT": "蛇帝龍的睨眼",
+        "chS": "蛇帝龙的睨眼"
+      },
+      "description": {
+        "jpn": "冷たく鋭い眼差しを宿す眼。\nその視線に耐えられる者は少ない。",
+        "eng": "An eye with a cold, piercing\ngaze. Most humans cannot\nwithstand even a glance.",
+        "chT": "眼中仍透著冰冷的銳氣。\n鮮有人能承受它的一瞥。",
+        "chS": "眼中仍透着冰冷的锐气。\n鲜有人能承受它的一瞥。"
+      }
+    },
+    {
+      "id": 41380,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 29250,
+      "buy_price": 292500,
+      "icon_type": 13,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の重胸殻",
+        "eng": "S.Dalamadur Pectus+",
+        "chT": "蛇帝龍的重胸殼",
+        "chS": "蛇帝龙的重胸壳"
+      },
+      "description": {
+        "jpn": "心臓を覆う分厚い殻。\n人の手で鍛えた刃では傷もつかない。",
+        "eng": "Thick plating around the\nheart, not an atom of which\nmortal-made blades can harm.",
+        "chT": "守護心臟的厚重甲殼。\n凡人鍛造的刀刃難以在上面留下傷痕。",
+        "chS": "守护心脏的厚重甲壳。\n凡人锻造的刀刃难以在上面留下伤痕。"
+      }
+    },
+    {
+      "id": 41381,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 22750,
+      "buy_price": 227500,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の剛鉤爪",
+        "eng": "S.Dalamadur Ripper",
+        "chT": "蛇帝龍的剛鉤爪",
+        "chS": "蛇帝龙的刚钩爪"
+      },
+      "description": {
+        "jpn": "天と地を引き裂くほどの\n巨大な鉤爪。",
+        "eng": "A giant hooked claw capable\nof tearing heaven and earth\ninto tatters.",
+        "chT": "巨大的彎鉤狀利爪，\n足以撕裂天地。",
+        "chS": "巨大的弯钩状利爪，\n足以撕裂天地。"
+      }
+    },
+    {
+      "id": 41382,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 30875,
+      "buy_price": 308750,
+      "icon_type": 13,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の厚扇刃",
+        "eng": "S.Dalam Fanblade+",
+        "chT": "蛇帝龍的厚扇刃",
+        "chS": "蛇帝龙的厚扇刃"
+      },
+      "description": {
+        "jpn": "一際大きな一対の扇刃。\n空を裂き、星を降らせるという。",
+        "eng": "An especially large pair of\nfanblades said to rend the\nsky and let meteors in.",
+        "chT": "格外巨大的成對扇刃。\n傳說能撕開天空，讓群星墜落。",
+        "chS": "格外巨大的成对扇刃。\n传说能撕开天空，让群星坠落。"
+      }
+    },
+    {
+      "id": 41383,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 13000,
+      "buy_price": 130000,
+      "icon_type": 12,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の厚尾鱗",
+        "eng": "S.Dalam Tail Scale+",
+        "chT": "蛇帝龍的厚尾鱗",
+        "chS": "蛇帝龙的厚尾鳞"
+      },
+      "description": {
+        "jpn": "尾を隙間なく覆う、\nねじれた深紅の鱗。",
+        "eng": "A crimson, twisted scale. These\nare densely packed along the\nmonster's unstoppable tail.",
+        "chT": "扭曲的深紅色鱗片，\n緊密地覆蓋著巨尾。",
+        "chS": "扭曲的深红色鳞片，\n紧密地覆盖着巨尾。"
+      }
+    },
+    {
+      "id": 41384,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 26000,
+      "buy_price": 260000,
+      "icon_type": 13,
+      "icon_color": 1,
+      "name": {
+        "jpn": "蛇帝龍の重尾殻",
+        "eng": "S.Dalam Tail Shell+",
+        "chT": "蛇帝龍的重尾殼",
+        "chS": "蛇帝龙的重尾壳"
+      },
+      "description": {
+        "jpn": "尾を守る強固な殻。\nひとたび振るえば全てを砕く。",
+        "eng": "Hardened shell that can act\nas both defensive armor\nand a destructive weapon.",
+        "chT": "守護巨尾的堅硬甲殼。\n隨著尾巴一揮，便能擊碎眼前的一切。",
+        "chS": "守护巨尾的坚硬甲壳。\n随着尾巴一挥，便能击碎眼前的一切。"
+      }
     }
   ]
 }

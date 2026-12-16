@@ -256,6 +256,18 @@ impl<'a> Character<'a> {
         Some(matrix.get(Field::at(0)))
     }
 
+    /// Region of the current floor triangle. GU 1815A4 decodes the
+    /// high byte of the SBC attribute into the contact at actor +4192.
+    pub fn floor_zone(self) -> u8 {
+        self.0.get(Field::at(4197))
+    }
+
+    /// GU 1819B8 records a second candidate at +4256 only when its
+    /// validity byte is set. Its contact starts at +4272.
+    pub fn secondary_floor_zone(self) -> Option<u8> {
+        (self.0.get::<u8>(Field::at(4260)) != 0).then(|| self.0.get(Field::at(4277)))
+    }
+
     /// Query the floor and highest special surface at `position` using this character's native
     /// collision masks (`vtable + 168/+172`, GU `18192C`) with default tolerance `1.0`.
     pub fn ground_heights(self, position: [f32; 3]) -> Option<(f32, Option<f32>)> {

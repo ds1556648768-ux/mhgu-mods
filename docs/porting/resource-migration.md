@@ -94,7 +94,7 @@ target = 91
 
 ## 3. 核对多实体任务和掉落
 
-- `required_species` 使用 GU 编号 `(target_variant << 8) | target`。单实体填数字，多实体按主实体在前、其余角色名字典序排列。蛇王龙为 `[90, 91]`。同步核对任务槽位、部位报酬和每个角色的资源绑定。
+- `required_species` 使用 GU 编号 `(target_variant << 8) | target`。单实体填数字，多实体默认按主实体在前、其余角色名字典序排列。一个插件包含多组怪物时，用 [`parties`](../../plugins/em090-dalamadur/package.py) 指定每项任务的实体组合和顺序。蛇王龙为 `[90, 91]`，蛇帝龙为 `[346, 347]`。同步核对任务槽位、部位报酬和每个角色的资源绑定。
 - `gathering.json` 只保留主实体掉落。附属实体使用 `gathering.<角色名>.json`。蛇王龙把原 `rear` 移成 [gathering.tail.json](../../plugins/em090-dalamadur/gathering.tail.json) 的 `body`，把断尾掉落移成该文件的 `tail`。`joint`、`radius` 和 `object` 不属于掉落表。
 
 ## 4. 检查和验证

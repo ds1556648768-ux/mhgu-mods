@@ -256,9 +256,9 @@ def check_push(g, tag, pose, pairs):
     assert found == pairs
 
 
-def verify_surfaces(g=None):
-    front, body, front_sbc = read_actor("em090_00")
-    rear, tail, rear_sbc = read_actor("em091_00")
+def verify_surfaces(g=None, body_tag="em090_00", tail_tag="em091_00"):
+    front, body, front_sbc = read_actor(body_tag)
+    rear, tail, rear_sbc = read_actor(tail_tag)
     check_tracks(body, tail)
     if g is not None:
         verify_motion_poses(g, front, rear, body)
@@ -273,9 +273,9 @@ def verify_surfaces(g=None):
             pose = attach(anchor, pose)
         if g is not None:
             if group == 0:
-                check_push(g, "em090_00", pose, {(2, 1), (3, 2)})
+                check_push(g, body_tag, pose, {(2, 1), (3, 2)})
             else:
-                check_push(g, "em091_00", pose, {(140, 141), (141, 142)})
+                check_push(g, tail_tag, pose, {(140, 141), (141, 142)})
         skin = list(skin_triangles(model, pose, group))
         halves.append(shell_vertices(skin))
         shell.extend(tri for tri in skin if min(p[0] for p in tri) <= -2200 <= max(p[0] for p in tri))
@@ -305,4 +305,5 @@ def verify_surfaces(g=None):
 
 if __name__ == "__main__":
     verify_surfaces()
+    verify_surfaces(None, "em090_01", "em091_01")
     print("verify_surfaces: OK")

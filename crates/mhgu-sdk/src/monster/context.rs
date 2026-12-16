@@ -33,6 +33,7 @@ const TARGET0_X: Field<f32> = Field::at(464);
 const TARGET0_Y: Field<f32> = Field::at(468);
 const TARGET0_Z: Field<f32> = Field::at(472);
 const TARGET_KIND: Field<u8> = Field::at(560);
+const TARGET_MODE: Field<u8> = Field::at(562);
 const TARGET_SLOTS_BASE: usize = 564;
 const HEALTH: Field<i32> = Field::at(880);
 const MAX_HEALTH: Field<i32> = Field::at(884);
@@ -226,6 +227,55 @@ impl<'a> MonsterContext<'a> {
         area == 255 || Scene::active_area().is_none_or(|active| active == area)
     }
 
+    /// Shake the active quest camera without distance falloff. GU
+    /// 1CE9C sets 0x800 when neither an actor nor a point is supplied.
+    /// The caller still needs to be in the displayed area.
+    pub fn shake_camera_in_area(&self, preset: u8, horizontal: bool) {
+        let Some(area) = Scene::active_area() else {
+            return;
+        };
+        let owner_area = self.character().area();
+        if preset > 29
+            || (1u32 << preset) & 0x21c0_0fff == 0
+            || (owner_area != 255 && owner_area != area)
+        {
+            return;
+        }
+        let Some(manager) = (unsafe { crate::memory::singleton(0x184d750) }) else {
+            return;
+        };
+        let request: unsafe extern "C" fn(u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x19148)) };
+        // 1D1AC adds the horizontal component for flag 0x400.
+        unsafe {
+            request(
+                manager.addr(),
+                preset.into(),
+                if horizontal { 0x400 } else { 0 },
+                0,
+                0,
+            );
+        }
+    }
+
+    /// Request a native quest-camera shake centered on a world position.
+    /// GU 49EAC checks the monster's area and forwards the request to the
+    /// active quest camera. GU selects duration, falloff and priority.
+    pub fn shake_camera_at(&self, preset: u8, position: [f32; 3]) {
+        if preset > 29
+            || !position.into_iter().all(f32::is_finite)
+            || Scene::active_area().is_none()
+            || unsafe { crate::memory::singleton(0x184d750) }.is_none()
+        {
+            return;
+        }
+        let request: unsafe extern "C" fn(u32, u32, *const f32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x49eac)) };
+        unsafe {
+            request(self.actor_address(), preset.into(), position.as_ptr(), 0);
+        }
+    }
+
     /// Skip GU's monster push pass (17CBF0) for this tick. A5198 resets
     /// this byte independently of the hunter contact flag at status +1320.
     pub fn suppress_monster_push(&mut self) {
@@ -409,8 +459,7 @@ impl<'a> MonsterContext<'a> {
                     && excluded(h.addr()) == 0
                     && hunter.area() == self.character().area()
                     && (!airborne
-                        || (h.get::<u8>(Field::at(10057)) & 0x40 != 0
-                            && hunter.evade_invulnerability_remaining() <= 0.))
+                        || (hunter.airborne() && hunter.evade_invulnerability_remaining() <= 0.))
                 {
                     *point = Some(hunter.character().position());
                 }
@@ -529,6 +578,52 @@ impl<'a> MonsterContext<'a> {
             .then(|| self.status.get(Field::at(464)))
     }
 
+    /// Resolve the primary target's native floor zone (GU 979CC).
+    /// An absent target, unloaded actor or missing surface has no zone.
+    pub fn primary_target_zone(&self) -> Option<u8> {
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        if slot == 255 {
+            return None;
+        }
+        let kind = self.status.get(TARGET_KIND);
+        // 979CC delegates to the target manager for actors, or queries
+        // the collision manager at the cached target position.
+        let manager = match kind {
+            1 => 0x1885b58,
+            2 => 0x1885468,
+            3 => 0x1851fe0,
+            7 if self.actor.get::<u8>(Field::at(29436)) == 10 => 0x1892550,
+            _ => 0x21270e0,
+        };
+        unsafe { crate::memory::singleton(manager) }?;
+        let mode = self.status.get(TARGET_MODE);
+        let zone: unsafe extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x979cc)) };
+        let id = unsafe {
+            zone(
+                self.actor_address(),
+                0,
+                0,
+                kind.into(),
+                mode.into(),
+                slot.into(),
+            )
+        };
+        (id < 255).then_some(id as u8)
+    }
+
+    /// A borrowed live hunter for the primary player target. C2EB4
+    /// handles masked slots and checks the actor's player DTI.
+    pub fn primary_hunter_actor(&self) -> Option<Hunter<'_>> {
+        self.primary_hunter()?;
+        unsafe { crate::memory::singleton(0x1885b58) }?;
+        let at: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0xc2eb4)) };
+        let mode = self.status.get(TARGET_MODE);
+        let slot = self.status.get::<u8>(Field::at(TARGET_SLOTS_BASE));
+        unsafe { Hunter::from_raw(at(self.actor_address(), mode.into(), slot.into())) }
+    }
+
     /// Individual player index currently followed by GU's primary target.
     pub fn primary_hunter(&self) -> Option<u8> {
         if self.status.get(TARGET_KIND) != 1 {
@@ -538,7 +633,7 @@ impl<'a> MonsterContext<'a> {
         if index == 255 {
             return None;
         }
-        let slot = if self.status.get::<u8>(Field::at(562)) == 10 {
+        let slot = if self.status.get(TARGET_MODE) == 10 {
             index.trailing_zeros() as u8
         } else {
             index
@@ -550,7 +645,7 @@ impl<'a> MonsterContext<'a> {
     pub fn track_hunter(&mut self, slot: u8) {
         if slot < 4 && self.locally_owned() {
             self.status.set(TARGET_KIND, 1);
-            self.status.set(Field::at(562), 0u8);
+            self.status.set(TARGET_MODE, 0);
             self.status.set(Field::at(TARGET_SLOTS_BASE), slot);
             let refresh: unsafe extern "C" fn(u32, u32, u32) -> u32 =
                 unsafe { core::mem::transmute(entry(0xc46c8)) };
@@ -564,7 +659,7 @@ impl<'a> MonsterContext<'a> {
     pub fn clear_primary_target(&mut self) {
         if self.locally_owned() {
             self.status.set(TARGET_KIND, 0);
-            self.status.set(Field::at(562), 0u8);
+            self.status.set(TARGET_MODE, 0);
             self.status.set(Field::at(TARGET_SLOTS_BASE), 255u8);
         }
     }
@@ -957,6 +1052,13 @@ impl<'a> MonsterContext<'a> {
     /// Open a fresh serial on the selected GU channel, with its own HDE/HTS row.
     pub fn open_attack_channel(&mut self, channel: AttackChannel, row: u16, flags: u32) {
         self.open_attack_channel_with(channel, row, flags, 1, 0.0);
+    }
+
+    /// Start a contact immediately and keep its hit serial until the caller
+    /// closes or replaces the channel. GU 7DC2C uses 0x800 to skip the HDE
+    /// start delay and 2 to keep the active duration refreshed each tick.
+    pub fn open_sustained_attack_channel(&mut self, channel: AttackChannel, row: u16) {
+        self.open_attack_channel_with(channel, row, 0, 0x802, 0.0);
     }
 
     /// Open a fresh serial on the selected GU channel clocked by pure scene time (`7DC2C` `a4 = 5`),

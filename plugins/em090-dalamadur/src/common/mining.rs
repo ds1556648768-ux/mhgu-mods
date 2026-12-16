@@ -4,50 +4,36 @@
 //! GU `0x3189B0` follow mode 1 ignores local offsets, so this spawns a world-space `GatherNodeHandle`
 //! and updates its world position every tick via `transform_point(&joint_transform(5), [0, 350, 400])`.
 //!
-//! Drops verified against MH4U `0x1001486` (HR) and `0x1002936` (G-Rank):
-//! - HR: `40679` (Dalamadur Gazer) 20%, `40681` (Dalamadur Glaive) 80%.
-//! - G:  `40679` (Dalamadur Gazer) 20%, `41370` (Dalamadur Glaive+) 80%.
-use crate::shared::{ENCOUNTER, transform_point};
+use super::encounter::transform_point;
 use mhgu_sdk::{
-    gather::{GatherDropRow, GatherKind, GatherNodeHandle, GatherNodeSpec},
+    gather::{GatherKind, GatherNodeHandle, GatherNodeSpec},
     monster::context::MonsterContext,
     scene::{QuestRank, Scene},
-    sync::Shared,
 };
 
 const HEAD_LOGICAL_BONE: u16 = 5;
 const HEAD_LOCAL_OFFSET: [f32; 3] = [0.0, 350.0, 400.0];
 
-static HEAD_DROPS_HR: [GatherDropRow; 3] = [
-    GatherDropRow::new(20, 1, 40679),
-    GatherDropRow::new(80, 1, 40681),
-    GatherDropRow::END,
-];
-
-static HEAD_DROPS_G: [GatherDropRow; 3] = [
-    GatherDropRow::new(20, 1, 40679),
-    GatherDropRow::new(80, 1, 41370),
-    GatherDropRow::END,
-];
-
 pub fn is_g_rank() -> bool {
     matches!(Scene::quest_rank(), Some(QuestRank::G))
 }
 
-struct HeadMiningState {
+pub(super) struct HeadMiningState {
     owner: u32,
     node: Option<GatherNodeHandle>,
     spawned_once: bool,
 }
 
-static STATE: Shared<HeadMiningState> = Shared::new(HeadMiningState {
-    owner: 0,
-    node: None,
-    spawned_once: false,
-});
+impl HeadMiningState {
+    pub(super) const EMPTY: Self = Self {
+        owner: 0,
+        node: None,
+        spawned_once: false,
+    };
+}
 
-pub fn teardown() {
-    STATE.with(|s| {
+pub fn teardown(pair: &super::Pair) {
+    pair.mining.with(|s| {
         if let Some(handle) = s.node.take() {
             handle.unregister();
         }
@@ -57,10 +43,11 @@ pub fn teardown() {
 }
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
+    let pair = crate::pair(ctx);
+    let (stance, dead) = pair.encounter.with(|e| (e.synced.stance, e.is_dead()));
     let head_broken = ctx.part_break_state(0) >= 1;
     if dead {
-        teardown();
+        teardown(pair);
         return;
     }
 
@@ -69,10 +56,10 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
         .character()
         .joint_transform(HEAD_LOGICAL_BONE)
         .map(|mat| transform_point(&mat, HEAD_LOCAL_OFFSET));
-    let head_accessible = head_broken
-        && (stance == 0 || matches!(clip, 769..=772 | 789..=791 | 809..=811));
+    let head_accessible =
+        head_broken && (stance == 0 || matches!(clip, 769..=772 | 789..=791 | 809..=811));
 
-    STATE.with(|s| {
+    pair.mining.with(|s| {
         if s.owner != 0 && s.owner != actor {
             if let Some(handle) = s.node.take() {
                 handle.unregister();
@@ -81,12 +68,11 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
         }
         s.owner = actor;
 
-        if !s.spawned_once && head_accessible && let Some(pos) = head_world_pos {
-            let drops: &'static [GatherDropRow] = if is_g_rank() {
-                &HEAD_DROPS_G
-            } else {
-                &HEAD_DROPS_HR
-            };
+        if !s.spawned_once
+            && head_accessible
+            && let Some(pos) = head_world_pos
+        {
+            let drops = pair.assets.head_drops[usize::from(is_g_rank())];
             let spec = GatherNodeSpec {
                 area: ctx.character().area(),
                 position: pos,

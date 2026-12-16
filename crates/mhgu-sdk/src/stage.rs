@@ -67,6 +67,59 @@ mod runtime {
         marker::PhantomData,
     };
 
+    /// Intersection of a world-space segment with the current stage.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct TerrainHit {
+        pub position: [f32; 3],
+        pub kind: u32,
+    }
+
+    /// GU 1838FC traces from the previous to the current point and returns
+    /// the hit object's collision bits. The caller chooses both native masks.
+    pub fn trace_segment(
+        area: u8,
+        from: [f32; 3],
+        to: [f32; 3],
+        layers: u32,
+        mask: u32,
+    ) -> Option<TerrainHit> {
+        if area >= super::MAX_STAGE_AREAS
+            || from == to
+            || !from.into_iter().chain(to).all(f32::is_finite)
+        {
+            return None;
+        }
+        let manager = unsafe { crate::memory::singleton(0x21270e0) }?;
+        let query: unsafe extern "C" fn(
+            u32,
+            *const f32,
+            *const f32,
+            u32,
+            *mut f32,
+            u32,
+            u32,
+            u32,
+        ) -> u32 = unsafe { core::mem::transmute(crate::memory::entry(0x1838fc)) };
+        let mut point = [0.; 4];
+        // The native call takes the current point first.
+        let kind = unsafe {
+            query(
+                manager.addr(),
+                to.as_ptr(),
+                from.as_ptr(),
+                area.into(),
+                point.as_mut_ptr(),
+                0,
+                layers,
+                mask,
+            )
+        };
+        (kind != 0).then(|| TerrainHit {
+            position: [point[0], point[1], point[2]],
+            kind,
+        })
+    }
+
     /// Registration payload passed across the `mhgu::Stage` ABI boundary.
     #[repr(C)]
     pub struct StageRegistration {

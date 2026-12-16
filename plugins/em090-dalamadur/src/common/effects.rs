@@ -1,8 +1,5 @@
 //! MH4U `MEF v9` + `LMT` group-2 particle span playback for Dalamadur body & tail.
-use crate::{
-    port,
-    shared::{ENCOUNTER, transform_point},
-};
+use super::encounter::transform_point;
 use mhgu_sdk::{
     geometry::{Angle, world_offset},
     monster::context::MonsterContext,
@@ -29,6 +26,7 @@ pub struct Effect {
 impl Effect {
     /// Particle units are owned by the displayed scene, unlike world attacks.
     pub fn spawn(ctx: &MonsterContext<'_>, route: usize, anchor: Anchor) -> Option<Self> {
+        let pair = crate::pair(ctx);
         if !ctx.in_active_area() {
             return None;
         }
@@ -37,11 +35,13 @@ impl Effect {
             if !particle::observe_release(released) {
                 return None;
             }
-            port::EFFECTS.emit_layers(route, anchor, 1, |_, unit| {
-                let generation = NEXT.fetch_add(1, Ordering::Relaxed);
-                LIVE.with(|live| live.insert(unit, generation));
-                fx = Some(Self { unit, generation });
-            });
+            pair.assets
+                .effects
+                .emit_layers(route, anchor, 1, |_, unit| {
+                    let generation = NEXT.fetch_add(1, Ordering::Relaxed);
+                    LIVE.with(|live| live.insert(unit, generation));
+                    fx = Some(Self { unit, generation });
+                });
         }
         fx
     }
@@ -82,7 +82,7 @@ impl Drop for Effect {
 
 // 0x774AA8 indexes 0xFDC898 by packed motion and 0x7731A4 stage progress.
 // 0x391A18 checks the bit for each nonzero MEF gate.
-fn motion_mask(clip: u16) -> u16 {
+fn motion_mask(pair: &super::Pair, clip: u16) -> u16 {
     let stages = match clip {
         62 => [0x7ff, 0x7d9, 0x7d9, 0x7d9],
         63 => [0x7ff, 0x7ff, 0x7ff, 0x3ab],
@@ -90,7 +90,7 @@ fn motion_mask(clip: u16) -> u16 {
         66 => [0x7ff, 0x7ff, 0x5ff, 0x5ff],
         _ => return u16::MAX,
     };
-    stages[ENCOUNTER.with(|e| e.stage_progress()) as usize]
+    stages[pair.encounter.with(|e| e.stage_progress()) as usize]
 }
 
 pub struct SpanTracker {
@@ -113,6 +113,7 @@ impl SpanTracker {
     /// MH4U 0x391B50 tracks mode 1 until the event ends. Mode 0 is an
     /// impulse, often a single frame crossed between two motion samples.
     pub fn update(&mut self, ctx: &MonsterContext<'_>, clip: u16, sample: f32) {
+        let pair = crate::pair(ctx);
         if !sample.is_finite() || sample < 0.0 || ctx.character().motion_ended() {
             *self = Self::new_const();
             return;
@@ -125,7 +126,11 @@ impl SpanTracker {
         // On re-entry only resume live intervals. Nothing that fired in
         // another area should be queued up for the hunter's return.
         let returning = core::mem::take(&mut self.hidden);
-        let mask = motion_mask(clip);
+        let mask = if pair.is_shah() {
+            motion_mask(pair, clip) & crate::shah::overheat::motion_mask(ctx, clip)
+        } else {
+            motion_mask(pair, clip)
+        };
         let prev = if !returning && self.last_clip == clip && sample >= self.last_sample {
             self.active.retain(|(end, gate, fx)| {
                 mask & *gate != 0 && fx.live() && sample < f32::from(*end)
@@ -142,7 +147,7 @@ impl SpanTracker {
         let root_pos = ctx.character().position();
         let yaw = ctx.yaw();
 
-        for span in port::MEF_SPANS {
+        for span in pair.assets.spans {
             if span.clip != clip {
                 continue;
             }
@@ -161,7 +166,7 @@ impl SpanTracker {
             // GU `sub_9B5DF0` -> `vtable+84` (`0xC1628`) remaps logical bone IDs via `actor+1176`.
             let joint = u8::try_from(span.bone)
                 .ok()
-                .filter(|&id| port::logical_to_physical(id).is_some());
+                .filter(|&id| (pair.assets.physical)(id).is_some());
             let anchor = if span.follow
                 && joint.is_some()
                 && let Some(parent_ptr) = parent

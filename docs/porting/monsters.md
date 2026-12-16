@@ -113,7 +113,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | [极吼雷狼龙](../../plugins/em057_11-howling-zinogre/src/network.rs) | 蓄雷门槛、转身、换位落点、开场倒计时与起扑目标 |
 | [霸种冥雷龙](../../plugins/em110-supremacy-doragyurosu/src/network.rs) | 觉醒与蓄积、积怒、转身宏和受击方向 |
 | [红莲狮子](../../plugins/em111-voljang/src/network.rs) | 积怒、冷却和倒地侧，快照补充显隐、发光与当前阶段 |
-| [蛇王龙](../../plugins/em090-dalamadur/src/network.rs) | 本体与尾部共享体力、姿态、断尾状态与联动目标，尾部确认动作并按控制权代次累计伤害 |
+| [蛇王龙与蛇帝龙](../../plugins/em090-dalamadur/src/common/network.rs) | 本体与尾部共享体力、姿态、断尾状态与联动目标，尾部确认动作并按控制权代次累计伤害 |
 
 ## 5. 接入战斗与表现
 

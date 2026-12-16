@@ -181,6 +181,12 @@ impl<'a> Hunter<'a> {
         )
     }
 
+    /// The active jump flag used by GU 2F4EE0. Unlike the action ID
+    /// this survives changes between airborne animations.
+    pub fn airborne(self) -> bool {
+        self.0.object().get::<u8>(Field::at(10057)) & 0x40 != 0
+    }
+
     /// Remaining evade invulnerability timer (`actor + 11072`) on a quest hunter.
     ///
     /// # Safety

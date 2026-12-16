@@ -48,8 +48,11 @@ def verify_particle_material(name, data):
         if frontier:
             assert emission == (0.,) * 3 and raster == 0x923331d0, (name, index)
         elif name.startswith(r"effect\mh4u_"):
-            # MH4U cm000_002 is emissive but uses RSMesh (0x108cf0de).
-            cull_back = name.endswith(("_qe000_001", "_cm000_002"))
+            # Original MRL +20 per row. Only the third material of
+            # ef_em110 uses RSMesh (108cf0de), the first two are two-sided.
+            cull_back = name.endswith(("_qe000_001", "_cm000_002")) or (
+                name.endswith("_ef_em110") and index == 2
+            )
             assert emission == (0. if name.endswith("_qe000_001") else 1.,) * 3, (name, index)
             assert raster == (0x108cf1c2 if cull_back else 0x923331d0), (name, index)
         else:
@@ -288,9 +291,10 @@ def verify_payloads(
         expected_files += len(files)
     mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
     mh4u_files = set()
-    for enabled, plugin, manifest, actors, first in (
-        (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), 14000004),
-        (include_dalamadur, DALAMADUR, "dalamadur", ("em090_00", "em091_00"), 14000001),
+    for enabled, plugin, manifest, actors, quests in (
+        (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), (14000004, 14000005, 14000006)),
+        (include_dalamadur, DALAMADUR, "dalamadur", ("em090_00", "em091_00", "em090_01", "em091_01"),
+         (14000001, 14000002, 14000003, 14000007)),
     ):
         if not enabled:
             continue
@@ -307,7 +311,7 @@ def verify_payloads(
         files.update((f"sound/bgm/em/bgm_{primary}.stqr", f"sound/bgm/em/wav/bgm_{primary}_p1.opus"))
         if plugin == DALAMADUR:
             files.add("sound/bgm/em/wav/bgm_em090_00_p2.opus")
-        for quest in range(first, first + 3):
+        for quest in quests:
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"

@@ -123,8 +123,9 @@ impl MonsterContext<'_> {
             .is_some_and(|s| (s.sweep)(self.actor_address(), id, sweep))
     }
 
-    /// Contact byte from the last completed GU scan for this world shell attack.
-    /// 255 means a submitted capsule did not hit. None means it was absent.
+    /// Contact byte from the last completed GU scan for a world HDS or HDE
+    /// attack. For a swept HDE, returns the first hit in travel order.
+    /// 255 means no hit. None means absent or unsupported by the resident SDK.
     pub fn world_attack_contact(&self, id: u32) -> Option<u8> {
         let service = super::lookup(|api| &api.sweep.base, &SERVICE)?;
         u8::try_from((service.contact)(self.actor_address(), id)).ok()
@@ -301,13 +302,15 @@ extern "C" fn contact(owner: u32, id: u32) -> i32 {
     if owner == 0 && id == 0 {
         return size_of::<ExtendedSweepService>() as i32;
     }
-    SLOTS.with(|slots| {
-        slots
-            .iter()
-            .find(|s| s.owner == owner && s.id == id && !s.cancelled)
-            .and_then(|s| s.result)
-            .map_or(-1, i32::from)
-    })
+    SLOTS
+        .with(|slots| {
+            slots
+                .iter()
+                .find(|s| s.owner == owner && s.id == id && !s.cancelled)
+                .and_then(|s| s.result)
+        })
+        .or_else(|| super::hde_contact(owner, id))
+        .map_or(-1, i32::from)
 }
 
 fn stop(slot: &mut Slot) {

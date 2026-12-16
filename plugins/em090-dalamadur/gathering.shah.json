@@ -1,0 +1,13 @@
+{
+  "body": {
+    "count": 4,
+    "items": [
+      {"item": 41377, "quantity": 1, "weight": 64},
+      {"item": 41380, "quantity": 1, "weight": 12},
+      {"item": 41381, "quantity": 1, "weight": 8},
+      {"item": 40685, "quantity": 1, "weight": 10},
+      {"item": 40686, "quantity": 1, "weight": 4},
+      {"item": 41376, "quantity": 1, "weight": 2}
+    ]
+  }
+}

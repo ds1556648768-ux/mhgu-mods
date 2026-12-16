@@ -1,10 +1,11 @@
 //! The body owns shared HP and the stance. The tail can have a different
 //! controller, so its damage, acknowledgement and sequence travel separately.
-use crate::{
+use super::{
     body,
-    shared::{ENCOUNTER, Encounter, SYNC_WAIT, body_is_locally_owned},
+    encounter::{Encounter, SYNC_WAIT, body_is_locally_owned},
     tail,
 };
+use crate::shah::overheat;
 use mhgu_sdk::monster::{
     ActionId,
     context::MonsterContext,
@@ -14,11 +15,12 @@ use mhgu_sdk::monster::{
 const NET_SNAPSHOT_INTERVAL: f32 = 30.0;
 
 #[derive(Clone, Copy)]
-pub(super) struct Synced {
+pub(crate) struct Synced {
     pub hp_initialized: bool,
     pub shared_hp: u32,
     pub max_hp: u32,
     pub stance: u8,
+    pub heat: overheat::Heat,
     pub enraged: bool,
     pub death_triggered: bool,
     // P+0 is polled by tail 1:50..52 and EMC 6F(1).
@@ -40,6 +42,7 @@ impl Synced {
         shared_hp: 0,
         max_hp: 0,
         stance: 0,
+        heat: overheat::Heat::EMPTY,
         enraged: false,
         death_triggered: false,
         body_sync_ready: false,
@@ -71,7 +74,7 @@ impl TailStream {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Stream {
+pub(crate) struct Stream {
     body_seq: u16,
     pub body_dirty: bool,
     body_timer: f32,
@@ -144,7 +147,7 @@ impl Encounter {
         }
     }
 
-    fn pack_body_words_sequenced(&mut self) -> Words {
+    fn pack_body_words_sequenced(&mut self, shah: bool) -> Words {
         let seq = next_seq(&mut self.stream.body_seq);
         let mut word2 = u32::from(self.synced.stance & 3);
         if self.synced.enraged {
@@ -171,11 +174,14 @@ impl Encounter {
         word2 |= u32::from(seq & 0xFF) << 24;
 
         // GU sends each actor's part progress. Retain the sequence bytes in place.
-        let word3 = u32::from(seq >> 8) << 24;
+        let mut word3 = u32::from(seq >> 8) << 24;
+        if shah {
+            word3 |= self.synced.heat.pack();
+        }
         [self.synced.shared_hp, self.synced.max_hp, word2, word3]
     }
 
-    fn apply_body_words(&mut self, words: &Words) -> bool {
+    fn apply_body_words(&mut self, words: &Words, shah: bool) -> bool {
         let word2 = words[2];
         let word3 = words[3];
         let seq = ((word2 >> 24) as u16) | (((word3 >> 24) as u16) << 8);
@@ -185,6 +191,9 @@ impl Encounter {
             return false;
         }
         self.stream.body_seq = seq;
+        if shah {
+            self.synced.heat = overheat::Heat::unpack(word3);
+        }
 
         if (word2 & (1 << 6)) != 0 && words[1] > 0 {
             self.synced.hp_initialized = true;
@@ -299,36 +308,43 @@ pub static TAIL_CODEC: CheckedCodec = CheckedCodec {
     snapshot: Some(receive_tail_snapshot),
 };
 
-extern "C" fn pack_body_action(_ctx: &MonsterContext<'_>, _action: ActionId, words: &mut Words) {
-    *words = ENCOUNTER.with(|e| e.pack_body_words_sequenced());
+extern "C" fn pack_body_action(ctx: &MonsterContext<'_>, _action: ActionId, words: &mut Words) {
+    let pair = crate::pair(ctx);
+    *words = pair
+        .encounter
+        .with(|e| e.pack_body_words_sequenced(pair.is_shah()));
 }
 
 extern "C" fn unpack_body_action(
-    _ctx: &MonsterContext<'_>,
+    ctx: &MonsterContext<'_>,
     action: ActionId,
     words: &Words,
 ) -> bool {
-    let accepted = ENCOUNTER.with(|e| {
-        if !e.apply_body_words(words) {
+    let pair = crate::pair(ctx);
+    let accepted = pair.encounter.with(|e| {
+        if !e.apply_body_words(words, pair.is_shah()) {
             return false;
         }
         e.body_action = action;
         true
     });
     if accepted {
-        body::on_remote_action_change(action);
+        body::on_remote_action_change(pair, action);
     }
     accepted
 }
 
-extern "C" fn receive_body_snapshot(_ctx: &MonsterContext<'_>, words: &Words) {
-    ENCOUNTER.with(|e| e.apply_body_words(words));
+extern "C" fn receive_body_snapshot(ctx: &MonsterContext<'_>, words: &Words) {
+    let pair = crate::pair(ctx);
+    pair.encounter
+        .with(|e| e.apply_body_words(words, pair.is_shah()));
 }
 
 extern "C" fn pack_tail_action(ctx: &MonsterContext<'_>, _action: ActionId, words: &mut Words) {
+    let pair = crate::pair(ctx);
     let ctrl_opt = ctx.network_controller();
     let ctrl = ctrl_opt.unwrap_or(0);
-    *words = ENCOUNTER.with(|e| {
+    *words = pair.encounter.with(|e| {
         e.note_tail_ownership(true, ctrl_opt);
         e.pack_tail_words_sequenced(ctrl)
     });
@@ -339,9 +355,10 @@ extern "C" fn unpack_tail_action(
     action: ActionId,
     words: &Words,
 ) -> bool {
-    let body_local = body_is_locally_owned();
+    let pair = crate::pair(ctx);
+    let body_local = body_is_locally_owned(pair);
     let expected_ctrl = ctx.network_controller();
-    let accepted = ENCOUNTER.with(|e| {
+    let accepted = pair.encounter.with(|e| {
         if !e.apply_tail_words(words, expected_ctrl, body_local) {
             return false;
         }
@@ -350,23 +367,26 @@ extern "C" fn unpack_tail_action(
         true
     });
     if accepted {
-        tail::on_remote_action_change(action);
+        tail::on_remote_action_change(pair, action);
     }
     accepted
 }
 
 extern "C" fn receive_tail_snapshot(ctx: &MonsterContext<'_>, words: &Words) {
-    let body_local = body_is_locally_owned();
+    let pair = crate::pair(ctx);
+    let body_local = body_is_locally_owned(pair);
     let expected_ctrl = ctx.network_controller();
-    ENCOUNTER.with(|e| e.apply_tail_words(words, expected_ctrl, body_local));
+    pair.encounter
+        .with(|e| e.apply_tail_words(words, expected_ctrl, body_local));
 }
 
 /// Publish body encounter snapshots immediately on state changes or periodically on multiplayer.
 pub fn publish_body(ctx: &MonsterContext<'_>, dt: f32) {
+    let pair = crate::pair(ctx);
     if !ctx.locally_owned() {
         return;
     }
-    let words = ENCOUNTER.with(|e| {
+    let words = pair.encounter.with(|e| {
         if !e.synced.hp_initialized {
             return None;
         }
@@ -374,7 +394,7 @@ pub fn publish_body(ctx: &MonsterContext<'_>, dt: f32) {
         if e.stream.body_dirty || e.stream.body_timer >= NET_SNAPSHOT_INTERVAL {
             e.stream.body_dirty = false;
             e.stream.body_timer = 0.0;
-            Some(e.pack_body_words_sequenced())
+            Some(e.pack_body_words_sequenced(pair.is_shah()))
         } else {
             None
         }
@@ -386,12 +406,13 @@ pub fn publish_body(ctx: &MonsterContext<'_>, dt: f32) {
 
 /// Publish tail state/damage/ack snapshots immediately on state changes or periodically.
 pub fn publish_tail(ctx: &MonsterContext<'_>, dt: f32) {
+    let pair = crate::pair(ctx);
     if !ctx.locally_owned() {
         return;
     }
     let ctrl_opt = ctx.network_controller();
     let ctrl = ctrl_opt.unwrap_or(0);
-    let words = ENCOUNTER.with(|e| {
+    let words = pair.encounter.with(|e| {
         e.note_tail_ownership(true, ctrl_opt);
         e.stream.tail_timer += dt;
         if e.stream.tail_dirty || e.stream.tail_timer >= NET_SNAPSHOT_INTERVAL {

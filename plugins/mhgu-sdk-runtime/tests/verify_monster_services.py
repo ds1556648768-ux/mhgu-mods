@@ -100,6 +100,28 @@ fn start() {
 pub extern "C" fn probe_status() -> u32 { STATUS.load(Ordering::Relaxed) }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn probe_terrain(actor: u32, op: u32) -> u32 {
+    let Some(ctx) = (unsafe { MonsterContext::from_raw(actor) }) else { return 0 };
+    match op {
+        0 => return u32::from(ctx.primary_target_zone().unwrap_or(255)),
+        1 => return ctx.primary_hunter_actor().map_or(u32::MAX, |hunter| {
+            u32::from(hunter.character().floor_zone())
+                | u32::from(hunter.character().secondary_floor_zone().unwrap_or(255)) << 8
+                | u32::from(hunter.airborne()) << 16
+        }),
+        _ => {}
+    }
+    let start = [4., 30., 8.];
+    let end = match op {
+        2 => [4., -20., 8.],
+        3 => start,
+        _ => [f32::NAN, -20., 8.],
+    };
+    mhgu_sdk::stage::trace_segment(ctx.character().area(), start, end, 48, 64)
+        .map_or(0, |hit| if hit.position == [4., 2., 8.] { hit.kind } else { u32::MAX })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn probe_motion(actor: u32, op: u32) -> u32 {
     use mhgu_sdk::geometry::Angle;
     let Some(mut ctx) = (unsafe { MonsterContext::from_raw(actor) }) else { return 0 };
@@ -148,6 +170,63 @@ pub unsafe extern "C" fn probe_motion(actor: u32, op: u32) -> u32 {
     ctx.action_roll(17)
 }
 '''
+
+
+def check_terrain(game, probe):
+    """No content plugin, with unloaded and live GU target/scene managers."""
+    from unicorn import arm_const as arm
+
+    actor, status = game.alloc(51904), game.alloc(24576)
+    game.put(actor + 5160, status)
+    game.cpu.mem_write(actor + 4180, bytes([1]))
+    saved = {addr: game.get(addr) for addr in (0x1885B58, 0x21270E0)}
+    for addr in saved:
+        game.put(addr, 0)
+    game.cpu.mem_write(status + 560, bytes([1, 0, 10, 0, 255]))
+    assert game.run(probe, actor, 0) == 255
+    game.cpu.mem_write(status + 564, bytes([4]))  # bit mask for hunter 2
+    assert game.run(probe, actor, 0) == 255
+    assert game.run(probe, actor, 1) == 0xffffffff
+    assert game.run(probe, actor, 2) == 0
+    roster, hunter, vt, dti = game.alloc(64), game.alloc(12000), game.alloc(32), game.alloc(4)
+    game.put(0x1885B58, roster)
+    game.put(roster + 36, hunter)
+    game.put(hunter, vt)
+    game.put(vt + 20, dti)
+    game.stub(dti, lambda *_: 0x1885AC8)
+    game.cpu.mem_write(hunter + 4197, bytes([11]))
+    game.cpu.mem_write(hunter + 4277, bytes([7]))
+    assert game.run(probe, actor, 0) == 11
+    assert game.run(probe, actor, 1) == 0xff0b
+    game.cpu.mem_write(hunter + 4260, bytes([1]))
+    game.cpu.mem_write(hunter + 10057, bytes([0x40]))
+    assert game.run(probe, actor, 1) == 0x1070b
+    game.cpu.mem_write(status + 562, bytes([0, 0, 2]))
+    assert game.run(probe, actor, 0) == 11
+    game.cpu.mem_write(hunter + 4197, bytes([255]))
+    assert game.run(probe, actor, 0) == 255
+    game.cpu.hook_del(game.traps.pop(dti))
+
+    collision, segments = game.alloc(256), []
+    game.put(0x21270E0, collision)
+
+    def trace(manager, end, start, area, *_):
+        out, contact, layers, mask = struct.unpack("<4I", game.cpu.mem_read(game.cpu.reg_read(arm.UC_ARM_REG_SP), 16))
+        assert (manager, area, contact, layers, mask) == (collision, 1, 0, 48, 64)
+        segments.append((struct.unpack("<3f", game.cpu.mem_read(start, 12)),
+                         struct.unpack("<3f", game.cpu.mem_read(end, 12))))
+        game.cpu.mem_write(out, struct.pack("<4f", 4, 2, 8, 0))
+        return 32
+
+    game.stub(0x1838FC, trace)
+    assert game.run(probe, actor, 2) == 32
+    assert game.run(probe, actor, 3) == game.run(probe, actor, 4) == 0
+    game.cpu.mem_write(actor + 4180, bytes([13]))
+    assert game.run(probe, actor, 2) == 0
+    assert segments == [((4., 30., 8.), (4., -20., 8.))]
+    game.cpu.hook_del(game.traps.pop(0x1838FC))
+    for addr, value in saved.items():
+        game.put(addr, value)
 
 
 def check_motion(game, probe):
@@ -320,6 +399,7 @@ def verify(sdk, probe, mode):
         client = load(probe, 0x9200000)
     status = game.run(client["probe_status"])
     assert status == (18 if mode == "missing" else 17), (mode, status)
+    check_terrain(game, client["probe_terrain"])
     check_motion(game, client["probe_motion"])
     check_reaction_cursor(game, client["probe_motion"])
     print(f"monster services: {mode} passed")

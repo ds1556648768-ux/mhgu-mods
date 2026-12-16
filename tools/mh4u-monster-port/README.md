@@ -93,13 +93,19 @@ let extensions = Extensions {
 
 ## 内容扩展与验收
 
+[世界攻击](src/attacks.rs)通过 `Extensions.world_attacks` 追加球，通过 `world_capsules` 追加胶囊。胶囊第二个球心相对起点使用非零有限偏移。名称在同一实体内唯一，形状按半径和偏移共用。各实体的 `entity_<角色>` 绑定使用独立攻击行、特效和动作区间，主实体直接在根模块取用。
+
 `Extensions.break_rewards` 将 EMD `+0x80` 中的条件编号映射到 [GU 部位破坏槽](../monster-port/README.md#部位破坏)。每个实体分别提供映射，阈值直接取 EMD。空映射不生成破坏行。启用后必须覆盖源表中出现的条件，重复或无对应源行的配置会在构建时报告。[狱狼龙](../../plugins/em057_01-stygian-zinogre/assets/src/main.rs)让两只前爪共用 `All(2)`，[蛇王龙](../../plugins/em090-dalamadur/assets/src/main.rs)为本体和后半身分别登记。
 
 场地只有一种地表时，`Extensions.effect_surface` 可指定 4U `C09908` 的地表编号 0–5，供普通、MEF 与自定义特效使用。MEF 显式覆盖优先。未设置时沿用 GU PEL 模板的地表遮罩。按 `EF895C` 解析发射体的库号、槽号与实际 EFL 文件，再按需用 `EffectRoute` 单独选择层。验收时分别检查地表遮罩、层遮罩和挂点高度。
 
 [任务打包](../mh4u_monster.py)支持 GU 原生场地和 MH4U 扩展场地。只给扩展场地声明 `required_map`。`quest.json` 的 `objective` 可取 `hunt`、`capture`、`slay`，省略时为讨伐。捕获任务使用 GU `10706` 的捕获用品和七语言失败条件。可用 `hp_rank` 和 `stat_ranks: [攻击档, 防御档]` 指定三项原始档值，后者与模板增量 `stat_increase` 互斥。这些构建字段不写入运行时任务清单。
 
-独立 CLI 不推测图标格、共享骨架的接缝、剥取位置或原版代码触发的攻击。需要这些内容时，由插件的 `assets/Cargo.toml` 调用 `run_entities`。已有实例见[蛇王龙构建代码](../../plugins/em090-dalamadur/assets/src/main.rs)。正式任务打包还要求主实体图标。使用插件打包命令可同时生成扩展和 NRO。
+[同一插件打包多组实体](../../plugins/em090-dalamadur/package.py)时，`parties` 按出场顺序分组，每个角色必须恰好出现一次。每组首个角色提供任务目标和图标，`required_species` 的顺序必须与分组一致。省略 `parties` 时保留全体一起出场的行为。
+
+[蛇帝龙任务](../../plugins/em090-dalamadur/quest.json)单独指定 `main_rewards`、`second_rewards` 和 `payout`。`break_slot` 是 GU 部位报酬槽，需同时提供本地化副目标，副报酬复用第一组主报酬。打包时验证字段并生成 EXT、QDL、REM 和 GMD。
+
+独立 CLI 不推测图标格、共享骨架的接缝、剥取位置或原版代码触发的攻击。需要这些内容时，由插件的 `assets/Cargo.toml` 调用 `run_entities`。已有实例见[蛇王龙与蛇帝龙构建代码](../../plugins/em090-dalamadur/assets/src/main.rs)。正式任务打包还要求主实体图标。使用插件打包命令可同时生成扩展和 NRO。
 
 ```sh
 cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml
@@ -109,6 +115,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 python3 tools/tests/verify_mh4u_ports.py --all
 python3 plugins/em057_01-stygian-zinogre/tests/verify_stygian.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
+python3 plugins/em090-dalamadur/tests/verify_dalamadur.py --shah
 ```
 
 通用回放需要本地两版 `main.elf` 和 Unicorn 环境。另用临时双实体配置检查独立的体力覆盖。默认抽查十档（含 `em049 → em057_01`），另检查原种和已占用变种的拒绝路径，`--all` 逐档转换，独立按 4U `0xEFC268` 校验参数归属，用 GU `50C64` 独立检查每条指令的长度和引用，再执行 `538BC`、`57740` 和 `BADAC`。蛇王龙另验挂接、推挤、掉落和专用招式。资源回读与初始索敌通过后，仍需逐物种验收实际战斗和渲染。

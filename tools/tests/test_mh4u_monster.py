@@ -168,6 +168,47 @@ target=91
         with self.assertRaises(ValueError):
             m4.quest_data(bad_id, 90, 14024, 60, ids)
 
+    def test_dalamadur_encounters_preserve_roles_and_quest_lanes(self):
+        root = Path(__file__).resolve().parents[2] / "plugins/em090-dalamadur"
+        roster = m4.actors(root / "port.toml")
+        ids = m4.material_ids((root / "materials.json").read_bytes())
+        config = json.loads((root / "quest.json").read_bytes())
+        parties = (("body", "tail"), ("shah", "shah_tail"))
+
+        def read(cfg, roles=parties):
+            return m4.encounters(roster, cfg, roles, 60, ids)
+
+        config["quests"].reverse()
+        groups, manifest = read(config)
+        expected = [([90, 91], [14000003, 14000002, 14000001]), ([346, 347], [14000007])]
+        self.assertEqual([([a.species for a in actors], [q.target for q in quests])
+                          for actors, quests in groups], expected)
+        rows = json.loads(manifest)
+        self.assertEqual([row["quest_id"] for row in rows], [q["quest_id"] for q in config["quests"]])
+        self.assertFalse(set(rows[0]) & {"payout", "titles", "second_rewards", "break_slot"})
+        quest, = groups[1][1]
+        self.assertEqual((quest.break_slot, quest.hp_rank, quest.stat_ranks), (3, 65, (109, 79)))
+        self.assertEqual(quest.payout, (3600, 35400, 4200, 2880, 290))
+        self.assertEqual(quest.main_rewards[8:10], bytes([1, 8]))
+        self.assertEqual(quest.second_rewards[8:10], bytes([2, 8]))
+        self.assertEqual(len(quest.titles), 7)
+        for title, goal, description, sub, client in quest.titles.values():
+            self.assertTrue(all((title, goal, description, sub, client)))
+            self.assertNotIn(r"\n", description)
+        self.assertTrue(all(q.break_slot is None and q.second_rewards is None for q in groups[0][1]))
+
+        for roles in (parties[:1], parties + parties[:1], (("body", "shah_tail"), ("shah", "tail"))):
+            with self.subTest(roles=roles), self.assertRaises(ValueError):
+                read(config, roles)
+        for change in (
+            {"required_species": [347, 346]}, {"required_species": [90, 91, 346, 347]},
+            {"icons": [14024]}, {"quest_id": 14000001}, {"break_slot": True},
+            {"titles": {"chS": ["title", "target", "description"]}}, {"payout": {"fee": 1}},
+            {"second_rewards": [{"item": 1, "quantity": 1, "weight": 99}]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                read(dict(config, quests=[dict(config["quests"][0], **change), *config["quests"][1:]]))
+
     def test_reward_manifest_accepts_mh4u_and_gu_items(self):
         ids = {40677, 40678}
         raw = json.dumps(

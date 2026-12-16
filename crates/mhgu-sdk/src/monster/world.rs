@@ -244,6 +244,8 @@ struct Slot {
     area: u8,
     geometry: Geometry,
     earlier_segments: Vec<usize>,
+    submitted: bool,
+    result: Option<u8>,
 }
 static SLOTS: Shared<Vec<Slot>> = Shared::new(Vec::new());
 static SERVICE_API: Service = Service {
@@ -385,6 +387,8 @@ fn allocate_slot(
         s.area = area;
         s.geometry = geometry;
         s.earlier_segments.clear();
+        s.submitted = false;
+        s.result = None;
         return i;
     }
     slots.push(Slot {
@@ -394,6 +398,8 @@ fn allocate_slot(
         area,
         geometry,
         earlier_segments: Vec::new(),
+        submitted: false,
+        result: None,
     });
     slots.len() - 1
 }
@@ -601,7 +607,8 @@ pub unsafe fn enqueue(manager: u32) {
         }
         let head = (manager + 8224) as *mut u32;
         let original = unsafe { head.read() };
-        for s in slots.iter() {
+        for i in 0..slots.len() {
+            let s = &slots[i];
             let hit = s.storage.iter().next().unwrap();
             if !hit.enabled() {
                 let resource = (hit.as_raw() + 132) as *mut u32;
@@ -626,6 +633,7 @@ pub unsafe fn enqueue(manager: u32) {
                         unsafe { segment.enqueue(manager) };
                     }
                 }
+                slots[i].submitted = matches!(s.geometry, Geometry::World { .. });
             } else {
                 hit.disable()
             }
@@ -699,6 +707,22 @@ pub unsafe fn expand(raw: u32) -> Option<u32> {
     })
 }
 
+// HDS shells and HDE attacks share next_id(). Only the retained world
+// owner is queryable, never an attached strike or an individual sweep leg.
+fn hde_contact(owner: u32, id: u32) -> Option<u8> {
+    SLOTS.with(|slots| {
+        let slot = slots
+            .iter()
+            .find(|s| s.id == id && matches!(s.geometry, Geometry::World { .. }))?;
+        let hit = slot.storage.iter().next()?;
+        if hit.enabled() && hit.owner_address() == owner {
+            slot.result
+        } else {
+            None
+        }
+    })
+}
+
 /// Drop swept geometry after all receivers have used it, including hunters
 /// that needed deferred expansion when GU's shape slots were full.
 /// # Safety
@@ -706,6 +730,29 @@ pub unsafe fn expand(raw: u32) -> Option<u32> {
 #[doc(hidden)]
 pub unsafe fn finish_hde_sweeps() {
     SLOTS.with(|slots| {
+        // Native 16919C resets +6 before a scan. Both 175FF4 and 178B00
+        // write the receiver byte. Keep the first hit in trajectory order,
+        // including an intermediate leg that will be freed below.
+        for i in 0..slots.len() {
+            let slot = &slots[i];
+            if slot.submitted {
+                let result = slot
+                    .earlier_segments
+                    .iter()
+                    .copied()
+                    .chain(core::iter::once(i))
+                    .filter_map(|leg| {
+                        let hit = slots[leg].storage.iter().next()?;
+                        hit.enabled().then(|| hit.0.get::<u8>(Field::at(6)))
+                    })
+                    .find(|&value| value != 255)
+                    .unwrap_or(255);
+                slots[i].result = Some(result);
+                slots[i].submitted = false;
+            } else {
+                slots[i].result = None;
+            }
+        }
         for slot in slots {
             slot.earlier_segments.clear();
             if let Geometry::World { sweep_from, .. } = &mut slot.geometry {

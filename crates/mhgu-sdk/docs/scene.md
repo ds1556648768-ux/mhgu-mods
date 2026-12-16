@@ -55,6 +55,10 @@ fn visible_health() -> Option<(u64, u64)> {
 - [`scene::camera`](../src/scene/camera.rs) 提供主相机方向（`direction`）、中心射线（`center_ray`）和 1280×720 HUD 投影（`hud_projection`）；[`scene::random_u32`](../src/scene/runtime.rs) 提供 GU `27C8F8` 场景随机源。
 - [`particle`](../src/particle.rs)、[`sound`](../src/sound.rs)、[`archive`](../src/archive.rs) 与 [`motion::MotionFrame`](../src/motion/mod.rs) 位于顶层，供猎人、怪物与工具插件共用。
 
+`Character::floor_zone` 读取 GU `1815A4` 解码的当前地面区域号。`secondary_floor_zone` 仅在 `1819B8` 记录了第二处接触时返回其区域号。两者都来自活体角色的地面记录。`Hunter::airborne` 读取当前跳跃标志。
+
+[`stage::trace_segment`](../src/stage.rs) 以区域、起点、终点和两组原生筛选位调用 `1838FC`。命中时返回 `TerrainHit { position, kind }`，由调用方解释碰撞位。无碰撞管理器、无命中、零长度、输入坐标非有限或区域越界时返回 `None`。
+
 ## 旧接口迁移
 
 旧 `Scene`、活体角色及已提升至顶层的模块均保留转调并标记弃用，完整新旧对照表、迁移示例与验收命令见[迁移指南](migration.md)。

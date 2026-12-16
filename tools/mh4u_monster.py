@@ -11,6 +11,7 @@ from frontier_package import REPO, build_forge, stage_overlay
 from frontier_quest import (
     OBJECTIVES,
     ArenaQuest,
+    Payout,
     build_arena_quests,
     emit,
     members,
@@ -50,14 +51,77 @@ def material_ids(raw):
     return ids
 
 
-def quest_data(config, species, icon, map_id, ids):
+def _quest(entry, icon, map_id, ids, shared):
+    entry = entry.copy()
+    target = entry["quest_id"]
+    if (
+        entry["unlock"]["kind"] != "mirror"
+        or entry["icons"] != [icon]
+        or entry.get("required_map") != (map_id if map_id >= MH4U_MAP_MIN else None)
+    ):
+        raise ValueError(f"quest {target} does not match the packaged encounter")
+    source = entry["unlock"]["quest_id"]
+    if source not in DIFFICULTY:
+        raise ValueError(f"unsupported quest template {source} for {target}")
+    default_inc, default_hp = DIFFICULTY[source]
+    hp_rank = entry.pop("hp_rank", default_hp)
+    if type(hp_rank) is not int or not 0 <= hp_rank <= 255:
+        raise ValueError(f"invalid hp_rank for {target}")
+    if "stat_ranks" in entry and "stat_increase" in entry:
+        raise ValueError(f"conflicting stat_ranks and stat_increase for {target}")
+    increase = entry.pop("stat_increase", default_inc)
+    objective = entry.pop("objective", "slay")
+    if not isinstance(objective, str) or objective not in OBJECTIVES:
+        raise ValueError(f"invalid quest objective {objective!r}")
+    ranks = None
+    if "stat_ranks" in entry:
+        ranks = entry.pop("stat_ranks")
+        if not isinstance(ranks, list) or len(ranks) != 2 or any(
+            type(v) is not int or not 0 <= v <= 255 for v in ranks
+        ):
+            raise ValueError(f"invalid attack and defense ranks for {target}")
+        ranks = tuple(ranks)
+        increase = None
+    q_titles = entry.pop("titles", None)
+    slot = entry.pop("break_slot", None)
+    if slot is not None and (
+        type(slot) is not int or not 1 <= slot <= 5
+        or not isinstance(q_titles, dict) or not q_titles
+        or any(not isinstance(fields, list) or len(fields) not in (4, 5)
+               or not all(isinstance(field, str) and field.strip() for field in fields)
+               for fields in q_titles.values())
+    ):
+        raise ValueError(f"expected a GU part slot and localized subquest for {target}")
+    payout = entry.pop("payout", None)
+    if payout is not None:
+        if (not isinstance(payout, dict) or set(payout) != set(Payout._fields)
+                or any(type(v) is not int or not 0 <= v <= 0x7fffffff for v in payout.values())):
+            raise ValueError(f"invalid quest payout for {target}")
+        payout = Payout(**payout)
+    second = reward_table(entry.pop("second_rewards"), ids, lane=2) if "second_rewards" in entry else None
+    main = (
+        reward_table(entry.pop("main_rewards"), ids)
+        if "main_rewards" in entry
+        else shared
+    )
+    quest = ArenaQuest(source, target, increase, hp_rank, main, q_titles, objective,
+                       ranks, second, slot, payout)
+    return quest, entry
+
+
+def _species_key(species):
+    return tuple(species) if isinstance(species, list) else (species,)
+
+
+def _quest_groups(config, icons, map_id, ids):
+    """Validate the whole manifest together and preserve its declaration order."""
     if set(config) != {"quests", "main_rewards"} or not config["quests"]:
         raise ValueError("quest.json requires quests and main_rewards")
     shared = reward_table(config["main_rewards"], ids)
-    manifest, quests = [], []
+    groups = {key: [] for key in icons}
+    manifest = []
     targets = set()
     for entry in config["quests"]:
-        entry = entry.copy()
         target = entry["quest_id"]
         if (
             type(target) is not int
@@ -66,44 +130,23 @@ def quest_data(config, species, icon, map_id, ids):
         ):
             raise ValueError(f"invalid or duplicate MH4U quest ID {target}")
         targets.add(target)
-        if (
-            entry["unlock"]["kind"] != "mirror"
-            or entry["required_species"] != species
-            or entry["icons"] != [icon]
-            or entry.get("required_map") != (map_id if map_id >= MH4U_MAP_MIN else None)
-        ):
-            raise ValueError(f"quest {target} does not match the packaged encounter")
-        source = entry["unlock"]["quest_id"]
-        if source not in DIFFICULTY:
-            raise ValueError(f"unsupported quest template {source} for {target}")
-        default_inc, default_hp = DIFFICULTY[source]
-        hp_rank = entry.pop("hp_rank", default_hp)
-        if type(hp_rank) is not int or not 0 <= hp_rank <= 255:
-            raise ValueError(f"invalid hp_rank for {target}")
-        if "stat_ranks" in entry and "stat_increase" in entry:
-            raise ValueError(f"conflicting stat_ranks and stat_increase for {target}")
-        increase = entry.pop("stat_increase", default_inc)
-        objective = entry.pop("objective", "slay")
-        if not isinstance(objective, str) or objective not in OBJECTIVES:
-            raise ValueError(f"invalid quest objective {objective!r}")
-        ranks = None
-        if "stat_ranks" in entry:
-            ranks = entry.pop("stat_ranks")
-            if not isinstance(ranks, list) or len(ranks) != 2 or any(
-                type(v) is not int or not 0 <= v <= 255 for v in ranks
-            ):
-                raise ValueError(f"invalid attack and defense ranks for {target}")
-            ranks = tuple(ranks)
-            increase = None
-        q_titles = entry.pop("titles", None)
-        main = (
-            reward_table(entry.pop("main_rewards"), ids)
-            if "main_rewards" in entry
-            else shared
-        )
-        quests.append(ArenaQuest(source, target, increase, hp_rank, main, q_titles, objective, ranks))
-        manifest.append(entry)
-    return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+        species = entry["required_species"]
+        key = _species_key(species)
+        if (not all(type(kind) is int for kind in key)
+                or isinstance(species, list) != (len(key) > 1) or key not in groups):
+            raise ValueError(f"quest {target} does not match a packaged encounter")
+        quest, row = _quest(entry, icons[key], map_id, ids, shared)
+        groups[key].append(quest)
+        manifest.append(row)
+    if not all(groups.values()):
+        raise ValueError("each encounter needs at least one quest")
+    return groups, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def quest_data(config, species, icon, map_id, ids):
+    key = _species_key(species)
+    groups, manifest = _quest_groups(config, {key: icon}, map_id, ids)
+    return groups[key], manifest
 
 
 def source_icon(stem):
@@ -113,7 +156,25 @@ def source_icon(stem):
     return MH4U_ICON_BASE + int(match[1])
 
 
-def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_percent=None):
+def encounters(roster, config, parties, map_id, ids):
+    """Each quest spawns one ordered group of actors from the plugin."""
+    if parties is None:
+        species = [actor.species for actor in roster]
+        icon = source_icon(roster[0].profile["source"])
+        quests, manifest = quest_data(config, species, icon, map_id, ids)
+        return [(roster, quests)], manifest
+    by_role = {actor.role: actor for actor in roster}
+    roles = [role for party in parties for role in party]
+    if sorted(roles) != sorted(by_role) or not all(parties):
+        raise ValueError("encounters must partition the configured actor roles")
+    teams = [[by_role[role] for role in party] for party in parties]
+    actors_by_id = {tuple(a.species for a in team): team for team in teams}
+    icons = {key: source_icon(team[0].profile["source"]) for key, team in actors_by_id.items()}
+    groups, manifest = _quest_groups(config, icons, map_id, ids)
+    return [(actors_by_id[key], quests) for key, quests in groups.items()], manifest
+
+
+def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_percent=None, parties=None):
     parser = argparse.ArgumentParser(description=f"Build the {root.name} overlay")
     parser.add_argument("romfs", type=Path, help="MHGU romfs directory (containing nativeNX/)")
     parser.add_argument(
@@ -132,12 +193,7 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
 
     profile = root / "port.toml"
     roster = actors(profile)
-    primary = roster[0]
-    tag, species = primary.tag, primary.species
     targets = [actor.species for actor in roster]
-    required_species = targets if len(targets) > 1 else species
-    # mh4u-monster-port checks the compact ID range and GU subspecies against RomFS.
-    icon_code = source_icon(primary.profile["source"])
     plugin = root.name.replace("-", "_")
     name = root.name.split("-", 1)[1].replace("-", "_")
     romfs, dat = args.romfs.resolve(), args.dat.resolve()
@@ -160,30 +216,27 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
             raw = rewards.read_bytes()
             reward_manifest(raw, targets, ids)
             emit(native, f"table/monster_reward/{name}.json", raw)
-        quests, manifest = quest_data(
-            json.loads((root / "quest.json").read_bytes()),
-            required_species,
-            icon_code,
-            map_id,
-            ids,
+        groups, manifest = encounters(
+            roster, json.loads((root / "quest.json").read_bytes()), parties, map_id, ids
         )
-        build_arena_quests(
-            romfs / "nativeNX",
-            native,
-            quests,
-            species,
-            tag,
-            map_id,
-            spawn,
-            titles,
-            client=client,
-            additional=roster[1:],
-            fixed_size_percent=fixed_size_percent,
-        )
+        for party, quests in groups:
+            primary = party[0]
+            build_arena_quests(
+                romfs / "nativeNX",
+                native,
+                quests,
+                primary.species,
+                primary.tag,
+                map_id,
+                spawn,
+                titles,
+                client=client,
+                additional=party[1:],
+                fixed_size_percent=fixed_size_percent,
+            )
         emit(native, f"table/quest/{name}.json", manifest)
 
-        enemy = native / f"arc/enemy/{tag}.arc"
-        enemy.parent.mkdir(parents=True, exist_ok=True)
+        (native / "arc/enemy").mkdir(parents=True, exist_ok=True)
         bindings = root / "target/assets/bindings.rs"
         bindings.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -206,8 +259,10 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
             env=env,
             check=True,
         )
-        if not (native / f"GUI/mh4u/species/{tag}.tex").is_file():
-            raise ValueError(f"{tag} quest icon missing, supply its atlas tile in the plugin builder")
+        for party, _ in groups:
+            tag = party[0].tag
+            if not (native / f"GUI/mh4u/species/{tag}.tex").is_file():
+                raise ValueError(f"{tag} quest icon missing, supply its atlas tile in the plugin builder")
         for actor in roster:
             cur_tag = actor.tag
             cur_arc = native / f"arc/enemy/{cur_tag}.arc"

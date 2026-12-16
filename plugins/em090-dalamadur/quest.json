@@ -103,6 +103,53 @@
         "ita": ["Il re della punta", "Uccidi un Dalamadur", "Solo i cacciatori di grado G più esperti\npossono sfidare il Dalamadur sul picco!"],
         "spa": ["El rey de la cima", "Abate a un Dalamadur", "¡Solo los cazadores de rango G más curtidos\npueden enfrentarse al Dalamadur en la cima!"]
       }
+    },
+    {
+      "quest_id": 14000007,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [0, 0, 1],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": [346, 347],
+      "required_map": 60,
+      "icons": [14110],
+      "hp_rank": 65,
+      "stat_ranks": [109, 79],
+      "break_slot": 3,
+      "payout": {"fee": 3600, "main_z": 35400, "sub_z": 4200, "main_hrp": 2880, "sub_hrp": 290},
+      "titles": {
+        "chS": ["高难度：永恒的帝王", "讨伐一头蛇帝龙", "古文书记载的白色巨龙出现在千剑山。\n瞄准赤热的部位，避开灼烧的地面。", "破坏蛇帝龙的背部", "大长老"],
+        "chT": ["高難度：永恆的帝王", "討伐一頭蛇帝龍", "古文書記載的白色巨龍出現在千劍山。\n瞄準赤熱的部位，避開灼燒的地面。", "破壞蛇帝龍的背部", "大長老"],
+        "eng": ["Advanced: Eternal Emperor", "Slay Shah Dalamadur", "The pale dragon of the ancient texts has\ncome to Speartip Crag. Strike the glowing\nparts and watch for scorched rock.", "Wound Shah Dalamadur's back", "His Immenseness"],
+        "fre": ["Avancé : Empereur éternel", "Tuer le Shah Dalamadur", "Le dragon blanc des anciens écrits est à\nla Pointe de lance. Frappez les parties\nincandescentes et évitez les roches brûlantes.", "Blesser le dos Shah Dalamadur", "P'tit chef"],
+        "ger": ["Fortg.: Ewiger Imperator", "Erlege einen Shah Dalamadur.", "Der bleiche Drache ist am Speerspitzen-Fels.\nGreife die glühenden Stellen an und meide\nden brennenden Boden.", "S.-Dalamadur-Rücken verletzen", "Winzhäuptling"],
+        "ita": ["Avanzata: Re immortale", "Uccidi uno Shah Dalamadur", "Il drago bianco è sul Picco della Lancia.\nColpisci le parti incandescenti ed evita\nle rocce roventi.", "Ferisci dorso Shah Dalamadur", "Capo minuto"],
+        "spa": ["Reto: Emperador perpetuo", "Abate al Zar Dalamadur", "El dragón blanco ha llegado al Risco Afilado.\nAtaca sus partes incandescentes y evita\nel suelo abrasador.", "Hiere Zar Dalamadur en el lomo", "Honorable"]
+      },
+      "main_rewards": [
+        {"item": 41377, "quantity": 1, "weight": 27},
+        {"item": 41383, "quantity": 1, "weight": 22},
+        {"item": 41378, "quantity": 1, "weight": 14},
+        {"item": 40685, "quantity": 1, "weight": 15},
+        {"item": 40685, "quantity": 2, "weight": 8},
+        {"item": 442, "quantity": 2, "weight": 8},
+        {"item": 40686, "quantity": 1, "weight": 4},
+        {"item": 41376, "quantity": 1, "weight": 2}
+      ],
+      "second_rewards": [
+        {"item": 1775, "quantity": 1, "weight": 3},
+        {"item": 419, "quantity": 1, "weight": 20},
+        {"item": 442, "quantity": 1, "weight": 15},
+        {"item": 350, "quantity": 2, "weight": 12},
+        {"item": 351, "quantity": 1, "weight": 15},
+        {"item": 355, "quantity": 1, "weight": 10},
+        {"item": 356, "quantity": 1, "weight": 15},
+        {"item": 344, "quantity": 1, "weight": 10}
+      ]
     }
   ]
 }

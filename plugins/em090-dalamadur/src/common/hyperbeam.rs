@@ -6,16 +6,14 @@
 //!   at action frame `>= 380` via GU's native swept `WorldAttack` capsule (`sustain_world_attack`
 //!   + `sustain_world_attack_swept`).
 //! - Emits spatial beam sound cues `208` and `212` re-submitted every `48` frames plus beam VFX.
-use crate::{
+use super::{
     effects::Effect,
-    port,
-    shared::{SOUND_BODY, transform_dir, transform_point},
+    encounter::{transform_dir, transform_point},
 };
 use mhgu_sdk::{
     geometry::Bearing,
     monster::{context::MonsterContext, world::WorldAttack},
     particle::Anchor,
-    sync::Shared,
 };
 
 const BEAM_LOGICAL_BONE: u16 = 5;
@@ -27,7 +25,7 @@ const BEAM_SOUND_INTERVAL: f32 = 48.0;
 const CUE_BEAM_SPATIAL: u16 = 208;
 const CUE_BEAM_LOOP: u16 = 212;
 
-struct BeamState {
+pub(super) struct BeamState {
     active: bool,
     upgraded: bool,
     remaining: f32,
@@ -36,17 +34,19 @@ struct BeamState {
     contact: Option<u32>,
 }
 
-static BEAM: Shared<BeamState> = Shared::new(BeamState {
-    active: false,
-    upgraded: false,
-    remaining: 0.0,
-    sound_timer: 0.0,
-    beam: None,
-    contact: None,
-});
+impl BeamState {
+    pub(super) const EMPTY: Self = Self {
+        active: false,
+        upgraded: false,
+        remaining: 0.0,
+        sound_timer: 0.0,
+        beam: None,
+        contact: None,
+    };
+}
 
-pub fn reset_state() {
-    BEAM.with(|b| {
+pub fn reset_state(pair: &super::Pair) {
+    pair.beam.with(|b| {
         b.beam = None;
         b.active = false;
         b.upgraded = false;
@@ -57,7 +57,8 @@ pub fn reset_state() {
 }
 
 pub fn stop(ctx: &MonsterContext<'_>) {
-    let contact = BEAM.with(|b| {
+    let pair = crate::pair(ctx);
+    let contact = pair.beam.with(|b| {
         b.beam = None;
         b.active = false;
         b.upgraded = false;
@@ -99,12 +100,13 @@ fn beam_endpoints(ctx: &MonsterContext<'_>) -> Option<([f32; 3], [f32; 3])> {
 }
 
 pub fn fire(ctx: &mut MonsterContext<'_>) {
+    let pair = crate::pair(ctx);
     stop(ctx);
     let Some((near, far)) = beam_endpoints(ctx) else {
         return;
     };
     let contact = ctx.spawn_world_attack(&WorldAttack {
-        row: port::HDE_SHELL_BEAM_NORMAL,
+        row: pair.assets.beam_rows[0],
         yaw: ctx.yaw(),
         position: near,
         scale: 1.0,
@@ -116,10 +118,14 @@ pub fn fire(ctx: &mut MonsterContext<'_>) {
         ctx.sustain_world_attack(id, near);
         ctx.sustain_world_attack_swept(id, far);
     }
-    SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, near);
-    SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
+    pair.assets
+        .body_sound
+        .play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, near);
+    pair.assets
+        .body_sound
+        .play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
     let beam = spawn_beam(ctx, near, beam_angles(near, far));
-    BEAM.with(|b| {
+    pair.beam.with(|b| {
         b.beam = beam;
         b.active = true;
         b.upgraded = false;
@@ -130,7 +136,8 @@ pub fn fire(ctx: &mut MonsterContext<'_>) {
 }
 
 pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
-    let (active, expired, needs_upgrade, do_sound, old_contact) = BEAM.with(|b| {
+    let pair = crate::pair(ctx);
+    let (active, expired, needs_upgrade, do_sound, old_contact) = pair.beam.with(|b| {
         if !b.active {
             return (false, false, false, false, None);
         }
@@ -156,7 +163,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
         return;
     }
     if expired {
-        reset_state();
+        reset_state(pair);
         if let Some(id) = old_contact {
             ctx.cancel_world_attack(id);
         }
@@ -166,7 +173,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     // A hidden beam must still sweep in the arena for other hunters.
     let visible = ctx.in_active_area();
     if !visible {
-        drop(BEAM.with(|b| b.beam.take()));
+        drop(pair.beam.with(|b| b.beam.take()));
     }
     let Some((near, far)) = beam_endpoints(ctx) else {
         return;
@@ -178,7 +185,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
             ctx.cancel_world_attack(id);
         }
         handle = ctx.spawn_world_attack(&WorldAttack {
-            row: port::HDE_SHELL_BEAM_SURGE,
+            row: pair.assets.beam_rows[1],
             yaw: ctx.yaw(),
             position: near,
             scale: 1.0,
@@ -186,7 +193,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
             elapsed: 0.0,
             damage_flags: 0,
         });
-        BEAM.with(|b| b.contact = handle);
+        pair.beam.with(|b| b.contact = handle);
     }
 
     if let Some(id) = handle {
@@ -200,8 +207,12 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
             (near[1] + far[1]) * 0.5,
             (near[2] + far[2]) * 0.5,
         ];
-        SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, mid);
-        SOUND_BODY.play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
+        pair.assets
+            .body_sound
+            .play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, mid);
+        pair.assets
+            .body_sound
+            .play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
     }
 
     if !visible {
@@ -209,9 +220,12 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     }
     // Follow both endpoints without restarting the nine EFL generators.
     let angles = beam_angles(near, far);
-    if !BEAM.with(|b| b.beam.as_ref().is_some_and(|fx| fx.pose(near, angles))) {
+    if !pair
+        .beam
+        .with(|b| b.beam.as_ref().is_some_and(|fx| fx.pose(near, angles)))
+    {
         let beam = spawn_beam(ctx, near, angles);
-        BEAM.with(|b| b.beam = beam);
+        pair.beam.with(|b| b.beam = beam);
     }
 }
 
@@ -224,5 +238,6 @@ fn beam_angles(near: [f32; 3], far: [f32; 3]) -> [u16; 3] {
 }
 
 fn spawn_beam(ctx: &MonsterContext<'_>, near: [f32; 3], angles: [u16; 3]) -> Option<Effect> {
-    Effect::spawn(ctx, port::FX_HYPERBEAM, Anchor::RotatedWorld(near, angles))
+    let pair = crate::pair(ctx);
+    Effect::spawn(ctx, pair.assets.beam_fx, Anchor::RotatedWorld(near, angles))
 }

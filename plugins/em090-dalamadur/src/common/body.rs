@@ -1,24 +1,25 @@
-//! Dalamadur front body (`em090_00`, MH4U `uEm024`) behavior state machine.
-use crate::{
-    appearance, effects, heat, hyperbeam, meteors, mining,
+//! Shared front actor state machine.
+use super::{
+    appearance, effects,
+    encounter::{self, STANCE_TRANSITIONS},
+    heat, hyperbeam, meteors, mining,
     motion::{self, Dive, Recovery},
-    network, port,
-    shared::{self, ENCOUNTER, SOUND_BODY, STANCE_TRANSITIONS},
+    network,
+    playback::{Playback, Window},
     surfaces,
 };
+use crate::shah::overheat;
 use mhgu_sdk::{
     combat::collision::scene_frames,
     geometry::Bearing,
     monster::{
         ActionId, TransitionMode,
         behavior::BehaviorHooks,
-        context::{MonsterContext, MotionSegment},
+        context::{AttackChannel, MonsterContext, MotionSegment},
     },
-    sync::Shared,
 };
 
-struct BodyState {
-    clip: u16,
+pub(super) struct BodyState {
     last_action: ActionId,
     saw_action: bool,
     remote_entry: Option<ActionId>,
@@ -27,12 +28,15 @@ struct BodyState {
     dive: Dive,
     recovery: Recovery,
     fx: effects::SpanTracker,
+    playback: Playback,
+    held_primary: Option<u16>,
+    heat_rolled: bool,
+    ground: overheat::Ground,
 }
 
 impl BodyState {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
-            clip: 0,
             last_action: ActionId::new(0, 0),
             saw_action: false,
             remote_entry: None,
@@ -41,6 +45,10 @@ impl BodyState {
             dive: Dive::Start,
             recovery: Recovery::Start,
             fx: effects::SpanTracker::new_const(),
+            playback: Playback::EMPTY,
+            held_primary: None,
+            heat_rolled: false,
+            ground: overheat::Ground::EMPTY,
         }
     }
 
@@ -50,30 +58,50 @@ impl BodyState {
         self.saw_action = true;
         self.phase = 0;
         self.k03_fired = false;
+        self.heat_rolled = false;
         self.dive = Dive::Start;
         self.recovery = Recovery::Start;
     }
 }
 
-static STATE: Shared<BodyState> = Shared::new(BodyState::new());
-
-pub fn reset_state() {
-    STATE.with(|s| *s = BodyState::new());
+pub fn reset_state(pair: &super::Pair) {
+    if pair.is_shah() {
+        crate::shah::breath::reset();
+    }
+    pair.body.with(|s| *s = BodyState::new());
 }
 
-pub fn dive_started(slot: u8) -> Option<bool> {
-    STATE.with(|s| (s.last_action == ActionId::new(7, slot)).then(|| s.dive.displaced()))
+// 76C7B4 / 770954 / 770EC0 / 7713EC roll once on successful completion,
+// never when the stance changes mid-transition or on an interruption.
+pub fn finish_transition(ctx: &mut MonsterContext<'_>, transition: u8) {
+    let pair = crate::pair(ctx);
+    if pair.is_shah()
+        && ctx.kind() == pair.assets.body
+        && ctx.locally_owned()
+        && !pair
+            .body
+            .with(|s| core::mem::replace(&mut s.heat_rolled, true))
+    {
+        overheat::reroll(ctx, transition);
+        network::publish_body(ctx, 0.);
+    }
+    ctx.resume_emc();
+}
+
+pub fn dive_started(pair: &super::Pair, slot: u8) -> Option<bool> {
+    pair.body
+        .with(|s| (s.last_action == ActionId::new(7, slot)).then(|| s.dive.displaced()))
 }
 
 /// Called from `MonsterReplication::unpack` on remote peers right before GU enters a new action,
 /// ensuring per-action phases, beam state, and meteor scheduling reset cleanly on the next tick.
-pub fn on_remote_action_change(action: ActionId) {
-    STATE.with(|s| s.remote_entry = Some(action));
+pub fn on_remote_action_change(pair: &super::Pair, action: ActionId) {
+    pair.body.with(|s| s.remote_entry = Some(action));
 }
 
 pub static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(on_spawn),
-    on_action_request: Some(shared::on_action_request),
+    on_action_request: Some(encounter::on_action_request),
     on_action_tick: Some(on_action_tick),
     ..BehaviorHooks::EMPTY
 };
@@ -85,28 +113,30 @@ const SEG_DEATH: &[MotionSegment<'static>] = &[MotionSegment {
 }];
 
 pub extern "C" fn on_create(ctx: &mut MonsterContext<'_>) {
+    let pair = crate::pair(ctx);
     let (hp, max_hp) = ctx.health();
-    ENCOUNTER.with(|e| {
+    pair.encounter.with(|e| {
         e.on_body_created(ctx.actor_address(), ctx.character().area());
         e.try_init_hp(hp, max_hp);
     });
-    reset_state();
-    hyperbeam::reset_state();
-    meteors::teardown_without_actor();
-    heat::reset();
-    mining::teardown();
-    surfaces::teardown_body();
+    reset_state(pair);
+    hyperbeam::reset_state(pair);
+    meteors::teardown_without_actor(pair);
+    heat::reset(pair);
+    mining::teardown(pair);
+    surfaces::teardown_body(pair);
     appearance::init_draw_groups(ctx, true);
     unsafe {
-        port::EFFECTS.preload();
-        SOUND_BODY.preload();
+        pair.assets.effects.preload();
+        pair.assets.body_sound.preload();
     }
-    surfaces::preload_body();
+    surfaces::preload_body(pair);
 }
 
 unsafe extern "C" fn on_spawn(ctx: &mut MonsterContext<'_>) {
+    let pair = crate::pair(ctx);
     let (hp, max_hp) = ctx.health();
-    ENCOUNTER.with(|e| {
+    pair.encounter.with(|e| {
         if e.body_actor != ctx.actor_address() {
             e.on_body_created(ctx.actor_address(), ctx.character().area());
         }
@@ -121,13 +151,13 @@ unsafe extern "C" fn on_spawn(ctx: &mut MonsterContext<'_>) {
             break;
         }
     }
-    record_clip(1);
+    record_clip(pair, 1);
     ctx.play_clip(1, 0);
-    crate::tail::on_body_spawn(ctx);
+    super::tail::on_body_spawn(ctx);
 }
 
-fn record_clip(clip: u16) {
-    STATE.with(|s| s.clip = clip);
+fn record_clip(pair: &super::Pair, clip: u16) {
+    pair.body.with(|s| s.playback.play(clip));
 }
 
 fn idle_clip_for_stance(stance: u8) -> u16 {
@@ -147,47 +177,24 @@ fn behavior_clip_for_stance(stance: u8) -> u16 {
 }
 
 fn schedule_meteors_for_action(ctx: &MonsterContext<'_>, action: ActionId) {
-    if action.group == 2 && (action.slot as usize) < STANCE_TRANSITIONS.len() {
-        let tr = STANCE_TRANSITIONS[action.slot as usize];
-        meteors::start_mode(ctx, tr.meteor_mode, tr.meteor_duration);
-    } else if action.group == 7 && matches!(action.slot, 0..=4 | 20..=26 | 40..=46) {
-        let (hp_bucket, stage, enraged) =
-            ENCOUNTER.with(|e| (e.hp_bucket(), e.stage_progress(), e.synced.enraged));
-        if hp_bucket >= 2 {
-            let mode = if stage >= 1 && enraged {
-                3
-            } else if hp_bucket >= 4 {
-                2
-            } else {
-                1
-            };
-            meteors::start_mode(ctx, mode, 900.0);
-        }
-    }
-}
-
-fn body_attack_row(slot: u8) -> Option<u16> {
-    match slot {
-        0 | 2 | 3 | 4 => Some(2),
-        1 => Some(4),
-        21 | 22 | 23 | 25 | 26 => Some(6),
-        40 | 44 => Some(7),
-        41..=43 | 45..=46 => Some(60),
-        86..=88 => Some(8),
-        _ => None,
+    if crate::pair(ctx).is_shah() {
+        crate::shah::schedule_meteors(ctx, action);
+    } else {
+        crate::dalamadur::schedule_meteors(ctx, action);
     }
 }
 
 // 93947C starts both layers together. 948800 sets the weight once from
 // the direction of the target relative to the head's stance-specific pivot.
 fn play_attack(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) {
-    let pair = match slot {
+    let pair = crate::pair(ctx);
+    let layers = match slot {
         21 | 23 | 25 | 26 => Some(([534, 537], (4031.3, 2735.3), 42189, 17886.0)),
         40 | 44 => Some(([553, 554], (-1327.5, 3504.5), 16794, 11332.0)),
         87 => Some(([542, 547], (4031.3, 2735.3), 42189, 18204.0)),
         _ => None,
     };
-    if let Some((clips, pivot, start, span)) = pair {
+    if let Some((clips, pivot, start, span)) = layers {
         let weight = ctx.primary_target_position().map_or(0.0, |[x, _, z]| {
             let yaw = Bearing::between_xz(pivot, (x, z)).yaw.units();
             let delta = yaw.wrapping_sub(start);
@@ -197,7 +204,7 @@ fn play_attack(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) {
                 f32::from(delta) / span
             }
         });
-        record_clip(clips[0]);
+        record_clip(pair, clips[0]);
         ctx.play_clip_pair(clips, 0, blend, 17, weight);
     } else {
         let clip = match slot {
@@ -209,15 +216,67 @@ fn play_attack(ctx: &mut MonsterContext<'_>, slot: u8, blend: f32) {
             88 => 559,
             _ => 513,
         };
-        record_clip(clip);
+        record_clip(pair, clip);
         ctx.play_clip_blended(clip, 0, blend);
     }
-    if let Some(row) = body_attack_row(slot) {
-        ctx.open_attack(row);
+}
+
+// 773304 runs independently of the command callback, including during
+// idle loops, transitions and staggers. 774D54 checks the sever reaction.
+fn update_body_markers(ctx: &mut MonsterContext<'_>, action: ActionId, window: Window) {
+    use AttackChannel::{Primary, Secondary};
+    let pair = crate::pair(ctx);
+    let Window { clip, prev, sample } = window;
+    let in_windows = |windows: &[(u16, u16)]| {
+        windows
+            .iter()
+            .any(|&(start, end)| (f32::from(start)..f32::from(end)).contains(&sample))
+    };
+    let hold = match clip {
+        21 if in_windows(&[(10, 22), (32, 72), (590, 600), (680, 690)]) => Some(8),
+        41 if in_windows(&[(8, 20), (40, 80), (136, 146), (168, 212)]) => Some(9),
+        772 if action == ActionId::new(10, 114) && (1.0..60.0).contains(&sample) => Some(10),
+        _ => None,
+    };
+    let previous = pair
+        .body
+        .with(|s| core::mem::replace(&mut s.held_primary, hold));
+    if previous != hold {
+        if let Some(row) = hold {
+            ctx.open_sustained_attack_channel(Primary, row);
+        } else {
+            ctx.close_attack_channel(Primary);
+        }
+    }
+    let crossed = |frame| prev < frame && frame <= sample;
+    match clip {
+        3 if crossed(170.) => {
+            ctx.open_attack_channel(Secondary, 10, 0);
+            ctx.open_attack(68);
+        }
+        769 if crossed(2.) => {
+            ctx.open_attack(10);
+            ctx.open_attack_channel(Secondary, 41, 0);
+        }
+        770 if crossed(2.) => {
+            ctx.open_attack_channel(Secondary, 10, 0);
+            ctx.open_attack(54);
+        }
+        61..=66 if prev < 230. => {
+            // 773908 -> 910C6C -> BFE9DC. 0xC8 is preset 8 with
+            // distance attenuation off and horizontal motion enabled.
+            for i in 0..20 {
+                if crossed((2 + 12 * i) as f32) {
+                    ctx.shake_camera_in_area(8, true);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
 unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
+    let pair = crate::pair(ctx);
     ctx.suppress_monster_push();
     let dt = scene_frames().clamp(0.0, 4.0);
     let sample = ctx.character().motion_sample();
@@ -232,7 +291,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     } else {
         ctx.entering_action()
     };
-    let (action_changed, interrupted) = STATE.with(|s| {
+    let (action_changed, interrupted) = pair.body.with(|s| {
         let remote_entry = s.remote_entry.take() == Some(action) && !is_local;
         let changed = !s.saw_action || s.last_action != action || entering || remote_entry;
         if changed {
@@ -252,13 +311,11 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         hyperbeam::stop(ctx);
         // 773F34 resets both root samples and yaw only after an accepted entry.
         motion::reset_origin(ctx);
-        ENCOUNTER.with(|e| {
+        pair.encounter.with(|e| {
             if let Some(src) = motion::source_stance(action) {
                 e.set_stance(src);
             }
-            e.body_action = action;
-            e.body_action_timer = 0.0;
-            e.min_hp_ratio = if e.stage_progress() < 3 { 0.17 } else { 0.0 };
+            e.begin_body_action(action);
             // Replicas use the controller's sync sequence and ready flag.
             if !is_local {
                 return;
@@ -266,7 +323,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             if action.group == 1 && (50..=92).contains(&action.slot) {
                 e.synced.sync_seq = e.synced.sync_seq.wrapping_add(1) & 0x1F;
                 e.synced.body_sync_ready = true;
-                e.synced.body_sync_target = shared::Encounter::body_sync_target_for(action.slot);
+                e.synced.body_sync_target = encounter::Encounter::body_sync_target_for(action.slot);
                 e.synced.tail_sync_ack = false;
                 e.stream.body_dirty = true;
             } else if e.synced.body_sync_ready || e.synced.body_sync_target.is_some() {
@@ -279,10 +336,10 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         schedule_meteors_for_action(ctx, action);
     }
 
-    let stance = ENCOUNTER.with(|e| {
+    let stance = pair.encounter.with(|e| {
         e.tick_timers(dt, is_local);
         if action_changed && is_local && e.synced.body_sync_ready {
-            e.body_sync_timeout = shared::SYNC_WAIT;
+            e.body_sync_timeout = encounter::SYNC_WAIT;
         }
         if let Some(tp) = ctx.primary_target_position() {
             e.target_pos = tp;
@@ -291,29 +348,34 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         e.synced.stance
     });
 
-    shared::sync_actor_hp_and_rage(ctx, true);
+    encounter::sync_actor_hp_and_rage(ctx, true);
     appearance::sync_body(ctx);
-    network::publish_body(ctx, dt);
 
     let live_clip = ctx.character().packed_motion();
-    let cur_clip = if live_clip != 0 {
-        record_clip(live_clip);
-        live_clip
-    } else {
-        STATE.with(|s| s.clip)
-    };
+    let (cur_clip, window) = pair
+        .body
+        .with(|s| s.playback.sample(live_clip, sample, action_changed));
+    update_body_markers(ctx, action, window);
+    if pair.is_shah() {
+        crate::shah::breath::update(ctx, dt);
+        crate::shah::attacks::apply(ctx, action, window);
+        pair.body.with(|s| s.ground.update(ctx, window, dt));
+    }
+    network::publish_body(ctx, dt);
     if cur_clip == 576 {
-        STATE.with(|s| s.dive).update_beam(ctx, action.slot, sample);
+        pair.body
+            .with(|s| s.dive)
+            .update_beam(ctx, action.slot, sample);
     }
     surfaces::update_body(ctx, cur_clip);
     mining::update(ctx, cur_clip);
     heat::update(ctx, cur_clip, sample, dt);
     hyperbeam::update(ctx, cur_clip, sample, dt);
     meteors::update(ctx, dt);
-    STATE.with(|s| s.fx.update(ctx, cur_clip, sample));
+    pair.body.with(|s| s.fx.update(ctx, cur_clip, sample));
 
     // Synchronized dual death trigger once lethal gate is met and shared HP hits 0.
-    let should_die = ENCOUNTER.with(|e| e.synced.death_triggered);
+    let should_die = pair.encounter.with(|e| e.synced.death_triggered);
     if should_die && action.group != 11 {
         let _ = ctx.request_action(ActionId::new(11, 0), TransitionMode::Interrupt);
         return;
@@ -327,7 +389,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 idle_clip_for_stance(stance)
             };
             if action_changed && (live_clip != clip || ended || interrupted) {
-                record_clip(clip);
+                record_clip(pair, clip);
                 ctx.play_clip_blended(clip, 0, blend);
             } else if ended {
                 ctx.resume_emc();
@@ -338,13 +400,13 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         (1, 50..=92) => {
             let clip = idle_clip_for_stance(stance);
             if action_changed && (live_clip != clip || interrupted) {
-                record_clip(clip);
+                record_clip(pair, clip);
                 ctx.play_clip_blended(clip, 0, blend);
             }
             if !is_local {
                 return;
             }
-            let (target, acked, expired) = ENCOUNTER.with(|e| {
+            let (target, acked, expired) = pair.encounter.with(|e| {
                 (
                     e.synced.body_sync_target,
                     e.mirror_confirmed(),
@@ -361,7 +423,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             }
             // 76E374 returns to EMC on timeout. Never start half of a paired motion.
             ctx.resume_emc();
-            ENCOUNTER.with(|e| {
+            pair.encounter.with(|e| {
                 e.synced.body_sync_ready = false;
                 e.synced.body_sync_target = None;
                 e.synced.tail_sync_ack = false;
@@ -371,7 +433,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
         (2, slot) if (slot as usize) < STANCE_TRANSITIONS.len() => {
             if let Some(clip) = motion::transition(ctx, slot, blend) {
-                record_clip(clip);
+                record_clip(pair, clip);
             }
         }
 
@@ -379,22 +441,22 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         // Exact MH4U sequence: stance 0, play idle clip `1`, wait for clip end, then wait until
         // tail exits `7:60`/`7:61` (after breaking k01/k02) before calling `resume_emc()`.
         (7, 60 | 61) => {
-            let phase = STATE.with(|s| s.phase);
+            let phase = pair.body.with(|s| s.phase);
             match phase {
                 0 => {
-                    STATE.with(|s| s.phase = 1);
+                    pair.body.with(|s| s.phase = 1);
                     if live_clip != 1 || interrupted {
-                        record_clip(1);
+                        record_clip(pair, 1);
                         ctx.play_clip_blended(1, 0, blend);
                     }
                 }
                 1 => {
                     if ended {
-                        STATE.with(|s| s.phase = 2);
+                        pair.body.with(|s| s.phase = 2);
                     }
                 }
                 _ => {
-                    let tail_busy = ENCOUNTER.with(|e| {
+                    let tail_busy = pair.encounter.with(|e| {
                         e.tail_actor != 0 && e.synced.tail_action == ActionId::new(7, action.slot)
                     });
                     if !tail_busy {
@@ -408,26 +470,26 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         // stance 2 -> clip `563` -> clip `564` (triggers `k03` at frame `1082`) ->
         // set stance 0 + clip `575` -> `resume_emc()`.
         (7, 62) => {
-            let phase = STATE.with(|s| s.phase);
+            let phase = pair.body.with(|s| s.phase);
             match phase {
                 0 => {
-                    STATE.with(|s| {
+                    pair.body.with(|s| {
                         s.phase = 1;
                         s.k03_fired = false;
                     });
-                    record_clip(563);
+                    record_clip(pair, 563);
                     ctx.play_clip_blended(563, 0, blend);
                 }
                 1 => {
                     if ended {
-                        STATE.with(|s| s.phase = 2);
-                        record_clip(564);
+                        pair.body.with(|s| s.phase = 2);
+                        record_clip(pair, 564);
                         ctx.play_clip_blended(564, 0, 0.0);
                     }
                 }
                 2 => {
                     if sample >= 1082.0 {
-                        let fire = STATE.with(|s| {
+                        let fire = pair.body.with(|s| {
                             if s.k03_fired {
                                 false
                             } else {
@@ -436,13 +498,13 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                             }
                         });
                         if fire {
-                            shared::trigger_stage_break(ctx, 3);
+                            encounter::trigger_stage_break(ctx, 3);
                         }
                     }
                     if ended {
-                        ENCOUNTER.with(|e| e.set_stance(0));
-                        STATE.with(|s| s.phase = 3);
-                        record_clip(575);
+                        pair.encounter.with(|e| e.set_stance(0));
+                        pair.body.with(|s| s.phase = 3);
+                        record_clip(pair, 575);
                         ctx.play_clip_blended(575, 0, 0.0);
                     }
                 }
@@ -455,18 +517,18 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         }
 
         (7, slot @ 65..=85) => {
-            let mut dive = STATE.with(|s| s.dive);
+            let mut dive = pair.body.with(|s| s.dive);
             if let Some(clip) = dive.tick(ctx, slot, dt, interrupted) {
-                record_clip(clip);
+                record_clip(pair, clip);
             }
-            STATE.with(|s| s.dive = dive);
+            pair.body.with(|s| s.dive = dive);
         }
         (7, 20 | 24) | (10, _) => {
-            let mut recovery = STATE.with(|s| s.recovery);
+            let mut recovery = pair.body.with(|s| s.recovery);
             if let Some(clip) = recovery.tick(ctx, action, stance, dt, interrupted) {
-                record_clip(clip);
+                record_clip(pair, clip);
             }
-            STATE.with(|s| s.recovery = recovery);
+            pair.body.with(|s| s.recovery = recovery);
         }
         (7, slot) => {
             if action_changed {
@@ -482,14 +544,14 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 0,
                 SEG_DEATH,
                 |_, c| {
-                    record_clip(c);
+                    record_clip(pair, c);
                     blend
                 },
                 |ctx, _, _, _| {
                     hyperbeam::stop(ctx);
                     meteors::clear(ctx);
-                    surfaces::teardown_body();
-                    mining::teardown();
+                    surfaces::teardown_body(pair);
+                    mining::teardown(pair);
                 },
                 MonsterContext::finish_slain_motion,
             );
@@ -500,5 +562,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             let clip = idle_clip_for_stance(stance);
             ctx.tick_motion_action(clip, 0);
         }
+    }
+    if let Some(entry) = pair.body.with(|s| s.playback.take_entry()) {
+        entry.enter(ctx, action);
     }
 }

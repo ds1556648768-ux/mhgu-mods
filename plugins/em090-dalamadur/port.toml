@@ -4,3 +4,13 @@ target = 90
 [entities.tail]
 source = "em083"
 target = 91
+
+[entities.shah]
+source = "em110"
+target = 90
+target_variant = 1
+
+[entities.shah_tail]
+source = "em111"
+target = 91
+target_variant = 1

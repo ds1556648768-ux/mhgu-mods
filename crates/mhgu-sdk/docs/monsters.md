@@ -100,6 +100,7 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 | --- | --- |
 | `open_attack` | 开启主通道 |
 | `open_attack_channel(AttackChannel, row, flags)` | 选择主或次通道，沿用 GU `7DC2C` 的 `a4 = 1` |
+| `open_sustained_attack_channel(channel, row)` | 按动作标记立即开启持续判定。GU `7DC2C` 的 `a4 = 0x802` 跳过 HDE 起始延迟，逐帧续期并保持命中序号。结束或中断时由调用方关闭通道 |
 | `open_attack_channel_scene_clock(AttackChannel, row, flags, elapsed)` | 用 `a4 = 5` 按场景帧倒计时，扣除已过去的帧数，独立于动作倍速 |
 | `set_attack_channel_hit(channel, power, reaction)` | 修改本机活动通道的威力和猎人受击反应，保留命中编号和计时，资源表不变 |
 | `extend_attack_channel(channel, frames)` | 为活动通道设置剩余时长下限，保留准备时间和命中编号。已关闭的通道保持关闭 |
@@ -141,6 +142,8 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ### 目标和感知
 
+- `primary_target_zone()` 调用 GU `979CC`，返回当前目标的地面区域号。`primary_hunter_actor()` 经 `C2EB4` 获取单一猎人目标的活体视图。目标不可解析时返回 `None`。
+- `shake_camera_at(preset, position)` 通过 GU `49EAC` 在指定世界坐标请求镜头震动。预设范围为 0 至 29，GU 按显示区域、距离和优先级处理。`shake_camera_in_area(preset, horizontal)` 用 `19148` 发送当前区域内无距离衰减的震动，支持 GU 允许无目标的预设，可附加水平分量。两个入口在没有场景或相机管理器时都跳过。
 - `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 只允许主控主动重定位。各端用 `set_motion_position` 应用已接受动作的位移或落点，用 `set_yaw` 写入根运动使用的朝向。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
 - `resume_emc()` 只在控制端标记动作完成并恢复解释器。中断后需要放弃宏续行的物种可调用 `resume_emc_at_state(state)`，显式指定要重新进入的主表槽。入口清除宏栈深度与等待时间，缺表或缺槽时沿用原生续行。
 - `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
@@ -167,7 +170,9 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 `MonsterWorldV1` 的扫掠扩展从 HDS 行与已加载的单形状 HTS 组创建 shell 接触体。调用 `spawn_world_shell_attack` 后，用现有世界攻击句柄逐次提交 `sweep_world_attack`，由上次与当前位置和半径形成世界空间胶囊。一次提交只参与下一轮 GU 扫描，原生命中序号随句柄保留。
 
-`world_attack_contact` 读取最近一轮的接触字节，`255` 表示提交后未命中，`None` 表示该轮未提交或未获得形状槽。按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[HDS 胶囊接口](../src/monster/world/sweep.rs)
+`world_attack_contact(id)` 同时支持 HDS 和 HDE 世界攻击。HDE 扫掠按轨迹顺序保留本轮第一个命中的接触字节，包括扫描后立即释放的中间段。返回 `255` 表示本轮已提交但没有命中。尚无扫描记录、未提交、已撤销或拥有者不匹配时返回 `None`。HDS 没有可用形状槽时也返回 `None`。
+
+按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[HDS 胶囊接口](../src/monster/world/sweep.rs)
 
 物种可通过 `MonsterEntity::directions` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 

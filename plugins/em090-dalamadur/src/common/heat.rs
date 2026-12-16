@@ -5,39 +5,41 @@
 //!   local `(500, 1300, -700)`, radius `1700 * scale`.
 //! - Deals `-1` HP every `22` frames (`11` with Heat Surge) via `Hunter::deal_environment_damage(1)`,
 //!   skipping hunters with GU heat immunity or Felyne Fur Coating (`food skill 24`).
-use crate::{
+use super::{
     effects::Effect,
-    port,
-    shared::{ENCOUNTER, dist_sq, transform_point},
+    encounter::{dist_sq, transform_point},
 };
-use mhgu_sdk::{hunter::Hunter, monster::context::MonsterContext, particle::Anchor, sync::Shared};
+use mhgu_sdk::{hunter::Hunter, monster::context::MonsterContext, particle::Anchor};
 
 const NORMAL_INTERVAL: f32 = 22.0;
 const SURGE_INTERVAL: f32 = 11.0;
 
-struct HeatState {
+pub(super) struct HeatState {
     tick_timer: f32,
     fx: Option<Effect>,
     bone: u16,
 }
 
-static HEAT: Shared<HeatState> = Shared::new(HeatState {
-    tick_timer: 0.0,
-    fx: None,
-    bone: 0,
-});
+impl HeatState {
+    pub(super) const EMPTY: Self = Self {
+        tick_timer: 0.0,
+        fx: None,
+        bone: 0,
+    };
+}
 
-pub fn reset() {
-    HEAT.with(|h| {
+pub fn reset(pair: &super::Pair) {
+    pair.heat.with(|h| {
         h.tick_timer = 0.0;
         h.fx = None;
     });
 }
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
-    let (enraged, dead) = ENCOUNTER.with(|e| (e.synced.enraged, e.is_dead()));
+    let pair = crate::pair(ctx);
+    let (enraged, dead) = pair.encounter.with(|e| (e.synced.enraged, e.is_dead()));
     if dead {
-        reset();
+        reset(pair);
         return;
     }
 
@@ -52,7 +54,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     };
 
     let Some(mode) = active_mode else {
-        reset();
+        reset(pair);
         return;
     };
 
@@ -62,7 +64,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
         (101, [500.0, 1300.0, -700.0], 1700.0)
     };
     let Some(mat) = ctx.character().joint_transform(logical_bone) else {
-        HEAT.with(|h| h.fx = None);
+        pair.heat.with(|h| h.fx = None);
         return;
     };
     let center = transform_point(&mat, local_center);
@@ -71,7 +73,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
 
     // MH4U 0x326C40 / 0x326A6C retain one generator while its mask is unchanged.
     let visible = ctx.in_active_area();
-    let needs_fx = HEAT.with(|h| {
+    let needs_fx = pair.heat.with(|h| {
         if !visible || h.bone != logical_bone {
             h.fx = None;
             h.bone = logical_bone;
@@ -80,9 +82,9 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     });
     if needs_fx && let Some(parent) = ctx.character().particle_parent() {
         let route = if mode == 0 {
-            port::FX_HEAT_ENRAGED
+            pair.assets.heat_fx[0]
         } else {
-            port::FX_HEAT_COILED
+            pair.assets.heat_fx[1]
         };
         let fx = Effect::spawn(
             ctx,
@@ -93,7 +95,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
                 offset: Some(local_center),
             },
         );
-        HEAT.with(|h| h.fx = fx);
+        pair.heat.with(|h| h.fx = fx);
     }
 
     // Apply environmental heat drain locally to the local quest hunter in the same area.
@@ -109,7 +111,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
 
     let hpos = hunter.character().position();
     if dist_sq(hpos, center) > radius * radius {
-        HEAT.with(|h| h.tick_timer = 0.0);
+        pair.heat.with(|h| h.tick_timer = 0.0);
         return;
     }
 
@@ -118,7 +120,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     } else {
         NORMAL_INTERVAL
     };
-    let should_tick = HEAT.with(|h| {
+    let should_tick = pair.heat.with(|h| {
         h.tick_timer += dt;
         if h.tick_timer >= interval {
             h.tick_timer -= interval;

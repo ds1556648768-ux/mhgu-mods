@@ -1,4 +1,4 @@
-"""Build the Dalamadur (em090_00 + em091_00) overlay from MH4U and MHGU data."""
+"""Build Dalamadur and Shah Dalamadur from MH4U and MHGU data."""
 
 import sys
 from pathlib import Path
@@ -19,7 +19,8 @@ TITLES = {
 
 
 if __name__ == "__main__":
-    # MH4U m10709/m10721 fix both halves at 100% against the same stage coordinates.
+    # MH4U m10709/m10721/m11030 fix both halves at 100% against the same stage coordinates.
     package_monster(
-        ROOT, TITLES, map_id=60, spawn=(0.0, 0.0, 0.0), client="公会会长", fixed_size_percent=100
+        ROOT, TITLES, map_id=60, spawn=(0.0, 0.0, 0.0), client="公会会长",
+        fixed_size_percent=100, parties=(("body", "tail"), ("shah", "shah_tail")),
     )

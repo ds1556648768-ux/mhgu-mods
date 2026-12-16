@@ -5,7 +5,7 @@ mod commands;
 mod companion;
 mod native;
 mod source;
-pub use attacks::WorldAttack;
+pub use attacks::{WorldAttack, WorldCapsule};
 pub use commands::{ActionLink, ActionMarker, Destination, single_area};
 pub use mh4u_resource::emc::EmcFile;
 pub use mh4u_resource::etd::AttackRow;
@@ -19,6 +19,7 @@ pub struct Extensions {
     /// Map this entity's MH4U EMD conditions to GU reward groups.
     pub break_rewards: &'static [(u8, BreakReward)],
     pub world_attacks: Vec<WorldAttack>,
+    pub world_capsules: Vec<WorldCapsule>,
     pub effect_routes: &'static [EffectRoute],
     /// Fixed MH4U surface for encounters on a single terrain (C09908).
     /// Unset preserves the GU proof's surface selector.
@@ -405,7 +406,12 @@ fn build_entity_arc(
         etd.shape_groups
             .resize_with(usize::from(last) + 1, Vec::new);
     }
-    let world_rows = attacks::append(&mut etd, &inputs.extensions.world_attacks)?;
+    let world_rows = attacks::append(
+        &mut etd.attacks,
+        &mut etd.shape_groups,
+        &inputs.extensions.world_attacks,
+        &inputs.extensions.world_capsules,
+    )?;
     let emd = EmdFile::parse(
         &m4_arc::find_asset(em_data_arc, etd_path_4u, mh4u_resource::etd::EMD_KIND)
             .with_context(|| format!("missing EMD {etd_path_4u}"))?

@@ -37,8 +37,29 @@ pub(super) fn write(
         writeln!(out, "    ],")?;
     }
     writeln!(out, "];")?;
+    // All actors implement the same MEF event layout. A pair can play events
+    // through one handler and still choose an independent particle bank.
+    if role == "body" {
+        // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode)`.
+        writeln!(out, "#[derive(Clone, Copy)]")?;
+        writeln!(out, "pub struct MefSpan {{")?;
+        writeln!(out, "    pub clip: u16,")?;
+        writeln!(out, "    pub start: u16,")?;
+        writeln!(out, "    pub end: u16,")?;
+        writeln!(out, "    pub route: u16,")?;
+        writeln!(out, "    pub bone: i16,")?;
+        writeln!(out, "    pub offset: [f32; 3],")?;
+        writeln!(out, "    pub follow: bool,")?;
+        writeln!(out, "    pub angles: [u16; 3],")?;
+        writeln!(out, "    pub gate: u8,")?;
+        writeln!(out, "    pub mode: u8,")?;
+        writeln!(out, "}}")?;
+    }
     if role != "body" {
         writeln!(out, "pub mod entity_{role} {{ use super::CStr;")?;
+        if effects.route_count > 0 {
+            writeln!(out, "pub use super::MefSpan;")?;
+        }
     }
     writeln!(
         out,
@@ -259,20 +280,6 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
         writeln!(out, "pub const FX_{ident}: usize = {route_idx};")?;
     }
 
-    // Compact MEF animation trigger table `(clip_id, start, end, route, logical_bone, gate, mode)`.
-    writeln!(out, "#[derive(Clone, Copy)]")?;
-    writeln!(out, "pub struct MefSpan {{")?;
-    writeln!(out, "    pub clip: u16,")?;
-    writeln!(out, "    pub start: u16,")?;
-    writeln!(out, "    pub end: u16,")?;
-    writeln!(out, "    pub route: u16,")?;
-    writeln!(out, "    pub bone: i16,")?;
-    writeln!(out, "    pub offset: [f32; 3],")?;
-    writeln!(out, "    pub follow: bool,")?;
-    writeln!(out, "    pub angles: [u16; 3],")?;
-    writeln!(out, "    pub gate: u8,")?;
-    writeln!(out, "    pub mode: u8,")?;
-    writeln!(out, "}}")?;
     writeln!(out, "pub const MEF_SPANS: &[MefSpan] = &[")?;
     for sp in &effects.spans {
         let Some(def) = effects.mef_defs.get(&sp.mef_key) else {

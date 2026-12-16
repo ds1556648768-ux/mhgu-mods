@@ -1,0 +1,20 @@
+{
+  "body": {
+    "count": 4,
+    "items": [
+      {"item": 41383, "quantity": 1, "weight": 46},
+      {"item": 41377, "quantity": 1, "weight": 30},
+      {"item": 40685, "quantity": 1, "weight": 16},
+      {"item": 40686, "quantity": 1, "weight": 5},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ]
+  },
+  "tail": {
+    "count": 1,
+    "items": [
+      {"item": 41384, "quantity": 1, "weight": 75},
+      {"item": 41378, "quantity": 1, "weight": 22},
+      {"item": 41376, "quantity": 1, "weight": 3}
+    ]
+  }
+}

@@ -4,12 +4,10 @@
 //! shared HP pool & lethal permission (`773174` / `8A1FD0`), rage accumulation (`ETD+0x200`),
 //! and cross-entity action synchronization (`P+0` / `0xFF5CD8`). The network module
 //! owns both CommonLarge codecs and their controller handoff state.
-use crate::{body, heat, hyperbeam, meteors, mining, network, port, surfaces, tail};
+use super::{body, heat, hyperbeam, meteors, mining, network, surfaces, tail};
 use mhgu_sdk::{
     monster::{ActionDecision, ActionId, TransitionMode, context::MonsterContext},
-    sound::Bank,
     stage,
-    sync::Shared,
 };
 
 pub const ARENA_AREA: u8 = 1;
@@ -18,9 +16,6 @@ pub const RAGE_DURATION_FRAMES: f32 = 4200.0;
 pub const RAGE_ATTACK_MUL: f32 = 1.3;
 pub const RAGE_HP_MULTIPLIERS: [f32; 10] = [1.0, 3.0, 3.0, 2.0, 2.0, 3.5, 3.5, 5.0, 3.0, 5.0];
 pub const SYNC_WAIT: f32 = 1800.0;
-
-pub static SOUND_BODY: Bank = Bank::new(port::SOUND_BODY);
-pub static SOUND_TAIL: Bank = Bank::new(port::SOUND_TAIL);
 
 /// Directed stance transition target (`2:0..5`).
 #[derive(Clone, Copy, PartialEq)]
@@ -86,7 +81,7 @@ pub struct Encounter {
     pub area: u8,
     pub pending_body_dmg: u32,
     pub pending_tail_dmg: u32,
-    pub min_hp_ratio: f32,
+    action_hp_floor: u32,
     pub stance_timer: f32,
     pub body_action: ActionId,
     pub body_action_timer: f32,
@@ -107,7 +102,7 @@ impl Encounter {
             area: ARENA_AREA,
             pending_body_dmg: 0,
             pending_tail_dmg: 0,
-            min_hp_ratio: 0.0,
+            action_hp_floor: 0,
             stance_timer: 0.0,
             body_action: ActionId::new(0, 0),
             body_action_timer: 0.0,
@@ -199,7 +194,11 @@ impl Encounter {
     /// Exact MH4U `0x7731A4`: query Speartip Crag destructibles `k03/k02/k01` (`id = 3, 2, 1`)
     /// directly from GU's native `sStage` broken state.
     pub fn stage_progress(&self) -> i32 {
-        let area = if self.area != 0 { self.area } else { ARENA_AREA };
+        let area = if self.area != 0 {
+            self.area
+        } else {
+            ARENA_AREA
+        };
         if stage::koware_is_broken(area, 3) {
             3
         } else if stage::koware_is_broken(area, 2) {
@@ -248,24 +247,38 @@ impl Encounter {
         self.stance_timer >= limit
     }
 
-    /// Apply damage from either body or tail into the shared HP pool, respecting
-    /// phase HP floors (`min_hp_ratio`) and the stance-2 / stage-3 lethal gate.
+    /// 773F34 -> 774658 writes S+1016 on both halves. Only selected
+    /// actions entered *below* 17% hold the current HP ratio. Crossing the
+    /// threshold during the action must still allow EMC bucket 6.
+    pub fn begin_body_action(&mut self, action: ActionId) {
+        self.body_action = action;
+        self.body_action_timer = 0.;
+        let protected = match (action.group, action.slot) {
+            (1, 0 | 3 | 6 | 9 | 53 | 63 | 71 | 74..=78 | 84) | (2, 3) | (7, 70..=74) => true,
+            (10, _) => self.synced.stance == 0,
+            _ => false,
+        };
+        let ratio = self.hp_ratio();
+        self.action_hp_floor = if protected && ratio < 0.17 {
+            // 920104 passes the truncated product to 687254.
+            (self.synced.max_hp as f32 * ratio) as u32
+        } else {
+            0
+        };
+    }
+
+    /// Apply damage from either body or tail into the shared HP pool.
     pub fn apply_shared_damage(&mut self, amount: i32) -> u32 {
         if amount <= 0 || !self.synced.hp_initialized || self.synced.max_hp == 0 {
             return self.synced.shared_hp;
         }
         let dmg = amount as u32;
-        let floor_by_ratio = if self.min_hp_ratio > 0.0 {
-            ((self.synced.max_hp as f32) * self.min_hp_ratio) as u32
-        } else {
-            0
-        };
-        let min_hp = if self.lethal_permitted() {
-            floor_by_ratio
-        } else {
-            floor_by_ratio.max(1)
-        };
-        let next = self.synced.shared_hp.saturating_sub(dmg).max(min_hp);
+        let min_hp = self
+            .action_hp_floor
+            .max(u32::from(!self.lethal_permitted()));
+        // A late snapshot or controller change must never turn damage into healing.
+        let hp = self.synced.shared_hp;
+        let next = hp.saturating_sub(dmg).max(min_hp.min(hp));
         if next != self.synced.shared_hp {
             self.synced.shared_hp = next;
             self.stream.body_dirty = true;
@@ -357,13 +370,11 @@ impl Encounter {
     }
 }
 
-pub static ENCOUNTER: Shared<Encounter> = Shared::new(Encounter::empty());
-
 /// Game-thread destroy observer subscribed to `mhgu::MonsterDestroyV1` (`0xC9D98`).
 /// Releases every dynamic collision surface, mining node, meteor node, and encounter handle
 /// on quest exit, abandon, cart, or despawn.
-pub extern "C" fn on_actor_destroyed(actor: u32) {
-    let (was_body, was_tail, both_gone) = ENCOUNTER.with(|e| {
+pub(crate) fn on_actor_destroyed(pair: &super::Pair, actor: u32) {
+    let (was_body, was_tail, both_gone) = pair.encounter.with(|e| {
         let is_body = e.body_actor != 0 && e.body_actor == actor;
         let is_tail = e.tail_actor != 0 && e.tail_actor == actor;
         if is_body {
@@ -384,28 +395,30 @@ pub extern "C" fn on_actor_destroyed(actor: u32) {
         (is_body, is_tail, gone)
     });
     if was_body {
-        let rear = ENCOUNTER.with(|e| e.tail_actor);
-        if rear != 0 && let Some(mut child) = unsafe { MonsterContext::from_raw(rear) } {
+        let rear = pair.encounter.with(|e| e.tail_actor);
+        if rear != 0
+            && let Some(mut child) = unsafe { MonsterContext::from_raw(rear) }
+        {
             child.release_joint_parent(actor);
         }
-        hyperbeam::reset_state();
-        meteors::teardown_without_actor();
-        mining::teardown();
-        surfaces::teardown_body();
-        body::reset_state();
-        heat::reset();
+        hyperbeam::reset_state(pair);
+        meteors::teardown_without_actor(pair);
+        mining::teardown(pair);
+        surfaces::teardown_body(pair);
+        body::reset_state(pair);
+        heat::reset(pair);
     }
     if was_tail {
-        surfaces::teardown_tail();
-        tail::reset_state();
+        surfaces::teardown_tail(pair);
+        tail::reset_state(pair);
     }
     if both_gone {
-        heat::reset();
+        heat::reset(pair);
     }
 }
 
-pub(super) fn body_is_locally_owned() -> bool {
-    let body_actor = ENCOUNTER.with(|e| e.body_actor);
+pub(super) fn body_is_locally_owned(pair: &super::Pair) -> bool {
+    let body_actor = pair.encounter.with(|e| e.body_actor);
     body_actor != 0
         && unsafe { MonsterContext::from_raw(body_actor) }.is_some_and(|ctx| ctx.locally_owned())
 }
@@ -413,11 +426,12 @@ pub(super) fn body_is_locally_owned() -> bool {
 /// 76154 has not committed the transition yet. Only gate lethal actions
 /// here. Damage settlement and HP mirroring run independently of requests.
 pub unsafe extern "C" fn on_action_request(
-    _ctx: &mut MonsterContext<'_>,
+    ctx: &mut MonsterContext<'_>,
     requested: ActionId,
     _mode: TransitionMode,
 ) -> ActionDecision {
-    if requested.group == 11 && !ENCOUNTER.with(|e| e.lethal_permitted()) {
+    let pair = crate::pair(ctx);
+    if requested.group == 11 && !pair.encounter.with(|e| e.lethal_permitted()) {
         ActionDecision::Block
     } else {
         ActionDecision::Native
@@ -426,14 +440,19 @@ pub unsafe extern "C" fn on_action_request(
 
 /// Shared `DamageQueuedFn` bound to both `em090_00` and `em091_00`.
 pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
+    let pair = crate::pair(ctx);
     if amount <= 0 {
         return;
     }
-    let is_body = ctx.kind() == port::SPECIES_BODY;
-    let body_local = is_body || body_is_locally_owned();
-    let tail_ctrl = if is_body { None } else { ctx.network_controller() };
+    let is_body = ctx.kind() == pair.assets.body;
+    let body_local = is_body || body_is_locally_owned(pair);
+    let tail_ctrl = if is_body {
+        None
+    } else {
+        ctx.network_controller()
+    };
     let (hp, max) = ctx.health();
-    let buffered_hp = ENCOUNTER.with(|e| {
+    let buffered_hp = pair.encounter.with(|e| {
         if !is_body {
             e.note_tail_ownership(true, tail_ctrl);
         }
@@ -478,7 +497,8 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
 
 /// Attack rate bonus when enraged (`1.3x`, matching MH4U `ETD+0x200`).
 pub extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
-    if ENCOUNTER.with(|e| e.synced.enraged) {
+    let pair = crate::pair(ctx);
+    if pair.encounter.with(|e| e.synced.enraged) {
         ctx.attack_rate() * (RAGE_ATTACK_MUL - 1.0)
     } else {
         0.0
@@ -487,10 +507,15 @@ pub extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
 
 /// Mirror shared HP and rage. Each actor owns its GU part and reward tables.
 pub fn sync_actor_hp_and_rage(ctx: &mut MonsterContext<'_>, is_body: bool) {
+    let pair = crate::pair(ctx);
     let (cur_hp, cur_max) = ctx.health();
     let is_local = ctx.locally_owned();
-    let tail_ctrl = if is_body { None } else { ctx.network_controller() };
-    let (hp_ready, shared_hp, enraged) = ENCOUNTER.with(|e| {
+    let tail_ctrl = if is_body {
+        None
+    } else {
+        ctx.network_controller()
+    };
+    let (hp_ready, shared_hp, enraged) = pair.encounter.with(|e| {
         if !is_body {
             e.note_tail_ownership(is_local, tail_ctrl);
         }

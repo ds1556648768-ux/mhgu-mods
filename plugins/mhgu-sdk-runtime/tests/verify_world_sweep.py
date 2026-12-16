@@ -142,7 +142,7 @@ def verify(elf):
     g.stub(0x887648, lambda *_: 0)
     g.stub(0x13EFDC4, lambda dst, n, *_: g.cpu.mem_write(dst, bytes(n)) or dst)
     # 168BE8 asks the owner for its type before binding the contact area.
-    methods, get_type, descriptor = g.alloc(24), g.alloc(4), g.alloc(20)
+    methods, get_type, descriptor = g.alloc(2048), g.alloc(4), g.alloc(20)
     g.put(owner, methods)
     g.put(methods + 20, get_type)
     g.put(descriptor + 4, g.get(0x1898674))
@@ -158,6 +158,51 @@ def verify(elf):
         return g.get(manager + 8224)
 
     assert not collect_head()
+    create = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1"))
+    move = g.get(find_service(g, b"mhgu::MonsterWorldAttack::HdeSweep", b"MWH2"))
+    for off in (148, 152, 360, 432, 436, 440, 520, 528, 548, 624, 1704):
+        g.put(methods + off, noop)
+    write(cfg, "<32s", bytes(32))
+    write(cfg, "<HHHB", 0, 24, 40, 2)
+    write(shape, "<3H6xf", 0xffff, 0xffff, 0, 20.)
+    arg = g.alloc(32)
+    write(arg, "<HH3ffffI", 0, 0, -260., 0., 180., 1., 0., 0., 0)
+    shot = g.run(create, owner, arg)
+    assert shot and g.run(contact, owner, shot) == 0xffffffff
+    for x, z in [(-260., 0.), (260., 0.), (260., 180.)]:
+        write(arg, "<3f", x, 0., z)
+        assert g.run(move, owner, shot, arg)
+    first = collect_head()
+    middle = g.get(first + 44)
+    last = g.get(middle + 44)
+    assert last and not g.get(last + 44)
+    assert g.half(first + 52) == g.half(middle + 52) == g.half(last + 52)
+    # The first and last legs miss. The middle leg alone intersects
+    # the hunter at the bend, and must survive segment cleanup as a result.
+    g.put(manager + 10288, 0)
+    for leg in (first, middle, last):
+        write(leg + 6, "<B", 255)  # 16919C reset omitted by the collect fixture
+        assert g.run(g.hooks[0x1696FC], leg) == 1
+    # The preceding HDS scan marked this hunter already hit. Reset its
+    # per-pass flag and history, as 17260C normally does.
+    write(target + 12768, "<164s", bytes(164))
+    scan(used=3, reset_list=False)
+    assert [byte(leg + 6) for leg in (first, middle, last)] == [255, 2, 255]
+    assert g.run(contact, owner, shot) == 2
+    assert g.run(contact, target, shot) == 0xffffffff
+    assert collect_head() == last and not g.get(last + 44)
+    g.put(manager + 10288, 0)
+    write(last + 6, "<B", 255)
+    assert g.run(g.hooks[0x1696FC], last) == 1
+    write(target + 12768, "<164s", bytes(164))
+    scan(used=1, reset_list=False)
+    assert g.run(contact, owner, shot) == 255
+    g.run(cancel, owner, shot)
+    assert g.run(contact, owner, shot) == 0xffffffff
+    assert not collect_head()
+    print("SDK only: HDE contact on a middle segment, subsequent miss and cancellation OK")
+    write(cfg, "<HHH", 2, 24, 40)
+    write(shape, "<H", 0)
     g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
     handle = g.run(tracked, owner, 0)
     native = collect_head()
