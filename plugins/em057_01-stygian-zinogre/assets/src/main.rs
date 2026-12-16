@@ -1,11 +1,33 @@
 //! Specialize the shared em048 commands and shell contacts for the 4U subspecies.
 use anyhow::Result;
 use mh4u_monster_port::{
-    AttackRow, BodyCarve, BreakReward, CarveGeometry, EffectRoute, Extensions, WorldAttack,
-    single_area,
+    AttackRow, BodyCarve, BreakReward, CarveGeometry, EffectRoute, Extensions, JointPose,
+    WorldAttack, single_area,
 };
 
 mod commands;
+
+const fn route(name: &'static str, efl: &'static str, mask: u32) -> EffectRoute {
+    EffectRoute {
+        name,
+        efl,
+        mask,
+        scale: [1.; 3],
+    }
+}
+
+const ROUTES: &[EffectRoute] = &[
+    // 322F18: bank 58 slot 9 follows joint 2 across motions.
+    route("back_low", "em049_000", 2),
+    route("back_mid", "em049_000", 4),
+    route("back_full", "em049_000", 1),
+    route("paw", "em049_003", 1),
+    route("charged_paw", "em049_003", 2),
+    // C89184 / C892F0: bank 58 slots 20 and 22.
+    route("dracophage", "em049_015", 1),
+    route("bug_impact", "em049_017", 1),
+    route("bug_fade", "em049_017", 2),
+];
 
 fn main() -> Result<()> {
     mh4u_monster_port::run(Extensions {
@@ -32,14 +54,18 @@ fn main() -> Result<()> {
         native_queries: commands::QUERIES,
         // All three Sanctuary quests share ordinary dry ground (C09908).
         effect_surface: Some(0),
-        // 10308A8 selects bank 58 slot 20, layer mask 1, for all five
-        // uShell046 trajectories. EF895C resolves that slot to em049_015.
-        effect_routes: &[EffectRoute {
-            name: "dracophage",
-            efl: "em049_015",
-            mask: 1,
-            scale: [1.; 3],
-        }],
+        // Use the current stage's PEC for dust, including mixed lightning impacts.
+        stage_dust_color: true,
+        // Same additive blend as GU em057_00's dorsal sheets.
+        additive_glow: &["em049_03_BM"],
+        // 859004 normally supplies the lateral claws after LMT sampling.
+        // 527 has their authored stance, including the mirrored left side.
+        joint_pose: Some(JointPose {
+            reference: 527,
+            clips: &[2, 528, 529, 530, 531, 532],
+            joints: &[41, 42, 51, 52],
+        }),
+        effect_routes: ROUTES,
         // uShell046::init (C89184), 10307E0. All five trajectories share
         // damage parameters. The projectile owns the radius and lifetime.
         world_attacks: vec![

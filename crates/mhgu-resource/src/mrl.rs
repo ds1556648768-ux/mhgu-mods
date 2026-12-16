@@ -177,6 +177,7 @@ pub struct NormalMappedSkin {
 
 /// Textured MaterialConstant with vertex colour and continuous opacity.
 pub struct UnlitSkin {
+    pub uv_anim: StageUvAnim,
     pub color: [f32; 4],
     pub double_sided: bool,
     pub depth_bias: u8,
@@ -392,6 +393,14 @@ pub fn encode_skin_with_maps(
             };
             ensure!(idx < paths.len(), "invalid map for {}", m.name);
             out.patch(pos + off, (idx + 1).try_into()?);
+        }
+        if let Some(layer) = overlay
+            && let Some(track) = encode_uv_anim_block(layer.uv_anim)?
+        {
+            out.align(16);
+            out.patch(row + 48, track.len().try_into()?);
+            out.patch(row + 56, out.len().try_into()?);
+            out.extend(track);
         }
     }
     Ok(out)

@@ -52,6 +52,8 @@ python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
 
 ## 验证
 
+在任务列表和锁定目标处检查蛇帝龙图标。头部左边不应混入相邻图标，后半身应保留完整尾尖。
+
 ```sh
 .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py
 .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py --shah

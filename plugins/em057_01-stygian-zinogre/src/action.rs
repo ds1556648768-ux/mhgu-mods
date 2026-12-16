@@ -41,6 +41,7 @@ pub struct Player {
     movement: movement::Movement,
     control: reaction::Control,
     fx: effects::Motion,
+    back_bugs: effects::BackBugs,
     swarm: Swarm,
     back: body::Back,
 }
@@ -329,6 +330,7 @@ impl Player {
         };
         let closed = matches!(self.clip, 778 | 779 | 789) || id.group == 11;
         body::draw(ctx, coat, closed);
+        self.back_bugs.update(ctx, charge);
         self.back.update(ctx, id, self.clip);
         outcome
     }

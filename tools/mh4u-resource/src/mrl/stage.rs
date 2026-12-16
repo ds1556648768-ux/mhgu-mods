@@ -52,6 +52,22 @@ fn specular_mask<'a>(meshes: impl Iterator<Item = &'a ModMesh>, mode: u32) -> Re
 }
 
 impl MrlMaterial {
+    /// GU model UVs use 1-V, so a vertical scroll also changes sign.
+    pub fn uv_animation(&self) -> StageUvAnim {
+        self
+            .uv_scroll
+            .and_then(|scroll| {
+                let du = (scroll.end_uv[0] - scroll.start_uv[0]).round() as i32;
+                let dv = (scroll.start_uv[1] - scroll.end_uv[1]).round() as i32;
+                (scroll.duration > 0 && (du != 0 || dv != 0)).then_some(StageUvAnim::Scroll {
+                    duration: scroll.duration,
+                    delta_u: du,
+                    delta_v: dv,
+                })
+            })
+            .unwrap_or_default()
+    }
+
     /// Supply only the draws that reference this material in the source MOD.
     pub fn stage_surface<'a>(
         &self,
@@ -81,18 +97,7 @@ impl MrlMaterial {
             0xec..=0xf8 => (true, slot - (RS_MESH_CN & 0xfff)),
             _ => bail!("unsupported stage rasterizer {:#x}", self.raster_state),
         };
-        let uv_anim = self
-            .uv_scroll
-            .and_then(|scroll| {
-                let du = (scroll.end_uv[0] - scroll.start_uv[0]).round() as i32;
-                let dv = (scroll.start_uv[1] - scroll.end_uv[1]).round() as i32;
-                (scroll.duration > 0 && (du != 0 || dv != 0)).then_some(StageUvAnim::Scroll {
-                    duration: scroll.duration,
-                    delta_u: du,
-                    delta_v: dv,
-                })
-            })
-            .unwrap_or_default();
+        let uv_anim = self.uv_animation();
         let material = |unlit| StageMaterial {
             name: name.into(),
             albedo,

@@ -1,4 +1,4 @@
-//! Relative companion motion. GU supplies the parent transform at runtime.
+//! Motion tracks shared by model attachment checks and static pose transfers.
 use anyhow::{Context, Result, ensure};
 
 const TRACK_BYTES: usize = 36;
@@ -18,6 +18,34 @@ fn tracks(bytes: &[u8], clip: usize) -> Result<&[u8]> {
     bytes
         .get(start..start + count * TRACK_BYTES)
         .context("truncated LMT tracks")
+}
+
+/// Copy only constant local quaternion values, leaving translations,
+/// timing, event groups and all animated tracks untouched.
+pub(super) fn copy_static_rotations(
+    src: &[u8],
+    source: u8,
+    dst: &mut [u8],
+    target: u8,
+    joints: &[u8],
+) -> Result<()> {
+    fn rotation(bytes: &[u8], slot: u8, joint: u8) -> Result<usize> {
+        let count = u16::from_le_bytes(bytes.get(6..8).context("short LMT")?.try_into()?);
+        ensure!(u16::from(slot) < count, "missing clip {slot}");
+        let clip = word(bytes, 8 + 4 * usize::from(slot))?;
+        ensure!(clip != 0, "empty clip {slot}");
+        let index = tracks(bytes, clip)?
+            .chunks_exact(TRACK_BYTES)
+            .position(|t| t[0] == 2 && t[1] == 0 && t[3] == joint && t[8..12] == [0; 4])
+            .with_context(|| format!("clip {slot} lacks a constant rotation for joint {joint}"))?;
+        Ok(word(bytes, clip)? + index * TRACK_BYTES + 16)
+    }
+    for &joint in joints {
+        let from = rotation(src, source, joint)?;
+        let to = rotation(dst, target, joint)?;
+        dst[to..to + 16].copy_from_slice(&src[from..from + 16]);
+    }
+    Ok(())
 }
 
 /// Shared MODs store the attachment as the physical parent of the

@@ -132,6 +132,7 @@ fn unlit_layer(mat: &MrlMaterial) -> Option<gu_mrl::UnlitSkin> {
         (mat.raster_state & 0xfff).checked_sub(RS_MESH & 0xfff)?
     };
     (bias <= 12).then_some(gu_mrl::UnlitSkin {
+        uv_anim: mat.uv_animation(),
         color,
         double_sided,
         depth_bias: bias as u8,
@@ -250,6 +251,7 @@ pub(super) fn convert_skinned_body(
     let mut blends = BTreeMap::new();
     let mut sort_keys = BTreeMap::new();
     let mut vertex_alpha = Vec::new();
+    let mut glow = Vec::new();
     for (mi, name) in mod_file.material_names.iter().enumerate() {
         let mat = mrl_file
             .find_by_name(name)
@@ -301,9 +303,15 @@ pub(super) fn convert_skinned_body(
             // The GU sphere variant reads its mask from the BM alpha channel.
             maps.specular.insert(mi as u32, albedo);
         }
+        let additive = inputs
+            .extensions
+            .additive_glow
+            .contains(&src.rsplit('\\').next().unwrap());
+        glow.push(additive);
         let blend = match mat.blend_state {
             BS_SOLID => None,
             0xc406_40b7 => Some(SkinBlend::MonsterOverlay),
+            BS_BLEND_ALPHA if additive => Some(SkinBlend::AddAlpha),
             BS_ADD_ALPHA => Some(SkinBlend::AddAlpha),
             BS_BLEND_ALPHA => Some(SkinBlend::Alpha),
             other => anyhow::bail!("unsupported body blend {other:#x} in {name}"),
@@ -372,7 +380,12 @@ pub(super) fn convert_skinned_body(
                 i,
                 mesh.vertices
                     .iter()
-                    .map(|v| [127, 127, 127, if alpha { v.color[3] } else { 255 }])
+                    .map(|v| {
+                        let opacity = if alpha { v.color[3] } else { 255 };
+                        // Fade the light itself to zero at the outer edge.
+                        let light = if glow[id as usize] { opacity >> 1 } else { 127 };
+                        [light, light, light, opacity]
+                    })
                     .collect(),
             );
         }

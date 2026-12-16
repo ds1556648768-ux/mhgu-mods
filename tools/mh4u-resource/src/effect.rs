@@ -114,6 +114,49 @@ pub fn efl_4u_to_gu(
     Ok((out, deps))
 }
 
+/// GU applies PEC to a whole unit. If dry dust shares an EFL with an
+/// elemental layer, give its dry bit a separate GU selector. 4U C08060
+/// uses only bits 0..6. Retain every generator, its layer and other surfaces.
+pub const DRY_DUST: u32 = 1 << 7;
+
+#[derive(Default)]
+pub struct DustLayers {
+    pub dust: u32,
+    pub other: u32,
+}
+
+pub fn separate_dry_dust(efl: &mut [u8]) -> Result<DustLayers> {
+    let mut layers = DustLayers::default();
+    let mut surfaces = BTreeSet::new();
+    for i in 0..usize::from(u16_le(efl, 16)?) {
+        let generator = (u32_le(efl, 48 + i * 16)? >> 8) as usize;
+        if generator == 0 {
+            continue;
+        }
+        let mask = u32_le(efl, 48 + generator)?;
+        let at = 48 + generator + 4;
+        let terrain = u32_le(efl, at)?;
+        if terrain == 0x22 {
+            layers.dust |= mask;
+        } else if terrain & 3 != 0 {
+            layers.other |= mask;
+        }
+        surfaces.insert(at);
+    }
+    if layers.dust != 0 && layers.other != 0 {
+        for at in surfaces {
+            let terrain = u32_le(efl, at)?;
+            let separated = if terrain == 0x22 {
+                (terrain & !2) | DRY_DUST
+            } else {
+                terrain & !DRY_DUST
+            };
+            efl[at..at + 4].copy_from_slice(&separated.to_le_bytes());
+        }
+    }
+    Ok(layers)
+}
+
 /// Convert MH4U `EAN 0x20100924` to GU `EAN 0x20120224` (preserving table body when layout matches).
 pub fn ean_4u_to_gu(data: &[u8]) -> Result<Vec<u8>> {
     ensure!(
@@ -315,6 +358,7 @@ pub struct PelEntry {
     pub scale: [f32; 3],
     pub generator_mask: u32,
     pub surface_mask: u32,
+    pub stage_color: bool,
 }
 
 /// Keep GU's opacity, lifetime, visibility masks and animation defaults.
@@ -386,6 +430,15 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
         params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
         params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
         params[76..80].copy_from_slice(&entry.surface_mask.to_le_bytes());
+        if entry.stage_color {
+            // GU 414EC loads the map PEC into slot 7. 3214F0 reads its
+            // ground row, then mode 2 multiplies the original RGBA (C48274).
+            params[86] = 0;
+            params[100..104].copy_from_slice(&[7, 0, 0, 0]);
+            params[112] = 1;
+            params[113] = 2;
+            params[115] = 1;
+        }
         out.extend_from_slice(&params);
     }
     out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0

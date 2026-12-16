@@ -65,8 +65,14 @@ const PATHS: [Path;26] = [
 enum Aim {
     Fixed,
     AtBend,
-    OnRelease,
+    PastHunter,
     Delayed,
+}
+
+// C8A754 saves the targeted hunter, not the monster's cached aim point.
+// Keep only the roster slot between callbacks and revalidate it at the bend.
+fn hunter_position(ctx: &MonsterContext<'_>, slot: u8) -> Option<Point> {
+    ctx.hunters_in_area()[usize::from(slot)].filter(|p| p.iter().all(|v| v.is_finite()))
 }
 
 fn elevated([x, y, z]: Point) -> Point {
@@ -141,6 +147,7 @@ struct Flight {
     drift: Option<Drift>,
     path: Path,
     aim: Aim,
+    hunter: Option<u8>,
     pos: Point,
     velocity: Point,
     normal: Point,
@@ -150,14 +157,8 @@ struct Flight {
 }
 
 impl Flight {
-    fn new(
-        row: usize,
-        seed: u16,
-        aim: Aim,
-        origin: Point,
-        yaw: Angle,
-        target: Option<Point>,
-    ) -> Self {
+    fn new(ctx: &MonsterContext<'_>, row: usize, aim: Aim, yaw: Angle) -> Self {
+        let origin = ctx.simulation_position();
         let mut path = PATHS[row];
         if aim == Aim::Delayed {
             // 855FE4 raises point 2 and clears parameter +60 on both rows.
@@ -167,16 +168,27 @@ impl Flight {
         path.start = world_offset(origin, yaw, path.start);
         path.bend = world_offset(origin, yaw, path.bend);
         path.end = world_offset(origin, yaw, path.end);
-        if matches!(aim, Aim::OnRelease | Aim::Delayed)
-            && let Some(goal) = target
-        {
-            path.end = elevated(goal);
-        }
+        let hunter = match aim {
+            Aim::Fixed => None,
+            Aim::Delayed => {
+                if let Some(goal) = ctx
+                    .primary_hunter()
+                    .and_then(|slot| hunter_position(ctx, slot))
+                {
+                    path.end = elevated(goal);
+                }
+                None
+            }
+            Aim::AtBend | Aim::PastHunter => ctx
+                .primary_hunter()
+                .filter(|&slot| hunter_position(ctx, slot).is_some()),
+        };
         let travel = length(difference(path.bend, path.start)) / path.speed[0];
         Self {
-            drift: (aim == Aim::Fixed).then(|| Drift::new(row, seed)),
+            drift: (aim == Aim::Fixed).then(|| Drift::new(row, ctx.action_seed())),
             path,
             aim,
+            hunter,
             pos: path.start,
             velocity: [0.; 3],
             normal: [0.; 3],
@@ -198,11 +210,20 @@ impl Flight {
         ]
     }
 
-    fn turn(&mut self, target: Option<Point>) {
-        if self.aim == Aim::AtBend
-            && let Some(goal) = target
-        {
+    fn turn(&mut self, ctx: &MonsterContext<'_>) {
+        if let Some(goal) = self.hunter.and_then(|slot| hunter_position(ctx, slot)) {
             self.path.end = elevated(goal);
+        }
+        // C892F0 type 3 extends the goal along the monster-to-target
+        // direction. The projectile still approaches from its own bend.
+        if self.aim == Aim::PastHunter {
+            let dir = difference(self.path.end, ctx.simulation_position());
+            let distance = length(dir);
+            if distance >= f32::EPSILON {
+                for (end, axis) in self.path.end.iter_mut().zip(dir) {
+                    *end += axis / distance * 600.;
+                }
+            }
         }
         let [x, _, z] = difference(self.path.end, self.path.bend);
         let radial = libm::sqrtf(x * x + z * z).max(0.001);
@@ -214,7 +235,7 @@ impl Flight {
 
     // Consume at most one source tick or one segment. Never sweep across a
     // turn in one capsule, even when GU supplies multiple frames at once.
-    fn step(&mut self, dt: f32, target: Option<Point>) -> f32 {
+    fn step(&mut self, dt: f32, ctx: &MonsterContext<'_>) -> f32 {
         let dt = dt.min(2.);
         if self.stage == 3 {
             for i in 0..3 {
@@ -238,13 +259,13 @@ impl Flight {
                         self.travel = 30.;
                         self.time = 0.;
                     } else {
-                        self.turn(target);
+                        self.turn(ctx);
                     }
                 }
             }
             1 => {
                 if u >= 1. {
-                    self.turn(target);
+                    self.turn(ctx);
                 }
             }
             _ => {
@@ -288,14 +309,7 @@ pub struct Swarm {
 
 impl Swarm {
     fn emit(&mut self, ctx: &mut MonsterContext<'_>, row: usize, aim: Aim, yaw: Angle) {
-        let flight = Flight::new(
-            row,
-            ctx.action_seed(),
-            aim,
-            ctx.simulation_position(),
-            yaw,
-            ctx.primary_target_position(),
-        );
+        let flight = Flight::new(ctx, row, aim, yaw);
         let Some(id) = ctx.spawn_world_attack(&WorldAttack {
             row: port::HDE_DRACOPHAGE,
             yaw: yaw.units(),
@@ -359,25 +373,23 @@ impl Swarm {
         yaw: Angle,
     ) {
         let cross = matches!(id.slot, 61..=63 | 213);
-        let base =
-            usize::from(crate::g_rank()) * 8 + usize::from(cross) * 4 + usize::from(second) * 2;
-        let aim = if crate::g_rank() || id.slot >= 211 {
-            Aim::AtBend
-        } else {
-            Aim::Fixed
-        };
+        let g_rank = crate::g_rank();
+        let base = usize::from(g_rank) * 8 + usize::from(cross) * 4 + usize::from(second) * 2;
+        // 84C280: G rank or mode 5. Charged pairs use type 3 then type 2.
+        let tracking = g_rank || matches!(id.slot, 211..=213);
         if charged {
             self.emit(
                 ctx,
                 base,
-                if aim == Aim::Fixed {
-                    aim
+                if tracking {
+                    Aim::PastHunter
                 } else {
-                    Aim::OnRelease
+                    Aim::Fixed
                 },
                 yaw,
             );
         }
+        let aim = if tracking { Aim::AtBend } else { Aim::Fixed };
         self.emit(ctx, base + usize::from(charged), aim, yaw);
     }
 
@@ -493,7 +505,6 @@ impl Swarm {
 
     pub fn advance(&mut self, ctx: &MonsterContext<'_>, dt: f32, dead: bool) {
         let area = ctx.character().area();
-        let target = ctx.primary_target_position();
         self.bugs.retain_mut(|bug| {
             let mut remaining = dt;
             let f = &mut bug.flight;
@@ -508,7 +519,7 @@ impl Swarm {
             while alive && remaining > 0. {
                 let before = f.point();
                 let phase = f.stage;
-                let step = f.step(remaining, target);
+                let step = f.step(remaining, ctx);
                 if phase >= 2
                     && let Some(drift) = &mut f.drift
                 {
@@ -519,9 +530,23 @@ impl Swarm {
                 }
                 remaining -= step;
                 bug.age += step;
-                alive = bug.age < f.path.life
-                    && ctx.terrain_blocks_path(before, f.point()) != Some(true)
-                    && ctx.sustain_world_attack_swept(bug.id, f.point());
+                // C892F0 checks lifetime before terrain. Only contact plays 216.
+                let point = f.point();
+                let expired = bug.age >= f.path.life;
+                if expired || ctx.terrain_blocks_path(before, point) == Some(true) {
+                    if ctx.in_active_area() {
+                        let route = if expired {
+                            port::FX_BUG_FADE
+                        } else {
+                            BANK.play_monster_cue_at(ctx, 216, point);
+                            port::FX_BUG_IMPACT
+                        };
+                        unsafe { port::EFFECTS.emit(route, Anchor::World(point, 0)) };
+                    }
+                    alive = false;
+                } else {
+                    alive = ctx.sustain_world_attack_swept(bug.id, point);
+                }
             }
             if !alive {
                 ctx.cancel_world_attack(bug.id);

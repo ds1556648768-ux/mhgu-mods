@@ -20,8 +20,9 @@ cargo run --release --manifest-path tools/mh4u-monster-port/Cargo.toml -- \
 
 ## 资源发现
 
-- [源资源](src/source.rs)按类型分别寻找自身或唯一共享文件。模型与 MRL 配对，指令表和主音库优先匹配本物种。逐个扫描 LMT 数字后缀，例如 `em002` 的库 0–3 来自 `em001`，库 4 属于自己。无骨架的静态对象不生成虚构动作。
-- [外观](src/appearance.rs)保留皮肤权重、切线方向、逻辑骨、绘制组和阴影通道。实体材质绑定 `_NM_MIRROR` 时，从右半幅提取法线，用其 Alpha 生成独立高光遮罩。毛发按材质决定透明测试和双面绘制。自动发现同名 `_tail` 的模型与材质，断尾可以单独引用法线图。普通皮肤和法线材质模板取自 GU `em030_00`、`em023_00`。无光照的加色发光纹和半透明自发光层按需读取 GU `stage/m02d/a00.arc` 的 `MaterialConstant`，保留贴图与顶点透明度、原色、深度偏移和双面状态。均不复制模板动画。
+- [源资源](src/source.rs)按类型分别寻找自身或唯一共享文件。模型与 MRL 配对，指令表和主音库优先匹配本物种。逐个扫描 LMT 数字后缀，例如 `em002` 的库 0–3 来自 `em001`，库 4 属于自己。无骨架的静态对象不生成虚构动作。`Extensions.joint_pose` 仅在指定片段间复制指定骨的常量旋转，供原作由独立回调补姿势的关节使用。动画轨、根运动与事件保持原样。
+- `Extensions.icon_tile` 使用原图集从零开始的列、行。每页横向 256 像素，7 格各占 36 像素，余下 4 像素留空。纵向按行连续排列。
+- [外观](src/appearance.rs)保留皮肤权重、切线方向、逻辑骨、绘制组和阴影通道。实体材质绑定 `_NM_MIRROR` 时，从右半幅提取法线，用其 Alpha 生成独立高光遮罩。毛发按材质决定透明测试和双面绘制。自动发现同名 `_tail` 的模型与材质，断尾可以单独引用法线图。普通皮肤和法线材质模板取自 GU `em030_00`、`em023_00`。无光照的加色发光纹和半透明自发光层按需读取 GU `stage/m02d/a00.arc` 的 `MaterialConstant`，保留贴图与顶点透明度、原色、深度偏移和双面状态。均不复制模板动画。`Extensions.additive_glow` 按贴图名指定使用 GU 加色混合的发光层，同时将顶点亮度随透明度衰减。
 - [战斗表](../mh4u-resource/src/etd.rs)优先读取自己的 ETD、EMD。两者都缺失时按共享指令表的归属寻找，例如 `em066` 使用 `em065`。保留所有地面碰撞集合的原始索引，包括空集合和不同姿态。
 - [脚本](../mh4u-resource/src/emc.rs)按 4U 物种折叠 `0x46`。GU 没有的第 21、22 表中有内容的脚本追加到宏表，绑定 `EMC_EVENT_表号_槽号`。触发时机需要插件接入。`em026` 的攻击 56–68 引用原表缺失的碰撞组 25–30，转换器报告并保留空组，未还原这些行的碰撞。
 - [音效](src/sound.rs)转换主音库的 ADPCM、SBKR、SRQR 和可用的 MSS。动作音效请求偏移 4096。默认从场地库查找主实体的 `bgm_emNNN.mca` 和连续的 `_2` 等曲目。主实体设置 `Extensions.battle_track` 后，改从 `sound/bgm/battle/bgm_bat.stq` 解析指定曲目的波形。两条路径都生成独立 STQR 和 Opus。
@@ -98,6 +99,8 @@ let extensions = Extensions {
 `Extensions.break_rewards` 将 EMD `+0x80` 中的条件编号映射到 [GU 部位破坏槽](../monster-port/README.md#部位破坏)。每个实体分别提供映射，阈值直接取 EMD。空映射不生成破坏行。启用后必须覆盖源表中出现的条件，重复或无对应源行的配置会在构建时报告。[狱狼龙](../../plugins/em057_01-stygian-zinogre/assets/src/main.rs)让两只前爪共用 `All(2)`，[蛇王龙](../../plugins/em090-dalamadur/assets/src/main.rs)为本体和后半身分别登记。
 
 场地只有一种地表时，`Extensions.effect_surface` 可指定 4U `C09908` 的地表编号 0–5，供普通、MEF 与自定义特效使用。MEF 显式覆盖优先。未设置时沿用 GU PEL 模板的地表遮罩。按 `EF895C` 解析发射体的库号、槽号与实际 EFL 文件，再按需用 `EffectRoute` 单独选择层。验收时分别检查地表遮罩、层遮罩和挂点高度。
+
+固定地表的实体可开启 `Extensions.stage_dust_color`。GU 从当前地图的 PEC 槽 7 取地面色。干地扬尘与其他粒子共用 EFL 时，转换器用 4U 地表位之外的 `0x80` 单独标记扬尘，按动作掩码生成一条或两条相邻的 PEL 记录，保持逻辑路由号不变。`_NOMIP` 粒子图集保留单层贴图。无光照皮肤材质沿用源 UV 滚动周期，翻转 V 轴时同步反转纵向滚动。
 
 [任务打包](../mh4u_monster.py)支持 GU 原生场地和 MH4U 扩展场地。只给扩展场地声明 `required_map`。`quest.json` 的 `objective` 可取 `hunt`、`capture`、`slay`，省略时为讨伐。捕获任务使用 GU `10706` 的捕获用品和七语言失败条件。可用 `hp_rank` 和 `stat_ranks: [攻击档, 防御档]` 指定三项原始档值，后者与模板增量 `stat_increase` 互斥。这些构建字段不写入运行时任务清单。
 

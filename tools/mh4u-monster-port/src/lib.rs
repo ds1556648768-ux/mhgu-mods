@@ -24,6 +24,12 @@ pub struct Extensions {
     /// Fixed MH4U surface for encounters on a single terrain (C09908).
     /// Unset preserves the GU proof's surface selector.
     pub effect_surface: Option<u8>,
+    /// Multiply dry dust by the current stage's native PEC colour.
+    pub stage_dust_color: bool,
+    /// Translucent sheets that use the GU additive glow pass, by albedo leaf.
+    pub additive_glow: &'static [&'static str],
+    /// Restore static joint rotations that were supplied by a source pose callback.
+    pub joint_pose: Option<JointPose>,
     /// Logical root of the companion's relative subtree, if it shares the main skeleton.
     pub relative_root: Option<u8>,
     /// A shared model can include another actor's detachable tail.
@@ -42,6 +48,12 @@ pub struct Extensions {
     pub native_handlers: &'static [u32],
     /// Bind source predicates to existing GU actor queries.
     pub native_queries: &'static [(NativeQuery, u8)],
+}
+
+pub struct JointPose {
+    pub reference: u16,
+    pub clips: &'static [u16],
+    pub joints: &'static [u8],
 }
 
 pub struct EffectRoute {
@@ -121,8 +133,11 @@ fn crop_and_upscale_icon(micon_rgba: &[u8], sheet_w: u32, col: u32, row: u32) ->
         col < sheet_w / CELL && row < micon_rgba.len() as u32 / 4 / sheet_w / CELL,
         "icon tile {col},{row} outside sheet"
     );
-    let x0 = col * CELL;
+    // cmn_micon packs seven 36px columns per 256px page. The last
+    // four pixels of each page are padding. Rows are contiguous.
+    let x0 = (col / 7) * 256 + (col % 7) * CELL;
     let y0 = row * CELL;
+    ensure!(x0 + CELL <= sheet_w, "icon crosses the sheet edge");
     let mut dst = vec![0u8; (OUT * OUT * 4) as usize];
     for y in 0..OUT {
         let fy = (y as f32 + 0.5) * (CELL as f32 / OUT as f32) - 0.5;
@@ -361,10 +376,30 @@ fn build_entity_arc(
             companion::validate_relative_tracks(&lmt.data, root, parent)?;
         }
         let lmt_path = format!(r"enemy\{tag_name}\mot\{tag_name}{suffix}");
+        let mut data = lmt.data.clone();
+        if let Some(pose) = &inputs.extensions.joint_pose {
+            let reference = source
+                .motions
+                .get(&((pose.reference >> 8) as u8))
+                .context("missing reference motion bank")?;
+            for &clip in pose
+                .clips
+                .iter()
+                .filter(|&&clip| clip >> 8 == u16::from(bank))
+            {
+                companion::copy_static_rotations(
+                    &reference.data,
+                    pose.reference as u8,
+                    &mut data,
+                    clip as u8,
+                    pose.joints,
+                )?;
+            }
+        }
         assets.push(GuAsset {
             name: lmt_path,
             kind: gu_arc::MOTION,
-            data: lmt.data.clone(),
+            data,
         });
     }
 

@@ -127,11 +127,15 @@ def verify_skin(original):
                     textures[key] = mrl[start : start + 64].split(b"\0")[0].decode().split("\\")[-1]
             assert textures[0xCD06F371] == f"em049_{part}_BM"
             if index in overlays:
-                assert word(mrl, row) == 0x23823D1B and word(mrl, row + 48) == 0
+                assert word(mrl, row) == 0x23823D1B
+                assert word(mrl, row + 48) == (92 if part == "03" else 0)
                 assert {0x36DA5770, 0x3EF66776, 0x8CABC775} <= features
                 assert word(mrl, row + 16) == 0x7D2F61BB
                 if part == "03":
-                    assert word(mrl, row + 12) == 0x23BAF188
+                    track = word(mrl, row + 56)
+                    assert word(mrl, track + 8) == 60 and word(mrl, track + 40) == 0x85008D01
+                    assert struct.unpack_from("<I2f", mrl, track + 68) == (60, 0., 1.)
+                    assert word(mrl, row + 12) == 0xD3B1D18E
                     assert word(mrl, row + 20) == 0x923331D0
                     assert color == (1., 1., 1., 1.)
                 else:
@@ -166,7 +170,8 @@ def verify_skin(original):
                     assert source[src + 31] == model[dst + (19 if suffix else 15)], (suffix, i, j)
                 elif slot in overlays:
                     assert word(model, target + 20) == 0x77D87024
-                    assert model[dst + 28 : dst + 31] == b"\x7f" * 3
+                    light = model[dst + 31] >> 1 if slot == 6 else 127
+                    assert model[dst + 28 : dst + 31] == bytes([light]) * 3
                     if slot == 6:
                         assert model[dst + 31] == round(source[src + 15] * 255 / 127)
                         alpha.append(model[dst + 31])
@@ -177,14 +182,32 @@ def verify_skin(original):
     print("4U body, hair, tail, tangent signs, specular masks, unlit strips and 443 dorsal alpha values OK")
 
 
+def verify_spin_tracks(original):
+    def rotations(data, slot):
+        header, = struct.unpack_from("<I", data, 8 + 4 * slot)
+        base, count = struct.unpack_from("<II", data, header)
+        return {data[t + 3]: t + 16 for t in range(base, base + count * 36, 36)
+                if data[t:t + 2] == bytes((2, 0)) and data[t + 3] in (41, 42, 51, 52)}
+
+    ref = member(original, r"enemy\em048\mot\em048_2")
+    pose = rotations(ref, 527 % 256)
+    assert len(pose) == 4
+    for bank in (0, 2, 3):
+        expected = bytearray(member(original, rf"enemy\em048\mot\em048_{bank}"))
+        for clip in (2, 528, 529, 530, 531, 532):
+            if clip // 256 != bank:
+                continue
+            target = rotations(expected, clip % 256)
+            for joint, start in pose.items():
+                dst = target[joint]
+                expected[dst:dst + 16] = ref[start:start + 16]
+        assert member(ARC, rf"enemy\em057_01\mot\em057_01_{bank}") == expected
+
+
 def verify_source(dat):
-    # Check the package against em049 itself, including shared em048 banks.
     original = dat / "data/em049.arc"
     verify_skin(original)
-    for bank in (0, 2, 3):
-        assert member(ARC, rf"enemy\em057_01\mot\em057_01_{bank}") == member(
-            original, rf"enemy\em048\mot\em048_{bank}"
-        )
+    verify_spin_tracks(original)
     etd = member(dat / "data/em_data.arc", r"enemy\em049\data\em049", 0x3D8BBBAC)
     hde = member(ARC, r"enemy\hit_data\em057_01_attackdata")
     hts = member(ARC, r"enemy\hit_data\em057_01_hitsize")
@@ -1200,6 +1223,22 @@ class Replay:
                 hit = g.get(hit + 44)
             return result
 
+        # The cached EMC destination may stay put or change to someone else
+        # after launch. Give GU two live hunters with independent positions.
+        players, vt, active = allocate(g, 64), allocate(g, 144), g.alloc(4)
+        g.put(0x1885B58, players)
+        g.put(vt + 136, active)
+        g.stub(active, lambda *_: 1)
+        g.stub(0x2A67F4, lambda *_: 0)
+        other = allocate(g, 4500)
+        for index, player in enumerate((hunter, other)):
+            g.put(players + 28 + 4 * index, player)
+            g.put(player, vt)
+            g.cpu.mem_write(player + 4180, bytes([1]))
+        g.cpu.mem_write(self.st + 560, bytes([1, 0, 0, 0, 0]))
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", 1200., 0., 1600.))
+        g.cpu.mem_write(other + 64, struct.pack("<3f", -1600., 0., -400.))
+
         self.place(1200.0, 1600.0, g_rank=True)
         self.start(7, 211)
         self.tick(88.0)
@@ -1247,13 +1286,53 @@ class Replay:
             g.run(g.hooks[0x16B15C], manager)
             return trail
 
+        # High rank macro 91 (7:212) launches type 3 and type 2. The inner
+        # bug turns first. Move the original hunter between the two turns.
+        self.start(11, 0)
+        self.place(-1200., 1500.)
+        self.start(1, 4)
+        self.start(7, 212)
+        self.tick(88.)
+        assert len(collect()) == 2
+        g.run(g.hooks[0x16B15C], manager)
+        g.cpu.mem_write(self.st + 564, bytes([1]))
+        g.cpu.mem_write(self.st + 464, struct.pack("<3f", -1600., 0., -400.))
+        sample_shot(89., 60.)
+        sample_shot(90., 60.)
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", 450., 0., 900.))
+        trail = sample_shot(91., 28.)
+        origin = struct.unpack("<3f", g.cpu.mem_read(self.st + 64, 12))
+        goal = (1050., 150., 600.)
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", *goal))
+        trail += sample_shot(92., 18.)
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", -700., 0., 700.))
+        trail += sample_shot(93., 64.)
+        past = tuple(y + 600. * (y - x) / math.dist(origin, goal) for x, y in zip(origin, goal))
+        for point in ((450., 150., 900.), past):
+            assert min(math.dist(s[5:], point) for s in trail) < .02, point
+
+        # An unavailable target leaves the row's original endpoint in place.
+        self.start(11, 0)
+        self.place(0., 1000., g_rank=True)
+        self.start(7, 66)
+        self.tick(88.)
+        (start,) = collect().values()
+        g.run(g.hooks[0x16B15C], manager)
+        g.cpu.mem_write(hunter + 4180, bytes([2]))
+        sample_shot(89., 90.)
+        trail = sample_shot(90., 75.)
+        assert min(math.dist(s[5:], (-550., 150., start[4] + 1200.)) for s in trail) < .02
+        g.cpu.mem_write(hunter + 4180, bytes([1]))
+
         # The type 4 follow-up waits 30 frames above the bend, then heads
         # for the position saved when it was launched, with zero curvature.
         self.start(11, 0)
         self.place(0.0, 1500.0, g_rank=True)
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", 0., 0., 1500.))
         self.start(7, 0)
         self.tick(118.0)
         g.cpu.mem_write(self.st + 464, struct.pack("<3f", 1500.0, 0.0, 0.0))
+        g.cpu.mem_write(hunter + 64, struct.pack("<3f", 1500., 0., 0.))
         bend = (100.0, 450.0, 450.0)
         assert math.dist(sample_shot(120.0, 100.0)[-1][5:], bend) < 0.01
         assert math.dist(sample_shot(122.0, 24.0)[-1][5:], bend) < 0.01
@@ -1281,7 +1360,7 @@ class Replay:
         assert len(trails[0]) == 17 and trails[0] == trails[1]
         assert math.dist(trails[0][-1][5:], (-22.82739, 194.52766, 877.89984)) < 0.01
         assert 207 in cues and 215 in cues and 224 in cues
-        print("GU contact and cue queues: bend hit, chord miss, delayed and fixed shots, shell audio OK")
+        print("GU contact and cue queues: moving hunter, target switch, area loss, overshoot, delayed and fixed shots OK")
 
     def claw_rolls(self):
         g, a = self.g, self.a
@@ -1315,6 +1394,27 @@ class Replay:
         assert self.clip == 513
         g.cpu.mem_write(a + 29672, bytes(2))
         print("GU action random word: G rank claw gates at 49/50/51, modulo 100 and HR bypass OK")
+
+    def spin(self):
+        g, st = self.g, self.st
+        for slot, opening, airborne in ((0, 527, 528), (1, 530, 531), (126, 550, 531),
+                                        (127, 549, 528), (207, 527, 528), (208, 530, 531)):
+            self.place(-1000. if slot == 207 else 1000., 600.)
+            self.start(7, slot)
+            assert self.clip == opening, (slot, self.current, self.clip)
+            self.finish()
+            assert self.clip == airborne and g.cpu.mem_read(st + 442, 1) == bytes([1])
+            self.tick(6.)
+            self.tick(6.)
+            assert struct.unpack("<f", g.cpu.mem_read(st + 68, 4))[0] == 440.
+            self.finish()
+            assert self.clip == airborne + 1 and g.cpu.mem_read(st + 442, 1) == bytes(1)
+            assert g.get(st + 68) == g.get(st + 1460) == 0
+        self.start(7, 0)
+        self.finish()
+        self.start(1, 0)
+        assert g.cpu.mem_read(st + 442, 1) == bytes(1) and g.get(st + 68) == 0
+        print("GU spin: both sides, counters, recovery, grounded interruption OK")
 
     def movement(self):
         g, a, st = self.g, self.a, self.st
@@ -2139,6 +2239,7 @@ def main():
     replay.claw_rolls()
     replay.combos()
     replay.actions()
+    replay.spin()
     replay.movement()
     replay.network()
     replay.reactions()

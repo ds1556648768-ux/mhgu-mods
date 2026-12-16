@@ -130,6 +130,10 @@ impl Player {
         let s = id.slot;
         let clip = self.clip;
         let fast = |v| if charged { v } else { 1. };
+        // 857BA8 -> 8582DC. These impacts have no MEF event.
+        if matches!(clip, 513 | 514) && !matches!(s, 190 | 191) && t.crossed(57.) {
+            crate::effects::paw(ctx, if clip == 513 { 40 } else { 50 }, charged);
+        }
         match clip {
             // 847D58, hind-leg sweep and its accelerated counter.
             527 | 530 => {

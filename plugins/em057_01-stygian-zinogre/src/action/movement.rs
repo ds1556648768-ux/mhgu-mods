@@ -83,6 +83,9 @@ impl Movement {
         }
         let height = match clip {
             520 => 254.,
+            // 847D58 / 84F2CC: the airborne spin has a zero-height hip.
+            // Its own LMT root supplies the arc above this take-off height.
+            528 | 531 => 440.,
             535 => 490.69,
             _ => return self.land(ctx),
         };
@@ -92,7 +95,7 @@ impl Movement {
                 // 84A59C / GU EFFC00: this impulse runs only on entry.
                 ctx.set_local_motion([-9.0322, 0., 120.5111], [0.; 3]);
                 ctx.step_local_motion();
-            } else {
+            } else if clip == 535 {
                 // 84AB60 -> 856D6C locks the range after the wind-up.
                 ctx.set_local_motion([0., 0., self.distance.min(2200.) / 32.], [0.; 3]);
             }

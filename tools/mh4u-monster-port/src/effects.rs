@@ -134,7 +134,7 @@ pub(super) struct ConvertedEffects {
     pub(super) named_routes: BTreeMap<String, usize>,
     pub(super) mef_defs: BTreeMap<u16, MefDef>,
     pub(super) mef_routes: BTreeMap<u16, u16>,
-    pub(super) route_count: usize,
+    pub(super) routes: Vec<(u16, u16)>,
     pub(super) spans: Vec<effect::LmtEffectSpan>,
 }
 
@@ -218,10 +218,15 @@ pub(super) fn convert_effects(
 
     let mut converted_efls: Vec<(String, String, Vec<u8>)> = Vec::new();
     let mut all_deps: BTreeSet<EflDep> = BTreeSet::new();
+    let mut dust_layers = BTreeMap::new();
     for (idx, (orig_name, raw)) in efl_sources.iter().enumerate() {
-        let (gu_efl, deps) = effect::efl_4u_to_gu(raw, &mut rewrite_dep)?;
+        let (mut gu_efl, deps) = effect::efl_4u_to_gu(raw, &mut rewrite_dep)?;
         all_deps.extend(deps);
         let gu_name = format!(r"{ns}\e{idx:02}");
+        if ext.stage_dust_color {
+            ensure!(ext.effect_surface.is_some(), "stage dust requires a surface selector");
+            dust_layers.insert(gu_name.clone(), effect::separate_dry_dust(&mut gu_efl)?);
+        }
         converted_efls.push((orig_name.clone(), gu_name, gu_efl));
     }
 
@@ -260,7 +265,11 @@ pub(super) fn convert_effects(
                 px[3] = 255;
             }
         }
-        let bytes = gu_tex::rgba8(dec.width, dec.height, dec.rgba())?;
+        let bytes = if orig.ends_with("_NOMIP") {
+            gu_tex::rgba8_unmipped(dec.width, dec.height, dec.rgba())?
+        } else {
+            gu_tex::rgba8(dec.width, dec.height, dec.rgba())?
+        };
         tex_assets.insert(path.clone(), bytes);
         texture_paths.insert(key, path.clone());
         Ok(path)
@@ -310,6 +319,7 @@ pub(super) fn convert_effects(
             scale: [1.0; 3],
             generator_mask: u32::MAX,
             surface_mask: surface_mask(0)?,
+            stage_color: false,
         });
     }
     let pel_path = format!(r"{ns}\particles");
@@ -367,8 +377,29 @@ pub(super) fn convert_effects(
         );
         pel_entries.push(entry);
     }
-    let route_count = pel_entries.len();
-    let pel_bytes = effect::encode_gu_pel(&pel_entries, proof)?;
+    // Logical route IDs remain stable even when GU needs two colour modes.
+    let mut routes = Vec::with_capacity(pel_entries.len());
+    let mut selectors = Vec::with_capacity(pel_entries.len());
+    for mut entry in pel_entries {
+        let first = u16::try_from(selectors.len())?;
+        entry.index = first;
+        if let Some(layers) = dust_layers.get(&entry.efl_path)
+            && entry.surface_mask & 2 != 0
+            && entry.generator_mask & layers.dust != 0
+        {
+            if entry.generator_mask & layers.other != 0 {
+                selectors.push(entry.clone());
+                entry.index = u16::try_from(selectors.len())?;
+            }
+            if layers.other != 0 {
+                entry.surface_mask = effect::DRY_DUST;
+            }
+            entry.stage_color = true;
+        }
+        routes.push((first, entry.index - first + 1));
+        selectors.push(entry);
+    }
+    let pel_bytes = effect::encode_gu_pel(&selectors, proof)?;
 
     // Assemble in strict GU rArchive dependency order: TEX -> EAN -> MRL -> MOD -> EFL -> PEL.
     let mut assets = Vec::new();
@@ -407,7 +438,7 @@ pub(super) fn convert_effects(
             data,
         });
     }
-    if route_count > 0 {
+    if !routes.is_empty() {
         assets.push(GuAsset {
             name: pel_path.clone(),
             kind: effect::GU_PEL_KIND,
@@ -420,7 +451,7 @@ pub(super) fn convert_effects(
         pel_path,
         named_routes,
         mef_routes,
-        route_count,
+        routes,
         mef_defs,
         spans,
     })

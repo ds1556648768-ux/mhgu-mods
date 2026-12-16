@@ -51,6 +51,7 @@ fn separates_mef_layers_from_surface_selection() {
         rotation: [0.; 3],
         scale: [1.; 3],
         generator_mask: 1,
+        stage_color: false,
         surface_mask: effect::surface_mask(0x226, 0).unwrap(),
     };
     let pel = effect::encode_gu_pel(&[entry], &[0xff; 160]).unwrap();

@@ -1,6 +1,6 @@
-//! MEF playback and owned uShell046 generators. GU may recycle a released
+//! Back aura, motion events and uShell046 generators. GU may recycle a released
 //! generator address before the previous effect leaves its motion span.
-use crate::port;
+use crate::{charge::Charge, port};
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::{
@@ -57,6 +57,53 @@ impl Drop for Effect {
     }
 }
 
+/// 846598 registers an independent controller (322F18), not a motion event.
+/// The same unit remains attached across attacks until the selected layer changes.
+#[derive(Default)]
+pub struct BackBugs(Option<(usize, Effect)>);
+
+impl BackBugs {
+    pub fn update(&mut self, ctx: &MonsterContext<'_>, charge: Charge) {
+        let id = ctx.current_action();
+        if !ctx.in_active_area() || matches!((id.group, id.slot), (11 | 14, _) | (12, 255)) {
+            self.0 = None;
+            return;
+        }
+        let route = if ctx.is_native_enraged() {
+            // 954E48: the separate rage effect uses bank 58 slot 17.
+            port::FX_EM049_011
+        } else if charge.active {
+            port::FX_BACK_FULL
+        } else {
+            match charge.query(1) {
+                1 => port::FX_BACK_LOW,
+                2 => port::FX_BACK_MID,
+                3 => port::FX_BACK_FULL,
+                _ => {
+                    self.0 = None;
+                    return;
+                }
+            }
+        };
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|(current, fx)| *current == route && fx.live())
+        {
+            return;
+        }
+        self.0 = None;
+        if let Some(parent) = ctx.character().particle_parent() {
+            let anchor = Anchor::JointPose {
+                parent,
+                joint: 2,
+                offset: None,
+            };
+            self.0 = Some((route, Effect::new(ctx, route, anchor)));
+        }
+    }
+}
+
 /// Probe the actual contact XZ. The root's last floor can be on the other
 /// side of a ledge, and GU's visual transform can still be airborne.
 pub fn on_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> Option<[f32; 3]> {
@@ -66,6 +113,53 @@ pub fn on_floor(ctx: &MonsterContext<'_>, mut position: [f32; 3]) -> Option<[f32
     let y = ctx.character().floor_at(position)?;
     position[1] = y;
     (y.is_finite() && y > -100_000.).then_some(position)
+}
+
+pub fn paw(ctx: &MonsterContext<'_>, joint: u16, charged: bool) {
+    if !ctx.in_active_area() {
+        return;
+    }
+    let Some(point) = ctx.character().joint_position(joint) else {
+        return;
+    };
+    let Some(hit) = on_floor(ctx, point) else {
+        return;
+    };
+    if !(-100.0..=300.0).contains(&(point[1] - hit[1])) {
+        return;
+    }
+    let route = if charged {
+        crate::audio::BANK.play_monster_cue_at(ctx, 205, hit);
+        port::FX_CHARGED_PAW
+    } else {
+        port::FX_PAW
+    };
+    unsafe { port::EFFECTS.emit(route, Anchor::World(hit, ctx.yaw())) };
+}
+
+// 856F0C: bank 58 slots 11 and 14, attached to joints 2 and 1.
+pub fn discharge(ctx: &MonsterContext<'_>, death: bool) {
+    if !ctx.in_active_area() {
+        return;
+    }
+    let Some(parent) = ctx.character().particle_parent() else {
+        return;
+    };
+    let (route, joint) = if death {
+        (port::FX_EM049_005, 1)
+    } else {
+        (port::FX_EM049_002, 2)
+    };
+    unsafe {
+        port::EFFECTS.emit(
+            route,
+            Anchor::Joint {
+                parent,
+                joint,
+                offset: None,
+            },
+        )
+    };
 }
 
 // 391B50 -> C4838C. Bit 1 projects onto the ground, bit 2 rotates

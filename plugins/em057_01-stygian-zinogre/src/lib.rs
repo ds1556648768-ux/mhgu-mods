@@ -182,8 +182,11 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, id: ActionId) {
     });
     if let Some(change) = &entry {
         // 856344 -> 911F58 requests one material on discharge, never death.
-        if change.discharged && id.group != 11 {
-            ctx.drop_material(ctx.simulation_position());
+        if change.discharged {
+            effects::discharge(ctx, id.group == 11);
+            if id.group != 11 {
+                ctx.drop_material(ctx.simulation_position());
+            }
         }
         if change.refresh_zones {
             ctx.select_alternate_zones(6, charge.active);

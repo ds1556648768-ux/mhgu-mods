@@ -57,7 +57,7 @@ pub(super) fn write(
     }
     if role != "body" {
         writeln!(out, "pub mod entity_{role} {{ use super::CStr;")?;
-        if effects.route_count > 0 {
+        if !effects.routes.is_empty() {
             writeln!(out, "pub use super::MefSpan;")?;
         }
     }
@@ -77,7 +77,7 @@ pub(super) fn write(
     for (name, row) in &entity.world_rows {
         writeln!(out, "pub const HDE_{name}: u16 = {row};")?;
     }
-    if effects.route_count > 0 {
+    if !effects.routes.is_empty() {
         write_effects(out, effects)?;
     }
     if role != "body" {
@@ -265,11 +265,10 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
         "pub const EFFECT_PEL: &CStr = c{:?};",
         effects.pel_path
     )?;
-    let mut route_bytes = Vec::with_capacity(effects.route_count * 4);
-    for idx in 0..effects.route_count {
-        let sel = idx as u16;
-        route_bytes.extend(sel.to_le_bytes());
-        route_bytes.extend(1u16.to_le_bytes());
+    let mut route_bytes = Vec::with_capacity(effects.routes.len() * 4);
+    for &(first, count) in &effects.routes {
+        route_bytes.extend(first.to_le_bytes());
+        route_bytes.extend(count.to_le_bytes());
     }
     writeln!(
         out,
@@ -317,7 +316,7 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
 
     // One definition can be used by many clips. Keep placement flags per
     // route so plugins that only need follow don't grow their event tables.
-    let mut flags = vec![0u32; effects.route_count];
+    let mut flags = vec![0u32; effects.routes.len()];
     for (&key, &route) in &effects.mef_routes {
         flags[usize::from(route)] = effects.mef_defs[&key].flags;
     }
