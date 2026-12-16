@@ -101,7 +101,7 @@ impl Battle {
                 }
                 return;
             }
-            if self.cursor.state != state || self.packed != read::<u16>(p, 1204) {
+            if self.cursor.state != state || !self.keep_motion(p, read(p, 1204)) {
                 return;
             }
             let Some(step) = instruction(&self.cursor) else {
@@ -109,15 +109,15 @@ impl Battle {
             };
             let sample = MotionFrame::sample(p);
             let previous = self.cursor.time.frame;
-            let wrapped = self.cursor.time.observe(sample.frame, sample.blend * 0.5);
+            let (wrapped, media_previous, media) = self.observe_motion(sample);
             let elapsed = read::<f32>(p, 28).max(0.);
             let delta = if wrapped {
                 elapsed
             } else {
                 (sample.frame - previous).max(0.)
             };
-            sound::update(&mut self.audio, p, Some(step.clip), sample.frame, None);
-            fx::motion_events(&mut self.motion_fx, p, step.clip, previous, sample);
+            sound::update(&mut self.audio, p, Some(step.clip), media.frame, None);
+            fx::motion_events(&mut self.motion_fx, p, step.clip, media_previous, media);
             self.hit |= read::<u32>(p, 12320 + 176) != 0 && read::<u8>(p, 12320 + 180) == 1;
             let was_charging = self.charging;
             self.events(p);

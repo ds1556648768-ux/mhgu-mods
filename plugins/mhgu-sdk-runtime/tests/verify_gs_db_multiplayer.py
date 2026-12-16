@@ -12,11 +12,12 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
 from damage_target import damage_target
 from verify_style import (
-    DISPATCH, ENCODE, STYLE_IDS, boot, character_save, load_registered_style, quest_entries,
+    DISPATCH, ENCODE, STYLE_IDS, bind_motion_headers, boot, character_save,
+    load_registered_style, quest_entries,
 )
 
 
-def network_scene(weapon, name, vtable, *, resources=None):
+def network_scene(weapon, name, vtable, *, resources=None, motion_headers=False):
     g = boot((ROOT / "mhgu/main.elf").read_bytes(), character_save({weapon: STYLE_IDS[name]}), ("registry",))
     nx = ROOT / "plugins" / name / "dist" / name / "romfs/nativeNX"
     if weapon == 1:
@@ -87,7 +88,10 @@ def network_scene(weapon, name, vtable, *, resources=None):
         if kind == 0x2125210:
             raw = path.with_suffix(".lmt").read_bytes()
             count = struct.unpack_from("<H", raw, 6)[0]
-            return resource(raw[:8 + 4*count])[0]
+            obj, header, _ = resource(raw[:8 + 4*count])
+            if motion_headers:
+                bind_motion_headers(g, header, raw)
+            return obj
         if kind == 0x1857810:
             return shapes[path.with_suffix(".hts")]
         return resources.get(kind, 0) if resources is not None else 0
@@ -299,7 +303,7 @@ def guard_room(slot):
     # index, including when the first hunter in the collision loop is a peer.
     vtable = 0x1749A88
     g, _, _, manager, session, packet, local, *actors, target = network_scene(
-        0, "great-sword-extreme", vtable
+        0, "great-sword-extreme", vtable, motion_headers=True
     )
     actors.insert(slot, local)
     g.put(session + 28, 5)
@@ -333,18 +337,10 @@ def guard_room(slot):
         if index != slot:
             g.run(0x202894, process, profile, index)
 
-    # Keep the real motion encoder for GU 2C5054's guard and for the private
-    # success clip. Substitute only the model layer that consumes the packed ID.
-    def pose(actor, layer, packed, _):
-        if layer == 0:
-            g.cpu.mem_write(actor + 1204, struct.pack("<HB", packed, 0))
-            g.put(actor + 1280, 0)
-        return 1
-
+    # Keep GU's encoder and motion setter for both 32:0 and the private clips.
     for pc in (0x280548, 0x53A06C, 0x2A2444, 0x2A2560, 0x2E9B7C):
         g.cpu.hook_del(g.traps.pop(pc))
     g.stub(0x285F68, lambda *_: 0)  # Let 2E9B7C bind the style's guard commands.
-    g.stub(0x954640, pose)
     for pc in (0x19998, g.get(vtable + 664)):
         g.stub(pc, lambda *_: 0)
 
@@ -416,11 +412,34 @@ def monster_guard_hit(g, actors, target, radius=100):
     g.run(0x16B15C, collision)
 
 
+def guard_sample(g, actor, frame):
+    dt, = struct.unpack("<f", g.cpu.mem_read(actor + 28, 4))
+    g.cpu.mem_write(actor + 1276, struct.pack("<2f", frame + dt, frame))
+    g.run(DISPATCH, actor)
+
+
+def replace_pose(g, actor, request, frame=0):
+    # GU 281998 changes the model layer without issuing a new action.
+    g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
+    g.cpu.reg_write(arm.UC_ARM_REG_S1, struct.unpack("<I", struct.pack("<f", frame))[0])
+    g.run(0x281998, actor, request)
+
+
+def check_idle_correction(g, actor):
+    before = bytes(g.cpu.mem_read(actor + 1280, 8))
+    packed = g.half(actor + 1204)
+    replace_pose(g, actor, 5001)
+    assert g.run(0x53A058, actor) == 5001
+    g.run(DISPATCH, actor)
+    assert g.half(actor + 1204) == packed and g.cpu.mem_read(actor + 1280, 8) == before
+
+
 def verify_guard_network():
     rooms = [guard_room(index) for index in range(4)]
     packets = [sent for _, _, _, sent, _ in rooms]
     for slot, (g, actors, receive, sent, target) in enumerate(rooms):
         local = actors[slot]
+        g.cpu.mem_write(local + 28, struct.pack("<f", 1 + slot // 2))
         for index, peer in enumerate(actors):
             if index == slot:
                 continue
@@ -450,12 +469,29 @@ def verify_guard_network():
             g.cpu.mem_write(peer + 1206, b"\4")
             g.cpu.mem_write(peer + 1280, struct.pack("<f", 240))
             g.run(DISPATCH, peer)
-        button = 2 if slot % 2 else 12  # A or X, released before the counter window.
-        g.put(local + 5156, 1 << button)
+        if slot >= 2:
+            # Already accepted by GU, but the success has not been dispatched.
+            replace_pose(g, local, 5001)
+            assert g.run(0x53A058, local) == 5001 and g.half(local + 9478) == 32
+        # Cover both an already resolved command and a fresh physical tap.
+        key, button = (0x100, 2) if slot % 2 else (0x20, 12)
+        if slot < 2:
+            g.put(local + 5156, 1 << button)
+        else:
+            g.cpu.mem_write(local + 5108, struct.pack("<3H", key, 0, key))
+            g.run(0x27CA28, local)
+            g.run(0x1160058, local)
         g.run(DISPATCH, local)
         assert len(sent) == 2 and struct.unpack_from("<HH", sent[1], 54) == (16, 0x8042)
         assert struct.unpack_from("<I", sent[1], 16)[0] >> 16 & 15 == 8  # charge tier zero
         g.put(local + 5156, 0)
+        if slot >= 2:
+            for release in (key, 0, 0):
+                g.cpu.mem_write(local + 5108, struct.pack("<3H", 0, release, 0))
+                g.cpu.mem_write(local + 5140, bytes(32))
+                g.run(0x27CA28, local)
+                g.run(0x1160058, local)
+                g.run(DISPATCH, local)
 
     # Deliver remaining successes and verify the counter on both ends.
     for slot, (g, actors, receive, sent, _) in enumerate(rooms):
@@ -464,16 +500,70 @@ def verify_guard_network():
             receive(actors[index], packets[index][1])
             assert g.run(0x53A058, actors[index]) == 31474
         counter, clip = (0x8045, 31475) if slot % 2 else (0x8044, 31476)
-        for frame, action, motion in ((19, 0x8042, 31474), (20, counter, clip)):
-            g.cpu.mem_write(local + 1280, struct.pack("<f", frame))
+        assert g.get(local + 1212) & 4
+        assert struct.unpack("<f", g.cpu.mem_read(local + 1284, 4)) == (144.,)
+        # Preserve the queued tap through both kinds of pose correction.
+        if slot >= 2:
+            guard_sample(g, local, 14)
+            replace_pose(g, local, 0x10000 | 1474, 8)
             g.run(DISPATCH, local)
+            assert struct.unpack("<f", g.cpu.mem_read(local + 1280, 4)) == (8.,)
+            check_idle_correction(g, local)
+        for frame, action, motion in ((19, 0x8042, 31474), (20, counter, clip)):
+            guard_sample(g, local, frame)
             assert (g.half(local + 9482), g.run(0x53A058, local)) == (action, motion)
         assert len(sent) == 3 and struct.unpack_from("<HH", sent[2], 54) == (16, counter)
         for other, (client, roster, deliver, _, _) in enumerate(rooms):
             if other != slot:
                 deliver(roster[slot], sent[2])
                 assert client.run(0x53A058, roster[slot]) == clip
-    print("GU great sword: four local slots, shared monster hit, peer GP recovery and X/A counters passed")
+
+    # A backward sample must neither fire the hit early nor retire a peer
+    # before it can register the hit. Crossing the cue twice emits only once.
+    for slot, (g, actors, _, sent, _) in enumerate(rooms):
+        for index, actor in enumerate(actors):
+            counter, cue = (0x8045, 36) if index % 2 else (0x8044, 86)
+            hit = actor + 12320
+            guard_sample(g, actor, 12)
+            check_idle_correction(g, actor)
+            for frame in (8, cue - 1):
+                guard_sample(g, actor, frame)
+                assert (g.half(actor + 9478), g.half(actor + 9482)) == (16, counter)
+                assert not g.get(hit + 12)
+            guard_sample(g, actor, cue)
+            serial = g.half(hit + 52)
+            assert g.get(hit + 12) == actor and serial
+            check_idle_correction(g, actor)
+            guard_sample(g, actor, cue - 2)
+            guard_sample(g, actor, cue)
+            assert g.half(hit + 52) == serial
+        assert len(sent) == 3, slot
+        # Genuine ends and explicit interruptions still win over playback.
+        local = actors[slot]
+        if slot < 2:
+            guard_sample(g, local, 152 if slot else 226)
+            assert (g.half(local + 9478), g.half(local + 9482)) == (1, 0)
+        else:
+            group, action = (64, 1) if slot == 2 else (1, 2)
+            g.run(0x2AB670, local, group, action, 0)
+            replace_pose(g, local, 5001)
+            # Stop at the native dispatcher, before the damage/sheath handler.
+            g.stub(g.originals[DISPATCH], lambda *_: 0)
+            g.run(DISPATCH, local)
+            assert (g.half(local + 9478), g.half(local + 9482)) == (group, action)
+            assert g.run(0x53A058, local) == 5001
+    print("GU great sword: four local slots, shared monster hit, GP recovery, corrections and X/A hits passed")
+
+
+def verify_guard_without_block():
+    # A pose change alone cannot authorize 1474, even on an X tap.
+    g, actors, _, sent, _ = guard_room(1)
+    local = actors[1]
+    replace_pose(g, local, 5001)
+    g.put(local + 5156, 1 << 12)
+    g.run(DISPATCH, local)
+    assert len(sent) == 1 and g.run(0x53A058, local) == 5001
+    assert g.run(0x2A680C, local) == 0
 
 
 def verify_repeat_guard():
@@ -539,11 +629,21 @@ def verify_repeat_guard():
         assert g.half(local + 5078) == 100 and g.half(local + 9482) == 0x8042
         expected = [(32, 0), (16, 0x8042)] * (2 if slot in repeat else 1)
         assert [struct.unpack_from("<HH", event, 54) for event in sent] == expected
+    # A guard without X/A stays up to the real end and never invents a counter.
+    for slot, (g, actors, _, sent, _) in enumerate(rooms):
+        local = actors[slot]
+        count = len(sent)
+        for frame in (14, 8, 20, 80, 143):
+            guard_sample(g, local, frame)
+            assert g.half(local + 9482) == 0x8042 and len(sent) == count
+        guard_sample(g, local, 144)
+        assert (g.half(local + 9478), g.half(local + 9482)) == (1, 0)
     print("GU great sword: four clients, two re-guards and two first guards on the next hit passed")
 
 
 if __name__ == "__main__":
     replay(0, "great-sword-extreme", 0x1749A88)
     verify_guard_network()
+    verify_guard_without_block()
     verify_repeat_guard()
     replay(11, "dual-blades-extreme", 0x174F2B4)

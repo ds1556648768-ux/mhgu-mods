@@ -221,6 +221,7 @@ pub(super) use peer::{PLAYBACK, model_charge, peer_action};
 struct Battle {
     peer_slot: usize,
     guard_protection: Option<GuardSuccessProtection>,
+    guard_media_frame: f32,
     audio: Clock,
     motion_fx: MotionClock,
     owner: u32,
@@ -289,6 +290,7 @@ impl Battle {
         Self {
             peer_slot: 0,
             guard_protection: None,
+            guard_media_frame: 0.,
             audio: Default::default(),
             motion_fx: Default::default(),
             owner: p,
@@ -384,6 +386,7 @@ impl Battle {
                     };
                     self.packed = id;
                     let start = f32::from(start);
+                    self.guard_media_frame = start;
                     sound::update(&mut self.audio, p, Some(s.clip), start, Some(start));
                     self.motion_fx.seek(s.clip, start);
                     self.cursor.time.cycles = 0;
@@ -664,6 +667,56 @@ impl Battle {
         !self.chord_x_held && !input.weapon_command(22) && !unsafe { attack_combo_pending(p) }
     }
 
+    unsafe fn guard_displaced_by_idle(p: u32, packed: u16) -> bool {
+        unsafe {
+            read::<u8>(p, 5) == 1
+                && motion::source_clip(p, packed) == Some(1001)
+                && action::weapon_drawn(p)
+                && !action::forced(p)
+                && mhgu_sdk::hunter::is_alive(p)
+                && !mhgu_sdk::hunter::is_restrained(p)
+        }
+    }
+
+    // The caller has already matched the live action and its owner. Restore
+    // only the layer, leaving the event cursor and counter input intact.
+    unsafe fn keep_motion(&mut self, p: u32, packed: u16) -> bool {
+        if packed == self.packed {
+            return true;
+        }
+        unsafe {
+            if !is_guard_sequence(self.cursor.state) || !Self::guard_displaced_by_idle(p, packed) {
+                return false;
+            }
+            let Some(step) = instruction(&self.cursor) else {
+                return false;
+            };
+            let Some(id) = motion::play(p, step.clip, self.cursor.time.frame as u16, 0) else {
+                return false;
+            };
+            self.packed = id;
+            true
+        }
+    }
+
+    fn observe_motion(&mut self, mut sample: MotionFrame) -> (bool, f32, MotionFrame) {
+        let time = &mut self.cursor.time;
+        let blend = sample.blend * 0.5;
+        if !is_guard_sequence(self.cursor.state) {
+            let previous = time.frame;
+            return (time.observe(sample.frame, blend), previous, sample);
+        }
+        // 1474 (guard success) and 1475/1476 (counters) all have LMT loop
+        // frame -1. A correction cannot complete a cycle or expire a branch.
+        time.frame = sample.frame;
+        time.blend = blend;
+        // Commands follow the corrected pose. Only play new sounds and FX.
+        let previous = self.guard_media_frame;
+        sample.frame = previous.max(sample.frame);
+        self.guard_media_frame = sample.frame;
+        (false, previous, sample)
+    }
+
     unsafe fn advance(
         &mut self,
         p: u32,
@@ -703,7 +756,7 @@ impl Battle {
                     return self.begin_at(p, 13, Some(frame.min(36.) as u16));
                 }
             }
-            let wrapped = self.cursor.time.observe(frame, sample.blend * 0.5);
+            let (wrapped, media_previous, media) = self.observe_motion(sample);
             let elapsed = read::<f32>(p, 28).max(0.);
             GuardSuccessProtection::update(&mut self.guard_protection, p, elapsed);
             let delta = if wrapped {
@@ -712,7 +765,7 @@ impl Battle {
                 (frame - previous).max(0.)
             };
             write(p, 9472, read::<u32>(p, 9472) & !1);
-            fx::motion_events(&mut self.motion_fx, p, s.clip, previous, sample);
+            fx::motion_events(&mut self.motion_fx, p, s.clip, media_previous, media);
             // 169D44 records the actual target and its type in this sword's
             // volume. Type 1 is a monster, type 0 is a hunter. The allocator
             // clears the record on each swing. No shared DPS hook is needed.
@@ -985,7 +1038,12 @@ impl Battle {
             }
             let phase: u8 = read(p, 5);
             let physical: u16 = read(p, 1204);
-            let clip = motion::source_clip(p, physical);
+            let playing = self.cursor.state != IDLE
+                && current == (action::GROUP, action::slot(self.cursor.state))
+                && phase != 0
+                && !action::forced(p)
+                && self.keep_motion(p, physical);
+            let clip = motion::source_clip(p, if playing { self.packed } else { physical });
             let uppercut_input = input.weapon_command(1)
                 || attack_chord_with_shoulder(p)
                 // GU can report standalone X if A is still held from the sweep.
@@ -1004,17 +1062,17 @@ impl Battle {
                 }
                 self.aura_time += read::<f32>(p, 28).max(0.);
             }
-            sound::update(&mut self.audio, p, clip, read(p, 1280), None);
+            let mut frame = read::<f32>(p, 1280);
+            if playing && is_guard_sequence(self.cursor.state) {
+                frame = frame.max(self.guard_media_frame);
+            }
+            sound::update(&mut self.audio, p, clip, frame, None);
             let dash_input = self.sprint.update(input, read::<f32>(p, 28).max(0.));
             let was_sprinting = self.cursor.state == DASH;
+            if playing {
+                return self.advance(p, input, dash_input, uppercut_input);
+            }
             if self.cursor.state != IDLE {
-                if current == (action::GROUP, action::slot(self.cursor.state))
-                    && physical == self.packed
-                    && phase != 0
-                    && read::<u8>(p, 9493) & 4 == 0
-                {
-                    return self.advance(p, input, dash_input, uppercut_input);
-                }
                 self.cancel(); // damage, sheathing, warp or another GU action took ownership
             }
             // Preserve a pending run through the native jump slash and its landing window.
@@ -1081,8 +1139,13 @@ impl Battle {
                         movement::set_facing(p, mhfz_sdk::weapon::ground_facing(p));
                     }
                 }
-                if phase != 0 && motion::decode(p, u32::from(physical)) == GUARD_MOTION {
-                    if let Some(block) = take_guard_block(p) {
+                if phase != 0 {
+                    let raised = motion::decode(p, u32::from(physical)) == GUARD_MOTION;
+                    // 2F0670 already checked the guard pose and accepted this
+                    // hit. A later idle pose must not discard the settlement.
+                    if let Some(block) = take_guard_block(p)
+                        && (raised || Self::guard_displaced_by_idle(p, physical))
+                    {
                         crate::sound::PAD.play(p, 0);
                         let success = match block {
                             guard::Contact::Monster => MONSTER_GUARD_SUCCESS,
@@ -1105,6 +1168,9 @@ impl Battle {
                         }
                         self.cursor.branch(counter, |condition| condition == 0);
                         return true;
+                    }
+                    if !raised {
+                        return false;
                     }
                     let frame = read::<f32>(p, 1280);
                     self.guard_dash |= frame >= 20. && dash_input;
@@ -1325,4 +1391,8 @@ pub(super) unsafe extern "C" fn guard_policy(
 
 fn is_guard_success(state: u8) -> bool {
     matches!(state, MONSTER_GUARD_SUCCESS | OTHER_GUARD_SUCCESS)
+}
+
+fn is_guard_sequence(state: u8) -> bool {
+    is_guard_success(state) || matches!(state, 68 | 69)
 }

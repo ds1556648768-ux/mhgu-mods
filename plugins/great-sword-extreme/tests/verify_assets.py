@@ -376,6 +376,9 @@ def target(archive, sex, requests):
             assert (8, 0) in ids and (12, 0) in ids, (group, slot)
             motion = 1000 + 100 * group + (slot & 127)
             (loop,) = struct.unpack("<i", m.c.mem_read(clip + 12, 4))
+            if motion in (1474, 1475, 1476):
+                # GP success and both counters have no loop to wrap through.
+                assert (frames - 1, loop) == ({1474: 144, 1475: 152, 1476: 226}[motion], -1)
             if motion == 1465:
                 # FZ wraps past 136 on the next two-frame tick, back to 108.
                 assert (frames - 1, loop) == (138, 108), (sex, frames, loop)

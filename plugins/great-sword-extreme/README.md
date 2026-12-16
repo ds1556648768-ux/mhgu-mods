@@ -45,4 +45,4 @@ python3 plugins/great-sword-extreme/tests/verify_native_fx.py
 python3 plugins/great-sword-extreme/tests/verify_native_material.py
 ```
 
-战斗回放核对[长按蓄力的光环和升段闪光](docs/implementation.md#长按蓄力的粒子回放)、松手出刀、精防反击、刃光和冲击波。原生特效回放另查粒子曲线和绘制参数。菜单、装饰品和多人场景见[共用回放](../../docs/validation.md)。
+战斗回放核对[长按蓄力的光环和升段闪光](docs/implementation.md#长按蓄力的粒子回放)、松手出刀、精防反击、刃光和冲击波。四人联机回放还会在精防成功和反击途中注入动作帧回拨与持刀待机姿势，检查反击输入、命中次数和正常收招。原生特效回放另查粒子曲线和绘制参数。菜单、装饰品和多人场景见[共用回放](../../docs/validation.md)。

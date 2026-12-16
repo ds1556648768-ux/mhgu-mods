@@ -140,6 +140,17 @@ def load_registered_style(g, nro, *, base=0x9200000):
     return descriptor
 
 
+def bind_motion_headers(g, header, data):
+    """Relocate the length, loop and initial transform consumed by GU 954640."""
+    slots, = struct.unpack_from("<H", data, 6)
+    for index in range(slots):
+        if offset := struct.unpack_from("<I", data, 8 + 4 * index)[0]:
+            clip = g.alloc(64)
+            # The full timeline pointers are exercised separately by verify_assets.
+            g.cpu.mem_write(clip + 8, data[offset + 8:offset + 48])
+            g.put(header + 8 + 4 * index, clip)
+
+
 def guild_evade_table(g, weapon):
     # Replay the B rows of the first (2000) table, in retail priority order.
     resources = {n: zlib.decompress(raw) for n, k, raw in quest_entries(f"w{weapon:02}_m0.arc")
@@ -597,13 +608,7 @@ def verify_great_sword(g):
         g.put(obj + 80, 1)
         g.put(obj + 100, hdr)
         g.put(obj + 84, 1)
-        for i in range(slots):
-            if off := struct.unpack_from("<I", data, 8 + 4 * i)[0]:
-                clip = g.alloc(64)
-                # The motion setter reads lengths, looping and initial transform.
-                # Timeline pointers are exercised separately by verify_assets.
-                g.cpu.mem_write(clip + 8, data[off + 8 : off + 48])
-                g.put(hdr + 8 + 4 * i, clip)
+        bind_motion_headers(g, hdr, data)
         resources[rel] = obj
         return obj
 
@@ -2018,6 +2023,8 @@ def verify_battle(g, p, remote, resources):
         g.put(p + 4076, 0)
         h(5136, 0)
         assert guard(8, 1, False, tap=button) == 1
+        tick(14)
+        tick(8)  # Correct the same 1474 layer before the counter gate.
         tick(19)
         assert g.half(p + 9482) == 0x8048 and clip() == 74
         h(5136, 120)
@@ -2114,6 +2121,10 @@ def verify_battle(g, p, remote, resources):
         for axis, value_ in zip((64, 68, 72), (100., 20., 300.)):
             f(axis, value_)
         motion_layers(2, ((ground_route, (100., max(12., water), 300.)), (33, flash)))
+        units.clear()
+        for frame in (8, 1, 2, 8):
+            tick(frame)
+            assert clip() == 74 and not units
     water = -100001.
     g.put(p + 4076, 0)
     g.put(0x188A0D4, 0)
@@ -2142,6 +2153,9 @@ def verify_battle(g, p, remote, resources):
         assert [g.get(u + 68) for u in units[count:]] == list(routes[23])
         tick(frame)
         assert len(units) == count + len(routes[23])
+        tick(frame - 2)
+        tick(frame)
+        assert clip() == 76 and len(units) == count + len(routes[23])
     tick(85)
     # The blade emits at frames 18/42/68, independently of contact or shockwaves.
     assert whiff() and [g.get(u + 68) for u in units] == list(routes[23]) * 3
