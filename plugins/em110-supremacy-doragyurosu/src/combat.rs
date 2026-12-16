@@ -363,7 +363,8 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
         }
         // 81D57A0E is called from three clip handlers with different s0.
         (109, 12 | 22) | (145..=154, 96 | 106) | (120, 46 | 56) if clip != 120 || charged => {
-            let (awake, second) = crate::with_state(ctx, |s| (s.awake, s.motion.second_pivot));
+            let (awake, second) =
+                crate::with_state(ctx, |s| (s.synced.awake, s.motion.second_pivot));
             if matches!(stamp, 12 | 46 | 96) {
                 if !awake {
                     crate::discharge::begin(ctx, elapsed);

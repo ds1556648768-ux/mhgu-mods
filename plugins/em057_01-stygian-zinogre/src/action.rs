@@ -13,8 +13,11 @@ mod combat;
 mod movement;
 mod reaction;
 
+#[derive(Clone, Copy, Default)]
 pub enum Outcome {
+    #[default]
     Continue,
+    Hold,
     Return,
     Chain(ActionId),
 }
@@ -31,8 +34,10 @@ pub struct Player {
     clip: u16,
     previous: f32,
     elapsed: f32,
+    wait_after_end: f32,
+    pub target_found: Option<bool>,
     speed: f32,
-    done: bool,
+    outcome: Outcome,
     movement: movement::Movement,
     control: reaction::Control,
     fx: effects::Motion,
@@ -90,21 +95,20 @@ impl Player {
         }
     }
 
-    fn start(
-        &mut self,
-        ctx: &mut MonsterContext<'_>,
-        id: ActionId,
-        charge: Charge,
-        parts: &body::Parts,
-    ) -> Outcome {
+    fn start(&mut self, ctx: &mut MonsterContext<'_>, id: ActionId, charge: Charge) -> Outcome {
         use Outcome::*;
         self.movement.land(ctx);
         self.action = Some(id);
-        self.done = false;
+        self.wait_after_end = 0.;
+        self.target_found = None;
+        self.outcome = Continue;
         self.clip = 0;
         self.fx.clear();
         ctx.close_attacks();
         self.control = reaction::Control::new(ctx, charge.active);
+        if crate::port::emc_at_entry(id, |q| crate::query(ctx, q)) {
+            return Return;
+        }
         let s = id.slot;
         let fast = |rate| if charge.active { rate } else { 1. };
         let (clip, start, blend, speed) = match (id.group, s) {
@@ -178,11 +182,12 @@ impl Player {
             (3, 8) => (41, 0, 0., 1.),
             (3, 10..=12) => (46, 0, 4., 1.),
             (7, _) => return self.begin_attack(ctx, s, charge.active),
-            (10 | 11, _) => return self.begin_reaction(ctx, id, parts),
+            (10 | 11, _) => return self.begin_reaction(ctx, id),
             (13, 2) => (537, 0, 4., 1.),
             (13, 3) => (545, 0, 4., 1.),
             (13, 5) => (14, 0, 4., 1.),
             (13, 6) => (39, 0, 4., 1.),
+            (8, 0) | (9, 0..=2) => return Hold,
             _ => return Return,
         };
         self.play(ctx, clip, start, blend, speed);
@@ -200,7 +205,6 @@ impl Player {
         id: ActionId,
         entry: bool,
         charge: Charge,
-        parts: &body::Parts,
     ) -> Outcome {
         let dt = ctx.character().scene_frames();
         let dt = if dt.is_finite() {
@@ -209,15 +213,18 @@ impl Player {
             0.
         };
         self.swarm.advance(ctx, dt, id.group == 11);
-        body::update(ctx, parts);
+        body::update(ctx);
         let outcome = if entry {
-            self.start(ctx, id, charge, parts)
-        } else if self.done {
-            // A replica may take ownership after finishing its local recovery.
-            if id.group == 11 {
-                Outcome::Continue
-            } else {
+            self.start(ctx, id, charge)
+        } else if !matches!(self.outcome, Outcome::Continue) {
+            // A takeover after the end pulse must retain the exact follow-up.
+            self.outcome
+        } else if self.wait_after_end > 0. {
+            self.wait_after_end -= dt;
+            if self.wait_after_end <= 0. {
                 Outcome::Return
+            } else {
+                Outcome::Continue
             }
         } else {
             self.elapsed += dt;
@@ -247,23 +254,81 @@ impl Player {
                 self.swarm
                     .extra(ctx, self.clip, charge.active, |at| sample.crossed(at));
             }
-            match id.group {
+            let sampled_clip = self.clip;
+            let result = match id.group {
                 7 => self.attack(ctx, id, sample, charge.active),
                 10 | 11 => self.reaction(ctx, id, sample),
                 _ => self.common(ctx, id, sample, charge),
+            };
+            // A new clip must not consume the preceding clip's interval.
+            use crate::port::{self, EmcTimer};
+            if self.clip != sampled_clip || !matches!(result, Outcome::Continue | Outcome::Return) {
+                result
+            } else if end
+                && matches!(result, Outcome::Return)
+                && !ctx.locally_owned()
+                && let Some(repeat) = port::emc_guest_wait(id, sampled_clip)
+            {
+                // A guest loops until a new packet or local ownership. On
+                // takeover the current cycle still runs to its own end.
+                ctx.close_attacks();
+                self.play(ctx, repeat, 0, 0., 1.);
+                Outcome::Continue
+            } else {
+                match port::emc_timer(id, sampled_clip) {
+                    EmcTimer::Past(frames) => {
+                        if self.elapsed > frames {
+                            Outcome::Return
+                        } else {
+                            Outcome::Continue
+                        }
+                    }
+                    EmcTimer::FromStart(frames) => {
+                        if self.elapsed >= frames {
+                            Outcome::Return
+                        } else {
+                            Outcome::Continue
+                        }
+                    }
+                    EmcTimer::AfterEnd(frames) if end && matches!(result, Outcome::Return) => {
+                        // The end pulse arms the timer. Only subsequent ticks consume it.
+                        self.wait_after_end = frames;
+                        Outcome::Continue
+                    }
+                    _ if matches!(result, Outcome::Continue)
+                        && port::emc_crossed(
+                            id,
+                            sampled_clip,
+                            |at| sample.crossed(f32::from(at)),
+                            |selector| crate::query(ctx, selector),
+                        ) =>
+                    {
+                        Outcome::Return
+                    }
+                    _ => result,
+                }
             }
         };
-        if !matches!(outcome, Outcome::Continue) {
-            self.done = true;
+        if matches!(self.outcome, Outcome::Continue)
+            && matches!(outcome, Outcome::Return | Outcome::Chain(_))
+        {
             ctx.close_attacks();
         }
+        if matches!(outcome, Outcome::Return)
+            && self.target_found.is_none()
+            && ctx.locally_owned()
+            && let Some(kind) = crate::port::emc_target_kind(id)
+        {
+            self.target_found = Some(crate::interaction::choose(ctx, kind));
+        }
+        self.outcome = outcome;
         let coat = match self.clip {
             24 if id.group == 1 => self.previous >= 36.,
             25 => self.previous < 16.,
             _ => charge.active,
         };
         let closed = matches!(self.clip, 778 | 779 | 789) || id.group == 11;
-        body::draw(ctx, parts, coat, closed);
+        body::draw(ctx, coat, closed);
         self.back.update(ctx, id, self.clip);
         outcome
     }
@@ -278,25 +343,23 @@ impl Player {
         use Outcome::*;
         let s = id.slot;
         match (id.group, s) {
-            (1, 3 | 20) if t.crossed(182.) && charge.level >= 100 => return Outcome::next(1, 4),
             (1, 4 | 21) if t.crossed(26.) && charge.active => {
                 ctx.open_attack_channel(AttackChannel::Secondary, 51, 0x400)
             }
-            (1, 6 | 15..=17 | 28..=33) => {
-                if charge.level >= 100 && (t.crossed(190.) || t.ended) {
-                    return Outcome::next(1, 4);
-                }
-                if t.crossed(212.) {
-                    let next = match s {
-                        15 | 29 | 31 => 28,
-                        16 | 30 | 32 | 33 => 29,
+            // These alternate entries have no caller in the em049 script.
+            (1, 20) if t.crossed(182.) && charge.level >= 100 => return Outcome::next(1, 4),
+            (1, 17 | 30 | 31) if charge.level >= 100 && (t.crossed(190.) || t.ended) => {
+                return Outcome::next(1, 4);
+            }
+            (1, 17 | 30 | 31) if t.crossed(212.) => {
+                return Outcome::next(
+                    1,
+                    match s {
                         17 => 30,
-                        _ => 0,
-                    };
-                    if next != 0 {
-                        return Outcome::next(1, next);
-                    }
-                }
+                        30 => 29,
+                        _ => 28,
+                    },
+                );
             }
             (1, 9 | 34 | 37..=39 | 42 | 43) if t.crossed(66.) => ctx.open_attack_with_flags(19, 5),
             (1, 14) if t.ended && self.clip == 15 => {
@@ -311,8 +374,8 @@ impl Player {
                     }
                 }
             }
-            (1, 35 | 40) if t.ended => return Outcome::next(1, s + 1),
-            (1, 36 | 41) if t.crossed(178.) || t.ended => return Outcome::next(1, s + 1),
+            (1, 40) if t.ended => return Outcome::next(1, 41),
+            (1, 41) if t.crossed(178.) || t.ended => return Outcome::next(1, 42),
             (2, 8 | 21 | 40) if self.clip == 3 && t.ended => {
                 if s == 8 {
                     self.play(ctx, 21, 38, 4., 1.);
@@ -321,35 +384,9 @@ impl Player {
                 }
                 return Continue;
             }
-            (2, 10 | 71..=77 | 79 | 80) => {
-                if t.crossed(60.) {
-                    self.rate(ctx, 0.8);
-                }
-                let (at, next) = match s {
-                    72 => (70., 200),
-                    73 => (80., 201),
-                    75 => (60., 31),
-                    76 => (60., 32),
-                    77 => (60., 61),
-                    79 => (80., 52),
-                    80 => (60., 34),
-                    _ => (0., 0),
-                };
-                if next != 0 && t.crossed(at) {
-                    return Outcome::next(7, next);
-                }
-            }
+            (2, 10 | 71..=77 | 79 | 80) if t.crossed(60.) => self.rate(ctx, 0.8),
             (2, 46) if t.crossed(68.) => {
                 ctx.open_attack_with_flags(if charge.active { 60 } else { 11 }, 3)
-            }
-            (2, 47..=52 | 61..=70) if t.ended => {
-                let first = match s {
-                    47 | 48 | 63 | 64 => 2,
-                    49 | 50 | 65 | 66 => 6,
-                    51 | 52 | 67 | 68 => 68,
-                    _ => 188,
-                };
-                return Outcome::next(7, first + u8::from(s % 2 == 0));
             }
             (3, 7) if self.clip == 40 && t.ended => {
                 self.play(ctx, 41, 0, 0., 1.);

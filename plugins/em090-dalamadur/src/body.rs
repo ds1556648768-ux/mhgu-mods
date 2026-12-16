@@ -2,7 +2,7 @@
 use crate::{
     appearance, effects, heat, hyperbeam, meteors, mining,
     motion::{self, Dive, Recovery},
-    port,
+    network, port,
     shared::{self, ENCOUNTER, SOUND_BODY, STANCE_TRANSITIONS},
     surfaces,
 };
@@ -152,7 +152,7 @@ fn schedule_meteors_for_action(ctx: &MonsterContext<'_>, action: ActionId) {
         meteors::start_mode(ctx, tr.meteor_mode, tr.meteor_duration);
     } else if action.group == 7 && matches!(action.slot, 0..=4 | 20..=26 | 40..=46) {
         let (hp_bucket, stage, enraged) =
-            ENCOUNTER.with(|e| (e.hp_bucket(), e.stage_progress(), e.enraged));
+            ENCOUNTER.with(|e| (e.hp_bucket(), e.stage_progress(), e.synced.enraged));
         if hp_bucket >= 2 {
             let mode = if stage >= 1 && enraged {
                 3
@@ -264,16 +264,16 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 return;
             }
             if action.group == 1 && (50..=92).contains(&action.slot) {
-                e.sync_seq = e.sync_seq.wrapping_add(1) & 0x1F;
-                e.body_sync_ready = true;
-                e.body_sync_target = shared::Encounter::body_sync_target_for(action.slot);
-                e.tail_sync_ack = false;
-                e.body_net_dirty = true;
-            } else if e.body_sync_ready || e.body_sync_target.is_some() {
-                e.body_sync_ready = false;
-                e.body_sync_target = None;
-                e.tail_sync_ack = false;
-                e.body_net_dirty = true;
+                e.synced.sync_seq = e.synced.sync_seq.wrapping_add(1) & 0x1F;
+                e.synced.body_sync_ready = true;
+                e.synced.body_sync_target = shared::Encounter::body_sync_target_for(action.slot);
+                e.synced.tail_sync_ack = false;
+                e.stream.body_dirty = true;
+            } else if e.synced.body_sync_ready || e.synced.body_sync_target.is_some() {
+                e.synced.body_sync_ready = false;
+                e.synced.body_sync_target = None;
+                e.synced.tail_sync_ack = false;
+                e.stream.body_dirty = true;
             }
         });
         schedule_meteors_for_action(ctx, action);
@@ -281,19 +281,19 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
     let stance = ENCOUNTER.with(|e| {
         e.tick_timers(dt, is_local);
-        if action_changed && is_local && e.body_sync_ready {
+        if action_changed && is_local && e.synced.body_sync_ready {
             e.body_sync_timeout = shared::SYNC_WAIT;
         }
         if let Some(tp) = ctx.primary_target_position() {
             e.target_pos = tp;
             e.has_target = true;
         }
-        e.stance
+        e.synced.stance
     });
 
-    shared::sync_actor_parts_and_hp(ctx, true);
+    shared::sync_actor_hp_and_rage(ctx, true);
     appearance::sync_body(ctx);
-    shared::flush_body_network(ctx, dt);
+    network::publish_body(ctx, dt);
 
     let live_clip = ctx.character().packed_motion();
     let cur_clip = if live_clip != 0 {
@@ -313,7 +313,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     STATE.with(|s| s.fx.update(ctx, cur_clip, sample));
 
     // Synchronized dual death trigger once lethal gate is met and shared HP hits 0.
-    let should_die = ENCOUNTER.with(|e| e.death_triggered);
+    let should_die = ENCOUNTER.with(|e| e.synced.death_triggered);
     if should_die && action.group != 11 {
         let _ = ctx.request_action(ActionId::new(11, 0), TransitionMode::Interrupt);
         return;
@@ -346,7 +346,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             }
             let (target, acked, expired) = ENCOUNTER.with(|e| {
                 (
-                    e.body_sync_target,
+                    e.synced.body_sync_target,
                     e.mirror_confirmed(),
                     e.body_sync_timeout <= 0.0,
                 )
@@ -362,10 +362,10 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             // 76E374 returns to EMC on timeout. Never start half of a paired motion.
             ctx.resume_emc();
             ENCOUNTER.with(|e| {
-                e.body_sync_ready = false;
-                e.body_sync_target = None;
-                e.tail_sync_ack = false;
-                e.body_net_dirty = true;
+                e.synced.body_sync_ready = false;
+                e.synced.body_sync_target = None;
+                e.synced.tail_sync_ack = false;
+                e.stream.body_dirty = true;
             });
         }
 
@@ -395,7 +395,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 }
                 _ => {
                     let tail_busy = ENCOUNTER.with(|e| {
-                        e.tail_actor != 0 && e.tail_action == ActionId::new(7, action.slot)
+                        e.tail_actor != 0 && e.synced.tail_action == ActionId::new(7, action.slot)
                     });
                     if !tail_busy {
                         ctx.resume_emc();
@@ -435,8 +435,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                                 true
                             }
                         });
-                        if fire && ctx.locally_owned() {
-                            let _ = shared::trigger_stage_break(ctx.character().area(), 3);
+                        if fire {
+                            shared::trigger_stage_break(ctx, 3);
                         }
                     }
                     if ended {

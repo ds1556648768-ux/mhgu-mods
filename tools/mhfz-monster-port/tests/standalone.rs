@@ -370,10 +370,26 @@ fn compare(plugin: &str, tag: &str) -> Result<(String, Layers, Layers)> {
     assert!(status.success());
     let bindings = fs::read_to_string(output.with_extension("bindings.rs"))?;
     assert!(!bindings.contains("ResourceSlot::Commands"));
-    assert!(!bindings.contains("BODY_GROUPS") && !bindings.contains("BREAK_CREDIT"));
+    assert!(!bindings.contains("BODY_GROUPS") && !bindings.contains("BODY_BREAKS"));
     assert!(!bindings.contains("SOURCE_MACROS") && !bindings.contains("pub const SELECTOR:"));
     let native = root.join(format!("dist/{plugin}/romfs/nativeNX"));
     let packaged = native.join(format!("arc/enemy/{tag}.arc"));
+    // The plugin adds DTP break rows. Carve points and detached objects must
+    // retain the standalone export's geometry and ordering.
+    let parts = |path: &Path| -> Result<Vec<u8>> {
+        arc::entries(&fs::read(path)?)?
+            .into_iter()
+            .find(|entry| entry.kind == arc::PARTS)
+            .context("missing DTP")?
+            .unpack()
+    };
+    let standalone = parts(&output)?;
+    let native_parts = parts(&packaged)?;
+    assert_eq!(standalone[8], 0);
+    assert!(native_parts[8] > 0);
+    let start = 77 + 4 * usize::from(native_parts[8]);
+    assert_eq!(&native_parts[9..77], &standalone[9..77]);
+    assert_eq!(&native_parts[start..], &standalone[77..]);
     let command = |path: &Path| -> Result<Option<Vec<u8>>> {
         arc::entries(&fs::read(path)?)?
             .into_iter()

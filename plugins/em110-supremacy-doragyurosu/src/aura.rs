@@ -20,7 +20,11 @@ pub(super) fn tick(ctx: &MonsterContext<'_>, frames: f32, enraged: bool) {
     let (before, period) = with_state(ctx, |s| {
         let before = s.body_clock;
         s.body_clock = (before + frames) % 131072.;
-        let period = if s.awake { 10 - s.charge / 15 } else { 10 };
+        let period = if s.synced.awake {
+            10 - s.synced.charge / 15
+        } else {
+            10
+        };
         (before, 2. * f32::from(period))
     });
     if !enraged || !ctx.in_active_area() {

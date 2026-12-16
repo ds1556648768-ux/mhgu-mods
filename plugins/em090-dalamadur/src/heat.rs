@@ -35,7 +35,7 @@ pub fn reset() {
 }
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
-    let (enraged, dead) = ENCOUNTER.with(|e| (e.enraged, e.is_dead()));
+    let (enraged, dead) = ENCOUNTER.with(|e| (e.synced.enraged, e.is_dead()));
     if dead {
         reset();
         return;

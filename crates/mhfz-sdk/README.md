@@ -8,7 +8,7 @@
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。`branch_at_press_time` 可按已记录的按键帧检查接收窗口，再按当前帧检查执行门槛。调用方接管已到执行帧的派生后，可用 `consume_branch` 清除缓冲。 |
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 统一按原版写入语义（取较大值或直接覆盖）在切入成功动作后的下一次源武器更新交付入场保护，`apply_guard_hitstop` 在 GP 卡肉期间暂停无敌倒计时。 |
 | [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
-| [monster::target](src/monster/target.rs) | 使用边境仇恨规则的物种实现 `Targeting`，按出场实例保存 `Tracking`。视野取 GU 的 DTT 首行，识别时长取 DTB。物种指定近距感知和缺少时长时的处理。主控按帧更新，在选招时选敌，客机沿用 GU 同步的目标。保留 GU EMC 选敌的物种可单独调用 `engage_all` 和 `update_native`，由物种指定接战时机和全向感知半径，复用 GU 的仇恨与计时。 |
+| [monster::target](src/monster/target.rs) | 使用边境仇恨规则的物种实现 `Targeting`，按出场实例保存 `Tracking`。视野取 GU 的 DTT 首行，识别时长取 DTB。物种指定近距感知和缺少时长时的处理。主控用 `position`、`geometry` 和 `current` 读取实时仇恨目标，处理选招和宏续行。招式内使用 `motion_target` 和 `motion_bearing`。联机双方读取 GU 动作确认的目标点，主控暂时丢失猎人时留到下次选敌再清除目标槽。单机沿用实时追踪。保留 GU EMC 选敌的物种可单独调用 `engage_all` 和 `update_native`，由物种指定接战时机和全向感知半径，复用 GU 的仇恨与计时。 |
 | [monster](src/monster.rs) | 在 `mhgu_sdk::monster::when_ready` 回调中用 `mhfz_sdk::monster::register_port` 提交 `MonsterDefinition`，同时启用边境模型粒子渲染。见[迁移指南](../mhgu-sdk/docs/migration.md#怪物服务迁移)。 |
 | [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
 | [sprint](src/sprint.rs) | 每个成员持有一份 `Sprint`，按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
@@ -26,3 +26,5 @@
 装备组通过 `weapon::RULES` 共用弹刀策略，按动作表选择收拔刀与翻滚结束条件。成员只持有自己的动作和资源状态。武器使用 `Components::bind` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖；武器装备条目与配色/模型路径由 `mhgu-sdk-runtime` 自动扫描 `nativeNX/table/equipment/` 下的 JSON 清单并完成注册（双部件武器通过 `mhgu_sdk::weapon::style::part_motion::bind_offhand_template` 绑定共享副手动作模板）。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。
 
 怪物插件可通过 `MonsterEntity::ailments` 注册边境异常行为。`monster::EMD_AILMENTS` 使用 EMD 等级行的阈值和原版中毒时钟。变种专有的命中修正及反应计时由各物种插件登记。
+
+硬直次数直接读取 GU 的 `part_break_state`，按 GU 的上限 14 选择受击动作。原生动作包负责恢复各部位进度。见 [GU 部位同步](../mhgu-sdk/docs/monsters.md#联机动作与物种状态)。

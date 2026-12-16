@@ -11,10 +11,10 @@ use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
     monster::{
-        ActionId, BehaviorEvent, TransitionMode,
+        ActionId, TransitionMode,
         ailments::AilmentRules,
         behavior::BehaviorHooks,
-        context::MonsterContext,
+        context::{MonsterContext, MotionSegment},
         species::{
             SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
@@ -104,7 +104,6 @@ static NOTE: MonsterNote = MonsterNote {
 static HOOKS: BehaviorHooks = BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
-    on_event: Some(event),
     ..BehaviorHooks::EMPTY
 };
 
@@ -146,7 +145,8 @@ pub(crate) enum ReactionKind {
 pub(crate) struct State {
     actor: u32,
     spawn: Option<MonsterSpawn>,
-    replica: network::Replica,
+    synced: network::Synced,
+    stream: network::Stream,
     pub(crate) targeting: Tracking,
     pub(crate) ai: ai::AiState,
     pub(crate) motion: actions::Motion,
@@ -157,15 +157,8 @@ pub(crate) struct State {
     audio: MonsterAudio,
     pub(crate) clip: u16,
     pub(crate) speed: f32,
-    pub(crate) rage_damage: u16,
-    pub(crate) rage_pending: bool,
-    pub(crate) rage_visual_unlocked: bool,
     enraged: bool,
-    pub(crate) cd_rush: f32,
-    pub(crate) cd_meteor: f32,
     pub(crate) airborne: bool,
-    pub(crate) vanished: bool,
-    pub(crate) part_hits: [u8; 8],
     reaction: ReactionKind,
     reaction_hold: f32,
     death_frames: Option<f32>,
@@ -181,7 +174,8 @@ impl Default for State {
         Self {
             actor: 0,
             spawn: None,
-            replica: network::Replica::default(),
+            synced: network::Synced::default(),
+            stream: network::Stream::default(),
             targeting: Tracking::default(),
             ai: ai::AiState::default(),
             motion: actions::Motion::default(),
@@ -192,15 +186,8 @@ impl Default for State {
             audio: MonsterAudio::default(),
             clip: 0,
             speed: 0.8,
-            rage_damage: 0,
-            rage_pending: false,
-            rage_visual_unlocked: false,
             enraged: false,
-            cd_rush: 0.0,
-            cd_meteor: 0.0,
             airborne: false,
-            vanished: false,
-            part_hits: [0; 8],
             reaction: ReactionKind::Small,
             reaction_hold: 0.0,
             death_frames: None,
@@ -231,11 +218,7 @@ impl State {
                 .spawn
                 .is_some_and(|old| old.kind == spawn.kind && old.set_id == spawn.set_id)
         {
-            next.part_hits = self.part_hits;
-            next.rage_damage = self.rage_damage;
-            next.rage_pending = self.rage_pending;
-            next.cd_rush = self.cd_rush;
-            next.cd_meteor = self.cd_meteor;
+            next.synced = self.synced.for_rebind();
             next.targeting.resume_from(&self.targeting);
         }
         *self = next;
@@ -252,7 +235,7 @@ impl State {
             return false;
         }
         if ctx.current_action() == RAGE_IGNITE {
-            self.rage_visual_unlocked || (clip == 150 && sample >= 102.0)
+            self.synced.rage_visual_unlocked || (clip == 150 && sample >= 102.0)
         } else {
             true
         }
@@ -315,15 +298,15 @@ fn action_for(ctx: &MonsterContext<'_>, group: u8, slot: u8) -> ActionId {
 
 /// Check pending rage ignition (`0:19`) or deferred rage expiry (`0:20`) before group-3 dispatch.
 fn check_rage_transition(ctx: &mut MonsterContext<'_>) -> bool {
-    if !ctx.locally_owned() || ctx.health().0 == 0 || with_state(ctx, |s| s.airborne) {
+    if ctx.health().0 == 0 || with_state(ctx, |s| s.airborne) {
         return false;
     }
-    let pending = with_state(ctx, |s| s.rage_pending);
+    let pending = with_state(ctx, |s| s.synced.rage_pending);
     if pending && !ctx.is_enraged() && ctx.start_enrage(port::RAGE_FRAMES) {
         with_state(ctx, |s| {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-            s.rage_visual_unlocked = false;
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
+            s.synced.rage_visual_unlocked = false;
             s.ai.clear();
         });
         return request(ctx, RAGE_IGNITE);
@@ -333,9 +316,9 @@ fn check_rage_transition(ctx: &mut MonsterContext<'_>) -> bool {
     if ctx.is_enraged() && ctx.enrage_frames() <= 20.0 {
         ctx.end_enrage();
         with_state(ctx, |s| {
-            s.rage_damage = 0;
-            s.rage_pending = false;
-            s.rage_visual_unlocked = false;
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
+            s.synced.rage_visual_unlocked = false;
             s.ai.clear();
         });
         return request(ctx, RAGE_END);
@@ -345,6 +328,8 @@ fn check_rage_transition(ctx: &mut MonsterContext<'_>) -> bool {
 
 fn advance(ctx: &mut MonsterContext<'_>) {
     if !ctx.locally_owned() {
+        // A handoff may occur after GU's single terminal pulse.
+        with_state(ctx, |s| s.motion.finished = true);
         return;
     }
     if let Some((group, slot)) = ai::next_continuation(ctx) {
@@ -406,12 +391,12 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         Target::update(ctx, frames);
     }
     with_state(ctx, |s| {
-        s.cd_rush = (s.cd_rush - frames).max(0.0);
-        s.cd_meteor = (s.cd_meteor - frames).max(0.0);
+        s.synced.cd_rush = (s.synced.cd_rush - frames).max(0.0);
+        s.synced.cd_meteor = (s.synced.cd_meteor - frames).max(0.0);
     });
 
     // Enforce Vita 810919C8 rage clamp: keep >= 10 ticks (20 GU frames) until an eligible action boundary.
-    if ctx.locally_owned() && ctx.health().0 > 0 && ctx.is_enraged() && action != RAGE_END {
+    if ctx.health().0 > 0 && ctx.is_enraged() && action != RAGE_END {
         ctx.extend_enrage(20.0);
     }
 
@@ -420,26 +405,29 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         let slot = actions::decode_group3(action);
         // An earlier-arriving snapshot already carries the remaining time
         // for this entry. Restarting it would extend the cooldown on takeover.
-        let start_cooldown = matches!(slot, Some(11 | 25))
-            && (ctx.locally_owned() || network::remote_stage(ctx, action).is_none());
+        let start_cooldown =
+            matches!(slot, Some(11 | 25)) && network::remote_stage(ctx, action).is_none();
         with_state(ctx, |s| {
             network::begin(s, action);
+            if ctx.network_controller().is_some() {
+                s.sound_seed = ctx.action_seed().max(1);
+            }
             s.motion = actions::Motion::default();
             if start_cooldown {
                 if slot == Some(11) {
-                    s.cd_rush = 3000.;
+                    s.synced.cd_rush = 3000.;
                 } else {
-                    s.cd_meteor = 2100.;
+                    s.synced.cd_meteor = 2100.;
                 }
             }
             if action != RAGE_IGNITE {
-                s.rage_visual_unlocked = false;
+                s.synced.rage_visual_unlocked = false;
             }
             if slot != Some(25) {
                 if action.group == 3 {
                     s.airborne = false;
                 }
-                s.vanished = false;
+                s.synced.vanished = false;
             }
         });
     }
@@ -460,8 +448,8 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
         let changed = s.enraged != enraged;
         s.enraged = enraged;
         if enraged {
-            s.rage_damage = 0;
-            s.rage_pending = false;
+            s.synced.rage_damage = 0;
+            s.synced.rage_pending = false;
         }
         s.speed = actions::motion_speed(s, action);
         if let Some(elapsed) = &mut s.death_frames {
@@ -491,7 +479,25 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
 }
 
+fn play(ctx: &mut MonsterContext<'_>, segments: &[MotionSegment<'_>]) {
+    if ctx.tick_motion_sequence_local(
+        0,
+        segments,
+        |ctx, clip| begin_clip(ctx, clip, 0.0),
+        |_, _, _, _| {},
+    ) {
+        advance(ctx);
+    }
+}
+
 fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
+    if with_state(ctx, |s| s.motion.finished) {
+        if ctx.locally_owned() {
+            with_state(ctx, |s| s.motion.finished = false);
+            advance(ctx);
+        }
+        return;
+    }
     // Group 11: Death (5:0 ground 68->71, 5:3 air 66->67).
     if action.group == 11 {
         let (first, air_death) = with_state(ctx, |s| {
@@ -499,7 +505,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
             if first {
                 s.death_frames = Some(0.);
                 s.air_death = s.airborne || action.slot == 1;
-                s.vanished = false;
+                s.synced.vanished = false;
                 s.ai.clear();
             }
             (first, s.air_death)
@@ -544,7 +550,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
         let kind = with_state(ctx, |s| {
             if ctx.entering_action() {
                 s.ai.clear();
-                s.vanished = false;
+                s.synced.vanished = false;
                 if s.airborne || matches!(action.slot, 1 | 8 | 15 | 21 | 37) {
                     s.airborne = true;
                     s.reaction = ReactionKind::AirFall;
@@ -552,7 +558,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                     s.reaction = ReactionKind::Small;
                 } else {
                     let part = ctx.break_reaction_part();
-                    let count = s.part_hits[usize::from(part)].max(ctx.part_break_state(part));
+                    let count = ctx.part_break_state(part);
                     s.reaction = match part {
                         0 if count < 2 => ReactionKind::Small,
                         0 => ReactionKind::Normal,
@@ -580,16 +586,16 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 (69, 63, 64)
             };
             if ctx.entering_action() {
-                with_state(ctx, |s| s.motion.stage = 0);
+                with_state(ctx, |s| s.synced.stage = 0);
                 start_clip(ctx, fall_clip, 0);
                 return;
             }
-            let stage = with_state(ctx, |s| s.motion.stage);
+            let stage = with_state(ctx, |s| s.synced.stage);
             match stage {
                 0 => {
                     if ctx.character().motion_ended() {
                         with_state(ctx, |s| {
-                            s.motion.stage = 1;
+                            s.synced.stage = 1;
                             s.reaction_hold = 360.0; // 180 Vita ticks
                         });
                         start_clip(ctx, loop_clip, 0);
@@ -601,7 +607,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                         s.reaction_hold <= 0.0
                     });
                     if expired {
-                        with_state(ctx, |s| s.motion.stage = 2);
+                        with_state(ctx, |s| s.synced.stage = 2);
                         start_clip(ctx, rise_clip, 0);
                     } else if ctx.character().motion_ended() {
                         start_clip(ctx, loop_clip, 0);
@@ -622,13 +628,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
                 unreachable!()
             }
         };
-        ctx.tick_motion_sequence_with(
-            0,
-            track,
-            |ctx, clip| begin_clip(ctx, clip, 0.0),
-            |_, _, _, _| {},
-            advance,
-        );
+        play(ctx, track);
         return;
     }
 
@@ -638,13 +638,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
         return;
     }
     if action == RAGE_END {
-        ctx.tick_motion_sequence_with(
-            0,
-            actions::RAGE_END_SEQ,
-            |ctx, clip| begin_clip(ctx, clip, 0.0),
-            |_, _, _, _| {},
-            advance,
-        );
+        play(ctx, actions::RAGE_END_SEQ);
         return;
     }
 
@@ -722,39 +716,11 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
         actions::steer_standard(ctx, action, clip, frames);
     }
 
-    ctx.tick_motion_sequence_with(
-        0,
-        segments,
-        |ctx, clip| begin_clip(ctx, clip, 0.0),
-        |_, _, _, _| {},
-        advance,
-    );
+    play(ctx, segments);
 }
 
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     with_state(ctx, |_| ());
-}
-
-unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
-    if let BehaviorEvent::PartThresholdCrossed { part } = ev
-        && part < 8
-    {
-        let award = with_state(ctx, |s| {
-            let slot = &mut s.part_hits[usize::from(part)];
-            *slot = (*slot + 1).min(99);
-            let count = *slot;
-            let mut mask = 0u16;
-            for &(credit_part, threshold, bit) in port::BREAK_CREDIT {
-                if credit_part == part && count >= threshold {
-                    mask |= bit;
-                }
-            }
-            mask
-        });
-        if award != 0 {
-            ctx.mark_broken_parts(award);
-        }
-    }
 }
 
 extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
@@ -766,9 +732,13 @@ extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
         // 81699694 -> 81699828: integer HP percentage band, truncate each hit independently.
         let band = 10 - (10 * u64::from(hp.min(max)) / u64::from(max)) as usize;
         let gain = (amount as f32 * port::RAGE_GAINS[band]) as u16;
-        s.rage_damage = s.rage_damage.saturating_add(gain).min(port::RAGE_THRESHOLD);
-        if s.rage_damage >= port::RAGE_THRESHOLD {
-            s.rage_pending = true;
+        s.synced.rage_damage = s
+            .synced
+            .rage_damage
+            .saturating_add(gain)
+            .min(port::RAGE_THRESHOLD);
+        if s.synced.rage_damage >= port::RAGE_THRESHOLD {
+            s.synced.rage_pending = true;
         }
     });
 }

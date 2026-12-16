@@ -21,7 +21,7 @@ fn bearing(ctx: &MonsterContext<'_>) -> Option<Bearing> {
 fn slide(ctx: &mut MonsterContext<'_>, yaw: Angle, x: f32, z: f32) {
     if x != 0. || z != 0. {
         let from = ctx.simulation_position();
-        ctx.set_simulation_position(world_offset(from, yaw, [x, 0., z]));
+        ctx.set_motion_position(world_offset(from, yaw, [x, 0., z]));
     }
 }
 
@@ -69,7 +69,7 @@ impl Movement {
         if clip == 543 {
             self.volley = self.yaw;
         }
-        if clip == 536 && ctx.locally_owned() {
+        if clip == 536 {
             ctx.set_yaw(self.yaw.offset(32768));
         }
         if matches!(clip, 520 | 535) {
@@ -81,7 +81,7 @@ impl Movement {
     }
 
     pub(super) fn update(&mut self, ctx: &mut MonsterContext<'_>, id: ActionId, c: u16, t: Sample) {
-        if !ctx.locally_owned() || id.group == 10 || id.group == 11 {
+        if matches!(id.group, 10 | 11) {
             return;
         }
         let s = id.slot;
@@ -184,7 +184,7 @@ impl Movement {
                 p[1] = start
                     + (ctx.ground_height() - start) * u
                     + 4. * u * (1. - u) * if c == 535 { 640. } else { 340. };
-                ctx.set_simulation_position(p);
+                ctx.set_motion_position(p);
             }
             522 | 523 => {
                 rotate(ctx, t, 18., 40., directed(c == 522));

@@ -1,6 +1,6 @@
 //! Material choices for species 146, quest variant 11.
 use anyhow::{Result, ensure};
-use mhfz_monster_port::appearance::{Plan, Source, Visibility};
+use mhfz_monster_port::appearance::{BreakReward, PartBreak, Plan, Source, Visibility};
 use std::fmt::Write;
 
 // The low eight bits are part stagger counters. The tail and eyelids are
@@ -56,11 +56,15 @@ pub(super) fn build(source: &Source<'_>) -> Result<Plan> {
         }
     }
     // 82BAAA5C[146] -> 81B35DD4 scans exactly four records.
-    let credits = source.break_rows(0x82628bac, 4)?;
-    writeln!(
-        plan.bindings,
-        "pub const BREAK_CREDIT: &[(u8,u8,u16)] = &{credits:?};"
-    )?;
+    plan.breaks = source
+        .break_rows(0x82628bac, 4)?
+        .into_iter()
+        .map(|(part, count, bit)| PartBreak {
+            part,
+            count,
+            reward: BreakReward::Any(bit),
+        })
+        .collect();
     writeln!(plan.bindings, "pub const EYELIDS_CLOSED: u16 = {CLOSED};")?;
     writeln!(plan.bindings, "pub const TAIL_SEVERED: u16 = {SEVERED};")?;
     Ok(plan)

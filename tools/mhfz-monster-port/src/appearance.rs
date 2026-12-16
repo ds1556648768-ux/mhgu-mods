@@ -1,7 +1,8 @@
 //! Compile native material choices into per-instance GU PartsDisp groups.
-use super::Vita;
+use super::{MonsterTables, Vita};
 use anyhow::{Context, Result, bail, ensure};
 use mhfz_resource::fmod::{self, Component, Fmod, Object};
+pub use mhgu_resource::dtp::{BreakReward, PartBreak};
 use mhgu_resource::{
     model::{MeshGroup, SkinLayers, StageVertex},
     mrl::{Material, SkinBlend},
@@ -16,6 +17,7 @@ pub type Slot = (usize, usize);
 
 pub struct Source<'a> {
     vita: &'a Vita<'a>,
+    pub tables: &'a MonsterTables,
     species: u8,
     slots: Vec<usize>,
 }
@@ -31,13 +33,19 @@ fn palette<'a>(obj: &'a Object<'_>) -> Result<&'a [u32]> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn new(vita: &'a Vita<'a>, species: u8, fmod: &Fmod<'_>) -> Result<Self> {
+    pub(super) fn new(
+        vita: &'a Vita<'a>,
+        tables: &'a MonsterTables,
+        species: u8,
+        fmod: &Fmod<'_>,
+    ) -> Result<Self> {
         let slots = fmod
             .objects()
             .map(|obj| Ok(palette(obj)?.len()))
             .collect::<Result<_>>()?;
         Ok(Self {
             vita,
+            tables,
             species,
             slots,
         })
@@ -53,8 +61,8 @@ impl<'a> Source<'a> {
             .with_context(|| format!("visibility table {index} at {address:#x}"))
     }
 
-    /// Part, stagger count and award mask in the 28-byte records passed to 81694418.
-    pub fn break_rows(&self, address: u32, count: usize) -> Result<Vec<(u8, u8, u16)>> {
+    /// Part, stagger count and bit index in the 28-byte records passed to 81694418.
+    pub fn break_rows(&self, address: u32, count: usize) -> Result<Vec<(u8, u8, u8)>> {
         let bytes = self
             .vita
             .at(address)?
@@ -90,7 +98,7 @@ fn read_table(bytes: &[u8], slots: &[usize]) -> Result<BTreeMap<Slot, bool>> {
     bail!("unterminated Vita visibility table");
 }
 
-fn break_row(source: u8, row: &[u8; 28]) -> Result<(u8, u8, u16)> {
+fn break_row(source: u8, row: &[u8; 28]) -> Result<(u8, u8, u8)> {
     let species = u16::from_le_bytes([row[0], row[1]]);
     let (part, threshold) = (row[2], row[3]);
     let bit = u16::from_le_bytes([row[6], row[7]]);
@@ -98,7 +106,7 @@ fn break_row(source: u8, row: &[u8; 28]) -> Result<(u8, u8, u16)> {
         species == u16::from(source) && part < 8 && threshold > 0 && (1..16).contains(&bit),
         "invalid break credit row"
     );
-    Ok((part, threshold, 1u16 << bit))
+    Ok((part, threshold, bit as u8))
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -150,6 +158,7 @@ pub type TextureBanks = fn(usize, usize) -> Result<Vec<(u8, usize)>>;
 
 #[derive(Default)]
 pub struct Plan {
+    pub breaks: Vec<PartBreak>,
     pub visibility: BTreeMap<Slot, Visibility>,
     pub opacity: BTreeMap<Slot, &'static [(u32, f32)]>,
     pub textures: Option<TextureBanks>,
@@ -158,6 +167,7 @@ pub struct Plan {
 
 #[derive(Default)]
 pub(super) struct Layout {
+    pub breaks: Vec<PartBreak>,
     pub draws: BTreeMap<(usize, u32), u16>,
     pub layers: SkinLayers,
     pub blends: BTreeMap<u32, SkinBlend>,
@@ -249,12 +259,14 @@ pub(super) fn build(
 ) -> Result<Layout> {
     let native = plan.is_some();
     let Plan {
+        breaks,
         mut visibility,
         mut opacity,
         textures,
         bindings,
     } = plan.unwrap_or_default();
     let mut layout = Layout {
+        breaks,
         bindings,
         ..Default::default()
     };
@@ -417,7 +429,7 @@ mod tests {
     fn break_record_checks_species_counter_and_mask() -> Result<()> {
         let mut row = [0; 28];
         row[..8].copy_from_slice(&[7, 0, 3, 2, 0, 0, 4, 0]);
-        assert_eq!(break_row(7, &row)?, (3, 2, 16));
+        assert_eq!(break_row(7, &row)?, (3, 2, 4));
         assert!(break_row(6, &row).is_err());
         for (offset, value) in [(2, 8), (3, 0), (6, 0), (6, 16)] {
             let mut bad = row;

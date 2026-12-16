@@ -133,14 +133,14 @@ struct LiveMeteorNode {
 
 struct MeteorScheduler {
     mode: u8,
-    anchor_xz: [f32; 2],
+    anchor: [f32; 3],
     spawned_count: u16,
     duration: f32,
     next_delay: f32,
     table_idx: usize,
     table_cursor: usize,
     mode3_cooldown: f32,
-    rng: u32,
+    special_roll: u32,
     bursts: Vec<(f32, Effect)>,
     falling: Vec<FallingMeteor>,
     nodes: Vec<LiveMeteorNode>,
@@ -150,27 +150,18 @@ impl MeteorScheduler {
     const fn new() -> Self {
         Self {
             mode: 0,
-            anchor_xz: [0.0, 0.0],
+            anchor: [0.0; 3],
             spawned_count: 0,
             duration: 0.0,
             next_delay: 0.0,
             table_idx: 0,
             table_cursor: 0,
             mode3_cooldown: 0.0,
-            rng: 0x2408_3191,
+            special_roll: 0,
             bursts: Vec::new(),
             falling: Vec::new(),
             nodes: Vec::new(),
         }
-    }
-
-    fn next_rand(&mut self) -> u32 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        x
     }
 }
 
@@ -227,10 +218,7 @@ pub fn start_mode(ctx: &MonsterContext<'_>, requested_mode: u8, duration: f32) {
     if requested_mode == 0 || duration <= 0.0 {
         return;
     }
-    let anchor = ctx
-        .primary_target_position()
-        .map(|p| [p[0], p[2]])
-        .unwrap_or([0.0, 0.0]);
+    let anchor = ctx.primary_target_position().unwrap_or([0.0; 3]);
     SCHED.with(|s| {
         let mode = if requested_mode == 3 && s.mode3_cooldown > 0.0 {
             2
@@ -241,11 +229,14 @@ pub fn start_mode(ctx: &MonsterContext<'_>, requested_mode: u8, duration: f32) {
             s.mode3_cooldown = MODE3_COOLDOWN;
         }
         s.mode = mode;
-        s.anchor_xz = anchor;
+        s.anchor = anchor;
         s.spawned_count = 0;
         s.duration = duration;
         s.next_delay = 30.0;
-        s.table_idx = (s.next_rand() as usize) % 3;
+        // A barrage can outlive the action that started it. Lock both draws
+        // now, independent of earlier barrages and the tail's action seed.
+        s.table_idx = ctx.action_roll(0) as usize % 3;
+        s.special_roll = ctx.action_roll(1);
         s.table_cursor = 0;
     });
 }
@@ -262,14 +253,13 @@ fn spawn_one_meteor(
     ctx: &mut MonsterContext<'_>,
     mode: u8,
     count: u16,
-    anchor: [f32; 2],
+    anchor: [f32; 3],
 ) -> FallingMeteor {
     let stage = ENCOUNTER.with(|e| e.stage_progress().clamp(0, 2) as usize);
     let (x, z, start_y, subtype) = SCHED.with(|s| {
         if count == 0 {
-            let y0 = ctx.primary_target_position().map_or(0.0, |p| p[1]) + 9000.0;
             let st = if mode == 1 { 4 } else { 2 };
-            return (anchor[0], anchor[1], y0, st);
+            return (anchor[0], anchor[2], anchor[1] + 9000.0, st);
         }
         if mode == 3 && count == 1 {
             let abs_tbl: &[(f32, f32)] = match stage {
@@ -277,11 +267,11 @@ fn spawn_one_meteor(
                 1 => SPECIAL_ABS_1,
                 _ => SPECIAL_ABS_2,
             };
-            let pick = (s.next_rand() as usize) % abs_tbl.len();
+            let pick = s.special_roll as usize % abs_tbl.len();
             let (sx, sz) = abs_tbl[pick];
             return (sx, sz, METEOR_SPAWN_Y, 3u8);
         }
-        let tbl: &[(f32, f32)] = match s.table_idx % 3 {
+        let tbl: &[(f32, f32)] = match s.table_idx {
             0 => OFFSET_TABLE_0,
             1 => OFFSET_TABLE_1,
             _ => OFFSET_TABLE_2,
@@ -289,7 +279,7 @@ fn spawn_one_meteor(
         let (ox, oz) = tbl[s.table_cursor % tbl.len()];
         s.table_cursor = s.table_cursor.wrapping_add(1);
         let st = if mode == 1 { 4 } else { 2 };
-        (anchor[0] + ox, anchor[1] + oz, METEOR_SPAWN_Y, st)
+        (anchor[0] + ox, anchor[2] + oz, METEOR_SPAWN_Y, st)
     });
 
     let floor_y = ctx.character().floor_at([x, 2500.0, z]).unwrap_or(0.0);
@@ -356,7 +346,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
             let count = s.spawned_count;
             s.spawned_count = s.spawned_count.saturating_add(1);
             s.next_delay = interval_for_mode(s.mode);
-            Some((s.mode, count, s.anchor_xz))
+            Some((s.mode, count, s.anchor))
         } else {
             None
         }

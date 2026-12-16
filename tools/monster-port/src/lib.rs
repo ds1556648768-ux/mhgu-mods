@@ -163,7 +163,7 @@ pub fn resources(id: Target, assets: &[Asset], suffix: &str) -> Result<String> {
             0x1ac7b52d => "Body",
             0x59d9c3da => "BaseParameters",
             0x48e8ac29 => "Tuning",
-            0x1bbc291e => "Parts",
+            arc::PARTS => "Parts",
             0x33a84e14 => {
                 let index = (0..5)
                     .find(|i| asset.name == format!(r"enemy\hagi\hagi_s{i}_{tag}"))

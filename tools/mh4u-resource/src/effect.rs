@@ -217,7 +217,7 @@ pub struct LmtEffectSpan {
     pub bit: u8,
 }
 
-pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+fn lmt_clip_count(lmt: &[u8]) -> Result<usize> {
     ensure!(
         lmt.len() >= 8 && &lmt[..4] == b"LMT\0",
         "expected LMT\\0 header"
@@ -227,6 +227,25 @@ pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpa
         8 + clip_count * 4 <= lmt.len(),
         "truncated LMT clip directory"
     );
+    Ok(clip_count)
+}
+
+/// End sample in the LMT v67 clip header. An empty directory slot has no motion.
+pub fn lmt_clip_end(lmt: &[u8], slot: u8) -> Result<u32> {
+    let slot = usize::from(slot);
+    let count = lmt_clip_count(lmt)?;
+    ensure!(u16_le(lmt, 4)? == 67, "expected LMT v67");
+    ensure!(slot < count, "missing LMT slot {slot}");
+    let off = u32_le(lmt, 8 + 4 * slot)? as usize;
+    ensure!(
+        off >= 8 + count * 4 && off <= lmt.len().saturating_sub(56),
+        "missing or invalid LMT clip {slot}"
+    );
+    u32_le(lmt, off + 8)
+}
+
+pub fn extract_lmt_effect_spans(lmt: &[u8], bank: u8) -> Result<Vec<LmtEffectSpan>> {
+    let clip_count = lmt_clip_count(lmt)?;
     let mut out = Vec::new();
     for slot in 0..clip_count {
         let clip_off = u32_le(lmt, 8 + slot * 4)? as usize;

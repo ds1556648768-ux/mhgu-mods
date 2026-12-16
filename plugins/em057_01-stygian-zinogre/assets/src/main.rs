@@ -1,27 +1,11 @@
-//! Only the area commands and shell contacts live outside the MH4U encounter data.
-use anyhow::{Result, ensure};
+//! Specialize the shared em048 commands and shell contacts for the 4U subspecies.
+use anyhow::Result;
 use mh4u_monster_port::{
-    AttackRow, BodyCarve, CarveGeometry, EffectRoute, EmcFile, Extensions, WorldAttack,
+    AttackRow, BodyCarve, BreakReward, CarveGeometry, EffectRoute, Extensions, WorldAttack,
+    single_area,
 };
 
-fn sanctuary(emc: &mut EmcFile) -> Result<()> {
-    let states = &mut emc.tables[0];
-    ensure!(
-        states.len() == 19 && states[0].starts_with(&[0x61, 0, 0x14, 88]),
-        "expected em048 area dispatcher"
-    );
-    // GU's single-area init, enter, update, finish. The two calls from state 0
-    // still go through macro 88. No cross-area destinations exist on m16.
-    states[1] = vec![0x94, 0, 0, 0x95, 0, 0, 0xff];
-    states[2] = vec![0x4e, 0, 0x4e, 2, 0x96, 0, 0, 0x4e, 0xff, 0x97, 0, 0xff];
-    ensure!(
-        emc.tables[1].len() == 94 && emc.tables[20].len() == 1,
-        "unexpected route macros"
-    );
-    emc.tables[1][88] = vec![0x9e, 0, 0, 0xff];
-    emc.tables[20][0] = vec![0x88, 0xa0, 0, 0, 0xa1, 0, 0xff];
-    Ok(())
-}
+mod commands;
 
 fn main() -> Result<()> {
     mh4u_monster_port::run(Extensions {
@@ -29,6 +13,13 @@ fn main() -> Result<()> {
         icon_tile: Some([1, 7]),
         // 30E16C assigns species 48 and 49 to battle bank 2, track 21.
         battle_track: Some(21),
+        // em049 EMD +0x80. Keep the first horn crack and require both forelegs for slot 2.
+        break_rewards: &[
+            (8, BreakReward::None),
+            (2, BreakReward::Any(1)),
+            (3, BreakReward::All(2)),
+            (4, BreakReward::Any(3)),
+        ],
         carve_geometry: CarveGeometry {
             body: Some(BodyCarve {
                 joint: 2,
@@ -36,7 +27,9 @@ fn main() -> Result<()> {
             }),
             tail_radius: Some(200),
         },
-        edit_commands: Some(sanctuary),
+        edit_commands: Some(single_area),
+        native_handlers: commands::HANDLERS,
+        native_queries: commands::QUERIES,
         // All three Sanctuary quests share ordinary dry ground (C09908).
         effect_surface: Some(0),
         // 10308A8 selects bank 58 slot 20, layer mask 1, for all five

@@ -45,6 +45,46 @@ fn select<'a>(
     Ok(asset)
 }
 
+/// The standalone extractor needs only the command table and animation banks.
+pub fn actions(assets: &[Asset], id: u8) -> Result<(&Asset, BTreeMap<u8, &Asset>)> {
+    let tag = format!("em{id:03}");
+    let commands = select(
+        assets,
+        arc::ENEMY_CMD,
+        &format!(r"enemy\{tag}\data\{tag}_cmd"),
+        |name| name.starts_with("enemy\\") && name.ends_with("_cmd"),
+    )?;
+    let mut motions = BTreeMap::new();
+    for asset in assets
+        .iter()
+        .filter(|a| a.kind == arc::MOTION_LIST && a.name.starts_with("enemy\\"))
+    {
+        let (stem, suffix) = asset
+            .name
+            .rsplit_once('_')
+            .context("missing motion bank suffix")?;
+        let bank = suffix
+            .parse::<u8>()
+            .with_context(|| format!("invalid LMT bank {}", asset.name))?;
+        ensure!(bank <= 6, "no GU motion slot for {}", asset.name);
+        ensure!(
+            asset.data.starts_with(b"LMT\0C\0"),
+            "expected LMT v67: {}",
+            asset.name
+        );
+        let own = stem.ends_with(&format!("\\{tag}"));
+        if let Some(prev) = motions.insert(bank, asset) {
+            let prev_own = prev.name.ends_with(&format!("\\{tag}_{bank}"));
+            ensure!(own != prev_own, "ambiguous motion bank {bank} for {tag}");
+            if prev_own {
+                motions.insert(bank, prev);
+            }
+        }
+    }
+
+    Ok((commands, motions))
+}
+
 impl<'a> ResolvedAssets<'a> {
     pub fn resolve(assets: &'a [Asset], id: u8) -> Result<Self> {
         let tag = format!("em{id:03}");
@@ -61,46 +101,13 @@ impl<'a> ResolvedAssets<'a> {
             },
         )?;
         let material = arc::find_asset(assets, &model.name, arc::MATERIAL)?;
-        let commands = select(
-            assets,
-            arc::ENEMY_CMD,
-            &format!(r"enemy\{tag}\data\{tag}_cmd"),
-            |name| name.starts_with("enemy\\") && name.ends_with("_cmd"),
-        )?;
+        let (commands, motions) = actions(assets, id)?;
         let sound_request = select(
             assets,
             arc::SOUND_REQUEST,
             &format!(r"sound\se\em\{tag}\snd_{tag}"),
             |name| name.starts_with(r"sound\se\em\"),
         )?;
-        let mut motions = BTreeMap::new();
-        for asset in assets
-            .iter()
-            .filter(|a| a.kind == arc::MOTION_LIST && a.name.starts_with("enemy\\"))
-        {
-            let (stem, suffix) = asset
-                .name
-                .rsplit_once('_')
-                .context("missing motion bank suffix")?;
-            let bank = suffix
-                .parse::<u8>()
-                .with_context(|| format!("invalid LMT bank {}", asset.name))?;
-            ensure!(bank <= 6, "no GU motion slot for {}", asset.name);
-            ensure!(
-                asset.data.starts_with(b"LMT\0C\0"),
-                "expected LMT v67: {}",
-                asset.name
-            );
-            let own = stem.ends_with(&format!("\\{tag}"));
-            if let Some(prev) = motions.insert(bank, asset) {
-                let prev_own = prev.name.ends_with(&format!("\\{tag}_{bank}"));
-                ensure!(own != prev_own, "ambiguous motion bank {bank} for {tag}");
-                if prev_own {
-                    motions.insert(bank, prev);
-                }
-            }
-        }
-
         Ok(Self {
             species: id,
             model,

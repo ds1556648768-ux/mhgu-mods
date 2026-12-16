@@ -10,14 +10,9 @@ pub(super) const TOPPLE: ActionId = ActionId::new(10, 167);
 pub struct Control {
     stagger: Stagger,
     slot: u8,
-    duration: f32,
-    pub(super) topple_right: bool,
 }
 
 pub(super) fn recover(ctx: &mut MonsterContext<'_>) {
-    if matches!(ctx.current_action().slot, 31 | 32) {
-        ctx.finish_timed_ailment();
-    }
     ctx.resume_emc_at_state(0);
 }
 
@@ -49,11 +44,12 @@ fn stagger(ctx: &MonsterContext<'_>, slot: u8, s: &State) -> Stagger {
     // 81D4E4DE case 12, then 8168D35A selects the side of the fall.
     const INTERVAL: i16 = port::EMD[60].shorts[0];
     const _: () = assert!(INTERVAL > 0 && INTERVAL <= u8::MAX as i16);
-    let hits = s.part_hits[4].max(ctx.part_break_state(4));
+    let hits = ctx.part_break_state(4);
     if part != 4 || hits == 0 || !hits.is_multiple_of(INTERVAL as u8) {
         return Stagger::Normal;
     }
     let delta = s
+        .synced
         .part_four_hit_yaw
         .wrapping_sub(ctx.yaw())
         .wrapping_add(0x4000);
@@ -94,11 +90,13 @@ pub(super) fn topple_right(ctx: &MonsterContext<'_>) -> bool {
 
 pub extern "C" fn enter(ctx: &mut MonsterContext<'_>, action: ActionId) {
     with_state(ctx, |s| {
-        s.control = Control {
-            topple_right: action == TOPPLE && topple_right(ctx),
-            ..Control::default()
-        };
+        s.synced.topple_right = action == TOPPLE && topple_right(ctx);
+        s.control = Control::default();
     });
+    // Both actions can arrive before the first local motion tick.
+    if action.slot == 30 && ctx.previous_action() == ActionId::new(10, 29) {
+        ctx.restart_ailment_timer();
+    }
 }
 
 pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) -> bool {
@@ -110,14 +108,14 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) -> bool
         play_stagger(ctx, slot, frames);
         return true;
     }
-    let Some((entry, clip, duration)) = with_state(ctx, |s| {
+    let Some((entry, clip)) = with_state(ctx, |s| {
         let first = match slot {
             29 => 38, // 81D51512, 0:15
             30 => 34,
             69 => 37, // 0:16
             31 => 76, // 81D56ADA, 4:11 and 81D567CC, 4:51
             32 => 69, // 81D562A6, 4:20
-            167 if s.control.topple_right => 74,
+            167 if s.synced.topple_right => 74,
             167 => 69,
             _ => {
                 s.control.slot = 0;
@@ -126,11 +124,10 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) -> bool
         };
         let entry = (ctx.entering_action() || s.control.slot != slot).then(|| {
             s.control.slot = slot;
-            s.control.duration = ctx.ailment_frames();
             s.flight.airborne = false;
             first
         });
-        Some((entry, s.audio.clip, s.control.duration))
+        Some((entry, s.audio.clip))
     }) else {
         return false;
     };
@@ -142,26 +139,21 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) -> bool
         let expired = ctx.ailment_frames() <= 0.;
         match (slot, clip) {
             (29, 38) if ended => {
-                if ctx.locally_owned() {
-                    ctx.set_ailment_frames(duration);
-                    ctx.request_action(ActionId::new(10, 30), TransitionMode::Interrupt);
-                }
+                ctx.request_action(ActionId::new(10, 30), TransitionMode::Interrupt);
                 return true;
             }
             (30, 34) if expired => {
                 ctx.request_action(ActionId::new(10, 69), TransitionMode::Interrupt);
                 return true;
             }
+            // C8DDC counts down during the fall on every peer. Stun stays
+            // in 10:32, so restore its duration at the local clip boundary.
             (32, 69) if ended => {
-                if ctx.locally_owned() {
-                    ctx.set_ailment_frames(duration);
-                }
+                ctx.restart_ailment_timer();
                 70
             }
             (31, 76) | (32, 70) if expired => {
-                if ctx.locally_owned() {
-                    ctx.finish_timed_ailment();
-                }
+                ctx.finish_timed_ailment();
                 if slot == 31 { 62 } else { 71 }
             }
             (69, 37) | (32, 71) if ended => 62,
@@ -169,10 +161,8 @@ pub fn tick(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) -> bool
             // the middle loop of an ordinary part stagger or the KO timer.
             (167, 74) if ended => 72,
             (167, 69) if ended => 71,
-            (_, 62) | (167, 71 | 72) => {
-                if ended && ctx.locally_owned() {
-                    recover(ctx);
-                }
+            (_, 62) | (167, 71 | 72) if ended => {
+                recover(ctx);
                 return true;
             }
             _ => return true,

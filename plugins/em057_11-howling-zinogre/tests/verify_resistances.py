@@ -226,4 +226,32 @@ def verify_resistances(g, actor, tick, animation):
     g.cpu.mem_write(status + 23908, bytes(1))
     g.put(status + 23996, 0)
     initialize_ailments(g, actor)
+    # The entry and sleep loop can arrive before the first local fall tick.
+    g.cpu.mem_write(actor + 29728, bytes(1))
+    g.run(0x76154, actor, 10, 29, 4, 0)
+    g.put(status + 24076, 0)
+    g.run(0x76154, actor, 10, 30, 4, 0)
+    tick()
+    assert action() == (10, 30) and frames(24076) == 600 and animation[-1][0] == 121
+    # A later handoff must consume the single end pulse of 110 or 112.
+    g.run(0x76154, actor, 10, 29, 4, 0)
+    g.run(0x82524, actor, 0)
+    tick()
+    tick(ended=True)
+    assert action() == (10, 29) and animation[-1][0] == 110
+    g.cpu.mem_write(actor + 29728, bytes([1]))
+    tick()
+    assert action() == (10, 30) and frames(24076) == 600
+    tick()
+    g.put(status + 24076, 0)
+    tick()
+    assert action() == (10, 69)
+    g.cpu.mem_write(actor + 29728, bytes(1))
+    tick()
+    tick(ended=True)
+    tick(ended=True)
+    assert action() == (10, 69) and animation[-1][0] == 112
+    g.cpu.mem_write(actor + 29728, bytes([1]))
+    tick()
+    assert action()[0] == 0
     print("MHF-Z Howling resistances: poison 16 x 50 HP, waking hit, paralysis, head KO, blast 800, trap and immunity checks passed")

@@ -1,6 +1,6 @@
 //! Dalamadur's attached rear actor and effects invoked by native callbacks.
 use mh4u_monster_port::{
-    AttackRow, BodyCarve, CarveGeometry, EffectRoute, Extensions, WorldAttack,
+    AttackRow, BodyCarve, BreakReward, CarveGeometry, EffectRoute, Extensions, WorldAttack,
 };
 
 fn shell(
@@ -31,6 +31,11 @@ fn main() -> anyhow::Result<()> {
     mh4u_monster_port::run_entities(|role| {
         Ok(match role {
             "tail" => Extensions {
+                break_rewards: &[
+                    (0, BreakReward::Any(1)),
+                    (1, BreakReward::Any(2)),
+                    (8, BreakReward::None),
+                ],
                 carve_geometry: CarveGeometry {
                     body: Some(BodyCarve {
                         joint: 101,
@@ -43,6 +48,14 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
             "body" => Extensions {
+                // em024 and em083 have independent reward tables. 0x83 groups both claws.
+                break_rewards: &[
+                    (0, BreakReward::Any(1)),
+                    (1, BreakReward::Any(2)),
+                    (2, BreakReward::Any(3)),
+                    (0x83, BreakReward::All(4)),
+                    (8, BreakReward::None),
+                ],
                 carve_geometry: CarveGeometry {
                     body: Some(BodyCarve {
                         joint: 5,

@@ -1,4 +1,4 @@
-//! Draw-group visibility, part-break reward reporting, and dynamic hitzone switching
+//! Draw-group visibility, part-break masks and dynamic hitzone switching
 //! for Dalamadur body (`em090_00`) and tail (`em091_00`).
 //!
 //! Verified against MH4U `em_data.arc` EMD `+0x80/+0x88`, `0x76D5A0`, `0x89FE4C`,
@@ -35,15 +35,15 @@ pub fn init_draw_groups(ctx: &mut MonsterContext<'_>, is_body: bool) {
     }
 }
 
-/// Apply all part-break draw-group swaps, rage glow, part-break masks, reward reports,
+/// Apply part-break draw-group swaps, rage glow, persistent masks
 /// and dynamic hitzone rows for Dalamadur front body (`em090_00`).
 pub fn sync_body(ctx: &mut MonsterContext<'_>) {
-    let (parts, enraged) = ENCOUNTER.with(|e| (e.part_counts, e.enraged));
-    let p0 = parts[0]; // Head
-    let p1 = parts[1]; // Left claw
-    let p2 = parts[2]; // Right claw
-    let p3 = parts[3]; // Chest
-    let p4 = parts[4]; // Back fin
+    let enraged = ENCOUNTER.with(|e| e.synced.enraged);
+    let p0 = ctx.part_break_state(0); // Head
+    let p1 = ctx.part_break_state(1); // Left claw
+    let p2 = ctx.part_break_state(2); // Right claw
+    let p3 = ctx.part_break_state(3); // Chest
+    let p4 = ctx.part_break_state(4); // Back fin
 
     // GU resets the 512-bit draw-group mask to all-0xFF during model reinit; force all
     // tail-only groups off on every sync so the rear meshes never leak onto the front entity.
@@ -94,20 +94,6 @@ pub fn sync_body(ctx: &mut MonsterContext<'_>) {
         ctx.mark_broken_parts(mask);
     }
 
-    // Report part-break reward slots (matching `rewards.json` species 90, conditions 1..=4).
-    if p0 >= 4 {
-        ctx.report_part_break_reward(1); // Head (condition 0 -> part_break_1)
-    }
-    if p3 >= 2 {
-        ctx.report_part_break_reward(2); // Chest (condition 1 -> part_break_2)
-    }
-    if p4 >= 2 {
-        ctx.report_part_break_reward(3); // Back (condition 2 -> part_break_3)
-    }
-    if p1 >= 3 && p2 >= 3 {
-        ctx.report_part_break_reward(4); // Both claws (MH4U 131 = 0x83 -> part_break_4)
-    }
-
     // Dynamic hitzone switching (verified ARM32 instructions in MH4U `0x772B44` / `0x772C60`):
     // Enraged: slots 0..5 -> alt rows [5, 6, 7, 4, 4, 1].
     // Calm: p0>=1 -> (0, 0), p3>=1 -> (2, 2), p2>=3 -> (3, 3), p1>=3 -> (4, 3).
@@ -133,13 +119,13 @@ pub fn sync_body(ctx: &mut MonsterContext<'_>) {
     }
 }
 
-/// Apply all part-break draw-group swaps, tail sever, reward reports, and dynamic hitzones
+/// Apply part-break draw-group swaps, tail sever and dynamic hitzones
 /// for Dalamadur rear/tail (`em091_00`).
 pub fn sync_tail(ctx: &mut MonsterContext<'_>) {
-    let (parts, enraged, severed) = ENCOUNTER.with(|e| (e.part_counts, e.enraged, e.tail_severed));
-    let p5 = parts[5]; // Rear coil
-    let p6 = parts[6]; // Tail shell
-    let p7 = parts[7]; // Tail blade / severable tip
+    let (enraged, severed) = ENCOUNTER.with(|e| (e.synced.enraged, e.synced.tail_severed));
+    let p5 = ctx.part_break_state(5); // Rear coil
+    let p6 = ctx.part_break_state(6); // Tail shell
+    let p7 = ctx.part_break_state(7); // Tail blade / severable tip
 
     // Force all body-only groups off on every sync so front meshes never leak onto the tail entity.
     for &g in BODY_ONLY_GROUPS {
@@ -161,14 +147,6 @@ pub fn sync_tail(ctx: &mut MonsterContext<'_>) {
     ctx.set_draw_group_visible(106, p7 >= 1 && !severed);
     ctx.set_draw_group_visible(22, severed);
     ctx.set_draw_group_visible(108, enraged && !severed);
-
-    // Report part-break reward slots (matching `rewards.json` species 91, conditions 1..=2).
-    if p5 >= 1 {
-        ctx.report_part_break_reward(1); // Rear coil (condition 0 -> part_break_1)
-    }
-    if p6 >= 1 {
-        ctx.report_part_break_reward(2); // Tail shell (condition 1 -> part_break_2)
-    }
 
     // Dynamic hitzone switching (verified ARM32 instructions in MH4U `0x8A1FEC` / `0x8A2088`):
     // Enraged: (2, 3), (3, 4), (4, 5).

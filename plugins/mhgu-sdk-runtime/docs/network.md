@@ -60,4 +60,8 @@
 
 动作间快照复用 `netEmUniqueData` 类型 9，标记为 `MRS1`。发送端检查本机控制权和 GU 成员。接收端按 GU 提供的来源、当前控制成员、物种、任务个体、修订号、区域和存活状态过滤。跨端不依赖本地怪物槽相同。协议与武器接触、磁缚和龙气快照分开派发。
 
-[离线传输辅助](../tests/monster_network.py)由[独立 SDK 回放](../tests/verify_world_sweep.py)、[极吼](../../em057_11-howling-zinogre/tests/verify_thunderbugs.py)及[霸种](../../em110-supremacy-doragyurosu/tests/verify_port.py)调用。回放使用 GU 动作编解码和状态包入口，传输及部分场景回调由测试替代，双机延迟仍需实测。
+各物种在自己的 `src/network.rs` 中维护需要传输的字段与收发记录，具体分工见[联机状态分工](../../../docs/porting/monsters.md#联机状态分工)。
+
+[离线传输辅助](../tests/monster_network.py)使用 GU 动作编解码和状态包入口。使用 `MonsterLink(..., native_pose=True)` 时，夹具提供 `CB330` 的起点、朝向、猎人目标与动作种子，执行 `CC154` 到 `CC500`，再由各物种的回放进入动作。要验证部位恢复，在 `snapshots()` 中用 `pack_entry(group, slot)` 运行 `CB330`，收包时用 `action(wire, before_entry=True)` 执行到 `CC854`。该位置已调用 `CB22C`，下一条调用 `76154`。检查拒收和重复包时保留默认模式，按是否进入原生处理判断结果。
+
+`verify_stun_clock` 通过原生 `72128` 推进异常计时，检查趴地末帧和起身首帧。`verify_sleep_takeover` 覆盖连续收包、入睡途中收到睡眠循环和入睡结束后接管。[SDK 权限回放](../tests/verify_monster_services.py)检查普通位移、无地形姿态、无效坐标、主控限制、序号回绕，以及异常时长表缺失或未置异常标志时保留原计时。[独立 SDK 回放](../tests/verify_world_sweep.py)检查无注册时的原生字段、客机判定与控制权交接。传输及部分场景回调由测试替代，双机延迟仍需实测。

@@ -1,6 +1,6 @@
 //! Voljang (MHF-Z species 158) native visibility tables, enraged glow opacity, and break credits.
 use anyhow::{Result, ensure};
-use mhfz_monster_port::appearance::{Plan, Source, Visibility};
+use mhfz_monster_port::appearance::{BreakReward, PartBreak, Plan, Source, Visibility};
 use std::{collections::BTreeMap, fmt::Write};
 
 // 81091E40 applies 82B2CAA0[0..=7] in order:
@@ -13,11 +13,12 @@ use std::{collections::BTreeMap, fmt::Write};
 //   5: tail stagger count >= 1
 //   6: tail stagger count >= 2 (also hides glow slot 3/2)
 const ENRAGED: u16 = 1 << 0;
-const HEAD_1: u16 = 1 << 1;
-const HEAD_2: u16 = 1 << 2;
-const ARM_BROKEN: u16 = 1 << 3;
-const TAIL_1: u16 = 1 << 4;
-const TAIL_2: u16 = 1 << 5;
+// The completed stages also serve as the persistent body mask (actor+2908).
+const HEAD_2: u16 = 0x02;
+const ARM_BROKEN: u16 = 0x04;
+const TAIL_2: u16 = 0x08;
+const HEAD_1: u16 = 1 << 4;
+const TAIL_1: u16 = 1 << 5;
 const EYES_CLOSED: u16 = 1 << 6;
 
 // 81091E40 (81091FCA..8109204C): m = tick30 % 90,
@@ -110,17 +111,22 @@ pub(super) fn build(source: &Source<'_>) -> Result<Plan> {
         plan.opacity.insert((3, slot), GLOW_OPACITY);
     }
 
-    // 82583E58..=82583EAC: 4 persistent break credit rows (head x2 -> 0x02,
+    // 82583E58: 4 persistent break credit rows (head x2 -> 0x02,
     // right arm x1 -> 0x04, left arm x1 -> 0x04, tail x2 -> 0x08).
     let credits = source.break_rows(0x82583e58, 4)?;
     ensure!(
-        credits == [(0, 2, 0x02), (2, 1, 0x04), (1, 1, 0x04), (6, 2, 0x08)],
+        credits == [(0, 2, 1), (2, 1, 2), (1, 1, 2), (6, 2, 3)],
         "unexpected Voljang break credit table {credits:?}"
     );
-    writeln!(
-        plan.bindings,
-        "pub const BREAK_CREDIT: &[(u8, u8, u16)] = &{credits:?};"
-    )?;
+    // Voljang materials come from the quest and carves. Slot zero has no rBui roll.
+    plan.breaks = credits
+        .into_iter()
+        .map(|(part, count, _)| PartBreak {
+            part,
+            count,
+            reward: BreakReward::None,
+        })
+        .collect();
     for (name, mask) in [
         ("APPEAR_ENRAGED", ENRAGED),
         ("APPEAR_HEAD_1", HEAD_1),

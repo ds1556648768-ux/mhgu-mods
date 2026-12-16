@@ -1706,9 +1706,19 @@ def verify_lightning(
     g.cpu.mem_write(actor + 29728, bytes(1))
     g.cpu.mem_write(clock + 104, struct.pack("<f", 2.))
     sample(6)
-    assert g.get(status + 84) == 128
+    assert g.get(status + 84) == 256
     g.put(clock + 104, 0)
+    # A one-tick end signal belongs to this action even after AI handoff.
+    saved_pc = g.get(actor + 29432)
+    g.put(actor + 29432, 0)
+    g.cpu.mem_write(actor + 1206, bytes([4]))
+    sample(6)
+    assert g.cpu.mem_read(status + 417, 1)[0] != 255
+    g.cpu.mem_write(actor + 1206, bytes(1))
     g.cpu.mem_write(actor + 29728, bytes([1]))
+    sample(6)
+    assert g.cpu.mem_read(status + 417, 1)[0] == 255
+    g.put(actor + 29432, saved_pc)
     g.cpu.mem_write(actor + 64, saved_pose)
     g.cpu.mem_write(status + 64, saved_sim)
     g.cpu.mem_write(status + 464, saved_target)
@@ -2016,8 +2026,11 @@ def verify_lightning(
     assert not choose()  # starts turn clip 37 instead of bare 177
     assert observed[-1] == (37, 0.)
     assert abs(struct.unpack("<f", g.cpu.mem_read(status + 920, 4))[0] - 1.25) < 1e-6
-    sample(30)
-    assert g.get(status + 84) == 0
+    phase_heading = {}
+    for frame in (10, 15, 20, 25, 30):
+        sample(frame)
+        phase_heading[frame] = g.get(status + 84)
+    assert list(phase_heading.values()) == [0x8000, 0x6000, 0x4000, 0x2000, 0]
     g.cpu.mem_write(actor + 1206, b"\4")
     sample(30)
     g.cpu.mem_write(actor + 1206, b"\0")
@@ -2026,6 +2039,7 @@ def verify_lightning(
     before = len(effects)
     sample(140)
     sample(140)
+    phase_pose = bytes(g.cpu.mem_read(status + 64, 24))
     for k in (6, 7, 8, 9):
         for sel in routes[f"1230_{k}"]:
             assert sum((layer, owner, j) == (sel, parent, 26) for layer, owner, j, _ in effects[before:]) == 2
@@ -2050,27 +2064,32 @@ def verify_lightning(
     with MonsterLink(g, actor) as link:
         g.put(status + 84, 0x8000)
         packet = link.pack(phase_slot)
-        # Target has already crossed the guest's quiet cone. Keep the turn
-        # picked by the controller, but never steer the replica's actor.
+        # The target crossed the guest's quiet cone after the packet was built.
+        # The same turn must produce the same simulation yaw before another sync.
         g.cpu.mem_write(status + 464, coords(-1000))
         g.put(status + 880, 4000)
         link.action(packet)
         begin(phase_slot)
         assert observed[-1] == (37, 0.)
-        sample(30)
-        assert g.get(status + 84) == 0x8000
+        for frame in (10, 20, 20, 25, 30):
+            sample(frame)
+            assert g.get(status + 84) == phase_heading[frame], (frame, g.get(status + 84))
         g.cpu.mem_write(actor + 1206, bytes([4]))
         sample(30)
         g.cpu.mem_write(actor + 1206, bytes(1))
         assert observed[-1] == (177, 0.)
         g.put(status + 880, 3999)
         g.cpu.mem_write(status + 464, coords(1000))
-        g.put(status + 84, 0)
+        sample(140)
+        assert bytes(g.cpu.mem_read(status + 64, 24)) == phase_pose
     g.cpu.mem_write(actor + 29728, bytes(1))
     sample(313)
     begin(128)
     assert bytes(g.cpu.mem_read(g.run(0xBAB60, actor, 2), 3)) == initial
     g.cpu.mem_write(actor + 29728, bytes([1]))
+    # Start the next direct charge from its own facing, after the guest's retreat.
+    g.cpu.mem_write(status + 64, coords(0))
+    g.put(status + 84, 0)
     assert choose()
     sample(313)
     g.cpu.mem_write(status + 64, coords(0))
@@ -2659,7 +2678,7 @@ def verify_lightning(
     g.cpu.mem_write(status + 589, bytes(1))
     g.put(status + 672, 0)
     g.put(clock + 104, 0)
-    with MonsterLink(g, actor) as link, link.snapshots():
+    with MonsterLink(g, actor, native_pose=True) as link, link.snapshots():
         wire = link.pack(intro)
         begin(intro)
         waiting = bytes(g.cpu.mem_read(status + 64, 12))
@@ -2675,11 +2694,20 @@ def verify_lightning(
         sample(1)
         assert not visible_body()
         middle = link.sent[-1]
+        # 0:18 has no new GU action when the target moves during the countdown.
+        goal = struct.pack("<3f", 1200., 0., 200.)
+        g.cpu.mem_write(target + 64, goal)
+        g.cpu.mem_write(status + 464, goal)
+        g.cpu.mem_write(status + 564, bytes(1))
         g.cpu.mem_write(clock + 104, struct.pack("<f", 10.))
         sample(1)
         assert visible_body() and observed[-1] == (195, 20.)
-        last = link.sent[-1]
+        aim, last = link.sent[-2:]
+        assert aim[28:40] == goal
         assert len({first, middle, last}) == 3
+        sample(44)
+        launched = link.pose()
+        assert launched[0] > 500. and 0 < launched[3] < 0x4000, launched
         for notice, left in [(first, 40.), (middle, 10.), (last, 0.)]:
             # Drop the local playback state, then restore the same spawn.
             g.cpu.mem_write(status + 23744, bytes([original_revision ^ 1]))
@@ -2688,14 +2716,19 @@ def verify_lightning(
             g.cpu.mem_write(status + 23744, bytes([original_revision]))
             g.cpu.mem_write(status + 64, coords(0))
             link.action(wire)
+            g.cpu.mem_write(status + 464, struct.pack("<3f", -2000., 0., 0.))
             size = len(observed)
             begin(intro)
-            g.cpu.mem_write(status + 64, waiting)
+            assert bytes(g.cpu.mem_read(status + 64, 12)) == waiting
             g.cpu.mem_write(clock + 104, struct.pack("<f", 41.))
             sample(1)
             sample(1)
             assert observed[size:] == [(182, 0.)] and not visible_body()
             g.put(clock + 104, 0)
+            if left:
+                link.receive(aim)
+                sample(1)
+                assert not visible_body()
             link.receive(notice)
             link.receive(first)  # Out-of-order or duplicate.
             sample(1)
@@ -2707,9 +2740,17 @@ def verify_lightning(
                 g.put(clock + 104, 0x3F800000)
                 sample(1)
             assert visible_body() and observed[size:] == [(182, 0.), (195, 20.)]
+            if not left:
+                # Reversed delivery at takeoff, before the first movement marker.
+                link.receive(aim)
             link.receive(first)
             sample(1)
             assert visible_body() and len(observed) == size + 2
+            sample(44)
+            assert link.pose() == launched, (left, link.pose(), launched)
+            link.receive(aim)
+            sample(44)
+            assert link.pose() == launched
     g.cpu.mem_write(status + 438, struct.pack("<H", original_id))
     print("GU entrance waits for the controller, recovers from missing snapshots and ignores stale countdowns")
     g.cpu.mem_write(status + 64, saved_sim)

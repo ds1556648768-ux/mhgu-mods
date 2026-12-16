@@ -4,33 +4,8 @@ use mhgu_sdk::{
     monster::{ActionId, context::MonsterContext},
 };
 
-#[derive(Default, Clone, Copy)]
-pub struct Parts([u8; 8]);
-
-impl Parts {
-    pub fn threshold(&mut self, part: u8) {
-        if let Some(n) = self.0.get_mut(usize::from(part)) {
-            *n = n.saturating_add(1);
-        }
-    }
-    pub fn pack(self) -> [u32; 2] {
-        let [a, b, c, d, e, f, g, h] = self.0;
-        [
-            u32::from_le_bytes([a, b, c, d]),
-            u32::from_le_bytes([e, f, g, h]),
-        ]
-    }
-    pub fn unpack([lo, hi]: [u32; 2]) -> Self {
-        let [a, b, c, d] = lo.to_le_bytes();
-        let [e, f, g, h] = hi.to_le_bytes();
-        Self([a, b, c, d, e, f, g, h])
-    }
-    pub fn count(self, ctx: &MonsterContext<'_>, part: u8) -> u8 {
-        self.0[usize::from(part)].max(ctx.part_break_state(part))
-    }
-}
-
-pub fn update(ctx: &mut MonsterContext<'_>, parts: &Parts) {
+pub fn update(ctx: &mut MonsterContext<'_>) {
+    ctx.mark_broken_parts(u16::from(ctx.part_break_reward_mask() & 0x0e));
     if !ctx.locally_owned() {
         return;
     }
@@ -41,25 +16,13 @@ pub fn update(ctx: &mut MonsterContext<'_>, parts: &Parts) {
     {
         ctx.detach_tail(143, tip);
     }
-    let broken = [
-        parts.count(ctx, 0) >= 2,
-        parts.count(ctx, 3) > 0 && parts.count(ctx, 4) > 0,
-        parts.count(ctx, 2) > 0,
-    ];
-    for (index, earned) in broken.into_iter().enumerate() {
-        let slot = index as u8 + 1;
-        if earned && !ctx.part_break_reward_reported(slot) {
-            ctx.mark_broken_parts(1 << slot);
-            ctx.report_part_break_reward(slot);
-        }
-    }
 }
 
-pub fn draw(ctx: &mut MonsterContext<'_>, parts: &Parts, charged: bool, closed: bool) {
-    let head = parts.count(ctx, 0);
-    let back = parts.count(ctx, 2) > 0;
-    let left = parts.count(ctx, 3) > 0;
-    let right = parts.count(ctx, 4) > 0;
+pub fn draw(ctx: &mut MonsterContext<'_>, charged: bool, closed: bool) {
+    let head = ctx.part_break_state(0);
+    let back = ctx.part_break_state(2) > 0;
+    let left = ctx.part_break_state(3) > 0;
+    let right = ctx.part_break_state(4) > 0;
     let cut = ctx.tail_detached();
     // 859920 chooses exactly one of 08/10/20/40 for the dorsal plates.
     // Reapply after area changes because GU resets the visibility bitset.

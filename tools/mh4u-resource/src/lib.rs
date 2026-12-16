@@ -5,6 +5,7 @@
 //! EMC 23-table -> GU 21-table, MADP v5 & MCA DSP ADPCM audio, and LMD UTF-16LE tables.
 
 pub mod arc;
+pub mod arm;
 pub mod audio;
 pub mod effect;
 pub mod emc;

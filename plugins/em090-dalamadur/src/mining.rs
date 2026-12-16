@@ -57,8 +57,8 @@ pub fn teardown() {
 }
 
 pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, head_broken, dead) =
-        ENCOUNTER.with(|e| (e.stance, e.part_counts[0] >= 1, e.is_dead()));
+    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
+    let head_broken = ctx.part_break_state(0) >= 1;
     if dead {
         teardown();
         return;

@@ -10,12 +10,8 @@ impl Player {
         charged: bool,
     ) -> Outcome {
         let fast = |v| if charged { v } else { 1. };
-        // 848310, 853704 and 854088 read the same synchronized action
-        // word. The last paw uses > 50, the two earlier gates use >= 50.
-        let roll = ctx.action_seed() % 100;
         let (clip, start, blend, speed) = match s {
-            176 | 177 if crate::g_rank() && roll > 50 => return Outcome::next(7, s + 39),
-            2 | 3 | 6 | 7 | 68 | 69 | 188 | 189 if crate::g_rank() && roll >= 50 => {
+            2 | 3 | 6 | 7 | 68 | 69 | 188 | 189 if crate::paw_variant(ctx) == 2 => {
                 (570 + u16::from(s % 2), 0, 0., 1.)
             }
             0 | 1 | 207 | 208 => {
@@ -133,7 +129,6 @@ impl Player {
         use Outcome::*;
         let s = id.slot;
         let clip = self.clip;
-        let next = |slot| Outcome::next(7, slot);
         let fast = |v| if charged { v } else { 1. };
         match clip {
             // 847D58, hind-leg sweep and its accelerated counter.
@@ -167,40 +162,18 @@ impl Player {
                 return Continue;
             }
             529 | 532 if s >= 207 && t.crossed(40.) => self.rate(ctx, 0.7),
-            // 848310, 853704, 854088. Paired wind-ups and follow-ups
-            // retain the initiating side until another action is accepted.
-            513 | 514 => {
-                if t.crossed(102.) {
-                    let follow = match s {
-                        6 => 160,
-                        7 => 164,
-                        16 | 189 => 186,
-                        68 => 168,
-                        69 => 172,
-                        188 => 187,
-                        168 => 176,
-                        172 => 177,
-                        _ => 0,
-                    };
-                    if follow != 0 {
-                        return next(follow);
-                    }
+            513 | 514 if matches!(s, 160 | 164 | 176 | 177) => {
+                if t.crossed(64.) {
+                    self.rate(ctx, 0.85);
                 }
-                if matches!(s, 160 | 164 | 176 | 177) {
-                    if t.crossed(64.) {
-                        self.rate(ctx, 0.85);
-                    }
-                    if t.crossed(130.) {
-                        self.rate(ctx, 0.9);
-                    }
+                if t.crossed(130.) {
+                    self.rate(ctx, 0.9);
                 }
             }
             552 | 553 if t.ended => {
                 let side = u16::from(clip == 552);
                 if matches!(s, 215 | 216)
-                    || (matches!(s, 160 | 164 | 168 | 172)
-                        && crate::g_rank()
-                        && ctx.action_seed() % 100 >= 50)
+                    || (matches!(s, 160 | 164 | 168 | 172) && crate::paw_variant(ctx) == 2)
                 {
                     self.play(ctx, 570 + side, 24, 0., 1.);
                 } else {
@@ -216,24 +189,7 @@ impl Player {
                 }
                 return Continue;
             }
-            555 | 556 => {
-                return if self.elapsed >= 52. {
-                    next(s + 4)
-                } else {
-                    Continue
-                };
-            }
-            570 | 571 if t.ended => {
-                return next(match s {
-                    215 | 216 => 220,
-                    160 | 164 | 168 | 172 => 218,
-                    _ => 217,
-                });
-            }
-            573 if s == 219 && t.crossed(62.) => return next(172),
-            29 if t.ended => return next(15),
-            515 if t.ended => return next(16),
-            522 | 523 if t.ended => return next(if s == 4 { 21 } else { 20 }),
+            573 if s == 219 && t.crossed(62.) => return Outcome::next(7, 172),
             // 84A59C. 520 loops until ground contact, then the fatigued
             // variant uses its own lengthy landing.
             524 if t.ended => {
@@ -256,12 +212,6 @@ impl Player {
                 }
                 return Continue;
             }
-            521 | 525 => match s {
-                100 if t.crossed(70.) => return next(5),
-                205 if t.crossed(68.) => return next(206),
-                209 if t.crossed(68.) => return next(210),
-                _ => {}
-            },
             533 | 534 if t.ended => {
                 self.play(ctx, 535, 0, 0., fast(1.15));
                 return Continue;
@@ -273,7 +223,6 @@ impl Player {
                 }
                 return Continue;
             }
-            536 if matches!(s, 51..=53) && t.crossed(194.) => return next(126),
             // 84B548 charges through the target and turns on the brake.
             537 => {
                 if t.crossed(68.) {
@@ -291,26 +240,7 @@ impl Player {
                     return Continue;
                 }
             }
-            539 if s == 36 && t.crossed(80.) => return Outcome::next(1, 32),
-            540 if t.ended => return next(if s == 67 { 112 } else { 53 }),
-            541 if t.crossed(80.) => match s {
-                192 => return next(198),
-                193 => return Outcome::next(2, 71),
-                194..=197 => return Outcome::next(2, 63 + 2 * (s - 194)),
-                204 => return next(203),
-                _ => {}
-            },
-            542 => {
-                if t.crossed(40.) {
-                    self.rate(ctx, 0.95);
-                }
-                if s == 203 && t.crossed(144.) {
-                    return next(5);
-                }
-                if s == 206 && t.crossed(106.) {
-                    return next(207);
-                }
-            }
+            542 if t.crossed(40.) => self.rate(ctx, 0.95),
             // 84C280 samples the volley basis once, before the two spins.
             543 | 544 => {
                 let second = clip == 544;
@@ -330,18 +260,11 @@ impl Player {
                 } else if t.crossed(110.) {
                     self.rate(ctx, 0.85);
                 }
-                if s == 33 && t.crossed(200.) {
-                    return Outcome::next(1, 33);
-                }
-                if s == 34 && t.crossed(120.) {
-                    return next(198);
-                }
             }
             545 if t.ended => {
                 self.play(ctx, 547, 0, 0., 1.);
                 return Continue;
             }
-            547 if self.elapsed > 12. => return Outcome::next(1, 12),
             20 => {
                 if t.crossed(60.) {
                     self.rate(ctx, 0.75);

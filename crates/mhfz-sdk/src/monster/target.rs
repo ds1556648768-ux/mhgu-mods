@@ -201,7 +201,9 @@ pub trait Targeting {
             }
             (refresh, lost)
         });
-        if lost_primary {
+        // A networked action still owns its last confirmed target point.
+        // Clear or replace the GU slot on the next choose(), not mid-turn.
+        if lost_primary && ctx.network_controller().is_none() {
             ctx.clear_primary_target();
         }
         for slot in 0..4 {
@@ -250,6 +252,7 @@ pub trait Targeting {
         chosen.map(|(_, bearing, height)| (bearing, height))
     }
 
+    /// Live tracking for AI choices and macro continuations.
     fn position(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
         if !ctx.locally_owned() {
             return ctx.primary_target_position();
@@ -265,5 +268,22 @@ pub trait Targeting {
 
     fn current(ctx: &MonsterContext<'_>) -> Option<Bearing> {
         Self::geometry(ctx).map(|(bearing, _)| bearing)
+    }
+
+    /// GU 76154 refreshes the target before CB330 sends the action. Both
+    /// consoles must use that point, even when the AI has lost its hunter.
+    fn motion_target(ctx: &MonsterContext<'_>) -> Option<[f32; 3]> {
+        if ctx.network_controller().is_some() {
+            ctx.primary_target_position()
+        } else {
+            Self::position(ctx)
+        }
+    }
+
+    fn motion_bearing(ctx: &MonsterContext<'_>) -> Option<Bearing> {
+        Some(bearing(
+            ctx.simulation_position(),
+            Self::motion_target(ctx)?,
+        ))
     }
 }

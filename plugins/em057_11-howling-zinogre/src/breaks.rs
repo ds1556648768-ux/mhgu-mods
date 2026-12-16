@@ -1,5 +1,5 @@
 //! Per-actor break awards, eyelids and model visibility for variant 11.
-use crate::{lightning, port, reaction, sound, turn::Opening};
+use crate::{lightning, port, sound, turn::Opening};
 use mhgu_sdk::monster::{ActionId, context::MonsterContext};
 
 #[derive(Default)]
@@ -71,25 +71,11 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId) {
 }
 
 pub(super) fn apply(ctx: &mut MonsterContext<'_>, closed: bool) {
-    let counts = reaction::counts(ctx);
-    if ctx.locally_owned() {
-        let mut mask = 0;
-        for &(part, threshold, bit) in port::BREAK_CREDIT {
-            if counts[usize::from(part)] >= threshold {
-                mask |= bit;
-            }
-        }
-        ctx.mark_broken_parts(mask);
-        // Bits 1..=3 map directly to GU part-break reward slots 1 (horn), 2 (back), 3 (forelegs).
-        for slot in 1..=3u8 {
-            if mask & (1 << slot) != 0 {
-                ctx.report_part_break_reward(slot);
-            }
-        }
-    }
+    // This species uses GU reward slots 1..=3 as its persistent break bits.
+    ctx.mark_broken_parts(u16::from(ctx.part_break_reward_mask() & 0x0e));
     let mut flags = 0;
-    for (part, count) in counts.into_iter().enumerate() {
-        if count > 0 {
+    for part in 0..8 {
+        if ctx.part_break_state(part) > 0 {
             flags |= 1 << part;
         }
     }

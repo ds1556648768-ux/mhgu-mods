@@ -57,7 +57,7 @@ fn classify_target_zone(ctx: &MonsterContext<'_>, is_body: bool) -> i32 {
 /// EMC `0x6F` handler for Dalamadur front body (`em090_00`, MH4U `0x774888`).
 pub extern "C" fn body_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
     match selector {
-        0 => ENCOUNTER.with(|e| i32::from(e.stance)),
+        0 => ENCOUNTER.with(|e| i32::from(e.synced.stance)),
         1 => ENCOUNTER.with(|e| e.stage_progress()),
         2 => ENCOUNTER.with(|e| e.hp_bucket()),
         3 => classify_target_zone(ctx, true),
@@ -69,8 +69,8 @@ pub extern "C" fn body_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
 /// EMC `0x6F` handler for Dalamadur rear/tail (`em091_00`, MH4U `0x8A2864`).
 pub extern "C" fn tail_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
     match selector {
-        0 => ENCOUNTER.with(|e| i32::from(e.stance)),
-        1 => ENCOUNTER.with(|e| i32::from(e.body_sync_ready)),
+        0 => ENCOUNTER.with(|e| i32::from(e.synced.stance)),
+        1 => ENCOUNTER.with(|e| i32::from(e.synced.body_sync_ready)),
         2 => ENCOUNTER.with(|e| e.stage_progress()),
         3 => ENCOUNTER.with(|e| e.hp_bucket()),
         4 => classify_target_zone(ctx, false),

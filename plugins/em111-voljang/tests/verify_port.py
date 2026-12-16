@@ -27,7 +27,7 @@ from gu_replay import MANAGER, build_probe
 from monster_effect_routes import effect_routes
 from monster_replay import member, verify_spawn
 from verify_resistances import AILMENT_HOOKS
-from monster_network import MonsterLink
+from monster_network import MonsterLink, cross_part_threshold, verify_stun_clock
 from target_and_fx import particle_fixture
 
 TAG = "em111_00"
@@ -151,11 +151,7 @@ def check_control(game, actor, native, action, tick, clips, patch, hold):
         # 810919C8 selects the KO direction from the incoming hit.
         react(7, direction ^ 0x8000)
         assert action() == (10, 32)
-        tick()
-        tick(True)
-        assert clips[-2:] == [fall, prone], clips[-2:]
-        game.put(status + 24076, 0)
-        tick()
+        verify_stun_clock(game, actor, tick, clips, 480, (fall, prone, rise))
         tick(True)
         assert clips[-2:] == [rise, 62]
         tick(True)
@@ -182,7 +178,27 @@ def check_control(game, actor, native, action, tick, clips, patch, hold):
             game.run(0xB161C, actor, link.controller)
             tick(not late)
             resume()
-    print("GU restraint release, both finisher inputs, directional KO/topple, takeover and new attack verified")
+
+            # A received KO must use the sender's side and the entire hold.
+            cpu.mem_write(status + 1158, struct.pack("<H", direction))
+            assert link.action(link.pack(32, group=10))
+            cpu.mem_write(status + 1158, struct.pack("<H", direction ^ 0x8000))
+            link.receive_reaction(32)
+            sequence = (70, 77, 78) if direction == 0x4000 else (69, 63, 64)
+            verify_stun_clock(game, actor, tick, clips, 480, sequence)
+            tick(True)
+            assert clips[-1] == 62
+            tick(True)
+            assert action() == (10, 32)
+            game.run(0xB161C, actor, link.controller)
+            tick()
+            resume()
+        link.verify_sleep_takeover(tick, clips, 33, 31)
+        tick()
+        assert clips[-1] == 32
+        tick(True)
+        resume()
+    print("GU restraint, both KO clocks and directions, sleep takeover and new attack verified")
 
 
 def verify_rock_path(game, actor, manager, path, patch, write):
@@ -251,7 +267,10 @@ def check_resources(arc: Path):
             assert math.isclose(alpha, .8 + .2 * math.sin(frame * 6.28 / 180.), abs_tol=.001)
     # Confirm DTP (body carve count 3, no tail) and all 5 PSB carve banks (HR s1/s2, G-Rank s4).
     dtp = member(arc, rf"enemy\dt_base\{TAG}_dtbparts", 0x1BBC291E)
-    assert dtp[:4] == b"DTP\0", dtp[:4]
+    assert dtp[:4] == b"DTP\0" and dtp[8] == 4
+    assert list(struct.iter_unpack("4B", dtp[77:93])) == [
+        (0, 2, 2, 0), (2, 1, 1, 0), (1, 1, 1, 0), (6, 2, 2, 0)]
+    assert dtp[93:95] == bytes([0, 3]) and dtp[13] == 0
     for bank in range(5):
         psb = member(arc, rf"enemy\hagi\hagi_s{bank}_{TAG}", 0x33A84E14)
         assert psb[:4] == b"\x03\x01\x12\x14", (bank, psb[:4])
@@ -541,8 +560,6 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     def check_body(air, replica):
         game.put(0x18570D0, game.alloc(8192))
         game.put(0x1896F5C, game.alloc(8192))
-        parts = load(rf"enemy\dt_base\{TAG}_dtbparts", 216, 0x5575C, 0x1733020)
-        game.run(0x70A4C, actor, parts)
         banks = game.alloc(20)
         for i in range(5):
             path = rf"enemy\hagi\hagi_s{i}_{TAG}"
@@ -1115,14 +1132,15 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     game.put(0x1896F5C, game.alloc(8192))
     patch(0x4EEAA4, record_cue)
     # A known even seed distinguishes 818FE0BE's zero check from forcing
-    # all seeds odd. Replay it through the action extension and sound queue.
-    with MonsterLink(game, actor) as link:
-        packet = bytearray(link.pack(146))
-        struct.pack_into("<I", packet, 166, 2)
-        link.action(bytes(packet))
-    write(status + 417, "B", 0)
-    write(actor + 29664, "2B", 3, 140 + 6)  # 3:6 clip 140 -> 141
-    tick()
+    # all seeds odd. Replay GU's own action word through CC154 and the sound queue.
+    with MonsterLink(game, actor, native_pose=True) as link:
+        write(actor + 29672, "H", 2)
+        packet = link.pack(146)
+        assert struct.unpack_from("<I", packet, 166)[0] == 0
+        write(actor + 29672, "H", 9)
+        link.action(packet)
+        assert game.half(actor + 29672) == 2
+        enter(6)
     assert clips[-1] == 140
     write(actor + 1280, "f", 123.0)
     tick()
@@ -1244,28 +1262,31 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     write(actor + 29664, "2B", 3, 129)
     tick()
     assert (draw_mask() & ((1 << 15) | (1 << 16) | (1 << 17))) == ((1 << 15) | (1 << 16) | (1 << 17))
-    # Trigger real PartThresholdCrossed via 0x99DB8(actor, part, 1) and verify mark_broken_parts (status+948)
-    # and hindleg >=2 topple (4:2: 69 -> 63 for 360 GU frames -> 64 immediately on frame 360).
+    # The DTP rows are visual breaks only. Slot zero must never queue a reward.
+    patch(0xA3E98, lambda *_: 0)
     patch(game.trampolines[0x99DB8], lambda *_: 0)
-    game.run(0x99DB8, actor, 0, 1)
-    assert (game.half(status + 948) & 0x02) == 0
-    game.run(0x99DB8, actor, 0, 1)
-    assert (game.half(status + 948) & 0x02) == 0x02
-    game.run(0x99DB8, actor, 1, 1)
-    assert (game.half(status + 948) & 0x04) == 0x04
-    game.run(0x99DB8, actor, 6, 1)
-    assert (game.half(status + 948) & 0x08) == 0
-    game.run(0x99DB8, actor, 6, 1)
-    assert (game.half(status + 948) & 0x08) == 0x08
-    write(status + 956 + 12 * 1, "B", 1)  # arm broken
-    write(status + 956 + 12 * 6, "B", 2)  # tail stage 2 broken
-    tick()
+    before = cpu.mem_read(QUEST + 1380, 361)
+    for part, mask in ((0, 0), (0, 2), (1, 6), (6, 6), (6, 14)):
+        cross_part_threshold(game, actor, part)
+        tick()
+        assert game.half(status + 948) & 14 == mask
+    assert cpu.mem_read(status + 23742, 1)[0] == 1
+    assert cpu.mem_read(QUEST + 1380, 361) == before
     m = draw_mask()
     assert (m & (1 << 15)) != 0 and (m & (1 << 16)) == 0 and (m & (1 << 17)) == 0, bin(m)
     # Left hindleg (part 5) crossed twice -> 4:2 DownLeft (69 -> 63 [360 GU frames] -> 64).
-    game.run(0x99DB8, actor, 5, 1)
-    game.run(0x99DB8, actor, 5, 1)
+    cross_part_threshold(game, actor, 5)
+    cross_part_threshold(game, actor, 5)
     write(status + 23755, "B", 5 << 3)
+    with MonsterLink(game, actor, native_pose=True) as link, link.snapshots():
+        wire = link.pack_entry(10, 7)
+        assert struct.unpack_from("<H", wire, 160)[0] >> 6 == 0
+        for part in (0, 1, 5, 6):
+            write(status + 956 + 12 * part, "B", 0)
+        write(status + 23755, "B", 0)
+        link.action(wire, before_entry=True)
+        assert [game.run(0x9D428, actor, part) for part in (0, 1, 5, 6)] == [2, 1, 2, 2]
+        assert cpu.mem_read(status + 23755, 1)[0] == 5 << 3
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 10, 7)
     tick()
@@ -1337,9 +1358,8 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
         tick()
         assert len(link.sent) == 2 and game.half(status + 948) & 0xE == 0xE
         assert struct.unpack_from("<H", link.sent[-1], 28)[0] == 500
-        # Head x2, one arm, left hindleg x2 and tail x2.
-        parts = struct.unpack_from("<H", link.sent[-1], 30)[0] >> 6
-        assert parts == (2 | 1 << 2 | 2 << 6 | 2 << 8)
+        # The native action already carries all four parts.
+        assert struct.unpack_from("<H", link.sent[-1], 30)[0] >> 6 == 0
         stage0 = link.sent[-1]
         for _ in range(10):
             tick()
@@ -1353,9 +1373,13 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
         assert delivered == [151], delivered
         enter(11)
         link.receive(stage1, source=2)
-        for _ in range(12):
-            tick()
+        # A packet from a different controller cannot skip the approach.
+        tick()
         assert clips[-1] == 149 and len(link.sent) == 3
+        for _ in range(11):
+            tick()
+        # No valid snapshot was delivered. Travel alone must start the finish.
+        assert clips[-1] == 148 and len(link.sent) == 3
         link.receive(stage1)
         link.receive(stage0)
         tick()
@@ -1413,7 +1437,7 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
         assert clips[-1] == 151 and flying()
         link.receive(landing)
         tick()
-        assert clips[-1] == 143 and not flying()
+        assert clips[-1] == 143 and not flying() and floor_pass() == 0.
         # Now reverse delivery order and take control just after landing.
         drop = link.pack(165)
         enter(25)
@@ -1452,8 +1476,7 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
             cut = link.sent[-1]
             link.action(wire)
             enter(slot)
-            for _ in range(8):
-                tick(True)
+            tick(True)
             assert clips[-1] == first
             link.receive(cut)
             tick()
@@ -1467,6 +1490,66 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
         tick()
         assert len(link.sent) == sent + 1
         print("GU packet order, retry, periodic refresh, takeover cooldowns, cutovers and sky dive verified")
+
+    # No stage notices. Use GU's action pose and target even when the
+    # controller's live hunter has moved behind and the guest starts elsewhere.
+    with MonsterLink(game, actor, native_pose=True) as link:
+        write(clock + 104, "f", 2.)
+        for slot in (20, 22, 23, 25):
+            write(status + 64, "3f", 0., 0., 0.)
+            write(status + 464, "3f", 1500., 0., 0.)
+            write(status + 560, "5B", 1, 0, 0, 0, 0)
+            game.put(status + 84, 0)
+            wire = link.pack(140 + slot)
+            for owned in (True, False):
+                if not owned:
+                    write(status + 64, "3f", 900., 90., 990.)
+                    write(status + 464, "3f", -1200., 0., 0.)
+                    game.put(status + 84, 0x4000)
+                    link.action(wire)
+                    assert link.pose() == (0., 0., 0., 0)
+                    assert struct.unpack("<3f", cpu.mem_read(status + 464, 12)) == (1500., 0., 0.)
+                enter(slot)
+                trace = []
+                for i in range(1, {20: 10, 22: 1, 23: 3, 25: 29}[slot] + 1):
+                    if slot == 22:
+                        write(status + 64, "3f", 100., 10., 50.)
+                        sample(24.)
+                    elif slot == 23:
+                        tick(True)
+                    else:
+                        sample(2. * i)
+                    trace.append((clips[-1], link.pose(), flying()))
+                if owned:
+                    expected = trace
+                else:
+                    assert trace == expected, (slot, trace, expected)
+            clip, (x, y, z, yaw), air = trace[-1]
+            if slot == 20:
+                assert clip == 93 and yaw == 1280 and math.dist((x, z), (20.824, 198.909)) < .02
+            elif slot == 22:
+                assert (x, y, z) == (80., 10., 40.)
+                sample(60.)
+                assert clips[-1] == 48
+            elif slot == 23:
+                assert clip == 44 and yaw > 0
+            else:
+                assert trace[5][1][1] == 8000. and trace[6][1][1] == 7640.
+                assert clip == 143 and not air and y == 0.
+            if slot in (20, 22):
+                # The terminal pulse can be gone when this player takes over.
+                end = len(clips)
+                game.run(0x82524, actor, 0)
+                tick(True)
+                assert not game.run(0x82538, actor, 0)
+                link.owned(True)
+                tick()
+                assert game.run(0x82538, actor, 0) == 1 and len(clips) == end, (slot, action(), clips[-3:])
+                game.run(0x82524, actor, 0)
+                tick()
+                assert not game.run(0x82538, actor, 0)
+        write(clock + 104, "f", 1.)
+    print("GU action target, charge, root correction, uppercut and sky drop agree without stage notices")
 
     # 10. A release notification can precede actor destruction. Stop all
     # remaining beam layers once without touching recycled or foreign units.

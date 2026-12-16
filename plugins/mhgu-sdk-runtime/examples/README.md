@@ -26,7 +26,7 @@
 | [plugins/scene.rs](plugins/scene.rs) | 独立模组按出生标识查询怪物体力，见[场景查询与两种加载顺序验证](../../../crates/mhgu-sdk/docs/scene.md#验证)。 |
 | [plugins/controller.rs](plugins/controller.rs) | 独立 Forge 插件通过 `controller::when_ready` 登记控制器组成员，校验本地和远端入场参数，恢复时重启片段，结束后交回控制。 |
 | [plugins/custom_items.rs](plugins/custom_items.rs) | 第三方内容插件 Rust 代码参考：订阅 `item::when_ready`，使用 `ItemRowData::material` 与完整 `ItemRowData` 配合 `ItemText::Localized` / `ItemText::Single` 通过 `ITM1` 注册扩展素材。 |
-| [plugins/monster_rewards.rs](plugins/monster_rewards.rs) | 独立 Forge 插件参考：在 `monster::when_ready` 中登记物种并用 `MRW1` 引用 `table/item/` 中的自定义素材，通过 `MonsterContext::report_part_break_reward` 主动上报部位破坏报酬。 |
+| [plugins/monster_rewards.rs](plugins/monster_rewards.rs) | 独立 Forge 插件参考：在 `monster::when_ready` 中登记物种并用 `MRW1` 引用 `table/item/` 中的自定义素材，用 `MonsterContext::report_part_break_reward` 演示特殊条件下的手动上报。按部位硬直次数判定时直接配置 [GU 部位表](../../../tools/monster-port/README.md#部位破坏)。 |
 
 ## 使用与规则要点
 

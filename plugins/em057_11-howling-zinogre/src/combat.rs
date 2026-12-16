@@ -191,8 +191,7 @@ pub(super) fn tick(
         crate::sound::sample(ctx, ctx.character().motion_sample());
     }
     let mut started_clip = None;
-    let mut completed = false;
-    ctx.tick_motion_sequence_with(
+    let ended = ctx.tick_motion_sequence_local(
         start,
         segments,
         |ctx, segment| {
@@ -226,23 +225,21 @@ pub(super) fn tick(
             crate::lightning::marker(ctx, clip, sample, late);
             body_marker(ctx, clip, sample, now);
         },
-        |ctx| {
-            completed = true;
-            if opening {
-                crate::lightning::with_tracking(ctx, |s| s.opening = crate::turn::Opening::Done);
-            }
-            if handoff.is_none() {
-                crate::resume(ctx);
-            }
-        },
     );
-    if !completed && ctx.current_action() == action {
+    if crate::turn::completed(ctx, ended) {
+        if opening {
+            crate::lightning::with_tracking(ctx, |s| s.opening = crate::turn::Opening::Done);
+        }
+        if handoff.is_none() {
+            crate::resume(ctx);
+        }
+    } else if ctx.current_action() == action {
         let active = started_clip
             .or_else(|| crate::sound::active_clip(ctx))
             .unwrap_or(clip);
         ctx.set_motion_speed(clip_speed(active));
     }
-    if handoff_due && ctx.locally_owned() && ctx.current_action() == action {
+    if handoff_due && ctx.current_action() == action {
         crate::resume(ctx);
     }
 }

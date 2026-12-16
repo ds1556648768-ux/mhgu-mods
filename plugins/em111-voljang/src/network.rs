@@ -1,9 +1,6 @@
 //! CommonLarge action parameters and controller snapshots for Voljang.
 use crate::{ActionId, MonsterContext, State, actions::group3, control, with_state};
-use mhgu_sdk::{
-    monster::network::{self, CheckedCodec, Words},
-    scene::random_u32,
-};
+use mhgu_sdk::monster::network::{self, CheckedCodec, Words};
 
 pub(super) static CODEC: CheckedCodec = CheckedCodec {
     pack,
@@ -25,8 +22,44 @@ impl Phase {
     }
 }
 
+// The controller and its peers use the same live values. Only the first
+// group survives an in-quest rebuild of a damaged actor.
 #[derive(Default)]
-pub(super) struct Replica {
+pub(super) struct Synced {
+    pub rage_damage: u16,
+    pub rage_pending: bool,
+    pub cd_rush: f32,
+    pub cd_meteor: f32,
+
+    // Action parameters and phase, reset on a new actor.
+    pub topple_right: bool,
+    pub stage: u8,
+    pub vanished: bool,
+    pub rage_visual_unlocked: bool,
+}
+
+impl Synced {
+    pub fn for_rebind(&self) -> Self {
+        Self {
+            rage_damage: self.rage_damage,
+            rage_pending: self.rage_pending,
+            cd_rush: self.cd_rush,
+            cd_meteor: self.cd_meteor,
+            ..Self::default()
+        }
+    }
+
+    fn flags(&self) -> u32 {
+        u32::from(self.rage_pending)
+            | (u32::from(self.vanished) << 1)
+            | (u32::from(self.rage_visual_unlocked) << 2)
+            | (u32::from(self.stage & 7) << 3)
+    }
+}
+
+// Packet order and pending input are private to this spawn.
+#[derive(Default)]
+pub(super) struct Stream {
     serial: u32,
     received: Option<(u8, u32)>,
     entry: Option<u32>,
@@ -40,49 +73,25 @@ fn action_bits(action: ActionId) -> u32 {
     u32::from(action.group) | (u32::from(action.slot) << 8)
 }
 
-// The upper ten bits carry the part counters needed by appearance and
-// knockdowns. GU's break stages do not include every stagger threshold.
-const PARTS: [(usize, u32, u8); 6] = [
-    (0, 6, 2),
-    (1, 8, 1),
-    (2, 9, 1),
-    (4, 10, 2),
-    (5, 12, 2),
-    (6, 14, 2),
-];
-
-fn state_flags(s: &State) -> u32 {
-    let mut flags = u32::from(s.rage_pending)
-        | (u32::from(s.vanished) << 1)
-        | (u32::from(s.rage_visual_unlocked) << 2)
-        | (u32::from(s.motion.stage & 7) << 3);
-    for (part, shift, max) in PARTS {
-        flags |= u32::from(s.part_hits[part].min(max)) << shift;
-    }
-    flags
-}
-
 fn packet(s: &mut State, flags: u32, parameter: u32) -> Words {
-    s.replica.serial = s.replica.serial.wrapping_add(1);
+    s.stream.serial = s.stream.serial.wrapping_add(1);
     [
-        s.replica.serial,
-        u32::from(s.rage_damage) | (flags << 16),
-        u32::from(s.cd_rush as u16) | (u32::from(s.cd_meteor as u16) << 16),
+        s.stream.serial,
+        u32::from(s.synced.rage_damage) | (flags << 16),
+        u32::from(s.synced.cd_rush as u16) | (u32::from(s.synced.cd_meteor as u16) << 16),
         parameter,
     ]
 }
 
 extern "C" fn pack(ctx: &MonsterContext<'_>, action: ActionId, out: &mut Words) {
-    let parameter = control::fall_side(ctx, action)
-        .map(u32::from)
-        .unwrap_or_else(|| unsafe { random_u32() });
+    let parameter = u32::from(control::fall_side(ctx, action).unwrap_or_default());
     with_state(ctx, |s| {
         // GU packs before the first tick. The current motion still belongs
         // to the previous action, so only persistent data is meaningful.
-        *out = packet(s, state_flags(s) & !0x3e, parameter);
-        s.replica.entry = Some(out[0]);
-        s.replica.pending = Some((action, parameter));
-        s.replica.sent = None;
+        *out = packet(s, s.synced.flags() & !0x3e, parameter);
+        s.stream.entry = Some(out[0]);
+        s.stream.pending = Some((action, parameter));
+        s.stream.sent = None;
     });
 }
 
@@ -105,7 +114,7 @@ fn accept(ctx: &MonsterContext<'_>, action: Option<ActionId>, words: Words) -> b
     }
     let flags = (word1 >> 16) as u16;
     with_state(ctx, |s| {
-        let r = &mut s.replica;
+        let r = &mut s.stream;
         if r.received.is_none_or(|(from, _)| from != controller) {
             r.received = None;
             r.phase = None;
@@ -145,22 +154,21 @@ fn accept(ctx: &MonsterContext<'_>, action: Option<ActionId>, words: Words) -> b
                 flags,
             });
         }
-        s.rage_damage = rage;
-        s.rage_pending = flags & 1 != 0;
-        s.cd_rush = f32::from(word2 as u16);
-        s.cd_meteor = f32::from((word2 >> 16) as u16);
-        for (part, shift, max) in PARTS {
-            let count = (flags >> shift) as u8 & if max == 1 { 1 } else { 3 };
-            s.part_hits[part] = s.part_hits[part].max(count.min(max));
-        }
+        s.synced.rage_damage = rage;
+        s.synced.rage_pending = flags & 1 != 0;
+        s.synced.cd_rush = f32::from(word2 as u16);
+        s.synced.cd_meteor = f32::from((word2 >> 16) as u16);
         true
     })
 }
 
-fn phase(ctx: &MonsterContext<'_>, action: ActionId) -> Option<Phase> {
+fn remote_phase(ctx: &MonsterContext<'_>, action: ActionId) -> Option<Phase> {
+    if ctx.locally_owned() {
+        return None;
+    }
     let controller = ctx.network_controller()?;
     with_state(ctx, |s| {
-        let r = &s.replica;
+        let r = &s.stream;
         r.phase.filter(|p| {
             p.action == action
                 && r.received.is_some_and(|(from, _)| from == controller)
@@ -169,39 +177,44 @@ fn phase(ctx: &MonsterContext<'_>, action: ActionId) -> Option<Phase> {
     })
 }
 
-pub(crate) fn remote_stage(ctx: &MonsterContext<'_>, action: ActionId) -> Option<u8> {
-    phase(ctx, action).map(Phase::stage)
+pub(super) fn remote_stage(ctx: &MonsterContext<'_>, action: ActionId) -> Option<u8> {
+    remote_phase(ctx, action).map(Phase::stage)
+}
+
+/// A snapshot may catch up a late entry. Never wait for it at a local cut.
+pub(super) fn past_approach(ctx: &MonsterContext<'_>) -> bool {
+    remote_stage(ctx, ctx.current_action()).is_some_and(|stage| stage >= 1)
 }
 
 pub(super) fn follow(ctx: &MonsterContext<'_>, action: ActionId) {
-    if ctx.locally_owned() || ![crate::RAGE_IGNITE, group3(7), group3(25)].contains(&action) {
+    if ![crate::RAGE_IGNITE, group3(7), group3(25)].contains(&action) {
         return;
     }
-    let Some(p) = phase(ctx, action) else { return };
+    let Some(p) = remote_phase(ctx, action) else {
+        return;
+    };
     with_state(ctx, |s| {
         if action == crate::RAGE_IGNITE {
-            s.rage_visual_unlocked |= p.flags & 4 != 0;
-        } else if action == group3(7) && p.stage() == 3 && s.motion.stage < 3 {
+            s.synced.rage_visual_unlocked |= p.flags & 4 != 0;
+        } else if action == group3(7) && p.stage() == 3 && s.synced.stage < 3 {
             s.airborne = true;
-            s.vanished = true;
-            s.motion.stage = 3;
+            s.synced.vanished = true;
+            s.synced.stage = 3;
             s.motion.wait_frames = 32.;
         } else if action == group3(25) && p.flags & 2 == 0 {
-            s.vanished = false;
+            s.synced.vanished = false;
             s.motion.wait_frames = 0.;
         }
     });
 }
 
 pub(super) fn begin(s: &mut State, action: ActionId) {
-    if let Some((id, value)) = s.replica.pending.take()
+    s.synced.stage = 0;
+    if let Some((id, value)) = s.stream.pending.take()
         && id == action
+        && matches!(action, control::TOPPLE | control::STUN)
     {
-        if matches!(action, control::TOPPLE | control::STUN) {
-            s.control.right = value != 0;
-        } else {
-            s.sound_seed = (value as u16).max(1);
-        }
+        s.synced.topple_right = value != 0;
     }
 }
 
@@ -211,23 +224,23 @@ pub(super) fn publish(ctx: &MonsterContext<'_>, frames: f32) {
     }
     let action = ctx.current_action();
     let update = with_state(ctx, |s| {
-        s.replica.received = None;
-        s.replica.phase = None;
-        s.replica.elapsed += frames;
-        let flags = state_flags(s);
-        let meta = (s.rage_damage, (flags << 16) | action_bits(action));
-        if s.replica.sent == Some(meta) && s.replica.elapsed < 60. {
+        s.stream.received = None;
+        s.stream.phase = None;
+        s.stream.elapsed += frames;
+        let flags = s.synced.flags();
+        let meta = (s.synced.rage_damage, (flags << 16) | action_bits(action));
+        if s.stream.sent == Some(meta) && s.stream.elapsed < 60. {
             return None;
         }
-        let parameter = action_bits(action) | (s.replica.entry.unwrap_or(0) << 16);
+        let parameter = action_bits(action) | (s.stream.entry.unwrap_or(0) << 16);
         Some((packet(s, flags, parameter), meta))
     });
     if let Some((words, meta)) = update
         && network::send(ctx, &words)
     {
         with_state(ctx, |s| {
-            s.replica.elapsed = 0.;
-            s.replica.sent = Some(meta);
+            s.stream.elapsed = 0.;
+            s.stream.sent = Some(meta);
         });
     }
 }

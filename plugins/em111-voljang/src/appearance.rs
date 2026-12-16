@@ -56,7 +56,7 @@ pub(super) fn apply(ctx: &mut MonsterContext<'_>, mask: u16) {
 
 pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32) {
     let (vanished, mask) = with_state(ctx, |s| {
-        if s.vanished {
+        if s.synced.vanished {
             return (true, 0u16);
         }
         let blinking = s.blink.tick(frames);
@@ -69,19 +69,19 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32
         if rage_glow {
             mask |= APPEAR_ENRAGED;
         }
-        let head = s.part_hits[0].max(ctx.part_break_state(0));
+        let head = ctx.part_break_state(0);
         if head >= 1 {
             mask |= APPEAR_HEAD_1;
         }
         if head >= 2 {
             mask |= APPEAR_HEAD_2;
         }
-        let arm_l = s.part_hits[1].max(ctx.part_break_state(1));
-        let arm_r = s.part_hits[2].max(ctx.part_break_state(2));
+        let arm_l = ctx.part_break_state(1);
+        let arm_r = ctx.part_break_state(2);
         if arm_l >= 1 || arm_r >= 1 {
             mask |= APPEAR_ARM_BROKEN;
         }
-        let tail = s.part_hits[6].max(ctx.part_break_state(6));
+        let tail = ctx.part_break_state(6);
         if tail >= 1 {
             mask |= APPEAR_TAIL_1;
         }
@@ -96,6 +96,7 @@ pub(super) fn update(ctx: &mut MonsterContext<'_>, action: ActionId, frames: f32
     if vanished {
         hide_all(ctx);
     } else {
+        ctx.mark_broken_parts(mask & (APPEAR_HEAD_2 | APPEAR_ARM_BROKEN | APPEAR_TAIL_2));
         apply(ctx, mask);
     }
 }

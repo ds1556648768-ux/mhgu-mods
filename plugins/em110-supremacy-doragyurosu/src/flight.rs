@@ -47,12 +47,11 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
     let [dive_ticks, dive_start, ..] = EMD[108].shorts;
     let current = with_state(ctx, |s| s.audio.clip);
     let sample = ctx.character().motion_sample();
-    let owned = ctx.locally_owned();
     let mut pose = ctx.simulation_position();
     let mut heading = Angle::from_units(ctx.yaw());
     let dt = frames * 0.5;
     let ground = terrain(ctx, pose);
-    let target = Target::current(ctx);
+    let target = Target::motion_bearing(ctx);
     let enter = ctx.entering_action();
     let ended = !enter && ctx.character().motion_ended();
 
@@ -104,9 +103,9 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, frames: f32) {
     let landed = if diving {
         descend(ctx, frames, -0.02)
     } else {
-        if owned && !enter && matches!(current, 106..=108) {
+        if !enter && matches!(current, 106..=108) {
             pose[1] = pose[1].max(ground);
-            ctx.set_simulation_position(pose);
+            ctx.set_motion_position(pose);
             ctx.set_yaw(heading);
         }
         false
@@ -189,8 +188,8 @@ pub(super) fn land(ctx: &mut MonsterContext<'_>, frames: f32) {
         }
         (y, false)
     });
-    if ctx.locally_owned() && descending && !entering {
-        ctx.set_simulation_position([x, height, z]);
+    if descending && !entering {
+        ctx.set_motion_position([x, height, z]);
     }
     let segments = [
         segment(15, if landed { 0 } else { u32::MAX - 1 }),
@@ -236,7 +235,7 @@ fn descend(ctx: &mut MonsterContext<'_>, frames: f32, acceleration: f32) -> bool
         s.flight.airborne = !landed;
         s.flight.descent = motion;
     });
-    ctx.set_simulation_position(pos);
+    ctx.set_motion_position(pos);
     landed
 }
 

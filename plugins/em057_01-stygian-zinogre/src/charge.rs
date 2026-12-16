@@ -5,7 +5,7 @@ use mhgu_sdk::monster::ActionId;
 pub struct Charge {
     pub level: u8,
     pub active: bool,
-    alerted: bool,
+    pub(super) alerted: bool,
 }
 
 impl Charge {
@@ -19,20 +19,6 @@ impl Charge {
             11 => i32::from(self.alerted),
             _ => 0,
         }
-    }
-
-    pub fn pack(self) -> u32 {
-        u32::from(self.level) | (u32::from(self.active) << 8) | (u32::from(self.alerted) << 9)
-    }
-
-    pub fn unpack(flags: u32) -> Option<Self> {
-        let level = flags as u8;
-        let active = flags & 256 != 0;
-        (flags < 1024 && level <= 100 && (!active || level != 0)).then_some(Self {
-            level,
-            active,
-            alerted: flags & 512 != 0,
-        })
     }
 
     pub fn accept(&mut self, next: ActionId, previous: ActionId, hp: f32, part: u8) {

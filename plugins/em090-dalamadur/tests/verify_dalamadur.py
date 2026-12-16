@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(ROOT / "tools"))
 from frontier_quest import EXT, LINK, members
-from gu_replay import MANAGER, SDK_NRO, StrictGame as Game
+from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame as Game
 from verify_equipment_registry import install_fake_heap
 from verify_motion import MotionReplay
 from verify_surfaces import read_actor, reference_pose, verify_surfaces
@@ -210,15 +210,23 @@ def verify_assets(g):
         assert sum("surf_2_" in n for n in sbcs) == (4 if tag == "em090_00" else 0)
         assert len(sbcs) == expected_sbc_count, f"{tag} SBC count {len(sbcs)}"
 
-        # DTP body carve joint must use logical bone IDs (5 on body, 101 on tail), not physical.
         dtp = next(u() for n, _, _, _, u in entries if n.endswith("_dtbparts"))
+        loaded_assets[tag, "parts"] = dtp
+        loaded_assets[tag, "tune"], = [u() for _, u in by_kind[0x48E8AC29]]
         assert dtp[:4] == b"DTP\0"
+        points = 77 + 4 * dtp[8]
+        rows = list(struct.iter_unpack("4B", dtp[77:points]))
         if tag == "em090_00":
-            # Single body carve entry at offset 76: count=4, radius=1200.0, joint=5.
-            assert dtp[86] == 5, f"em090_00 DTP body carve joint must be logical 5, got {dtp[86]}"
+            assert rows == [(0, 1, 1, 0), (0, 4, 4, 1), (1, 3, 3, 0x84), (2, 3, 3, 0x84),
+                            (3, 1, 1, 0), (3, 2, 2, 2), (4, 1, 1, 0), (4, 2, 2, 3)]
         else:
-            # Tail carve (offset 76, 12B) + body carve (offset 88, 12B): body carve joint at 98 must be logical 101.
-            assert dtp[98] == 101, f"em091_00 DTP body carve joint must be logical 101, got {dtp[98]}"
+            assert rows == [(5, 1, 1, 1), (6, 1, 1, 2), (7, 1, 1, 0)]
+        # Tail point precedes the corpse when present. These are logical bone IDs.
+        corpse = points + 12 * int(has_tail)
+        assert struct.unpack_from("<BB2xfxB", dtp, corpse) == (
+            (0, 4, 1700., 101) if has_tail else (0, 4, 1200., 5))
+        if has_tail:
+            assert struct.unpack_from("<BB2xfxB", dtp, points) == (1, 1, 350., 255)
 
         if tag == "em090_00":
             mod = next(u() for n, k, _, _, u in entries if k == 0x58A15856 and n.endswith("em090_00"))
@@ -355,6 +363,40 @@ def grp(g: Game, actor: int, gid: int) -> bool:
     return bool((word >> (gid & 31)) & 1)
 
 
+def verify_native_breaks(g, body, tail):
+    """Let each actor catch up through CB22C, including a handoff between claw breaks."""
+    saved = bytes(g.cpu.mem_read(QUEST + 1380, 362))
+    g.cpu.mem_write(QUEST + 1380, bytes(362))
+    packet = g.alloc(20)
+
+    def receive(actor, counts, mask):
+        st = g.get(actor + 5160)
+        g.cpu.mem_write(actor + 29728, bytes(1))
+        g.cpu.mem_write(packet, struct.pack("<10H", *(n << 12 for n in counts), 0, 0))
+        for _ in range(2):
+            g.run(0xCB22C, actor, packet)
+            assert g.cpu.mem_read(st + 23742, 1)[0] == mask
+        g.cpu.mem_write(actor + 29728, bytes([1]))
+        assert [g.run(0x9D428, actor, p) for p in range(8)] == counts
+
+    receive(body, [1, 3, 0, 1, 1, 0, 0, 0], 1)
+    assert g.cpu.mem_read(QUEST + 1380, 1)[0] == 0
+    receive(tail, [0, 0, 0, 0, 0, 1, 1, 1], 7)
+    receive(body, [4, 3, 2, 2, 2, 0, 0, 0], 15)
+    # Now locally controlled. Completing the right claw must use the left
+    # claw restored by GU, even when the last network update is repeated.
+    g.run(0x99D64, body, 2, 1)
+    g.run(0x99F98, body, 2)
+    assert g.cpu.mem_read(g.get(body + 5160) + 23742, 1)[0] == 31
+    receive(body, [4, 3, 3, 2, 2, 0, 0, 0], 31)
+    assert g.cpu.mem_read(QUEST + 1380, 1)[0] == 6
+    rows = struct.iter_unpack("<HBBH", g.cpu.mem_read(QUEST + 1382, 36))
+    assert sorted(rows) == [(90, 20, 1, 0), (90, 30, 1, 0), (90, 40, 1, 0),
+                            (90, 50, 1, 0), (91, 20, 1, 0), (91, 30, 1, 0)]
+    g.cpu.mem_write(QUEST + 1380, saved)
+    print("GU CB22C and DTP: both actors, paired claws, intermediate stages and six unique rewards OK")
+
+
 def verify_monster_push(g, assets, body, tail):
     """Decode both DTBs and exercise the same-area GU pair pass after attachment."""
     from unicorn import UC_HOOK_CODE, arm_const as arm
@@ -389,6 +431,16 @@ def verify_monster_push(g, assets, body, tail):
         g.cpu.mem_write(blob, data)
         assert g.run(0x538BC, base, blob) == 1
         g.put(actor + 30184, base)
+        for field, key, size, entry, table in (
+            (30188, "tune", 296, 0x57740, 0),
+            (30192, "parts", 216, 0x5575C, 0x1733020),
+        ):
+            data = assets[tag, key]
+            resource, blob = g.alloc(size), g.alloc(len(data))
+            g.put(resource, table)
+            g.cpu.mem_write(blob, data)
+            assert g.run(entry, resource, blob) == 1
+            g.put(actor + field, resource)
         g.cpu.mem_write(actor + 30290, b"\1")
         g.cpu.mem_write(actor + 46585, b"\1")
         status = g.get(actor + 5160)
@@ -415,11 +467,12 @@ def verify_monster_push(g, assets, body, tail):
             g.run(0x17CBF0, manager)
             assert calls == ([] if skip or priority == 11 else [first, second]), calls
     g.cpu.hook_del(watch)
+    verify_native_breaks(g, body, tail)
     for pc in (0x8260D4, 0x82710C, 0x826130, 0x7AF37C, 0x7AF3A0, 0x13EFDE8, 0x13EFDF4):
         g.cpu.hook_del(g.traps.pop(pc))
     g.put(0x188CA48, 0)
     g.put(0x1851FE0, 0)
-    return g.get(body + 30184), g.get(tail + 30184)
+    return tuple(bytes(g.cpu.mem_read(actor + 30184, 12)) for actor in (body, tail))
 
 
 def main():
@@ -669,8 +722,7 @@ def main():
 
     g.stub(0xBABF4, lambda a, *_: (current_hz.__setitem__(a, []), 0)[1])
     g.stub(0xBABB8, lambda a, slot, alt, *_: (current_hz.setdefault(a, []).append((slot, alt)), 0)[1])
-    g.stub(0xA3C94, lambda *_: 0)
-    g.stub(0x9D458, lambda *_: 0)
+    g.stub(0xA3E98, lambda *_: 0)  # no audio mixer for break sounds
     g.stub(0xB0A84, lambda *_: 1)
     g.stub(0xC4194, lambda *_: 0)
     g.stub(0xBCB9C, lambda *_: 0)
@@ -758,7 +810,7 @@ def main():
     assert g.cpu.mem_read(ts_first + 23599, 1) == b"\x04"
     assert g.get(ts_first + 23600) == b_second and g.get(ts_first + 23604) == 0
     assert g.cpu.mem_read(t_first + 58, 2) == b"\x01\x00"
-    body_dtb, tail_dtb = verify_monster_push(g, assets, b_second, t_first)
+    body_tables, tail_tables = verify_monster_push(g, assets, b_second, t_first)
     g.run(0xC9D98, b_second)
     assert g.get(ts_first + 23600) == 0 and g.cpu.mem_read(ts_first + 23599, 1) == b"\0"
     assert g.get(t_first + 48) == 0 and g.cpu.mem_read(t_first + 58, 2) == bytes(2)
@@ -769,8 +821,8 @@ def main():
     # --- TEST B (Finding #1 & #2 & #4): BODY-FIRST + partial HP init + NaN matrix + null SBC slot ---
     body_actor, body_status = make_actor(vtbl_body, 90)
     tail_actor, tail_status = make_actor(vtbl_tail, 91)
-    g.put(body_actor + 30184, body_dtb)
-    g.put(tail_actor + 30184, tail_dtb)
+    g.cpu.mem_write(body_actor + 30184, body_tables)
+    g.cpu.mem_write(tail_actor + 30184, tail_tables)
     for status in (body_status, tail_status):
         g.cpu.mem_write(status + 428, struct.pack("<2f", 1., 1.))
     g.run(0x6FB14, body_actor, 90)
@@ -1011,6 +1063,10 @@ def main():
     hk_sweep = g.cpu.hook_add(UC_HOOK_CODE, on_sweep_code, begin=real_mwh2_sweep, end=real_mwh2_sweep)
     # Start stance transition 2:0 -> schedules mode 4 meteor barrage (`next_delay = 30.0`).
     assert g.run(0x76154, body_actor, 2, 0, 0, 0) == 1
+    # The body action's GU seed 127 selects offset table 2. Neither a
+    # different tail seed nor the next body action can change this barrage.
+    g.cpu.mem_write(body_actor + 29672, struct.pack("<H", 127))
+    g.cpu.mem_write(tail_actor + 29672, struct.pack("<H", 1))
     g.cpu.mem_write(body_actor + 1206, bytes([0]))
     impact_tick_seen = False
     for _tick in range(30):
@@ -1045,6 +1101,7 @@ def main():
     display_area(0)
     before = len(emitted)
     previous = len(meteor_sweeps)
+    g.cpu.mem_write(body_actor + 29672, struct.pack("<H", 0))
     for _ in range(35):
         g.run(0xADB3C, body_actor)
         if len(meteor_sweeps) > previous and meteor_sweeps[-1][1][1] == 0:
@@ -1052,6 +1109,8 @@ def main():
     assert impact in stopped and len(emitted) == before
     hidden_ys = [pos[1] for _, pos in meteor_sweeps[previous:]]
     assert hidden_ys and hidden_ys[0] > 0 and hidden_ys[-1] == 0, hidden_ys
+    second = meteor_sweeps[previous][1]
+    assert (second[0] - start[0], second[2] - start[2]) == (170., -100.), (start, second)
     display_area(1)
     g.run(0xADB3C, body_actor)
     assert not any(r == fx_route("005") for r, _ in emitted[before:])
@@ -1491,6 +1550,7 @@ def main():
             g.run(0xADB3C, body_actor)
             assert len(blink.sent) == 1, f"expected 1 MRS1 body snapshot, got {len(blink.sent)}"
             pkt_body_1 = blink.sent[-1]
+            assert pkt_body_1[36:39] == bytes(3)  # no extra counters in the snapshot
 
             assert g.run(0x76154, body_actor, 0, 0, 0, 0) == 1  # sync_ready = 0
             g.run(0x9D6F8, body_actor, 0, 5000, 0)  # HP = 15000, triggers enraged!
@@ -1528,6 +1588,7 @@ def main():
             g.run(0xADB3C, tail_actor)
             assert len(tlink.sent) == 1
             pkt_tail_1 = tlink.sent[-1]
+            assert pkt_tail_1[32:35] == bytes(3)
 
         # Simulate handoff on tail from controller 1 -> controller 2 dealing opening 200 damage!
         tlink.owned(False)
@@ -1600,6 +1661,8 @@ def main():
             g.cpu.hook_del(g.traps.pop(0xCC154))
             g.stub(0xCC154, native_action)
             wire = bytearray(link.pack(65))
+            start = 166 if actor == body_actor else 162
+            assert wire[start:start+3] == bytes(3)  # no extra counters in actions either
             wire[89] = 7  # MonsterLink's generic fixture uses group 3.
             # This VM also packed the local body packet. Advance the remote
             # sequence beyond the sender's own watermark for a fresh packet.
@@ -1695,6 +1758,29 @@ def main():
                 assert next_rock in stopped
                 assert any(r == fx_route("005") for r, _ in emitted[before:])
                 g.put(0x188CA48, 0)
+
+    # Both replicas must play through the destruction marker without changing
+    # the map. The tail drives k02 and the body drives k03.
+    start = len(koware_triggers)
+    for actor, slot, clip, frame in ((tail_actor, 61, 624, 810), (body_actor, 62, 564, 1082)):
+        g.cpu.mem_write(actor + 29728, bytes(1))
+        assert g.run(0x76154, actor, 7, slot, 4, 0) == 1
+        g.cpu.mem_write(actor + 1206, bytes(1))
+        g.put(actor + 1280, 0)
+        g.run(0xADB3C, actor)
+        if slot == 62:
+            assert played_clips[-1] == (actor, 563)
+            g.cpu.mem_write(actor + 1206, bytes([4]))
+            g.run(0xADB3C, actor)
+            g.cpu.mem_write(actor + 1206, bytes(1))
+        assert played_clips[-1] == (actor, clip)
+        g.cpu.mem_write(actor + 1280, struct.pack("<f", frame + 2.))
+        g.run(0xADB3C, actor)
+        g.cpu.mem_write(actor + 1206, bytes([4]))
+        g.run(0xADB3C, actor)
+        assert len(koware_triggers) == start
+    assert played_clips[-1] == (body_actor, 575)
+    assert g.run(q_body, body_actor, 1) == 1
 
     # Restore both local; Test J continues from 13700 -> -3700 -> 10000.
     for actor in (body_actor, tail_actor):

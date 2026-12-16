@@ -2,6 +2,10 @@
 
 [返回怪物转换器首页](../README.md)
 
+## 部位破坏
+
+物种的 `appearance::Plan::breaks` 提交 [GU DTP 条件](../../monster-port/README.md#部位破坏)。`Source::break_rows` 读取 Vita 的 28 字节记录，返回部位号、硬直次数和标志位编号。[极吼](../../../plugins/em057_11-howling-zinogre/assets/src/appearance.rs)将编号映射到报酬槽，[红莲狮子](../../../plugins/em111-voljang/assets/src/appearance.rs)保留破坏阶段并使用无报酬槽。[霸种冥雷龙](../../../plugins/em110-supremacy-doragyurosu/assets/src/appearance.rs)从 EMD 行 150–157 生成 DTP 和对应的绘制阈值。独立 CLI 不推断物种特有条件。
+
 ## 断尾与剥取
 
 配置 `tail` 掉落时，转换器检查所有正权重顶点所属的 FSKL 根骨架。完全属于同一棵非本体骨架的唯一 FMOD 对象用作离体模型，缺失或候选不唯一会停止。转换器将该对象独立输出，保留原始对象编号供显隐表使用。切断规则取物种十项表的第八号指针，起始关节取身体描述符 +34，独立耐久从 EMD 写入 DTT。`mhfdat.bin` 偏移 312 所指目录提供剥取点几何数据。标志 1 的本体行提供骨骼和半径（若原表携带尸体局部偏移，因 GU DTP 无对应字段，构建时忽略偏移并保留骨骼与半径），标志 3 的尾巴行提供半径和局部落点偏移。多点和条件尾部行尚不支持。

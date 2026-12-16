@@ -290,10 +290,6 @@ def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, re
     stub(0x7AF3A0, g.alloc)
     stub(0x887648, lambda *_: 0)
     stub(0x887660, lambda *_: 0)
-    parts = load_gather_resource(
-        r"enemy\dt_base\em057_11_dtbparts", 216, 0x5575C, 0x1733020
-    )
-    g.run(0x70A4C, actor, parts)
     bank = g.alloc(20)
     for rank in range(5):
         g.put(

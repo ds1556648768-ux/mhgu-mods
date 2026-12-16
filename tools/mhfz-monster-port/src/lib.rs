@@ -420,11 +420,33 @@ fn build(
             cutout: false,
         });
     }
+    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, entity.combat.is_some())?;
+    // A PAC-only export may have no sound installation. A playable plugin
+    // requires its source banks and must not silently lose them.
+    let audio = motion.is_some()
+        && (extensions.needs_sound() || args.dat.join("sound/em999.snd").try_exists()?);
+    let mut attack_bindings = String::new();
+    let native = extensions
+        .combat
+        .map(|load| {
+            load(
+                vita.context("native combat requires --vita")?,
+                &mut attack_bindings,
+            )
+        })
+        .transpose()?;
+    let tables = MonsterTables::load(
+        entity.combat.map(|_| species),
+        &args.dat,
+        native.as_ref(),
+        audio,
+    )?;
     let plan = extensions
         .appearance
         .map(|build| {
             build(&appearance::Source::new(
                 vita.context("native appearance requires --vita")?,
+                &tables,
                 species,
                 &f,
             )?)
@@ -517,11 +539,6 @@ fn build(
         source: &entity.source,
         species,
     };
-    let motion = motion::convert(&pac::member(&pac, 2)?, &rig, entity.combat.is_some())?;
-    // A PAC-only export may have no sound installation. A playable plugin
-    // requires its source banks and must not silently lose them.
-    let audio = motion.is_some()
-        && (extensions.needs_sound() || args.dat.join("sound/em999.snd").try_exists()?);
     // Both gathering and motion audio use the same file and pointer space.
     let mhfdat = if gathering.is_some() || audio {
         pac::decode(fs::read(args.dat.join("mhfdat.bin")).context("read mhfdat.bin")?)?
@@ -529,8 +546,16 @@ fn build(
         Vec::new()
     };
     let tail_offset = if let Some(gathering) = &gathering {
-        carve::assets(&monster, gathering, &mhfdat, &mut assets)?
+        carve::assets(&monster, gathering, &layout.breaks, &mhfdat, &mut assets)?
     } else {
+        if !layout.breaks.is_empty() {
+            monster_port::carve::CarveGeometry::default().assets(
+                &em_var,
+                &Default::default(),
+                &layout.breaks,
+                &mut assets,
+            )?;
+        }
         None
     };
     let mut tail_bindings = String::new();
@@ -569,22 +594,6 @@ fn build(
         assets.push(tail::motion(&em_var)?);
     }
     let motion_end = assets.len();
-    let mut attack_bindings = String::new();
-    let native = extensions
-        .combat
-        .map(|load| {
-            load(
-                vita.context("native combat requires --vita")?,
-                &mut attack_bindings,
-            )
-        })
-        .transpose()?;
-    let tables = MonsterTables::load(
-        entity.combat.map(|_| species),
-        &args.dat,
-        native.as_ref(),
-        audio,
-    )?;
     if let Some(params) = &entity.combat {
         attack_bindings.push_str(&combat::convert(
             &monster,

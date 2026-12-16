@@ -6,7 +6,7 @@ mod owned_effect;
 mod storm;
 #[path = "thunderbugs.rs"]
 pub(crate) mod thunderbugs;
-use crate::port;
+use crate::{network::Charge, port};
 use alloc::vec::Vec;
 use effects::{aura, telegraph_marker as effect_telegraph_marker, visual_marker, visuals};
 use mhgu_sdk::monster::world::WorldAttack;
@@ -23,9 +23,6 @@ struct State {
     actor: u32,
     spawn: MonsterSpawn,
     area: u8,
-    flags: u8,
-    special: bool,
-    charging: bool,
     phase_estimated: bool,
     fans: Vec<Fan>,
     bugs: thunderbugs::Swarm,
@@ -80,9 +77,6 @@ fn state<R>(ctx: &MonsterContext<'_>, f: impl FnOnce(&mut State) -> R) -> Option
                 actor: ctx.actor_address(),
                 spawn: ctx.spawn(),
                 area: ctx.character().area(),
-                flags: 0,
-                special: false,
-                charging: false,
                 phase_estimated: false,
                 aftershock: None,
                 landing_wave: None,
@@ -212,23 +206,17 @@ const GUARD_RANGE: f32 = port::EMD[182].floats[1];
 
 // Decide before CB330 serializes 3:15. Do not consume the gate until the
 // action actually enters, and keep a skipped action skipped on guest ticks.
-#[derive(Clone, Copy)]
-pub(super) struct Charge {
-    pub flags: u8,
-    pub special: bool,
-    pub perform: bool,
-}
-
-fn decide(ctx: &MonsterContext<'_>, s: &State, select: bool) -> Charge {
+fn decide(ctx: &MonsterContext<'_>, charge: Charge, select: bool) -> Charge {
     let (hp, max) = ctx.health();
     let mut choice = Charge {
-        flags: s.flags,
-        special: s.special,
         perform: false,
+        ..charge
     };
     if select && ctx.kind() == port::SPECIES && hp > 0 && max > 0 {
         for (bit, &limit) in [1, 2, 4].into_iter().zip(&HP_GATES) {
-            if (hp as f32) < max as f32 * limit && (s.flags & bit == 0 || bit == 2 && !s.special) {
+            if (hp as f32) < max as f32 * limit
+                && (charge.flags & bit == 0 || bit == 2 && !charge.special)
+            {
                 choice.flags |= bit;
                 choice.perform = true;
                 break;
@@ -239,14 +227,15 @@ fn decide(ctx: &MonsterContext<'_>, s: &State, select: bool) -> Charge {
 }
 
 pub(super) fn preview_charge(ctx: &MonsterContext<'_>, select: bool) -> Option<Charge> {
-    state(ctx, |s| decide(ctx, s, select))
+    with_tracking(ctx, |s| decide(ctx, s.synced.charge, select))
 }
 
 pub(super) fn enter_charge(ctx: &mut MonsterContext<'_>, select: bool, received: Option<Charge>) {
     let zones = state(ctx, |s| {
         // With no action payload a late observer has only HP to go on.
         // Never guess a phase for a tagged entry or during the opening.
-        let was_special = s.special;
+        let charge = &mut s.aim.synced.charge;
+        let was_special = charge.special;
         if received.is_none()
             && s.active_frames == 0
             && !ctx.locally_owned()
@@ -255,36 +244,36 @@ pub(super) fn enter_charge(ctx: &mut MonsterContext<'_>, select: bool, received:
             let (hp, max) = ctx.health();
             let below = |n: usize| hp > 0 && (hp as f32) < max as f32 * HP_GATES[n];
             if below(0) && (!select || below(1)) {
-                s.flags |= 1;
+                charge.flags |= 1;
                 s.phase_estimated = true;
             }
             if below(1) && !select {
-                s.flags |= 2;
-                s.special = true;
+                charge.flags |= 2;
+                charge.special = true;
             }
         }
-        let choice = received.unwrap_or_else(|| decide(ctx, s, select));
+        let choice = received.unwrap_or_else(|| decide(ctx, *charge, select));
         // A snapshot of HP can arrive before the action that establishes
         // whether 314 actually ran. Only estimated gates can be rolled back.
         if received.is_some() && s.phase_estimated {
             s.phase_estimated = false;
-            s.flags = choice.flags;
-            s.special = choice.special;
+            charge.flags = choice.flags;
+            charge.special = choice.special;
         } else {
-            s.flags |= choice.flags;
-            s.special |= choice.special;
+            charge.flags |= choice.flags;
+            charge.special |= choice.special;
         }
-        s.charging = choice.perform;
-        if s.special == was_special {
+        charge.perform = choice.perform;
+        if charge.special == was_special {
             return None;
         }
-        if s.special {
+        if charge.special {
             s.guard_clocks.push(0.);
         } else {
             s.guard_clocks.clear();
             s.pulses.clear();
         }
-        Some(s.special)
+        Some(charge.special)
     });
     if let Some(alternate) = zones.flatten() {
         ctx.select_alternate_zones(7, alternate);
@@ -292,7 +281,7 @@ pub(super) fn enter_charge(ctx: &mut MonsterContext<'_>, select: bool, received:
 }
 
 pub(super) fn charging(ctx: &MonsterContext<'_>) -> bool {
-    state(ctx, |s| s.charging).unwrap_or(false)
+    with_tracking(ctx, |s| s.synced.charge.perform).unwrap_or(false)
 }
 
 pub const fn telegraph_marker(f: u32) -> bool {
@@ -352,16 +341,21 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
     thunderbugs::marker(ctx, clip, frame, late);
     if late < 2. {
         visuals(ctx, clip, frame);
-        crate::sound::pose(ctx, clip, frame, state(ctx, |s| s.special).unwrap_or(false));
+        crate::sound::pose(
+            ctx,
+            clip,
+            frame,
+            with_tracking(ctx, |s| s.synced.charge.special).unwrap_or(false),
+        );
     }
     if clip == 177 && frame == 314 {
         // 81B45F38 reads the bit accepted by 81B41862, never live HP.
         let enable = state(ctx, |s| {
-            if s.flags & 2 == 0 {
+            if s.aim.synced.charge.flags & 2 == 0 {
                 return false;
             }
             s.guard_clocks.push(0.);
-            !core::mem::replace(&mut s.special, true)
+            !core::mem::replace(&mut s.aim.synced.charge.special, true)
         });
         if enable == Some(true) {
             ctx.select_alternate_zones(7, true);
@@ -501,7 +495,7 @@ pub fn marker(ctx: &mut MonsterContext<'_>, clip: u16, frame: u32, late: f32) {
             })
         };
         if let Some(p) = position {
-            let special = state(ctx, |s| s.special).unwrap_or(false);
+            let special = with_tracking(ctx, |s| s.synced.charge.special).unwrap_or(false);
             if special || matches!(clip, 179 | 180 | 190) {
                 emit(ctx, port::ATTACK_SPECIAL_BOLT, p, 1., 0.);
                 if late < 2. {

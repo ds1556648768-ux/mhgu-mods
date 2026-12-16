@@ -62,8 +62,8 @@ impl Ball {
                 damage_flags: 0,
             });
             let velocity = [
-                13. + 0.1 * (crate::network::roll(ctx, 2 * i as u32) % 40) as f32,
-                177.6 + (crate::network::roll(ctx, 2 * i as u32 + 1) % 10) as f32,
+                13. + 0.1 * (ctx.action_roll(2 * i as u32) % 40) as f32,
+                177.6 + (ctx.action_roll(2 * i as u32 + 1) % 10) as f32,
             ];
             let effect = Effect::new(
                 FX_COMMON_41,

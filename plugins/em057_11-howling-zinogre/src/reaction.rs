@@ -8,10 +8,11 @@ use mhgu_sdk::monster::{
 // main.emc state 1 reacquires the target before phase selection in state 3.
 // State 0 is the one-time entrance.
 const RETARGET: u8 = 1;
+const SLEEP_FRAMES: f32 = 2. * 300.;
+const HOLD_FRAMES: f32 = 2. * 150.;
 
 #[derive(Default)]
 pub(super) struct Playback {
-    thresholds: [u8; 8],
     track: &'static [MotionSegment<'static>],
     slain_started: bool,
     in_pit: bool,
@@ -22,7 +23,7 @@ pub(super) struct Playback {
 struct Control {
     slot: u8,
     clip: u16,
-    pending_duration: Option<f32>,
+    collapsed: bool,
     pitfall: f32,
     roar_fired: bool,
 }
@@ -31,8 +32,11 @@ struct Control {
 // variant 11, both on the ground and when the same status occurs in a pitfall.
 pub(super) extern "C" fn enter(ctx: &mut MonsterContext<'_>, action: ActionId) {
     match action.slot {
-        29 | 99 => ctx.set_ailment_frames(2. * 300.),
-        31 | 32 | 101 | 102 => ctx.set_ailment_frames(2. * 150.),
+        29 | 99 => ctx.set_ailment_frames(SLEEP_FRAMES),
+        30 | 100 if ctx.previous_action() == ActionId::new(10, action.slot - 1) => {
+            ctx.set_ailment_frames(SLEEP_FRAMES);
+        }
+        31 | 32 | 101 | 102 => ctx.set_ailment_frames(HOLD_FRAMES),
         96 => {
             if let Some((previous, base_frames)) = ctx.pitfall_tuning() {
                 // 816A073E caps the first two uses and divides later ones in Vita ticks.
@@ -79,8 +83,7 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             s.control = Some(Control {
                 slot,
                 clip: first,
-                pending_duration: matches!(slot, 29 | 32 | 99 | 101 | 102)
-                    .then(|| ctx.ailment_frames()),
+                collapsed: false,
                 pitfall: ctx.trap_frames(),
                 roar_fired: false,
             });
@@ -101,6 +104,9 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         ctx.play_clip_blended(clip, start, 0.);
     };
     if entry {
+        // Consume GU's entry once. Otherwise the next update discards a
+        // terminal sample that arrived before the AI handoff.
+        ctx.take_action_entry();
         // A sleeping monster inside a pitfall keeps its collapsed pose when
         // advancing from GU's falling-asleep slot (99) to its sleeping slot (100).
         if slot != 100 {
@@ -124,22 +130,22 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         // 81B38FE8..81B391C2 pause the pitfall clock through the control reaction.
         ctx.set_trap_frames(state.pitfall);
     }
-    // 81B39000..81B391C2 starts the hold only after 115 ends. Slots 101
-    // and 102 keep that pose, so consume the pending duration exactly once.
-    if let Some(duration) = state.pending_duration {
-        ctx.set_ailment_frames(duration);
-        if !ended {
-            return true;
-        }
-        state.pending_duration = None;
-        if matches!(slot, 101 | 102) {
-            lightning::with_reaction(ctx, |s| s.control = Some(state));
-            return true;
-        }
-    }
     let next = match (slot, state.clip) {
-        (29 | 99, _) if ended => {
-            change(ctx, slot + 1);
+        (29 | 99, _) => {
+            ctx.set_ailment_frames(SLEEP_FRAMES);
+            if crate::turn::completed(ctx, ended) {
+                change(ctx, slot + 1);
+            }
+            return true;
+        }
+        // 81B39000..81B391C2: slots 101 and 102 keep clip 115 after
+        // collapsing. A held end flag must not reset the timer again.
+        (101 | 102, _) if !state.collapsed => {
+            ctx.set_ailment_frames(HOLD_FRAMES);
+            if ended {
+                state.collapsed = true;
+                lightning::with_reaction(ctx, |s| s.control = Some(state));
+            }
             return true;
         }
         (30, _) if ctx.ailment_frames() <= 0. => {
@@ -150,7 +156,10 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             ctx.finish_timed_ailment();
             112
         }
-        (32, 103) if ended => 118,
+        (32, 103) if ended => {
+            ctx.set_ailment_frames(HOLD_FRAMES);
+            118
+        }
         (32, 118) if ctx.ailment_frames() <= 0. => {
             ctx.finish_timed_ailment();
             108
@@ -166,7 +175,7 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
             change(ctx, 97);
             return true;
         }
-        (31 | 69, 112) | (32, 108) | (98, 120) if ended => {
+        (31 | 69, 112) | (32, 108) | (98, 120) if crate::turn::completed(ctx, ended) => {
             ctx.resume_emc_at_state(RETARGET);
             return true;
         }
@@ -178,21 +187,15 @@ fn control(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     true
 }
 
-// 97DDC calls 99DB8 with reset=1 when a part actually crosses its threshold.
-// GU caps its displayed count at 14. Vita 8168AFC4 keeps counting up to 99,
-// including parts which crossed on the same hit but did not win the reaction.
-pub(super) fn on_part_threshold(ctx: &MonsterContext<'_>, part: u8) {
-    if part < 8 && ctx.kind() == port::SPECIES {
-        lightning::with_reaction(ctx, |state| {
-            let count = &mut state.thresholds[part as usize];
-            *count = (*count + 1).min(99);
-        });
+// Apply 81B40C86's parity test to the native count restored by GU CB22C.
+fn stagger(ctx: &MonsterContext<'_>) -> &'static [MotionSegment<'static>] {
+    let part = ctx.break_reaction_part();
+    match (part, ctx.part_break_state(part) % 2) {
+        (0 | 7, _) => FLINCH_101,
+        (3 | 5, 0) => LEFT_DOWN,
+        (4 | 6, 0) => RIGHT_DOWN,
+        _ => FLINCH_100,
     }
-}
-
-pub(super) fn counts(ctx: &MonsterContext<'_>) -> [u8; 8] {
-    let recorded = lightning::with_reaction(ctx, |s| s.thresholds).unwrap_or_default();
-    core::array::from_fn(|i| recorded[i].max(ctx.part_break_state(i as u8)))
 }
 
 const fn motion(clip: u16) -> MotionSegment<'static> {
@@ -245,17 +248,9 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         }
         (10, 7) => lightning::with_reaction(ctx, |s| {
             s.slain_started = false;
+            // Latch once, even if another part is hit during the reaction.
             if ctx.entering_action() {
-                // 81B40C86 case 12 uses the incremented count. Latch the
-                // choice for the full reaction, even if another part is hit.
-                let part = ctx.break_reaction_part();
-                let count = s.thresholds[usize::from(part)].max(ctx.part_break_state(part));
-                s.track = match part {
-                    0 | 7 => FLINCH_101,
-                    3 | 5 if count % 2 == 0 => LEFT_DOWN,
-                    4 | 6 if count % 2 == 0 => RIGHT_DOWN,
-                    _ => FLINCH_100,
-                };
+                s.track = stagger(ctx);
             }
             s.track
         })
@@ -270,7 +265,7 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
         sound::sample(ctx, ctx.character().motion_sample());
     }
     if let Some(initial) = track.first() {
-        ctx.tick_motion_sequence_with(
+        let ended = ctx.tick_motion_sequence_local(
             first(initial.clip),
             track,
             |ctx, clip| {
@@ -283,16 +278,11 @@ pub(super) fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
                 lightning::blend_frames(ctx, blend, 0)
             },
             |ctx, clip, frame, _| sound::pose(ctx, clip, frame, false),
-            |ctx| {
-                // GU credits the actor on entry to group 11. Leave the corpse in
-                // its terminal pose and let the native quest timer run.
-                if action.group == 10 {
-                    ctx.resume_emc_at_state(RETARGET);
-                }
-            },
         );
         if action.group == 11 {
             ctx.finish_slain_motion();
+        } else if action.group == 10 && crate::turn::completed(ctx, ended) {
+            ctx.resume_emc_at_state(RETARGET);
         }
     }
     true

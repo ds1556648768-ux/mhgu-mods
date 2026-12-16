@@ -43,7 +43,7 @@ GU `0x4FE4C0` 读取光照后查询每区五个可选场景。昼夜起点为 `4
 
 - **清单格式与校验**：顶层支持数组 `[...]` 或对象 `{"rewards": [...]}`，禁止未知字段。每行声明 `species`（打包 `u16` 或 `{"base", "sub"}`）、原始奖励档位 `rank`（`0..=4`）与 1–18 组 `groups`；`condition` 支持语义名（`"capture"`、`"part_break_1"`–`"part_break_5"`）或 18 个有效 GU 条件码（含二名偏移 `11..=12` 至 `61..=62`）；每组 `entries`（`{"item", "quantity", "weight"}`）权重之和须为 100，总字数（含每组终止符）不超过 106。
 - **启动顺序、延迟激活与冲突规则**：运行时在启动阶段先完成 `ITM1` 回调与 `table/item/` 扫描，再执行 `monster::when_ready`（`MBS1`），使插件在物种就绪回调内直接通过 `MRW1` 注册依赖 RomFS 素材的报酬不受加载顺序影响。`table/monster_reward/` 扫描后若目标物种（`MGR1`）或自定义物品（`ITM1`）尚未登记，对应行会暂存并在依赖补齐后自动激活；无有效激活行时不安装 `0x3A3874` 钩子。原版物种始终受保护，先成功激活的 `(species, rank)` 保留且不覆盖（重复注册返回 `Error::Occupied`，底层 `MRW1` 返回 `1`）。
-- **破坏触发**：使用原生 `ResourceSlot::Parts` 的部位破坏由 GU `0x99F98` 自动上报；由 Rust 行为代码自行判定的部位破坏可在模拟所有者上调用 `MonsterContext::report_part_break_reward(slot)`（`1..=5`，经 `0x9D458(actor, slot, 0)` 去重、入队并同步联机掩码）。
+- **破坏触发**由 `ResourceSlot::Parts` 中的 [DTP 条件](../../../tools/monster-port/README.md#部位破坏)决定。GU `99F98` 在受击结算和接收动作时检查阈值，`CCDE4` 处理联机报酬通知。两路按 `status + 23742` 去重，`3A6F54` 只把槽 1–5 的破坏报酬放入任务队列。DTP 无法表达的条件由主控调用 `MonsterContext::report_part_break_reward(slot)` 登记。
 
 ## 怪物服务与兼容
 

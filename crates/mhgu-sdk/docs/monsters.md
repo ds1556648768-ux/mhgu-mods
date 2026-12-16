@@ -36,7 +36,13 @@
 
 `SpeciesIcon::Atlas(tile)` 选择 GU 怪物图集中的 0–195 号格。`SpeciesIcon::Texture { code, path }` 登记独立贴图，`code` 为 1-based `u32`（`>= 197`）：`197..=255` 可直接写入 `EXT` 图标栏，`>= 256` 则在自定义任务清单（`nativeNX/table/quest/**/*.json`）的可选 `icons` 数组（最多 5 项，`null` 保留 `EXT` 原字节，`0` 清空，`1..=196` 走 GU 原生图集，`>= 197` 走扩展贴图）中绑定。将 TEX 放在柜台可直接加载的 `romfs/nativeNX/` 路径下，注册时使用反斜杠并省略扩展名。
 
-内容插件可通过 `MonsterContext::part_break_stage` 读取已完成的破坏阶段，通过 `break_reaction_part` 识别当前 GU 破坏反应的部位。`mark_broken_parts` 通过 GU 的 `A3C94` 累加物种指定的破坏标志，保留已经设置的位。该掩码只维护怪物内部破坏状态；若物种未通过 `ResourceSlot::Parts` 自动上报破坏奖励，主控端（`locally_owned()`）须在破坏成立时显式调用 `report_part_break_reward(slot)`（`slot` 为 `1..=5`），经 GU 原生 `0x9D458(actor, slot, 0)` 去重（`status + 23742`）、入队 `sQuest + 1382` 并广播联机掩码；`part_break_reward_reported(slot)` 可查询该槽是否已上报。需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
+怪物的部位进度由 GU 保存。`MonsterContext::part_break_state(part)` 读取部位 0–7 的硬直次数，`part_break_stage(part)` 读取第二耐久对应的破坏或切断阶段，`break_reaction_part()` 读取本次反应选择的部位。
+
+常规破坏条件写入 `ResourceSlot::Parts` 绑定的 [DTP](../../../tools/monster-port/README.md#部位破坏)。GU 在硬直结算和联机补齐次数时执行 `99F98`，按条件登记报酬。`part_break_reward_mask()` 返回 `status + 23742` 的位 1–5，`part_break_reward_reported(slot)` 查询单个槽。槽 0 用于无素材的阶段。仅在 DTP 无法表示的特殊条件下，由主控调用 `report_part_break_reward(slot)`，通过 GU `9D458` 登记一次。
+
+`broken_parts_mask()` 读取另一个字段 `status + 948`。物种用 `mark_broken_parts(mask)` 经 `A3C94` 追加自己的标志，保留已有的断尾位。不能把报酬字段的位 0 当作断尾位。
+
+需要断尾的物种可显式登记 `TailModel`、`Parts`、`OptionalMotion` 和 `Carve0` 至 `Carve4`，由主控个体调用 `detach_tail` 提交起始关节与目标落点。`tail_detached` 读取原生断尾位，`set_draw_group_visible` 可同步模型绘制组。物种自行选择触发条件、关节和绘制组。
 
 `SpeciesManager` 提供 `is_native`、`is_registered`、`is_available` 与 `hunting_record` 查询，并按完整打包物种 ID 关联任务、个体及角色狩猎记录。已发布的物种与变种应保持编号稳定；同一声明可重复登记，重复占用 ID 且配置不同会返回冲突。
 
@@ -54,7 +60,7 @@
 
 在 [monster::when_ready](../src/monster/registration.rs) 回调中提交定义。扩展原生物种或注册自定义谓词时使用 `BehaviorRegistry`。无登记或不匹配时沿用 GU 行为。
 
-`CommonLargeNoTerrain` 的地形标志在每帧 GU 处理地形前设置。在动作被接受后的 `on_action_tick` 中可用 `set_motion_pose(position, heading)` 同步调整当前坐标、前一帧坐标与朝向。两端都要根据已接受的动作和采样帧计算同一姿态。切换坐标原点时用 `play_clip_blended(clip, 0, 0.0)` 避免混合两个原点下的局部骨骼。控制端的普通移动仍用 `set_simulation_position` 和 `set_yaw`。
+`CommonLargeNoTerrain` 的地形标志在每帧 GU 处理地形前设置。在动作被接受后的 `on_action_tick` 中可用 `set_motion_pose(position, heading)` 同步调整当前坐标、前一帧坐标与朝向。两端都要根据已接受的动作和采样帧计算同一姿态。切换坐标原点时用 `play_clip_blended(clip, 0, 0.0)` 避免混合两个原点下的局部骨骼。普通动作使用 `set_motion_position` 和 `set_yaw`，保留上一采样点与 GU 地形处理。
 
 普通大型怪可在动作回调中显式调用 [`MonsterContext::set_flying(bool)`](../src/monster/context.rs)，由 GU `BC8B0` 在地面模式 0 与飞行模式 1 之间切换，同时更新墙面探测球。两端根据已接受的动作设置模式，控制端另行推进位置。飞行时 `BF340` 保留高度，切回地面时按原生地面高度落地。已处于目标模式时直接返回 `true`。特殊移动模式或切换所需的 DTB 碰撞行缺失时返回 `false`，保持原状态。未调用时沿用 GU 的移动规则。
 
@@ -95,13 +101,29 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 
 `tick_motion_sequence_with` 接收逐段混合长度和完成回调。中间段可将 `transition` 设为 `MotionSegment::ON_END`，按当前客户端的 GU 动画结束信号换片。插件接管讨伐死亡动作时可在逐帧回调中调用 `finish_slain_motion`，末帧按 GU 的讨伐类型和已有采集点检查触发一次尸体剥取虚方法。`resume_into_next_action` 在下一条 EMC 指令直接请求另一项经插件确认的动作时保留末姿势，由 GU 常规更新继续取指。其他指令及重复请求走原生完成入口。`play_clip_blended` 可显式指定 GU 混合帧数。
 
+条件派生可以通过 `emc_position()` 读取本机的表号、槽号和下一条指令相对槽首的字节偏移。缺少脚本、表号越界或指针在槽首之前时返回 `None`。动作包没有脚本位置，非空指针也可能属于旧动作。用当前动作在成品脚本中的已知位置核对三个值，匹配时调用 `schedule_emc()`，由主控在 GU 下次更新执行条件和后续指令。无需同时请求动作。
+
+需要在脚本外重现 `2E 00 00` 选边时，`emc_target_positive()` 直接调用 GU `87520`。它按目标槽 0 的存储坐标和当前朝向判断相对角的第 15 位，位为零返回 `true`，不推进解释器。即使目标索引已清空或坐标重合，GU 仍按坐标计算。需要有效目标的追踪逻辑继续使用 `target_yaw()`。
+
+自定义硬直替代 GU `A134C` 时，在每端受击动作入场时调用一次 `interrupt_emc_for_reaction()`。它通过 GU `82D8C(actor, 18, 0)` 处理本机脚本位置。GU 保留受保护的脚本，其余情况由 `8282C` 清理宏返回栈，按当前状态选择主表或事件入口。这个调用不会请求动作，硬直结束时仍由主控续行。保留原生受击处理的怪物无需重复调用。
+
 ### 联机动作与物种状态
 
-动作被接受后，可用 `MonsterContext::action_seed()` 读取 GU `76154` 保存的 16 位动作随机值（`actor + 29672`）。GU 发送动作时将它写入 `actor + 29678`，接收端沿用同步值。读取不会推进场景随机序列。需要按当前招式分支时，在 `on_action_tick` 读取，动作请求时可能仍是上一招的值。
+`locally_owned()` 表示当前个体的 AI 控制权。`on_think` 和 `on_action_request` 只在主控执行。`request_action()`、EMC 续行、目标写入、怒态写入、断尾和手动上报部位报酬的接口已在 SDK 内检查权限。插件仅调用这些接口时可省略外层判断。若还要消耗待发动作、改变 AI 状态或决定下一落点，应在改动这些状态前判断控制权。
+
+主控负责选敌、选招、请求下一动作和续行 EMC。GU 发出动作时带上起始姿态、目标点和随机值。`on_action_tick` 在每台机器上执行，转身、额外位移、升降、片段切换和攻击标记都按同一动作输入推进。`tick_motion_sequence_with` 在各端执行中间切段，最终完成回调只在主控执行。若需要在最后一帧之后接管，可用 `tick_motion_sequence_local` 获取本机的末段结束信号，存到该个体当前动作的状态里。接管后只消费一次，新动作入场时清除。若把转向留给主控，客机的动画根位移会沿旧方向推进，下一次动作包写回坐标时就会跳变。
+
+动作被接受后，可用 `MonsterContext::action_seed()` 读取 GU `76154` 保存的 16 位动作随机值（`actor + 29672`）。GU 发包前先把新值写入 `actor + 29678`，再在动作生效时更新 `actor + 29672`。接收端由 `CC154` 写入同一随机值。读取不会推进场景随机序列。需要按当前招式分支时，在 `on_action_tick` 读取，动作请求时可能仍是上一招的值。
+
+需要多次取值时，`action_roll(index)` 按动作种子和固定索引派生 `u32`。按标记帧或弹体序号分配索引，重复采样和少播特效不会影响下一次取值。跨动作持续的效果在起始动作中保存结果。需要保持来源游戏的阈值或随机算法时直接使用 `action_seed()`。主控的实时选敌和地形查询结果无法从种子还原。
+
+GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数，低 12 位是剩余耐久。另有两个位置给配置了第二耐久的部位保存破坏阶段与剩余值。`CC154` 在调用 `76154` 前通过虚表 `+1064` 执行 `CB22C`。在 `on_action_tick` 首帧直接读取原生值即可，`CheckedCodec::unpack` 执行时它们还没更新。`97DDC` 在调用 `99DB8` 前增加硬直次数，次数在 14 封顶，此后再次耗尽耐久仍能发出 `PartThresholdCrossed`。接收端通过 `99D64` 和 `99F98` 补齐跨过的次数和破坏报酬，不会逐次重放该事件。GU 还通过 `CBF10` 发送类型 5、子类型 2 的部位通知。`CCDE4` 调用 `9D458`，与动作包共用报酬位去重。
 
 `CommonLarge` 与 `CommonLargeNoTerrain` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
 
 需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
+
+只需给动作排序时，每个个体可保存一份 `network::ActionSequence`。发送时把 `issue()` 返回的 16 位序号写进自己的扩展字。接收时先验证内容，再用 `accept(ctx, serial)` 排除旧包和重复包。序号允许回绕，主控或出场代次变化时重新建立顺序。动作与状态快照共用序号、需要处理快照先到的物种继续在编解码器中联合校验。
 
 `MonsterContext::network_controller()` 返回关联任务个体的控制成员。需要联机广播的动作使用 `TransitionMode::Normal` 或 `Interrupt`。GU 的 `Force` 不发送动作包。动作中变化的状态可由控制端调用 `network::send` 提交独立快照，接收端通过可选的 `snapshot` 回调消费。内容负责定义序号、校验数值、拒绝过期快照和定期补发。无匹配登记时保持原生处理。见[传输与过滤](../../../plugins/mhgu-sdk-runtime/docs/network.md#大型怪动作与状态)。
 
@@ -113,7 +135,7 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 
 ### 目标和感知
 
-- `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 与 `set_yaw` 仅对拥有模拟权的实例生效。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
+- `primary_target_position` 和 `target_yaw` 读取 GU 当前目标槽。`simulation_position` 读取模拟坐标，`set_simulation_position` 只允许主控主动重定位。各端用 `set_motion_position` 应用已接受动作的位移或落点，用 `set_yaw` 写入根运动使用的朝向。`terrain_blocks_path` 使用与 EMC 0x71 同一场地查询，`floor_at` 返回指定位置的地面高度。`hunters_in_area` 按参与槽返回同区活跃猎人，拥有模拟权的物种可用 `track_hunter` 选定具体槽。`next_emc_action` 可读取游标紧随的原生动作请求。`primary_hunter` 可识别单一玩家或掩码玩家槽，`schedule_emc` 让拥有模拟权的个体保留目标和末姿势并在下次原生更新续行。
 - `resume_emc()` 只在控制端标记动作完成并恢复解释器。中断后需要放弃宏续行的物种可调用 `resume_emc_at_state(state)`，显式指定要重新进入的主表槽。入口清除宏栈深度与等待时间，缺表或缺槽时沿用原生续行。
 - `MonsterContext::hunter_recognition_frames()` 通过 GU `71304` 读取 DTB 配置的猎人识别初始帧数。资源尚未绑定或缺少识别表时返回 `None`。`engage_hunter` 在同一区域的有效猎人槽上调用 `C4194` 刷新识别并进入接战阶段，缺表时跳过。
 
@@ -154,6 +176,8 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 ## 怪物异常与受制反应
 
 `MonsterEntity::ailments` 通过 `MonsterCombatV1` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
+
+GU `C8DDC` 在各端通过 `72128` 递减 `status + 24076`。若完整持续时间从趴地开始，在对应片段切换时调用 `restart_ailment_timer()`。它按当前睡眠、麻痹或气绝标志读取 GU `A28BC`、`A2C04`、`A2F0C` 所用的 DT 行，只恢复计时。未置标志的束缚或缺失的时长行保留原计时。物种自行指定时长时可用 `set_ailment_frames()`。自定义麻痹、气绝动作在转入恢复片段时用 `finish_timed_ailment()` 清理本机仍有效的异常标志。该方法按标志调用原生清理函数，重复调用时不会再次提高已清理异常的耐性。请求下一动作和续行 EMC 交给 SDK 检查控制权。
 
 原生麻痹和扩展地面束缚都可使用动作 `10:31` 与 `ailment_frames()`。`MonsterContext::is_paralyzed()` 读取 GU `A2C04` 写入的麻痹标志。需要区分两者时，在动作更新中查询该标志。要保留受击方向，在 `on_reaction_enter` 中读取 `damage_reaction_yaw()`，后续的 `9D67C` 会重置它。
 

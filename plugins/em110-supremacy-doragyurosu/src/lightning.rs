@@ -24,7 +24,7 @@ pub struct Beam {
 
 impl Beam {
     pub fn start(ctx: &mut MonsterContext<'_>, clip: u16, elapsed: f32) {
-        let awake = with_state(ctx, |s| s.awake);
+        let awake = with_state(ctx, |s| s.synced.awake);
         let (row, joint, pitch, reach, life, route) = match clip {
             156 => (
                 ATTACK_SLIDE_BEAM,
@@ -186,7 +186,7 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     }
     let progress = (stamp - 290) as f32 / 110.;
     let spread = 30. + progress * 80.;
-    let roll = (crate::network::roll(ctx, stamp) & 255) as f32 / 255.;
+    let roll = (ctx.action_roll(stamp) & 255) as f32 / 255.;
     let yaw = Angle::from_units(ctx.yaw()).offset(((roll - 0.5) * spread * 65536. / 360.) as i32);
     let (sin, cos) = yaw.sin_cos();
     let [x, y, z] = ctx.simulation_position();

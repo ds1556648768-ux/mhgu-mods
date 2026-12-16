@@ -1,10 +1,15 @@
 """ARM32 monster registration, legacy aliases and capability fallback."""
 import argparse
+import struct
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from gu_replay import MANAGER, SDK_NRO, StrictGame, build_probe
-from verify_monster_rewards import ELF, SPECIES_HOOKS
+from verify_monster_rewards import ELF, ROOT, SPECIES_HOOKS
+
+sys.path.insert(0, str(ROOT / "tools/tests"))
+from monster_replay import bind_atan2
 
 # Table order and magic are part of the cross-NRO ABI. A legacy entry must
 # point at the very same subtable as its new group, including extended MWS1.
@@ -93,7 +98,167 @@ fn start() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn probe_status() -> u32 { STATUS.load(Ordering::Relaxed) }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn probe_motion(actor: u32, op: u32) -> u32 {
+    use mhgu_sdk::geometry::Angle;
+    let Some(mut ctx) = (unsafe { MonsterContext::from_raw(actor) }) else { return 0 };
+    let p = [20., -10., 45.];
+    let yaw = Angle::from_units(0x4000);
+    match op {
+        0 => ctx.set_simulation_position(p),
+        1 => {
+            ctx.set_motion_position(p);
+            ctx.set_yaw(yaw);
+            ctx.set_motion_position([1., f32::NAN, 3.]);
+        }
+        2 => ctx.set_motion_pose(p, yaw),
+        3 => {
+            ctx.track_hunter(2);
+            ctx.resume_emc();
+            return u32::from(ctx.request_action(ActionId::new(3, 128), monster::TransitionMode::Normal));
+        }
+        4 => {
+            let mut seq = monster::network::ActionSequence::default();
+            return u32::from(seq.accept(&ctx, 65535) && seq.accept(&ctx, 0)
+                && !seq.accept(&ctx, 0) && !seq.accept(&ctx, 65535) && seq.accept(&ctx, 1));
+        }
+        6 => ctx.restart_ailment_timer(),
+        7 => ctx.interrupt_emc_for_reaction(),
+        8 => return ctx.emc_position().map_or(u32::MAX, |(table, slot, offset)| {
+            (u32::from(table) << 24) | (u32::from(slot) << 16) | offset
+        }),
+        9 => return u32::from(ctx.emc_target_positive()),
+        _ => {
+            use monster::context::MotionSegment;
+            let track = [MotionSegment { clip: 1, markers: &[], transition: 0 }];
+            let ended = ctx.tick_motion_sequence_local(0, &track, |_, _| 0., |_, _, _, _| {});
+            let mut callback = false;
+            ctx.tick_motion_sequence_with(
+                0, &track, |_, _| 0., |_, _, _, _| {}, |_| callback = true,
+            );
+            return u32::from(ended) | (u32::from(callback) << 1);
+        }
+    }
+    ctx.action_roll(17)
+}
 '''
+
+
+def check_motion(game, probe):
+    actor, status = game.alloc(48000), game.alloc(26000)
+    game.put(actor + 5160, status)
+    game.put(status + 424, 8)
+    game.put(status + 417, 1)
+    game.put(status + 564, 255)
+    point = struct.pack("<3f", 20., -10., 45.)
+    for owned in (0, 1):
+        game.put(actor + 29728, owned)
+        game.cpu.mem_write(status, bytes(96))
+        seed = game.run(probe, actor, 0)
+        assert game.cpu.mem_read(status + 64, 12) == (point if owned else bytes(12))
+        game.cpu.mem_write(status, bytes(96))
+        game.put(status + 23765, 0)
+        assert game.run(probe, actor, 2) == seed
+        assert game.cpu.mem_read(status, 96) == bytes(96)
+        assert game.run(probe, actor, 1) == seed
+        assert game.cpu.mem_read(status, 12) == bytes(12)
+        assert game.cpu.mem_read(status + 64, 12) == point and game.get(status + 84) == 0x4000
+        game.put(status + 23765, 1)
+        assert game.run(probe, actor, 2) == seed and game.cpu.mem_read(status, 12) == point
+        if not owned:
+            assert not game.run(probe, actor, 3)
+            assert game.get(status + 417) == 1 and game.get(status + 564) == 255
+            assert game.run(probe, actor, 4) == 1
+        # The local sequence exposes the end pulse on either console. The
+        # existing completion callback retains its original ownership rule.
+        game.cpu.mem_write(actor + 1206, bytes([4]))
+        assert game.run(probe, actor, 5) == 1 + 2 * owned
+        game.cpu.mem_write(actor + 1206, bytes(1))
+        assert game.run(probe, actor, 5) == 0
+        # The timer is local. Missing rows, synthetic holds, and inactive
+        # ailments must not overwrite a countdown supplied by another rule.
+        tune = game.alloc(192)
+        game.put(actor + 30188, 0)
+        game.put(status + 24072, 1)
+        game.put(status + 24076, 0x42A00000)
+        game.run(probe, actor, 6)
+        assert game.get(status + 24076) == 0x42A00000
+        game.put(actor + 30188, tune)
+        for bit, offset, frames in ((1, 156, 601), (4, 160, 302), (16, 164, 483)):
+            game.put(status + 24072, bit | 2)  # Poison has a different clock.
+            game.put(status + 24076, 0x42A00000)
+            game.run(probe, actor, 6)
+            assert game.get(status + 24076) == 0x42A00000
+            row = game.alloc(16)
+            game.put(tune + offset, row)
+            game.cpu.mem_write(row + 6, struct.pack("<h", frames))
+            game.run(probe, actor, 6)
+            assert game.cpu.mem_read(status + 24076, 4) == struct.pack("<f", frames)
+            assert game.get(status + 24072) == bit | 2
+        for flags in (0, 2, 8, 5):
+            game.put(status + 24072, flags)
+            game.put(status + 24076, 0x42A00000)
+            game.run(probe, actor, 6)
+            assert game.get(status + 24076) == 0x42A00000
+
+
+def check_reaction_cursor(game, probe):
+    # GU A134C resets local selection on reaction entry. The handler chooses
+    # the applicable event and can keep a protected script on either peer.
+    actor, status = game.alloc(48000), game.alloc(26000)
+    game.put(actor, 0x1734D44)
+    game.put(actor + 5160, status)
+    game.put(actor + 29664, 10 | 7 << 8)
+    tables = game.alloc(21 * 4)
+    game.put(actor + 29428, tables)
+    for table in (0, 8):
+        row = game.alloc(8)
+        game.put(tables + 4 * table, row)
+        game.put(row, game.alloc(4))
+    previous = game.alloc(4)
+    macro = game.alloc(12)
+    code = game.alloc(32)
+    game.put(tables + 4, macro)
+    game.put(macro, code)
+    game.put(macro + 4, code + 4)
+    bind_atan2(game)
+    for owned in (0, 1):
+        game.put(actor + 29728, owned)
+        game.put(actor + 29432, previous)
+        game.put(status + 564, 255)
+        for x, z, yaw, expected in (
+            (0., 0., 0, 1), (0., 0., 1, 0), (0., -1., 0, 0),
+            (1., 0., 0, 1), (-1., 0., 0, 0), (-1., 0., 0xC001, 1),
+        ):
+            game.cpu.mem_write(status + 464, struct.pack("<3f", x, 0., z))
+            game.put(status + 84, yaw)
+            assert game.run(probe, actor, 9) == expected
+            assert game.get(actor + 29432) == previous and game.get(status + 564) == 255
+        for table, slot, pc, expected in (
+            (0, 0, game.get(game.get(tables)), 0),
+            (1, 1, code + 7, 0x01010003),
+            (1, 1, code + 3, 0xFFFFFFFF),  # before this slot
+            (1, 1, 0, 0xFFFFFFFF),
+            (1, 3, code, 0xFFFFFFFF),  # stop at the first null row
+            (2, 0, code, 0xFFFFFFFF),
+            (21, 0, code, 0xFFFFFFFF),
+        ):
+            game.put(actor + 29432, pc)
+            game.put(actor + 29436, table | slot << 8)
+            assert game.run(probe, actor, 8) == expected
+            assert game.get(actor + 29432) == pc and game.half(actor + 29436) == table | slot << 8
+        for flags, timer, expected in ((0, 0., 0), (0, 10., 8), (2, 10., 1)):
+            game.put(actor + 47684, flags)
+            game.cpu.mem_write(status + 1436, struct.pack("<f", timer))
+            game.put(actor + 29432, previous)
+            game.put(actor + 29436, 1)
+            game.put(actor + 29516, 1)
+            game.run(probe, actor, 7)
+            assert game.half(actor + 29436) == expected
+            assert game.get(actor + 29432) == (previous if flags else game.get(game.get(tables + 4 * expected)))
+            assert game.get(actor + 29516) == bool(flags)
+            assert not game.get(actor + 29424) and game.get(actor + 29664) == (10 | 7 << 8)
 
 
 def descriptor(game, key):
@@ -141,6 +306,8 @@ def verify(sdk, probe, mode):
         client = load(probe, 0x9200000)
     status = game.run(client["probe_status"])
     assert status == (18 if mode == "missing" else 17), (mode, status)
+    check_motion(game, client["probe_motion"])
+    check_reaction_cursor(game, client["probe_motion"])
     print(f"monster services: {mode} passed")
 
 

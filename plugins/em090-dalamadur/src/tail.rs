@@ -2,6 +2,7 @@
 use crate::{
     appearance, effects,
     motion::{self, Dive, Recovery},
+    network,
     shared::{self, ENCOUNTER, SOUND_TAIL, STANCE_TRANSITIONS},
     surfaces,
 };
@@ -67,7 +68,8 @@ pub fn on_remote_action_change(action: ActionId) {
             // The body's action packet can arrive before the rear's confirmation.
             Some(action)
         } else {
-            e.body_sync_target
+            e.synced
+                .body_sync_target
                 .filter(|_| e.mirror_target() == Some(action))
         }
     });
@@ -168,7 +170,7 @@ fn behavior_clip_for_stance(stance: u8) -> u16 {
 }
 
 fn try_sever_tail(ctx: &mut MonsterContext<'_>) {
-    if ctx.tail_detached() || ENCOUNTER.with(|e| e.tail_severed) {
+    if ctx.tail_detached() || ENCOUNTER.with(|e| e.synced.tail_severed) {
         return;
     }
     // GU `0x53AAD8` and `0xC2330` both remap logical bone IDs via `actor+1176`.
@@ -178,9 +180,9 @@ fn try_sever_tail(ctx: &mut MonsterContext<'_>) {
         .unwrap_or_else(|| ctx.character().position());
     if ctx.detach_tail(TAIL_SEVER_LOGICAL_BONE, landing) {
         ENCOUNTER.with(|e| {
-            e.tail_severed = true;
-            e.tail_net_dirty = true;
-            e.body_net_dirty = true;
+            e.synced.tail_severed = true;
+            e.stream.tail_dirty = true;
+            e.stream.body_dirty = true;
         });
     }
 }
@@ -226,8 +228,8 @@ fn waiting_for_body(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
     let (started, waiting, stance) = ENCOUNTER.with(|e| {
         (
             e.body_actor != 0 && e.body_action == target,
-            e.body_sync_ready && e.body_sync_target == Some(target),
-            e.stance,
+            e.synced.body_sync_ready && e.synced.body_sync_target == Some(target),
+            e.synced.stance,
         )
     });
     if shared::Encounter::tail_mirror_for(target) != Some(action) {
@@ -288,12 +290,12 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     };
 
     let stance = ENCOUNTER.with(|e| {
-        if e.tail_action != action {
-            e.tail_action = action;
-            e.tail_sync_ack = false;
-            e.tail_net_dirty = true;
+        if e.synced.tail_action != action {
+            e.synced.tail_action = action;
+            e.synced.tail_sync_ack = false;
+            e.stream.tail_dirty = true;
         }
-        e.stance
+        e.synced.stance
     });
 
     let parent = ENCOUNTER.with(|e| e.body_actor);
@@ -304,7 +306,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         follow_body(ctx, &body);
     }
 
-    shared::sync_actor_parts_and_hp(ctx, false);
+    shared::sync_actor_hp_and_rage(ctx, false);
 
     // Trigger severed tail prop (`em091_00_tail`, logical bone 157) when cut threshold is met.
     let part7_cut = (action == ActionId::new(10, 114) && ctx.break_reaction_part() == 7)
@@ -314,7 +316,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     }
 
     appearance::sync_tail(ctx);
-    shared::flush_tail_network(ctx, dt);
+    network::publish_tail(ctx, dt);
 
     let live_clip = ctx.character().packed_motion();
     let cur_clip = if live_clip != 0 {
@@ -327,7 +329,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     STATE.with(|s| s.fx.update(ctx, cur_clip, sample));
 
     // Synchronized dual death trigger once body & tail lethal gate is met.
-    let should_die = ENCOUNTER.with(|e| e.death_triggered);
+    let should_die = ENCOUNTER.with(|e| e.synced.death_triggered);
     if should_die && action.group != 11 {
         let _ = ctx.request_action(ActionId::new(11, 0), TransitionMode::Interrupt);
         return;
@@ -376,20 +378,24 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 return;
             }
             let mirror = ENCOUNTER.with(|e| {
-                if !e.body_sync_ready || e.mirror_confirmed() {
+                if !e.synced.body_sync_ready || e.mirror_confirmed() {
                     return None;
                 }
-                Some((e.mirror_target()?, e.sync_seq, e.body_sync_target?))
+                Some((
+                    e.mirror_target()?,
+                    e.synced.sync_seq,
+                    e.synced.body_sync_target?,
+                ))
             });
             if let Some((next, seq, target)) = mirror {
                 if ctx.request_action(next, TransitionMode::Normal) && ctx.current_action() == next
                 {
                     STATE.with(|s| s.pending_body = Some(target));
                     ENCOUNTER.with(|e| {
-                        e.tail_action = next;
-                        e.tail_sync_ack = true;
-                        e.tail_ack_seq = seq;
-                        e.tail_net_dirty = true;
+                        e.synced.tail_action = next;
+                        e.synced.tail_sync_ack = true;
+                        e.synced.tail_ack_seq = seq;
+                        e.stream.tail_dirty = true;
                     });
                 }
             }
@@ -411,14 +417,14 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                     blend
                 },
                 |ctx, _, stamp, _| {
-                    if stamp == 1238 && ctx.locally_owned() {
-                        let _ = shared::trigger_stage_break(ctx.character().area(), 1);
+                    if stamp == 1238 {
+                        shared::trigger_stage_break(ctx, 1);
                     }
                 },
                 |ctx| {
                     ENCOUNTER.with(|e| {
-                        e.tail_action = ActionId::new(0, 0);
-                        e.tail_net_dirty = true;
+                        e.synced.tail_action = ActionId::new(0, 0);
+                        e.stream.tail_dirty = true;
                     });
                     ctx.resume_emc();
                 },
@@ -435,14 +441,14 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                     blend
                 },
                 |ctx, _, stamp, _| {
-                    if stamp == 810 && ctx.locally_owned() {
-                        let _ = shared::trigger_stage_break(ctx.character().area(), 2);
+                    if stamp == 810 {
+                        shared::trigger_stage_break(ctx, 2);
                     }
                 },
                 |ctx| {
                     ENCOUNTER.with(|e| {
-                        e.tail_action = ActionId::new(0, 0);
-                        e.tail_net_dirty = true;
+                        e.synced.tail_action = ActionId::new(0, 0);
+                        e.stream.tail_dirty = true;
                     });
                     ctx.resume_emc();
                 },

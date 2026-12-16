@@ -107,10 +107,8 @@ static PLUS: Bank = Bank::new(port::SOUND_PLUS);
 struct State {
     actor: u32,
     spawn: Option<MonsterSpawn>,
-    replica: network::Replica,
-    awake: bool,
-    charge: u8,
-    charge_frames: f32,
+    synced: network::Synced,
+    stream: network::Stream,
     wake_frames: Option<f32>,
     flash_frames: [f32; 4],
     awake_clock: f32,
@@ -119,17 +117,12 @@ struct State {
     aura_count: u32,
     rage_zones: bool,
     death_started: bool,
-    part_hits: [u8; 8],
-    part_four_hit_yaw: u16,
     audio: MonsterAudio,
     motion: actions::Motion,
     control: control::Control,
     effects: discharge::Effects,
-    rage_damage: u16,
     requests: &'static [(u8, u8)],
     targeting: Tracking,
-    turn_macro: u8,
-    turn_target: Option<Angle>,
     turn_clip: u16,
     turn_elapsed: f32,
     attacks: Attacks,
@@ -188,7 +181,7 @@ fn wake_health((hp, max): (u32, u32)) -> bool {
 
 impl State {
     // Each of these three quests starts at full HP. Rebuilding a damaged
-    // actor must not undo part progress or rage earned before awakening.
+    // actor must not undo rage earned before awakening.
     fn rebind(&mut self, ctx: &MonsterContext<'_>) {
         let spawn = ctx.spawn();
         let mut next = State {
@@ -200,7 +193,7 @@ impl State {
         if hp > 0
             && hp < max
             && !self.death_started
-            && (!self.awake || wake_health((hp, max)))
+            && (!self.synced.awake || wake_health((hp, max)))
             && self
                 .spawn
                 .is_some_and(|old| old.kind == spawn.kind && old.set_id == spawn.set_id)
@@ -209,25 +202,20 @@ impl State {
                 // Same live object, same GU action cursor. Retain its clip,
                 // movement, marker progress and any pending recovery.
                 self.spawn = next.spawn;
-                self.replica.revise();
+                self.stream = network::Stream::default();
                 return;
             }
-            next.awake = self.awake;
-            next.charge = self.charge;
-            next.charge_frames = self.charge_frames;
-            next.rage_damage = self.rage_damage;
-            next.part_hits = self.part_hits;
-            next.part_four_hit_yaw = self.part_four_hit_yaw;
+            next.synced = self.synced.for_rebind();
             next.targeting.resume_from(&self.targeting);
         }
         *self = next;
     }
 
     fn awaken(&mut self) {
-        if !self.awake {
-            self.awake = true;
-            self.charge = 120;
-            self.charge_frames = 0.;
+        if !self.synced.awake {
+            self.synced.awake = true;
+            self.synced.charge = 120;
+            self.synced.charge_frames = 0.;
         }
     }
 }
@@ -279,6 +267,9 @@ fn request(ctx: &mut MonsterContext<'_>, action: ActionId) -> bool {
 }
 
 fn advance(ctx: &mut MonsterContext<'_>) {
+    if !ctx.locally_owned() {
+        return;
+    }
     let next = with_state(ctx, |state| {
         let (&(group, slot), rest) = state.requests.split_first()?;
         state.requests = rest;
@@ -294,19 +285,19 @@ fn advance(ctx: &mut MonsterContext<'_>) {
 }
 
 fn interrupt(ctx: &mut MonsterContext<'_>) -> bool {
-    if with_state(ctx, |s| !s.awake) && wake_health(ctx.health()) {
+    if with_state(ctx, |s| !s.synced.awake) && wake_health(ctx.health()) {
         with_state(ctx, |s| {
             s.requests = &[];
-            s.rage_damage = 0;
+            s.synced.rage_damage = 0;
         });
         return request(ctx, COLLAPSE);
     }
     // 81D4E4DE gives collapse priority over the pending rage entry (3:64).
-    if with_state(ctx, |s| s.rage_damage >= port::RAGE_THRESHOLD)
+    if with_state(ctx, |s| s.synced.rage_damage >= port::RAGE_THRESHOLD)
         && ctx.start_enrage(port::RAGE_FRAMES)
     {
         with_state(ctx, |s| {
-            s.rage_damage = 0;
+            s.synced.rage_damage = 0;
             s.requests = &[];
         });
         return request(ctx, actions::request(ctx, 64));
@@ -320,7 +311,7 @@ fn choose(ctx: &mut MonsterContext<'_>) {
     };
     // 816ABB2E reads 8169C81C's 3D distance at actor +2740.
     let distance_sq = bearing.distance * bearing.distance + height * height;
-    let phase = if with_state(ctx, |s| s.awake) {
+    let phase = if with_state(ctx, |s| s.synced.awake) {
         2
     } else {
         usize::from(ctx.is_enraged())
@@ -336,7 +327,7 @@ fn choose(ctx: &mut MonsterContext<'_>) {
     );
     with_state(ctx, |s| {
         s.requests = requests;
-        s.turn_macro = slot;
+        s.synced.turn_macro = slot;
     });
     advance(ctx);
 }
@@ -356,7 +347,7 @@ fn motion_speed(ctx: &MonsterContext<'_>, action: ActionId, clip: u16) -> f32 {
     } else {
         port::BASE_SPEED
             + if ctx.is_enraged() { 0.2 } else { 0. }
-            + if with_state(ctx, |s| s.awake) {
+            + if with_state(ctx, |s| s.synced.awake) {
                 0.1
             } else {
                 0.
@@ -391,7 +382,7 @@ fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
         (
             clip,
             first,
-            s.awake,
+            s.synced.awake,
             s.audio.sample(port::motion_sounds(clip), sample),
         )
     });
@@ -438,7 +429,10 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
 
 fn start_turn(ctx: &mut MonsterContext<'_>, heading: Angle) {
     let clip = with_state(ctx, |s| {
-        let delta = s.turn_target.map_or(0, |target| heading.delta_to(target));
+        let delta = s
+            .synced
+            .turn_target
+            .map_or(0, |target| heading.delta_to(target));
         s.turn_clip = match delta {
             ..=-3642 => 5,
             3642.. => 6,
@@ -456,8 +450,10 @@ fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
     // 816A35A6 locks the bearing once. A synchronized action already
     // carries the sender's bearing even if the local target has moved.
     if ctx.take_action_entry() {
-        let local = Target::current(ctx).map(|b| b.yaw);
-        with_state(ctx, |s| s.turn_target = s.turn_target.or(local));
+        let local = Target::motion_bearing(ctx).map(|b| b.yaw);
+        with_state(ctx, |s| {
+            s.synced.turn_target = s.synced.turn_target.or(local)
+        });
         start_turn(ctx, heading);
         return;
     }
@@ -470,15 +466,12 @@ fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
         let units = |sample: f32| (sample / end * 16384.) as u16;
         let step = units(s.turn_elapsed) - units(previous);
         (
-            s.turn_target,
+            s.synced.turn_target,
             step,
             s.turn_elapsed >= end,
             s.motion.ended_for.is_some(),
         )
     });
-    if !ctx.locally_owned() {
-        return;
-    }
     let facing = target.map_or(heading, |target| heading.step_toward(target, step));
     if facing != heading {
         ctx.set_yaw(facing);
@@ -497,16 +490,15 @@ fn turn(ctx: &mut MonsterContext<'_>, elapsed_samples: f32) {
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     let previous = with_state(ctx, |s| s.audio.clip);
     // The legacy 8168D562 handoff reads the world pose of joint 1.
-    let attack_heading =
-        if ctx.locally_owned() && !ctx.entering_action() && carries_attack_heading(previous) {
-            ctx.character().joint_transform(1).and_then(|m| {
-                let (x, z) = (m[8], m[10]);
-                (x.is_finite() && z.is_finite() && (x * x + z * z) > f32::EPSILON)
-                    .then(|| Bearing::between_xz((0., 0.), (x, z)).yaw)
-            })
-        } else {
-            None
-        };
+    let attack_heading = if !ctx.entering_action() && carries_attack_heading(previous) {
+        ctx.character().joint_transform(1).and_then(|m| {
+            let (x, z) = (m[8], m[10]);
+            (x.is_finite() && z.is_finite() && (x * x + z * z) > f32::EPSILON)
+                .then(|| Bearing::between_xz((0., 0.), (x, z)).yaw)
+        })
+    } else {
+        None
+    };
     tick_action(ctx, action);
     // BF340 snaps mode 0 to the floor. BC8B0 also selects the matching wall
     // probe and damage reaction family on each peer.
@@ -536,7 +528,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
             s.motion = actions::Motion::default();
             if action != TURN {
                 s.requests = &[];
-                s.turn_macro = 0;
+                s.synced.turn_macro = 0;
             }
         });
     } else {
@@ -580,12 +572,13 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         play_clip_audio(ctx, ctx.character().motion_sample());
     }
     // 81D61ACE invokes 8169B0D6 for 4:28 even if collapse began calm.
-    if matches!(action, WAKE_WAIT | WAKE) && !with_state(ctx, |s| s.awake) {
+    if matches!(action, WAKE_WAIT | WAKE) && !with_state(ctx, |s| s.synced.awake) {
         ctx.start_enrage(port::RAGE_FRAMES);
-    } else if ctx.locally_owned()
-        && !ctx.is_enraged()
+    } else if !ctx.is_enraged()
         && !ctx.is_fatigued()
-        && with_state(ctx, |s| s.awake && s.targeting.has_recognized_hunter())
+        && with_state(ctx, |s| {
+            s.synced.awake && s.targeting.has_recognized_hunter()
+        })
     {
         // GU can clear rage during disengagement. Extending a stopped
         // timer does nothing. Restore the minimum without refilling charge.
@@ -613,37 +606,38 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     let (changed, phase) = with_state(ctx, |s| {
         let changed = s.rage_zones != enraged;
         if enraged {
-            s.rage_damage = 0;
+            s.synced.rage_damage = 0;
         }
         s.rage_zones = enraged;
         for timer in &mut s.flash_frames {
             *timer = (*timer - frames).max(0.);
         }
         let mut phase = None;
-        if s.awake {
-            s.charge_frames += frames;
-            let recharge = (s.charge_frames / 30.) as u8;
-            s.charge_frames %= 30.;
-            if ctx.locally_owned() || !s.replica.following() {
-                s.charge = s.charge.saturating_add(recharge).min(120);
+        if s.synced.awake {
+            s.synced.charge_frames += frames;
+            let recharge = (s.synced.charge_frames / 30.) as u8;
+            s.synced.charge_frames %= 30.;
+            if ctx.locally_owned() || !s.stream.following() {
+                s.synced.charge = s.synced.charge.saturating_add(recharge).min(120);
             }
             let previous = s.awake_clock;
             s.awake_clock = (previous + frames) % 33300.;
             if enraged {
                 // 81D5C864: threshold at 30 Hz, then reset the counter.
-                let band = f32::from(s.charge.saturating_sub(1) / 40);
-                let interval =
-                    (((1. + band - f32::from(s.charge) / 40.) * 24.) as u32).max(1) as f32 * 2.;
+                let band = f32::from(s.synced.charge.saturating_sub(1) / 40);
+                let interval = (((1. + band - f32::from(s.synced.charge) / 40.) * 24.) as u32)
+                    .max(1) as f32
+                    * 2.;
                 s.aura_clock += frames;
                 let aura = (s.aura_clock >= interval).then(|| {
                     s.aura_clock = 0.;
                     let count = s.aura_count;
-                    if s.charge <= 80 {
+                    if s.synced.charge <= 80 {
                         s.aura_count += 1;
                     }
                     count
                 });
-                phase = Some((previous, frames, s.charge, aura));
+                phase = Some((previous, frames, s.synced.charge, aura));
             }
         }
         (changed, phase)
@@ -830,16 +824,10 @@ unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
 }
 
 unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent) {
-    if let BehaviorEvent::PartThresholdCrossed { part } = event
-        && let Some(index) = (part < 8).then_some(usize::from(part))
-    {
+    if let BehaviorEvent::PartThresholdCrossed { part: 4 } = event {
+        // GU restores the count, but 9D67C clears the attack direction.
         with_state(ctx, |s| {
-            s.part_hits[index] = (s.part_hits[index] + 1)
-                .max(ctx.part_break_state(part))
-                .min(99);
-            if part == 4 {
-                s.part_four_hit_yaw = ctx.damage_reaction_yaw().units();
-            }
+            s.synced.part_four_hit_yaw = ctx.damage_reaction_yaw().units();
         });
     }
 }
@@ -847,13 +835,17 @@ unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent) {
 extern "C" fn damaged(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
     let (hp, max) = ctx.health();
     with_state(ctx, |s| {
-        if s.awake {
-            s.charge = s.charge.saturating_sub(2);
+        if s.synced.awake {
+            s.synced.charge = s.synced.charge.saturating_sub(2);
         } else if !ctx.is_enraged() && hp > 0 && max > 0 && amount > 0 {
             // 8168A67C -> 81699828: truncate each hit independently.
             let band = 10 - (10 * u64::from(hp.min(max)) / u64::from(max)) as usize;
             let gain = (amount as f32 * port::RAGE_GAINS[band]) as u16;
-            s.rage_damage = s.rage_damage.saturating_add(gain).min(port::RAGE_THRESHOLD);
+            s.synced.rage_damage = s
+                .synced
+                .rage_damage
+                .saturating_add(gain)
+                .min(port::RAGE_THRESHOLD);
         }
     });
 }
@@ -863,7 +855,7 @@ extern "C" fn credit_damage(ctx: &MonsterContext<'_>, slot: u8) {
         if slot < 4 {
             s.targeting.credit_hit(slot);
         }
-        if !s.awake {
+        if !s.synced.awake {
             return false;
         }
         if let Some(timer) = s.flash_frames.get_mut(usize::from(slot)) {
@@ -885,7 +877,7 @@ extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
     } else {
         0.
     };
-    rage + with_state(ctx, |s| 2. * f32::from(s.charge) / 120.)
+    rage + with_state(ctx, |s| 2. * f32::from(s.synced.charge) / 120.)
 }
 
 extern "C" fn destroyed(actor: u32) {

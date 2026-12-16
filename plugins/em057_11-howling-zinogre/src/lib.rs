@@ -1,9 +1,10 @@
 #![no_std]
 extern crate alloc;
 mod lightning;
+mod network;
 use mhfz_sdk::monster::register_port;
 use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
-use mhgu_sdk::monster::{ActionId, BehaviorEvent, behavior, context::MonsterContext, species};
+use mhgu_sdk::monster::{ActionId, behavior, context::MonsterContext, species};
 
 mod ailments;
 mod breaks;
@@ -71,7 +72,6 @@ static NOTE: species::notes::MonsterNote = species::notes::MonsterNote {
 static HOOKS: behavior::BehaviorHooks = behavior::BehaviorHooks {
     on_spawn: Some(spawned),
     on_action_tick: Some(tick),
-    on_event: Some(event),
     ..behavior::BehaviorHooks::EMPTY
 };
 static DEFINITION: MonsterDefinition = MonsterDefinition {
@@ -81,17 +81,12 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
         on_hunter_hit: Some(hunter_status::on_hunter_hit),
         ailments: Some(&ailments::RULES),
         note: Some(&NOTE),
-        replication: Some(Replication::Native(&turn::CODEC)),
+        replication: Some(Replication::Checked(&network::CODEC)),
         attack_rate_bonus: Some(rage_bonus),
         ..MonsterEntity::new(&SPECIES)
     }],
     ..MonsterDefinition::DEFAULT
 };
-unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, ev: BehaviorEvent) {
-    if let BehaviorEvent::PartThresholdCrossed { part } = ev {
-        reaction::on_part_threshold(ctx, part);
-    }
-}
 unsafe extern "C" fn spawned(ctx: &mut MonsterContext<'_>) {
     forge::log::prelude::info!(
         "em057_11 active: area={} pos={:?} model={} scale={:?} hp={:?}",
@@ -109,7 +104,7 @@ fn resume(ctx: &mut MonsterContext<'_>) {
 // 81B4166E enters rage before 0:18. 81B41506 refills the native timer
 // every tick, even while the monster is waiting or reacting to a hit.
 fn maintain_rage(ctx: &mut MonsterContext<'_>) {
-    if !ctx.locally_owned() || ctx.health().0 == 0 {
+    if ctx.health().0 == 0 {
         return;
     }
     if ctx.is_enraged() {
@@ -129,7 +124,7 @@ extern "C" fn rage_bonus(ctx: &MonsterContext<'_>) -> f32 {
 
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
     if ctx.entering_action() {
-        turn::enter(ctx, action);
+        network::enter(ctx, action);
     }
     maintain_rage(ctx);
     // Retire old-area projectiles before refreshing the per-area state.

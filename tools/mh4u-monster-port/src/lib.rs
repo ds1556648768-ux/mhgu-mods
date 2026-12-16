@@ -1,16 +1,23 @@
 //! Convert MH4U 3DS monster archives for the primary and any named actors
 //! into Switch MHGU 1.4 enemy ARCs, icons, battle BGM STQR/Opus, and Rust SDK bindings.
 mod attacks;
+mod commands;
 mod companion;
+mod native;
 mod source;
 pub use attacks::WorldAttack;
+pub use commands::{ActionLink, ActionMarker, Destination, single_area};
 pub use mh4u_resource::emc::EmcFile;
 pub use mh4u_resource::etd::AttackRow;
+pub use mhgu_resource::dtp::BreakReward;
+pub use native::{NativeQuery, inspect as inspect_actions};
 use source::ResolvedAssets;
 
 #[derive(Default)]
 pub struct Extensions {
     pub carve_geometry: CarveGeometry,
+    /// Map this entity's MH4U EMD conditions to GU reward groups.
+    pub break_rewards: &'static [(u8, BreakReward)],
     pub world_attacks: Vec<WorldAttack>,
     pub effect_routes: &'static [EffectRoute],
     /// Fixed MH4U surface for encounters on a single terrain (C09908).
@@ -26,6 +33,14 @@ pub struct Extensions {
     pub battle_track: Option<u16>,
     /// Adapt stage-specific commands after folding the source species, before event relocation.
     pub edit_commands: Option<fn(&mut EmcFile) -> Result<()>>,
+    /// Unconditional end-of-motion sequences starting at a direct EMC action.
+    pub action_chains: &'static [&'static [(u8, u8)]],
+    /// Extra edges, including native conditions and early handoffs on a motion sample.
+    pub action_links: &'static [ActionLink],
+    /// Opt into native extraction only for handlers supported by this actor's player.
+    pub native_handlers: &'static [u32],
+    /// Bind source predicates to existing GU actor queries.
+    pub native_queries: &'static [(NativeQuery, u8)],
 }
 
 pub struct EffectRoute {
@@ -40,13 +55,14 @@ use clap::Parser;
 use mh4u_resource::{
     arc::{self as m4_arc, Asset as ArcAsset},
     effect,
-    etd::{EmdFile, EtdFile},
+    etd::{BreakRow, EmdFile, EtdFile},
     model::ModFile,
     mrl::MrlFile,
     opus, tex,
 };
 use mhgu_resource::{
     arc::{self as gu_arc, Asset as GuAsset},
+    dtp::PartBreak,
     tex as gu_tex,
 };
 mod appearance;
@@ -77,6 +93,8 @@ struct Args {
     profile: PathBuf,
     #[arg(long)]
     dat: PathBuf,
+    #[arg(long)]
+    elf: Option<PathBuf>,
     #[arg(long)]
     romfs: PathBuf,
     #[arg(long)]
@@ -151,6 +169,7 @@ fn crop_and_upscale_icon(micon_rgba: &[u8], sheet_w: u32, col: u32, row: u32) ->
 struct BuiltEntity {
     world_rows: BTreeMap<String, u16>,
     extra_events: Vec<(usize, usize, u8)>,
+    follow_ups: commands::FollowUps,
     parent_joint: Option<u8>,
     resources: String,
     sound_srqr_path: String,
@@ -164,6 +183,50 @@ struct Inputs<'a> {
     extensions: &'a Extensions,
     skin_mrl: &'a [u8],
     sphere_mrl: &'a [u8],
+}
+
+fn map_breaks(rows: &[BreakRow], mapping: &[(u8, BreakReward)]) -> Result<Vec<PartBreak>> {
+    if mapping.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rewards: BTreeMap<_, _> = mapping.iter().copied().collect();
+    ensure!(
+        rewards.len() == mapping.len(),
+        "duplicate EMD break condition mapping"
+    );
+    ensure!(
+        rewards
+            .keys()
+            .all(|id| rows.iter().any(|r| r.condition == *id)),
+        "break mapping refers to a missing EMD condition"
+    );
+    rows.iter()
+        .map(|row| {
+            let &reward = rewards
+                .get(&row.condition)
+                .with_context(|| format!("unmapped EMD break condition {}", row.condition))?;
+            Ok(PartBreak {
+                part: row.part,
+                count: row.count,
+                reward,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn break_slots_are_explicit_and_local_to_an_entity() -> Result<()> {
+    let rows = [BreakRow {
+        part: 5,
+        count: 1,
+        condition: 0,
+    }];
+    let slot = (0, BreakReward::Any(1));
+    assert!(map_breaks(&rows, &[])?.is_empty());
+    assert_eq!(map_breaks(&rows, &[slot])?[0].reward, BreakReward::Any(1));
+    assert!(map_breaks(&rows, &[slot, slot]).is_err());
+    assert!(map_breaks(&rows, &[(3, BreakReward::Any(1))]).is_err());
+    Ok(())
 }
 
 fn build_entity_arc(
@@ -348,6 +411,8 @@ fn build_entity_arc(
             .with_context(|| format!("missing EMD {etd_path_4u}"))?
             .data,
     )?;
+    let breaks = map_breaks(&emd.breaks, inputs.extensions.break_rewards)
+        .with_context(|| format!("{src_tag}: break rewards"))?;
 
     // Preserve empty and alternate poses. The plugin decides when to activate each set.
     let mut surface_sets = Vec::new();
@@ -414,11 +479,40 @@ fn build_entity_arc(
     });
 
     // EMC (fold MH4U 0x46 species checks and repack into GU 21-table EMC).
-    let mut emc = EmcFile::parse(&source.commands.data)?;
+    let mut emc =
+        EmcFile::parse(&source.commands.data).with_context(|| format!("{src_tag}: EMC"))?;
     emc.fold_species_checks(source_species)?;
     if let Some(edit) = inputs.extensions.edit_commands {
-        edit(&mut emc)?;
+        edit(&mut emc).with_context(|| format!("{src_tag}: edit EMC"))?;
     }
+    let native = if inputs.extensions.native_handlers.is_empty() {
+        BTreeMap::new()
+    } else {
+        let result = native::extract(
+            inputs.args.elf.as_deref(),
+            source_species,
+            &source.motions,
+            &emc,
+            Some(inputs.extensions),
+        )?;
+        let report = inputs
+            .args
+            .bindings
+            .with_file_name(format!("{tag_name}.actions.tsv"));
+        if let Some(dir) = report.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&report, result.report)?;
+        result.edges
+    };
+    let follow_ups = commands::expand_chains(
+        &mut emc,
+        inputs.extensions.action_chains,
+        inputs.extensions.action_links,
+        &source.motions,
+        native,
+    )
+    .with_context(|| format!("{src_tag}: EMC action chains"))?;
     let extra_events = emc.relocate_extra_events()?;
     let gu_emc = emc.encode_gu()?;
     let emc_path = format!(r"enemy\cmd_tbl\{tag_name}_cmdtbl");
@@ -441,7 +535,7 @@ fn build_entity_arc(
     inputs
         .extensions
         .carve_geometry
-        .assets(&tag_name, gathering, &mut assets)?;
+        .assets(&tag_name, gathering, &breaks, &mut assets)?;
 
     let resources = monster_port::resources(
         entity.target,
@@ -460,6 +554,7 @@ fn build_entity_arc(
         resources,
         world_rows,
         extra_events,
+        follow_ups,
         sound_srqr_path: sound_path,
         surface_sets,
         logical_to_physical,

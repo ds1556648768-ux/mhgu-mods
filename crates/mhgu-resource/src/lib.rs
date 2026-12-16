@@ -1,6 +1,7 @@
 //! Switch Monster Hunter Generations Ultimate resource writers.
 pub mod arc;
 mod binary;
+pub mod dtp;
 pub mod hts;
 pub mod lmt;
 pub mod model;

@@ -25,7 +25,7 @@ from verify_identity import (
 from monster_effect_routes import effect_routes
 from monster_replay import member, verify_spawn
 from verify_resistances import AILMENT_HOOKS
-from monster_network import MonsterLink
+from monster_network import MonsterLink, cross_part_threshold, verify_stun_clock
 
 TAG = "em110_09"
 KIND = 2414
@@ -870,15 +870,19 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     drain()
     # Different cosmetic RNG streams must not change any bolt or ball trajectory.
-    with MonsterLink(game, actor) as link:
-        for slot in (192, 133):
-            patch(0x27C8F8, lambda *_: 17)
+    with MonsterLink(game, actor, native_pose=True) as link:
+        previous = {}
+        for slot, seed in ((192, 0), (133, 0), (192, 65535), (133, 65535)):
+            write(actor + 29672, "H", seed)
+            write(status + 84, "I", 0)
             wire = link.pack(slot)
+            assert struct.unpack_from("<I", wire, 166)[0] == 0
             for owned in (True, False):
                 if not owned:
+                    write(actor + 29672, "H", seed ^ 0xFFFF)
                     link.action(wire)
+                    assert game.half(actor + 29672) == seed
                 patch(0x27C8F8, lambda *_: 0 if owned else 255)
-                write(status + 84, "I", 0)
                 enter(slot)
                 if slot == 192:
                     sample(289.)
@@ -903,6 +907,8 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
                     assert not contacts()
                 if owned:
                     reference = points
+                    assert previous.get(slot) != points
+                    previous[slot] = points
                 else:
                     assert points == reference, (slot, points, reference)
         patch(0x27C8F8, lambda *_: 0)
@@ -1084,6 +1090,51 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     write(status + 64, "3f", *origin)
     print("GU all pivot indices, mirrored hits, third wing strike, 37 spread bolts, rays and interruption verified")
 
+    # GU restores the same target on both peers. The live hunter and the
+    # replica's previous pose must not select a different turn or ray.
+    with MonsterLink(game, actor, native_pose=True) as link:
+        for slot in (129, 165):
+            write(status + 64, "3f", 10., 0., 20.)
+            write(status + 84, "I", 0)
+            write(status + 560, "5B", 1, 0, 0, 0, 0)
+            write(status + 464, "3f", 2010., 0., -1980.)
+            wire = link.pack(slot)
+            for owned in (True, False):
+                if not owned:
+                    write(status + 64, "3f", -800., 100., 200.)
+                    write(status + 84, "I", 0x8000)
+                    write(status + 464, "3f", -2010., 0., 20.)
+                    link.action(wire)
+                    assert link.pose() == (10., 0., 20., 0)
+                enter(slot)
+                trace = []
+                if slot == 129:
+                    for dt in (20., 60., 20.):
+                        write(clock + 104, "f", dt)
+                        tick(dt == 60.)
+                        trace.append((clips[-1], link.pose()))
+                    assert 0 < trace[0][1][3] < 0x4000 < trace[-1][1][3], trace
+                else:
+                    tick(True)
+                    sample(48.)
+                    for dt, frame in ((1., 24.), (10., 37.)):
+                        write(clock + 104, "f", dt)
+                        sample(frame)
+                        trace.append((clips[-1], link.pose()))
+                    assert clips[-1] == 156 and link.pose()[0] > 10. and link.pose()[2] > 180.
+                    trace.append(tuple(world_shapes(80, 150., 2).values()))
+                    assert len(trace[-1]) == 1
+                write(clock + 104, "f", 1.)
+                if owned:
+                    expected = trace
+                else:
+                    assert trace == expected, (slot, trace, expected)
+                enter(131)
+                drain()
+        write(status + 64, "3f", *origin)
+        game.put(status + 84, 0)
+    print("GU 135-degree turn, 156 displacement and ray agree before any pose correction")
+
     if paths:
         # Cross-check the actual primary clip list, including handoffs made
         # outside the motion table. No attacks are implied by a forced end.
@@ -1144,7 +1195,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         write(status + 84, "I", 0)
         write(status + 464, "3f", 0., 0., 1500.)
         write(status + 1158, "H", 0xC000 if index < 3 else 0x4000)
-        game.run(0x99DB8, actor, 4, 1)
+        cross_part_threshold(game, actor, 4)
         write(status + 1158, "H", 0)
         write(status + 23755, "B", 4 << 3)
         write(status + 417, "B", 0)
@@ -1161,10 +1212,10 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
 
     # GU sends the flinch before the first tick. Clear the sender's scratch
     # data and give the receiving peer a conflicting hit direction.
-    with MonsterLink(game, actor) as link, link.snapshots():
+    with MonsterLink(game, actor, native_pose=True) as link, link.snapshots():
         for _ in range(3):
             write(status + 1158, "H", 0xC000)
-            game.run(0x99DB8, actor, 4, 1)
+            cross_part_threshold(game, actor, 4)
         write(status + 946, "B", 4)
         write(status + 942, "H", 3)
         assert game.run(0x9A828, actor) == 1 and action() == (10, 7)
@@ -1173,9 +1224,12 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[-1] == 74
         wire = link.actions[-1]
         assert tuple(wire[89:91]) == (10, 7)
-        assert (struct.unpack_from("<I", wire, 158)[0] >> 9) & 127 == 9
+        assert (struct.unpack_from("<I", wire, 158)[0] >> 9) & 127 == 0
         assert struct.unpack_from("<I", wire, 166)[0] == 0xC000
-        link.action(wire)
+        write(status + 956 + 4 * 12, "B", 0)
+        write(status + 23755, "B", 0)
+        link.action(wire, before_entry=True)
+        assert game.run(0x9D428, actor, 4) == 9 and cpu.mem_read(status + 23755, 1)[0] >> 3 & 7 == 4
         write(status + 1158, "H", 0x4000)
         game.run(0x76154, actor, 10, 7, 4, 0)
         game.run(0x82524, actor, 0)
@@ -1192,6 +1246,31 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert action()[0] == 0 and game.run(0x82538, actor, 0) == 1, (
             action(), clips[-6:], cpu.mem_read(status + 417, 1), cpu.mem_read(actor + 29424, 1))
     write(status + 946, "B", 0)
+
+    # The twelfth stagger knocks down. GU keeps the count at 14 even on
+    # the fifteenth crossing, so the next multiple of three is never reached.
+    with MonsterLink(game, actor, native_pose=True) as link, link.snapshots():
+        write(status + 956 + 4 * 12, "B", 11)
+        for crossing in range(12, 17):
+            link.owned(True)
+            write(status + 84, "I", 0)
+            write(status + 1158, "H", 0xC000)
+            cross_part_threshold(game, actor, 4)
+            write(status + 23755, "B", 4 << 3)
+            wire = link.pack_entry(10, 7)
+            assert struct.unpack_from("<H", wire, 158)[0] & 0xFE00 == 0
+            assert struct.unpack_from("<I", wire, 166)[0] == 0xC000
+            for controller in (True, False):
+                if not controller:
+                    write(status + 956 + 4 * 12, "B", 0)
+                    write(status + 1158, "H", 0x4000)
+                    link.action(wire, before_entry=True)
+                assert game.run(0x9D428, actor, 4) == min(crossing, 14)
+                write(status + 417, "B", 0)
+                write(actor + 29664, "2B", 10, 7)
+                tick()
+                assert clips[-1] == (74 if crossing == 12 else 61), (crossing, controller, clips[-1])
+    print("GU native leg saturation and knockdown direction through thresholds 12..16 verified")
 
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 168)
@@ -1226,6 +1305,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert len(set(flashes)) == len(flashes) == 2 and all(p[1] == floor_y for p in flashes)
 
     # Legacy macro 3:2 enters 16, then clip 110. Frame 70 emits six independent shots.
+    write(actor + 29672, "H", 0)
     write(status + 417, "B", 0)
     write(actor + 29664, "2B", 3, 133)
     tick()
@@ -1245,8 +1325,15 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     sample(72.)
     moved = world_shapes(65, 150., 2)
     assert moved.keys() == launches.keys()
+    # The six indexed velocity pairs for GU seed zero. 81E597AC deducts
+    # (2 * 0.2)^2 on the second tick. Rotation preserves the step length.
+    velocity = [(14.4, 186.6), (16.6, 186.6), (13.3, 182.6),
+                (15.3, 184.6), (13.4, 182.6), (13., 178.6)]
+    expected = sorted(math.hypot(v - .16, d - .16) for v, d in velocity)
+    actual = sorted(math.dist(a, b) for a, b in moved.values())
+    assert all(abs(a - b) < .01 for a, b in zip(actual, expected)), (actual, expected)
     for hit, (start, end) in moved.items():
-        assert start == launches[hit] and 175 < math.dist(start, end) < 180
+        assert start == launches[hit]
         assert game.half(hit + 52) == serials[hit]
         assert game.run(game.hooks[0x16DA88], manager, hit, 0, 0) == spawn_yaw
     write(status + 84, "I", spawn_yaw)
@@ -1576,6 +1663,28 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         assert clips[start:] == paths[65]
     tick(True)
 
+    with MonsterLink(game, actor, native_pose=True) as link:
+        write(status + 64, "3f", 0., 0., 0.)
+        write(status + 464, "3f", 0., 0., 1500.)
+        write(status + 564, "B", 0)
+        game.put(status + 84, 0)
+        wire = link.pack(196)
+        for owned in (True, False):
+            if not owned:
+                link.action(wire)
+            begin_dive()
+            trace = []
+            for frame in range(45, 65):
+                sample(float(frame))
+                trace.append((clips[-1], link.pose()))
+            assert clips[-1] == 109 and elevation() == 0. and forward() > 0.
+            floor_pass(False)
+            if owned:
+                expected = trace
+            else:
+                assert trace == expected
+    print("GU 106..109 elevation, dive path and landing agree on both peers")
+
     def react(reaction, slot):
         write(status + 942, "H", reaction)
         dispatch = {14: 0x9E724, 15: 0x9E724, 20: 0x9E83C, 21: 0x9E83C}.get(slot, 0x9A828)
@@ -1635,9 +1744,10 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     tick(True)
     print("GU floor pass, all ground/air staggers, 30 Hz fall and interrupted dive inertia verified")
 
+    patch(0xA3E98, lambda *_: 0)  # no audio mixer in the replay
     for part in (2, 3):
         for count in range(1, 5):
-            game.run(0x99DB8, actor, part, 1)
+            cross_part_threshold(game, actor, part)
             tick()
             visible = skin.check(game, actor, 2, wing_a=part == 3 or count >= 2, wing_b=part == 3 and count >= 2)
             tips = {42, 43} if part == 2 else {36, 37}
@@ -1649,31 +1759,42 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         return cpu.mem_read(status + 23742, 1)[0] & 0x3E
 
     assert reports() == 0x18, reports()
-    # Route an actual snapshot to a fresh test set with no local stagger
-    # history. GU's reward flags must stay clear on the viewing peer.
-    with MonsterLink(game, actor) as link, link.snapshots():
+    # The new set receives awakening in a snapshot. Only CB22C can
+    # reconstruct the two wing counters, before GU starts the next action.
+    with MonsterLink(game, actor, native_pose=True) as link, link.snapshots():
         tick()
+        wire = link.pack_entry(3, 130)
         snapshot = bytearray(link.sent[-1])
+        assert struct.unpack_from("<H", snapshot, 28)[0] & 0xFE00 == 0
+        assert struct.unpack_from("<H", snapshot, 38)[0] == 0
         other = game.half(status + 438) ^ 0x4000
+        original_set = game.half(status + 438)
         write(status + 438, "H", other)
         struct.pack_into("<H", snapshot, 12, other)
         saved = bytes(cpu.mem_read(status + 23742, 1))
         write(status + 23742, "B", 0)
+        for part in (2, 3):
+            write(status + 956 + 12 * part, "B", 0)
         link.owned(False)
         enter(130)
         skin.check(game, actor, 0)
         link.receive(bytes(snapshot))
         tick()
-        skin.check(game, actor, 2, wing_a=True, wing_b=True)
+        skin.check(game, actor, 2)
         assert reports() == 0
-        cpu.mem_write(status + 23742, saved)
+        write(status + 438, "H", original_set)
+        link.action(wire, before_entry=True)
+        enter(130)
+        assert [game.run(0x9D428, actor, i) for i in (2, 3)] == [4, 4]
+        skin.check(game, actor, 2, wing_a=True, wing_b=True)
+        assert reports() == saved[0] == 0x18
     enter(130)
     for part, mask in ((0, 2), (1, 4), (5, 32)):
         before = reports()
-        game.run(0x99DB8, actor, part, 1)
+        cross_part_threshold(game, actor, part)
         tick()
         assert reports() == before
-        game.run(0x99DB8, actor, part, 1)
+        cross_part_threshold(game, actor, part)
         tick()
         assert reports() == before | mask
     tick()
@@ -1689,8 +1810,6 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         patch(address, lambda *_: 0)
     game.put(0x18570D0, game.alloc(8192))
     game.put(0x1896F5C, game.alloc(8192))
-    parts = load(rf"enemy\dt_base\{TAG}_dtbparts", 216, 0x5575C, 0x1733020)
-    game.run(0x70A4C, actor, parts)
     # EMD rank 3, species 95. No Howling duration override for this variant.
     for off, initial, frames in ((156, 200, 2400), (160, 300, 600), (164, 200, 600)):
         row = game.get(tune + off)
@@ -1735,7 +1854,6 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
     for slot, duration, expected in (
         (29, 2400., [38, 34, 37, 62]),
         (31, 600., [76, 62]),
-        (32, 600., [69, 70, 71, 62]),
     ):
         start = len(clips)
         game.run(0x76AFC, actor, 10, slot)
@@ -1756,24 +1874,30 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
             tick(True)
         assert clips[start:] == expected, (slot, clips[start:])
         assert action() == (0, 0), action()
+    game.run(0x76AFC, actor, 10, 32)
+    verify_stun_clock(game, actor, tick, clips, 600, (69, 70, 71))
+    tick(True)
+    assert clips[-1] == 62
+    tick(True)
+    assert action() == (0, 0)
     print("GU sleep, paralysis, KO and return to the interpreter verified")
 
     # CC154 dispatches a received reaction with mode 4 and suspends the EMC.
     # Let GU's member update (B161C) arrive on either side of clip 62 ending.
     with MonsterLink(game, actor) as link, link.snapshots():
-        for slot in (31, 32):
+        for slot in (32, 31):
             for late in (False, True):
                 game.run(0xB161C, actor, 2)
-                game.run(0x76154, actor, 10, slot, 4, 0)
-                game.run(0x82524, actor, 0)
-                tick()
+                link.receive_reaction(slot)
                 if slot == 32:
+                    verify_stun_clock(game, actor, tick, clips, 600, (69, 70, 71))
                     tick(True)
-                write(status + 24076, "f", 0.)
-                tick()
-                if slot == 32:
-                    tick(True)
+                else:
+                    tick()
+                    write(status + 24076, "f", 0.)
+                    tick()
                 assert clips[-1] == 62 and action() == (10, slot)
+                assert not game.half(status + 24072) & 20
                 if late:
                     tick(True)
                     assert not cpu.mem_read(actor + 29424, 1)[0] and action() == (10, slot)
@@ -1781,7 +1905,13 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
                 tick(not late)  # No second end pulse on a late takeover.
                 assert action() == (0, 0) and cpu.mem_read(actor + 29424, 1)[0] == 1
                 assert cpu.mem_read(status + 24072, 1)[0] & 20 == 0
-    print("GU paralysis and KO: ownership before and after recovery resumed EMC and cleared control")
+        link.verify_sleep_takeover(tick, clips, 38, 34)
+        tick()
+        tick(True)
+        assert clips[-2:] == [37, 62]
+        tick(True)
+        assert action() == (0, 0)
+    print("GU full KO hold, sleep takeover and early/late recovery handoff verified")
 
     write(status + 23856, "h", -1)
     write(status + 23864, "i", -1)

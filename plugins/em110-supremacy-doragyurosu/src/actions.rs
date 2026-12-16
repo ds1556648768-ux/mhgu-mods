@@ -148,7 +148,7 @@ pub fn pivots(index: u16) -> [MotionSegment<'static>; 6] {
 #[derive(Default)]
 pub struct Motion {
     pub ended_for: Option<f32>,
-    segments_started: usize,
+    finished: bool,
     pub elapsed: f32,
     pub charge_elapsed: f32,
     pub previous_sample: f32,
@@ -161,38 +161,19 @@ pub struct Motion {
     pub second_pivot: bool,
 }
 
-// GU invokes the final callback only on the current owner. A replica can
-// receive the only end pulse, then become owner before the next action.
-// Count sequence entries, since the last two clips may be identical (117/118).
+// Keep the last segment's terminal pulse through a change of ownership.
+// GU's cursor distinguishes repeated clips (117/118).
 pub(super) fn play(
     ctx: &mut MonsterContext<'_>,
     segments: &[MotionSegment<'_>],
-    mut begin: impl FnMut(&MonsterContext<'_>, u16) -> f32,
+    begin: impl FnMut(&MonsterContext<'_>, u16) -> f32,
     marker: impl FnMut(&mut MonsterContext<'_>, u16, u32, f32),
     complete: impl FnOnce(&mut MonsterContext<'_>),
 ) {
-    let mut completed = false;
-    ctx.tick_motion_sequence_with(
-        0,
-        segments,
-        |ctx, clip| {
-            with_state(ctx, |s| s.motion.segments_started += 1);
-            begin(ctx, clip)
-        },
-        marker,
-        |_| completed = true,
-    );
-    if !ctx.locally_owned() || segments.is_empty() {
-        return;
-    }
-    // GU can restore an already running motion without replaying its entry.
-    // Respect its native callback in that case too.
-    with_state(ctx, |s| {
-        let m = &mut s.motion;
-        completed |= m.segments_started == segments.len() && m.ended_for.is_some();
-        if completed {
-            m.segments_started = 0;
-        }
+    let ended = ctx.tick_motion_sequence_local(0, segments, begin, marker);
+    let completed = with_state(ctx, |s| {
+        s.motion.finished |= ended;
+        ctx.locally_owned() && core::mem::take(&mut s.motion.finished)
     });
     if completed {
         complete(ctx);
@@ -219,7 +200,7 @@ pub fn begin(ctx: &MonsterContext<'_>, previous: u16, clip: u16) -> f32 {
     let approach = if clip == 17 && with_state(ctx, |s| s.motion.approach_position.is_none()) {
         let [fallback, stop, ..] = port::EMD[121].floats;
         let origin = ctx.simulation_position();
-        let goal = Target::position(ctx);
+        let goal = Target::motion_target(ctx);
         let distance = goal.map_or(fallback, |p| {
             (target::bearing(origin, p).distance - stop).max(0.)
         });
@@ -296,14 +277,9 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
             m.approach_ready = previous < gate && sample >= gate && m.stop_requested;
             to
         });
-        if ctx.locally_owned()
-            && let Some(to) = to
-        {
+        if let Some(to) = to {
             ctx.set_yaw(heading.step_toward(to.yaw, (f32::from(rate) * ticks) as u16));
         }
-        return;
-    }
-    if !ctx.locally_owned() {
         return;
     }
     if matches!(clip, 117 | 118) {
@@ -320,7 +296,7 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
         ctx.set_yaw(heading.offset(if clip == 117 { -step } else { step }));
         return;
     }
-    let to = Target::current(ctx);
+    let to = Target::motion_bearing(ctx);
     let turn = match clip {
         123 if to.is_some_and(|b| b.distance >= 100.) => {
             let [start, end, rate, _] = port::EMD[123].shorts;
@@ -346,7 +322,7 @@ pub fn steer(ctx: &mut MonsterContext<'_>, clip: u16, frames: f32, speed: f32) {
         next[0] += 30. * ticks * sin;
         next[2] += 30. * ticks * cos;
         if ctx.terrain_blocks_path(start, next) != Some(true) {
-            ctx.set_simulation_position(next);
+            ctx.set_motion_position(next);
         }
     }
 }

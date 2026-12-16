@@ -153,7 +153,14 @@ pub fn next_continuation(ctx: &MonsterContext<'_>) -> Option<(u8, u8)> {
     let p = probe(ctx, Target::geometry(ctx)?);
     with_state(ctx, |s| {
         let (macro_id, pc) = s.ai.active.take()?;
-        let step = step_macro(macro_id, pc, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng)?;
+        let step = step_macro(
+            macro_id,
+            pc,
+            &p,
+            s.synced.cd_rush,
+            s.synced.cd_meteor,
+            &mut s.ai.rng,
+        )?;
         s.ai.active = step.continuation;
         Some(step.request)
     })
@@ -173,7 +180,14 @@ pub fn select(ctx: &mut MonsterContext<'_>) -> Option<(u8, u8)> {
         let b = bucket(p.distance_3d, p.abs_angle, p.airborne);
         for _ in 0..32 {
             let slot = SELECTOR[phase][b][usize::from(s.ai.rng & 31)];
-            if let Some(step) = step_macro(slot, 0, &p, s.cd_rush, s.cd_meteor, &mut s.ai.rng) {
+            if let Some(step) = step_macro(
+                slot,
+                0,
+                &p,
+                s.synced.cd_rush,
+                s.synced.cd_meteor,
+                &mut s.ai.rng,
+            ) {
                 s.ai.active = step.continuation;
                 return Some(step.request);
             }

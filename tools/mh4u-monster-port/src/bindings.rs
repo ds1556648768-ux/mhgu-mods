@@ -1,5 +1,9 @@
 //! SDK declarations derived from the actual per-entity resources.
-use super::{BuiltEntity, effects::ConvertedEffects};
+use super::{
+    BuiltEntity, Destination,
+    commands::{EntryGate, FollowUps},
+    effects::ConvertedEffects,
+};
 use anyhow::{Result, ensure};
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -48,6 +52,7 @@ pub(super) fn write(
     for (table, slot, index) in &entity.extra_events {
         writeln!(out, "pub const EMC_EVENT_{table}_{slot}: u8 = {index};")?;
     }
+    write_follow_ups(out, &entity.follow_ups)?;
     for (name, row) in &entity.world_rows {
         writeln!(out, "pub const HDE_{name}: u16 = {row};")?;
     }
@@ -57,6 +62,178 @@ pub(super) fn write(
     if role != "body" {
         writeln!(out, "}}")?;
     }
+    Ok(())
+}
+
+fn write_follow_ups(out: &mut String, plan: &FollowUps) -> Result<()> {
+    if plan.links.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "use mhgu_sdk::monster::ActionId;")?;
+    if plan
+        .links
+        .values()
+        .any(|edge| edge.entry != EntryGate::Play)
+    {
+        writeln!(
+            out,
+            "pub fn emc_at_entry(id:ActionId, _query:impl FnOnce(u8)->i32)->bool {{\n    match (id.group,id.slot) {{"
+        )?;
+        for (id, edge) in &plan.links {
+            match edge.entry {
+                EntryGate::Play => {}
+                EntryGate::Immediate => writeln!(out, "        {id:?} => true,")?,
+                EntryGate::If(q, v) => writeln!(out, "        {id:?} => _query({q}) == {v},")?,
+            }
+        }
+        writeln!(out, "        _ => false,\n    }}\n}}")?;
+    }
+    if plan.links.values().any(|edge| edge.roll_cutoff.is_some()) {
+        writeln!(
+            out,
+            "pub fn emc_rank_roll(id:ActionId, g_rank:bool, seed:u16)->i32 {{\n    if !g_rank {{ return 0; }}\n    let cutoff = match (id.group,id.slot) {{"
+        )?;
+        for (id, edge) in &plan.links {
+            if let Some(cutoff) = edge.roll_cutoff {
+                writeln!(out, "        {id:?} => {cutoff},")?;
+            }
+        }
+        writeln!(
+            out,
+            "        _ => return 1,\n    }};\n    1 + i32::from(seed % 100 >= cutoff)\n}}"
+        )?;
+    }
+    writeln!(
+        out,
+        "pub fn emc_crossed(id: ActionId, clip: u16, _crossed: impl Fn(u16) -> bool, _query: impl Fn(u8) -> i32) -> bool {{"
+    )?;
+    writeln!(out, "    match (id.group, id.slot, clip) {{")?;
+    for (&(g, s), link) in &plan.links {
+        for marker in &link.markers {
+            write!(out, "        ({g}, {s}, {})", marker.clip)?;
+            if let Some((selector, value)) = marker.when {
+                writeln!(
+                    out,
+                    " if _crossed({}) && _query({selector}) == {value} => true,",
+                    marker.frame
+                )?;
+            } else {
+                writeln!(out, " => _crossed({}),", marker.frame)?;
+            }
+        }
+    }
+    writeln!(out, "        _ => false,\n    }}\n}}")?;
+    if plan.links.values().any(|link| link.timer.is_some()) {
+        writeln!(
+            out,
+            "pub enum EmcTimer {{ FromStart(f32), AfterEnd(f32), Past(f32), None }}"
+        )?;
+        writeln!(
+            out,
+            "pub fn emc_timer(id: ActionId, clip: u16) -> EmcTimer {{\n    match (id.group, id.slot, clip) {{"
+        )?;
+        for (&(g, s), link) in &plan.links {
+            if let Some(t) = link.timer {
+                let kind = t.kind;
+                writeln!(
+                    out,
+                    "        ({g}, {s}, {}) => EmcTimer::{kind:?}({}.),",
+                    t.clip, t.frames
+                )?;
+            }
+        }
+        writeln!(out, "        _ => EmcTimer::None,\n    }}\n}}")?;
+    }
+    if plan.links.values().any(|link| !link.guest_wait.is_empty()) {
+        writeln!(
+            out,
+            "pub fn emc_guest_wait(id: ActionId, clip:u16) -> Option<u16> {{\n    match (id.group,id.slot,clip) {{"
+        )?;
+        for (&(g, s), link) in &plan.links {
+            for &(clip, repeat) in &link.guest_wait {
+                writeln!(
+                    out,
+                    "        ({g}, {s}, {clip} | {repeat}) => Some({repeat}),"
+                )?;
+            }
+        }
+        writeln!(out, "        _ => None,\n    }}\n}}")?;
+    }
+    if plan
+        .links
+        .values()
+        .any(|link| matches!(link.predicate, Some(crate::NativeQuery::Target(_))))
+    {
+        writeln!(
+            out,
+            "pub fn emc_target_kind(id:ActionId) -> Option<u8> {{\n    match (id.group,id.slot) {{"
+        )?;
+        for (id, link) in &plan.links {
+            if let Some(crate::NativeQuery::Target(kind)) = link.predicate {
+                writeln!(out, "        {id:?} => Some({kind}),")?;
+            }
+        }
+        writeln!(out, "        _ => None,\n    }}\n}}")?;
+    }
+    writeln!(out, "pub enum EmcStep {{ Native, Continue, Detached }}")?;
+    writeln!(
+        out,
+        "pub fn emc_step(id: ActionId, pos: Option<(u8, u8, u32)>) -> EmcStep {{"
+    )?;
+    writeln!(
+        out,
+        "    let (step, sites): (EmcStep, &[(u8, u8, u32)]) = match (id.group, id.slot) {{"
+    )?;
+    for (id, sites) in &plan.sites {
+        let step = if plan.links.contains_key(id) {
+            "Continue"
+        } else {
+            "Native"
+        };
+        writeln!(out, "        {id:?} => (EmcStep::{step}, &{sites:?}),")?;
+    }
+    writeln!(
+        out,
+        "        _ => return EmcStep::Native,\n    }};\n    if pos.is_some_and(|pc| sites.contains(&pc)) {{ step }} else {{ EmcStep::Detached }}\n}}"
+    )?;
+
+    // Only used when a direct request or an ownership change lacks the original cursor.
+    writeln!(
+        out,
+        "pub fn emc_follow_up(id: ActionId, _query: impl FnOnce(u8) -> i32, _positive: impl FnOnce() -> bool) -> Option<ActionId> {{"
+    )?;
+    writeln!(out, "    let (group, slot) = match (id.group, id.slot) {{")?;
+    for (from, link) in &plan.links {
+        write!(out, "        {from:?} => ")?;
+        match &link.next {
+            Destination::Action(next) => writeln!(out, "{next:?},")?,
+            Destination::TargetSide { negative, positive } => {
+                writeln!(
+                    out,
+                    "if _positive() {{ {positive:?} }} else {{ {negative:?} }},"
+                )?;
+            }
+            Destination::Query {
+                selector,
+                cases,
+                otherwise,
+            } => {
+                writeln!(out, "match _query({selector}) {{")?;
+                for (value, next) in cases {
+                    writeln!(out, "            {value} => {next:?},")?;
+                }
+                match otherwise {
+                    Some(next) => writeln!(out, "            _ => {next:?},")?,
+                    None => writeln!(out, "            _ => return None,")?,
+                }
+                writeln!(out, "        }},")?;
+            }
+        }
+    }
+    writeln!(
+        out,
+        "        _ => return None,\n    }};\n    Some(ActionId::new(group, slot))\n}}"
+    )?;
     Ok(())
 }
 

@@ -154,9 +154,6 @@ fn maintain(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32) {
 }
 
 fn turn(ctx: &mut MonsterContext<'_>, clip: u16, prev: f32, sample: f32) {
-    if !ctx.locally_owned() {
-        return;
-    }
     let (start, end, negative) = match clip {
         108 => (106., 134., false),
         127 => (120., 152., false),
@@ -555,7 +552,7 @@ pub fn update(
             core::mem::take(&mut s.combat),
             s.enraged,
             s.rage_visual_active(ctx, clip, sample),
-            s.vanished || s.flame_loop_suppressed(ctx, action),
+            s.synced.vanished || s.flame_loop_suppressed(ctx, action),
         )
     });
     let events = Events {

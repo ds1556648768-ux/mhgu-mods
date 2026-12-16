@@ -1,10 +1,9 @@
 //! uEm048 common reaction programs (9197C0, FEC678..FECBE8).
-use super::{ActionId, MonsterContext, Outcome, Player, Sample, body::Parts};
+use super::{ActionId, MonsterContext, Outcome, Player, Sample};
 
 #[derive(Default)]
 pub(super) struct Control {
     pub charged: bool,
-    hold: f32,
     pitfall: f32,
 }
 
@@ -12,27 +11,27 @@ impl Control {
     pub(super) fn new(ctx: &MonsterContext<'_>, charged: bool) -> Self {
         Self {
             charged,
-            hold: ctx.ailment_frames(),
             pitfall: ctx.trap_frames(),
         }
     }
 }
 
 impl Player {
-    pub(super) fn begin_reaction(
-        &mut self,
-        ctx: &mut MonsterContext<'_>,
-        id: ActionId,
-        parts: &Parts,
-    ) -> Outcome {
+    pub(super) fn begin_reaction(&mut self, ctx: &mut MonsterContext<'_>, id: ActionId) -> Outcome {
         let s = id.slot;
+        if id.group == 10 {
+            ctx.interrupt_emc_for_reaction();
+            if matches!(s, 30 | 100) && ctx.previous_action() == ActionId::new(10, s - 1) {
+                ctx.restart_ailment_timer();
+            }
+        }
         let part = ctx.break_reaction_part();
-        let count = parts.count(ctx, part);
         let (clip, start, blend) = match (id.group, s) {
             (11, 7 | 18) => (781, 0, 6.),
             (11, 16) => (778, 0, 4.),
             (11, _) => (789, 0, 6.),
             (10, 7 | 20) => {
+                let count = ctx.part_break_state(part);
                 let knocked = match part {
                     5 | 6 => count % 2 == 0 && count != 0,
                     3 | 4 => s == 20,
@@ -89,7 +88,7 @@ impl Player {
                     if clip == 789 {
                         ctx.finish_slain_motion();
                     }
-                    self.done = true;
+                    return Hold;
                 }
             }
             return Continue;
@@ -99,7 +98,6 @@ impl Player {
         }
         match (s, clip) {
             (29 | 99, _) => {
-                ctx.set_ailment_frames(self.control.hold);
                 return if t.ended {
                     Outcome::next(10, s + 1)
                 } else {
@@ -139,10 +137,10 @@ impl Player {
                 };
             }
             (_, 771 | 772) => {
-                if s == 32 {
-                    ctx.set_ailment_frames(self.control.hold);
-                }
                 if t.ended {
+                    if s == 32 {
+                        ctx.restart_ailment_timer();
+                    }
                     self.play(ctx, clip + 14, 0, 0., 1.);
                 }
                 return Continue;

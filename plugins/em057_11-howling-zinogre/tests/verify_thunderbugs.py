@@ -680,7 +680,7 @@ def check(plugin, arc, sdk, bindings):
                 if owned:
                     windup = link.pack(slots[lead])
                 else:
-                    link.action(windup)
+                    assert link.action(windup)
                 begin(lead)
                 g.cpu.mem_write(status + 64, coords(pre_jump))
                 if owned:
@@ -689,7 +689,12 @@ def check(plugin, arc, sdk, bindings):
                     landing = link.pack(slots[182])
                     blocked, floor_found = False, True
                 else:
-                    link.action(landing)
+                    if terrain_case != "no floor":
+                        invalid = bytearray(landing)
+                        struct.pack_into("<f", invalid, 158, math.nan)
+                        assert not link.action(bytes(invalid))
+                    assert link.action(landing)
+                    assert not link.action(landing) and not link.action(windup)
                     assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(pre_jump)
                 g.cpu.mem_write(status + 464, coords(6000))
                 before = len(emitted)
@@ -697,8 +702,14 @@ def check(plugin, arc, sdk, bindings):
                 hook = g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: hits.append(c.reg_read(arm.UC_ARM_REG_R3)),
                                       begin=0x168BE8, end=0x168BE8)
                 begin(182)
+                # The native action pose is pre-jump. The transmitted destination
+                # must move the monster itself, independently of the trail.
+                flags, x, y, z = struct.unpack_from("<I3f", landing, 154)
+                expected_pose = struct.pack("<3f", x, y, z) if flags & 0x100 else coords(pre_jump)
+                assert bytes(g.cpu.mem_read(status + 64, 12)) == expected_pose, (leaf, lead, owned)
                 for _ in range(107):
                     tick(2.)
+                assert bytes(g.cpu.mem_read(status + 64, 12)) == expected_pose
                 g.cpu.hook_del(hook)
                 points = {p for _, k, p in emitted[before:] if k in bugs}
                 assert len(points) == count_expected, (leaf, lead, terrain_case, owned, points)
@@ -708,6 +719,22 @@ def check(plugin, arc, sdk, bindings):
                     assert any(math.dist(point, expected) < .01 for point in points)
                 for row in (bug_row, bolt_row):
                     assert hits.count(rows + 16 + 32 * row) == count_expected
+        # A late observer missed 194. The landing remains valid, but the
+        # windup origin needed for the trail is unavailable.
+        link.owned(True)
+        g.cpu.mem_write(status + 64, coords(0))
+        g.cpu.mem_write(status + 464, coords(3000))
+        g.put(status + 84, 0)
+        begin(194)
+        landing = link.pack(slots[182])
+        link.owned(False)
+        begin(151)
+        assert link.action(landing)
+        before = len(emitted)
+        begin(182)
+        assert bytes(g.cpu.mem_read(status + 64, 12)) == coords(1500)
+        tick(10.)
+        assert not any(k in bugs for _, k, _ in emitted[before:])
     print("GU 182: matching points and strikes after all six windups, wall fallback and missing floor")
     for leaf, final in [(52, 2000.), (58, 3500.)]:
         g.cpu.mem_write(actor + 29436, bytes((1, macros.index(leaf))))

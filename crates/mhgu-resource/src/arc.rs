@@ -9,6 +9,7 @@ pub const MATERIAL: u32 = 0x2749c8a8;
 pub const TEXTURE: u32 = 0x241f5deb;
 pub const MOTION: u32 = 0x76820d81;
 pub const COMMAND: u32 = 0x3aabba02;
+pub const PARTS: u32 = 0x1bbc291e;
 pub struct Entry<'a> {
     pub name: &'a str,
     pub kind: u32,

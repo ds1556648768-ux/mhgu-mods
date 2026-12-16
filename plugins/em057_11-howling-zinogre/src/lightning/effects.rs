@@ -11,7 +11,12 @@ pub(super) fn aura(ctx: &MonsterContext<'_>, clip: Option<u16>, delta: f32) {
         let after = s.aura_age;
         // Common period of the visual and audio layers, in GU frames.
         s.aura_age %= 16560. * 11.;
-        (before, after, s.special, s.bugs.flight_position())
+        (
+            before,
+            after,
+            s.aim.synced.charge.special,
+            s.bugs.flight_position(),
+        )
     }) else {
         return;
     };

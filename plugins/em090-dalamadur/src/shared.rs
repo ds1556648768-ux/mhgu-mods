@@ -2,15 +2,11 @@
 //!
 //! Mirrors MH4U `sEnemy` manager fields (`M+804..822`), stance machine (`S+457`),
 //! shared HP pool & lethal permission (`773174` / `8A1FD0`), rage accumulation (`ETD+0x200`),
-//! cross-entity action synchronization (`P+0` / `0xFF5CD8`), and sequenced CommonLarge network
-//! replication (`mhgu::MonsterReplication`) across both entities including controller handoff.
-use crate::{body, heat, hyperbeam, meteors, mining, port, surfaces, tail};
+//! and cross-entity action synchronization (`P+0` / `0xFF5CD8`). The network module
+//! owns both CommonLarge codecs and their controller handoff state.
+use crate::{body, heat, hyperbeam, meteors, mining, network, port, surfaces, tail};
 use mhgu_sdk::{
-    monster::{
-        ActionDecision, ActionId, TransitionMode,
-        context::MonsterContext,
-        network::{self, CheckedCodec, Words},
-    },
+    monster::{ActionDecision, ActionId, TransitionMode, context::MonsterContext},
     sound::Bank,
     stage,
     sync::Shared,
@@ -21,7 +17,6 @@ pub const RAGE_THRESHOLD: f32 = 450.0;
 pub const RAGE_DURATION_FRAMES: f32 = 4200.0;
 pub const RAGE_ATTACK_MUL: f32 = 1.3;
 pub const RAGE_HP_MULTIPLIERS: [f32; 10] = [1.0, 3.0, 3.0, 2.0, 2.0, 3.5, 3.5, 5.0, 3.0, 5.0];
-const NET_SNAPSHOT_INTERVAL: f32 = 30.0;
 pub const SYNC_WAIT: f32 = 1800.0;
 
 pub static SOUND_BODY: Bank = Bank::new(port::SOUND_BODY);
@@ -82,112 +77,45 @@ pub const STANCE_TRANSITIONS: [StanceTransition; 6] = [
     },
 ];
 
-// A controller can leave and return while other controllers continue sending.
-// Keep its receive watermark for the entire encounter, including while it is absent.
-#[derive(Clone, Copy)]
-struct TailStream {
-    epoch: u32,
-    seq: u16,
-    applied: u32,
-}
-
-impl TailStream {
-    const EMPTY: Self = Self { epoch: 0, seq: 0, applied: 0 };
-}
-
 #[derive(Clone, Copy)]
 pub struct Encounter {
+    pub synced: network::Synced,
+    pub stream: network::Stream,
     pub body_actor: u32,
     pub tail_actor: u32,
     pub area: u8,
-    pub hp_initialized: bool,
-    pub max_hp: u32,
-    pub shared_hp: u32,
     pub pending_body_dmg: u32,
     pub pending_tail_dmg: u32,
-    /// Per-ownership-stream cumulative tail damage replicated to body controller.
-    pub local_tail_dmg_total: u32,
-    tail_streams: [TailStream; 16],
-    last_tail_sender: Option<u8>,
-    pub tail_was_local: bool,
-    pub last_local_tail_controller: Option<u8>,
-    pub tail_handoff_gen: u32,
-    pub body_net_seq: u16,
-    pub has_body_net_seq: bool,
-    pub last_body_net_seq: u16,
-    pub tail_net_seq: u16,
     pub min_hp_ratio: f32,
-    pub stance: u8,
     pub stance_timer: f32,
     pub body_action: ActionId,
     pub body_action_timer: f32,
-    pub tail_action: ActionId,
-    /// `P+0` body-ready sync flag polled by tail `1:50..52` and EMC `6F(1)`.
-    pub body_sync_ready: bool,
     pub body_sync_timeout: f32,
-    pub body_sync_target: Option<ActionId>,
-    pub sync_seq: u8,
-    pub tail_sync_ack: bool,
-    pub tail_ack_seq: u8,
-    pub enraged: bool,
     pub rage_buildup: f32,
     pub rage_timer: f32,
-    pub part_counts: [u8; 8],
-    pub tail_severed: bool,
-    pub death_triggered: bool,
     pub target_pos: [f32; 3],
     pub has_target: bool,
-    pub body_net_dirty: bool,
-    pub tail_net_dirty: bool,
-    pub body_net_timer: f32,
-    pub tail_net_timer: f32,
 }
 
 impl Encounter {
     pub const fn empty() -> Self {
         Self {
+            synced: network::Synced::EMPTY,
+            stream: network::Stream::EMPTY,
             body_actor: 0,
             tail_actor: 0,
             area: ARENA_AREA,
-            hp_initialized: false,
-            max_hp: 0,
-            shared_hp: 0,
             pending_body_dmg: 0,
             pending_tail_dmg: 0,
-            local_tail_dmg_total: 0,
-            tail_streams: [TailStream::EMPTY; 16],
-            last_tail_sender: None,
-            tail_was_local: false,
-            last_local_tail_controller: None,
-            tail_handoff_gen: 0,
-            body_net_seq: 0,
-            has_body_net_seq: false,
-            last_body_net_seq: 0,
-            tail_net_seq: 0,
             min_hp_ratio: 0.0,
-            stance: 0,
             stance_timer: 0.0,
             body_action: ActionId::new(0, 0),
             body_action_timer: 0.0,
-            tail_action: ActionId::new(0, 0),
-            body_sync_ready: false,
             body_sync_timeout: 0.0,
-            body_sync_target: None,
-            sync_seq: 0,
-            tail_sync_ack: false,
-            tail_ack_seq: 0,
-            enraged: false,
             rage_buildup: 0.0,
             rage_timer: 0.0,
-            part_counts: [0; 8],
-            tail_severed: false,
-            death_triggered: false,
             target_pos: [0.0; 3],
             has_target: false,
-            body_net_dirty: false,
-            tail_net_dirty: false,
-            body_net_timer: 0.0,
-            tail_net_timer: 0.0,
         }
     }
 
@@ -195,7 +123,7 @@ impl Encounter {
     /// Preserves an already-created companion tail from the same quest when tail spawned first.
     pub fn on_body_created(&mut self, actor: u32, area: u8) {
         let keep_tail = self.body_actor == 0
-            && !self.death_triggered
+            && !self.synced.death_triggered
             && self.tail_actor != 0
             && self.tail_actor != actor;
         if !keep_tail {
@@ -209,58 +137,27 @@ impl Encounter {
     /// Preserves an already-created body from the same quest when body spawned first.
     pub fn on_tail_created(&mut self, actor: u32, area: u8) {
         let keep_body = self.tail_actor == 0
-            && !self.death_triggered
+            && !self.synced.death_triggered
             && self.body_actor != 0
             && self.body_actor != actor;
         if !keep_body {
             *self = Self::empty();
         }
         self.tail_actor = actor;
-        self.tail_action = ActionId::new(0, 0);
-        self.tail_was_local = false;
-        self.last_local_tail_controller = None;
-        self.local_tail_dmg_total = 0;
+        self.synced.tail_action = ActionId::new(0, 0);
+        self.reset_tail_sender();
         if self.area == 0 || !keep_body {
             self.area = if area != 0 { area } else { ARENA_AREA };
         }
     }
 
-    /// Track local ownership transitions on the tail so controller handoff begins a fresh
-    /// damage replication stream instead of dropping the new controller's opening hits.
-    pub fn note_tail_ownership(&mut self, is_local: bool, controller: Option<u8>) {
-        let ctrl_changed = is_local
-            && controller.is_some()
-            && self.last_local_tail_controller.is_some()
-            && self.last_local_tail_controller != controller;
-        if controller.is_some() && controller != self.last_tail_sender {
-            // Observing a handoff closes the old tenure even if all packets
-            // from the intervening controller are lost.
-            self.last_tail_sender = None;
-        }
-        if (is_local && !self.tail_was_local) || ctrl_changed {
-            self.tail_was_local = true;
-            self.last_local_tail_controller = controller;
-            self.local_tail_dmg_total = 0;
-            self.tail_net_seq = 0;
-            let previous = self.tail_streams[usize::from(controller.unwrap_or(0) & 15)].epoch;
-            self.tail_handoff_gen = self.tail_handoff_gen.max(previous) + 1;
-            self.tail_net_dirty = true;
-        } else if is_local {
-            if controller.is_some() {
-                self.last_local_tail_controller = controller;
-            }
-        } else if self.tail_was_local {
-            self.tail_was_local = false;
-        }
-    }
-
     /// Latch the shared HP pool once GU (`0xB8C54`) has populated non-zero `(hp, max_hp)`.
     pub fn try_init_hp(&mut self, hp: u32, max_hp: u32) -> bool {
-        if !self.hp_initialized && max_hp > 0 && hp > 0 {
-            self.max_hp = max_hp;
-            self.shared_hp = hp.min(max_hp);
-            self.hp_initialized = true;
-            self.body_net_dirty = true;
+        if !self.synced.hp_initialized && max_hp > 0 && hp > 0 {
+            self.synced.max_hp = max_hp;
+            self.synced.shared_hp = hp.min(max_hp);
+            self.synced.hp_initialized = true;
+            self.stream.body_dirty = true;
             true
         } else {
             false
@@ -268,14 +165,14 @@ impl Encounter {
     }
 
     pub fn is_dead(&self) -> bool {
-        self.death_triggered || (self.hp_initialized && self.shared_hp == 0)
+        self.synced.death_triggered || (self.synced.hp_initialized && self.synced.shared_hp == 0)
     }
 
     pub fn hp_ratio(&self) -> f32 {
-        if !self.hp_initialized || self.max_hp == 0 {
+        if !self.synced.hp_initialized || self.synced.max_hp == 0 {
             1.0
         } else {
-            self.shared_hp as f32 / self.max_hp as f32
+            self.synced.shared_hp as f32 / self.synced.max_hp as f32
         }
     }
 
@@ -316,7 +213,7 @@ impl Encounter {
 
     /// Exact MH4U `0x773174` lethal gate: Dalamadur can ONLY die in stance 2 after all 3 stage breaks.
     pub fn lethal_permitted(&self) -> bool {
-        self.stance == 2 && self.stage_progress() == 3
+        self.synced.stance == 2 && self.stage_progress() == 3
     }
 
     /// Exact MH4U `0x775370`: tail sync permission (`EMC 6F(5)`).
@@ -335,27 +232,31 @@ impl Encounter {
 
     pub fn set_stance(&mut self, new_stance: u8) {
         let clamped = new_stance.min(2);
-        if self.stance != clamped {
-            self.stance = clamped;
+        if self.synced.stance != clamped {
+            self.synced.stance = clamped;
             self.stance_timer = 0.0;
-            self.body_net_dirty = true;
+            self.stream.body_dirty = true;
         }
     }
 
     pub fn stance_timer_exceeded(&self) -> bool {
-        let limit = if self.stance == 0 { 2700.0 } else { 5400.0 };
+        let limit = if self.synced.stance == 0 {
+            2700.0
+        } else {
+            5400.0
+        };
         self.stance_timer >= limit
     }
 
     /// Apply damage from either body or tail into the shared HP pool, respecting
     /// phase HP floors (`min_hp_ratio`) and the stance-2 / stage-3 lethal gate.
     pub fn apply_shared_damage(&mut self, amount: i32) -> u32 {
-        if amount <= 0 || !self.hp_initialized || self.max_hp == 0 {
-            return self.shared_hp;
+        if amount <= 0 || !self.synced.hp_initialized || self.synced.max_hp == 0 {
+            return self.synced.shared_hp;
         }
         let dmg = amount as u32;
         let floor_by_ratio = if self.min_hp_ratio > 0.0 {
-            ((self.max_hp as f32) * self.min_hp_ratio) as u32
+            ((self.synced.max_hp as f32) * self.min_hp_ratio) as u32
         } else {
             0
         };
@@ -364,30 +265,30 @@ impl Encounter {
         } else {
             floor_by_ratio.max(1)
         };
-        let next = self.shared_hp.saturating_sub(dmg).max(min_hp);
-        if next != self.shared_hp {
-            self.shared_hp = next;
-            self.body_net_dirty = true;
+        let next = self.synced.shared_hp.saturating_sub(dmg).max(min_hp);
+        if next != self.synced.shared_hp {
+            self.synced.shared_hp = next;
+            self.stream.body_dirty = true;
         }
 
         // Accumulate rage from both body and tail hits (MH4U M+820 + ETD+0x200).
-        if !self.enraged && next > 0 {
+        if !self.synced.enraged && next > 0 {
             let lost_decile = (10u64.saturating_sub(
-                10 * u64::from(next.min(self.max_hp)) / u64::from(self.max_hp.max(1)),
+                10 * u64::from(next.min(self.synced.max_hp)) / u64::from(self.synced.max_hp.max(1)),
             )) as usize;
             let mul = RAGE_HP_MULTIPLIERS[lost_decile.min(9)];
             self.rage_buildup += (amount as f32) * mul;
             if self.rage_buildup >= RAGE_THRESHOLD {
-                self.enraged = true;
+                self.synced.enraged = true;
                 self.rage_buildup = 0.0;
                 self.rage_timer = RAGE_DURATION_FRAMES;
-                self.body_net_dirty = true;
+                self.stream.body_dirty = true;
             }
         }
 
         if next == 0 && self.lethal_permitted() {
-            self.death_triggered = true;
-            self.body_net_dirty = true;
+            self.synced.death_triggered = true;
+            self.stream.body_dirty = true;
         }
         next
     }
@@ -400,19 +301,19 @@ impl Encounter {
         }
         self.stance_timer += dt;
         self.body_action_timer += dt;
-        if self.body_sync_ready {
+        if self.synced.body_sync_ready {
             self.body_sync_timeout = (self.body_sync_timeout - dt).max(0.0);
         }
-        if body_is_local && self.enraged {
+        if body_is_local && self.synced.enraged {
             if self.rage_timer <= 0.0 {
                 // Handoff while already enraged: start a safe remaining window instead of instant drop.
                 self.rage_timer = RAGE_DURATION_FRAMES * 0.5;
             }
             self.rage_timer -= dt;
             if self.rage_timer <= 0.0 {
-                self.enraged = false;
+                self.synced.enraged = false;
                 self.rage_timer = 0.0;
-                self.body_net_dirty = true;
+                self.stream.body_dirty = true;
             }
         }
     }
@@ -445,196 +346,14 @@ impl Encounter {
     }
 
     pub fn mirror_target(&self) -> Option<ActionId> {
-        self.body_sync_target.and_then(Self::tail_mirror_for)
+        self.synced.body_sync_target.and_then(Self::tail_mirror_for)
     }
 
     pub fn mirror_confirmed(&self) -> bool {
         self.tail_actor != 0
-            && self.tail_sync_ack
-            && self.tail_ack_seq == self.sync_seq
-            && self.mirror_target() == Some(self.tail_action)
-    }
-
-    fn next_body_seq(&mut self) -> u16 {
-        let mut next = self.body_net_seq.wrapping_add(1);
-        if next == 0 {
-            next = 1;
-        }
-        self.body_net_seq = next;
-        self.has_body_net_seq = true;
-        self.last_body_net_seq = next;
-        next
-    }
-
-    fn next_tail_seq(&mut self) -> u16 {
-        let mut next = self.tail_net_seq.wrapping_add(1);
-        if next == 0 {
-            next = 1;
-        }
-        self.tail_net_seq = next;
-        next
-    }
-
-    fn pack_body_words_sequenced(&mut self) -> Words {
-        let seq = self.next_body_seq();
-        let mut word2 = u32::from(self.stance & 3);
-        if self.enraged {
-            word2 |= 1 << 2;
-        }
-        if self.body_sync_ready {
-            word2 |= 1 << 3;
-        }
-        if self.tail_severed {
-            word2 |= 1 << 4;
-        }
-        if self.death_triggered {
-            word2 |= 1 << 5;
-        }
-        if self.hp_initialized {
-            word2 |= 1 << 6;
-        }
-        if let Some(target) = self.body_sync_target {
-            word2 |= 1 << 7;
-            word2 |= u32::from(target.group & 0x0F) << 8;
-            word2 |= u32::from(target.slot & 0x7F) << 12;
-        }
-        word2 |= u32::from(self.sync_seq & 0x1F) << 19;
-        word2 |= u32::from(seq & 0xFF) << 24;
-
-        let mut word3 = u32::from(seq >> 8) << 24;
-        for (i, &c) in self.part_counts.iter().enumerate() {
-            word3 |= u32::from(c.min(7)) << (3 * i);
-        }
-        [self.shared_hp, self.max_hp, word2, word3]
-    }
-
-    fn apply_body_words(&mut self, words: &Words) -> bool {
-        let word2 = words[2];
-        let word3 = words[3];
-        let seq = ((word2 >> 24) as u16) | (((word3 >> 24) as u16) << 8);
-        if seq == 0 {
-            return false;
-        }
-        if self.has_body_net_seq {
-            let delta = seq.wrapping_sub(self.last_body_net_seq) as i16;
-            if delta <= 0 {
-                return false;
-            }
-        }
-        self.has_body_net_seq = true;
-        self.last_body_net_seq = seq;
-        self.body_net_seq = seq;
-
-        if (word2 & (1 << 6)) != 0 && words[1] > 0 {
-            self.hp_initialized = true;
-            self.max_hp = words[1];
-            self.shared_hp = words[0].min(words[1]);
-        }
-        self.set_stance((word2 & 3) as u8);
-        self.enraged = (word2 & (1 << 2)) != 0;
-        self.body_sync_ready = (word2 & (1 << 3)) != 0;
-        if (word2 & (1 << 4)) != 0 {
-            self.tail_severed = true;
-        }
-        if (word2 & (1 << 5)) != 0 {
-            self.death_triggered = true;
-        }
-        self.body_sync_target = if (word2 & (1 << 7)) != 0 {
-            Some(ActionId::new(
-                ((word2 >> 8) & 0x0F) as u8,
-                ((word2 >> 12) & 0x7F) as u8,
-            ))
-        } else {
-            None
-        };
-        let sync_seq = ((word2 >> 19) & 0x1F) as u8;
-        if sync_seq != self.sync_seq {
-            self.sync_seq = sync_seq;
-            self.tail_sync_ack = false;
-            self.body_sync_timeout = SYNC_WAIT;
-        }
-        for i in 0..8 {
-            let c = ((word3 >> (3 * i)) & 0x7) as u8;
-            if c > self.part_counts[i] {
-                self.part_counts[i] = c;
-            }
-        }
-        true
-    }
-
-    fn pack_tail_words_sequenced(&mut self, controller: u8) -> Words {
-        let seq = self.next_tail_seq();
-        // Preserve the controller nibble and low epoch bits. Use the two spare
-        // high bytes for a 20-bit ownership epoch instead of recycling after 15.
-        let epoch = self.tail_handoff_gen;
-        let mut word1 = u32::from(self.tail_action.group) | (u32::from(self.tail_action.slot) << 8);
-        if self.tail_sync_ack {
-            word1 |= 1 << 16;
-        }
-        if self.tail_severed {
-            word1 |= 1 << 17;
-        }
-        word1 |= u32::from(self.tail_ack_seq & 0x1F) << 24;
-        let word2 = u32::from(self.part_counts[5])
-            | (u32::from(self.part_counts[6]) << 8)
-            | (u32::from(self.part_counts[7]) << 16)
-            | ((epoch >> 12) << 24);
-        let word3 = u32::from(seq) | (u32::from(controller & 15) << 16) | (epoch << 20);
-        [self.local_tail_dmg_total, word1, word2, word3]
-    }
-
-    fn apply_tail_words(
-        &mut self,
-        words: &Words,
-        expected_controller: Option<u8>,
-        body_is_local: bool,
-    ) -> bool {
-        let seq = words[3] as u16;
-        let sender = ((words[3] >> 16) & 15) as u8;
-        let epoch = (words[3] >> 20) | ((words[2] >> 24) << 12);
-        if seq == 0 || epoch == 0 || expected_controller != Some(sender) {
-            return false;
-        }
-        let stream = &mut self.tail_streams[usize::from(sender)];
-        if epoch < stream.epoch {
-            return false;
-        }
-        if epoch == stream.epoch {
-            // On a return to this sender, even a delayed previously unseen
-            // sequence from its old tenure must not open the new stream.
-            if self.last_tail_sender != Some(sender) || seq.wrapping_sub(stream.seq) as i16 <= 0 {
-                return false;
-            }
-        } else {
-            stream.epoch = epoch;
-            stream.applied = 0;
-        }
-        self.last_tail_sender = Some(sender);
-        stream.seq = seq;
-        let delta = words[0].saturating_sub(stream.applied);
-        stream.applied = stream.applied.max(words[0]);
-        if delta > 0 && body_is_local && self.hp_initialized {
-            self.apply_shared_damage(delta.min(i32::MAX as u32) as i32);
-        }
-        let word1 = words[1];
-        self.tail_action = ActionId::new((word1 & 0xFF) as u8, ((word1 >> 8) & 0xFF) as u8);
-        let ack_seq = ((word1 >> 24) & 0x1F) as u8;
-        if (word1 & (1 << 16)) != 0 && ack_seq == (self.sync_seq & 0x1F) {
-            self.tail_sync_ack = true;
-            self.tail_ack_seq = ack_seq;
-        }
-        if (word1 & (1 << 17)) != 0 {
-            self.tail_severed = true;
-        }
-        let word2 = words[2];
-        for (idx, shift) in [(5usize, 0u32), (6, 8), (7, 16)] {
-            let c = ((word2 >> shift) & 0xFF) as u8;
-            if c > self.part_counts[idx] {
-                self.part_counts[idx] = c;
-                self.body_net_dirty = true;
-            }
-        }
-        true
+            && self.synced.tail_sync_ack
+            && self.synced.tail_ack_seq == self.synced.sync_seq
+            && self.mirror_target() == Some(self.synced.tail_action)
     }
 }
 
@@ -649,14 +368,14 @@ pub extern "C" fn on_actor_destroyed(actor: u32) {
         let is_tail = e.tail_actor != 0 && e.tail_actor == actor;
         if is_body {
             e.body_actor = 0;
-            e.body_sync_ready = false;
-            e.body_sync_target = None;
+            e.synced.body_sync_ready = false;
+            e.synced.body_sync_target = None;
         }
         if is_tail {
             e.tail_actor = 0;
-            e.tail_action = ActionId::new(0, 0);
-            e.tail_sync_ack = false;
-            e.tail_was_local = false;
+            e.synced.tail_action = ActionId::new(0, 0);
+            e.synced.tail_sync_ack = false;
+            e.note_tail_ownership(false, None);
         }
         let gone = (is_body || is_tail) && e.body_actor == 0 && e.tail_actor == 0;
         if gone {
@@ -685,7 +404,7 @@ pub extern "C" fn on_actor_destroyed(actor: u32) {
     }
 }
 
-fn body_is_locally_owned() -> bool {
+pub(super) fn body_is_locally_owned() -> bool {
     let body_actor = ENCOUNTER.with(|e| e.body_actor);
     body_actor != 0
         && unsafe { MonsterContext::from_raw(body_actor) }.is_some_and(|ctx| ctx.locally_owned())
@@ -716,10 +435,10 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
     let (hp, max) = ctx.health();
     let buffered_hp = ENCOUNTER.with(|e| {
         if !is_body {
-            e.note_tail_ownership(ctx.locally_owned(), tail_ctrl);
+            e.note_tail_ownership(true, tail_ctrl);
         }
         e.try_init_hp(hp, max);
-        if !e.hp_initialized {
+        if !e.synced.hp_initialized {
             return None;
         }
         if body_local {
@@ -737,13 +456,14 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
         } else {
             // Split ownership: local peer owns tail while a remote peer owns body.
             // Replicate cumulative tail damage for this ownership stream to the body controller.
-            e.local_tail_dmg_total = e.local_tail_dmg_total.saturating_add(amount as u32);
+            e.synced.local_tail_dmg_total =
+                e.synced.local_tail_dmg_total.saturating_add(amount as u32);
             e.pending_tail_dmg = e.pending_tail_dmg.saturating_add(amount as u32);
-            e.tail_net_dirty = true;
-            let hold_hp = if e.death_triggered {
+            e.stream.tail_dirty = true;
+            let hold_hp = if e.synced.death_triggered {
                 0
             } else {
-                e.shared_hp.max(1)
+                e.synced.shared_hp.max(1)
             };
             Some(hold_hp.saturating_add(e.pending_tail_dmg))
         }
@@ -758,53 +478,47 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
 
 /// Attack rate bonus when enraged (`1.3x`, matching MH4U `ETD+0x200`).
 pub extern "C" fn attack_rate_bonus(ctx: &MonsterContext<'_>) -> f32 {
-    if ENCOUNTER.with(|e| e.enraged) {
+    if ENCOUNTER.with(|e| e.synced.enraged) {
         ctx.attack_rate() * (RAGE_ATTACK_MUL - 1.0)
     } else {
         0.0
     }
 }
 
-/// Sync live HP initialization, part counts, rage byte, and cross-entity HP mirror.
-pub fn sync_actor_parts_and_hp(ctx: &mut MonsterContext<'_>, is_body: bool) {
+/// Mirror shared HP and rage. Each actor owns its GU part and reward tables.
+pub fn sync_actor_hp_and_rage(ctx: &mut MonsterContext<'_>, is_body: bool) {
     let (cur_hp, cur_max) = ctx.health();
     let is_local = ctx.locally_owned();
     let tail_ctrl = if is_body { None } else { ctx.network_controller() };
-    let (hp_ready, shared_hp, enraged, part_snapshot) = ENCOUNTER.with(|e| {
+    let (hp_ready, shared_hp, enraged) = ENCOUNTER.with(|e| {
         if !is_body {
             e.note_tail_ownership(is_local, tail_ctrl);
         }
         e.try_init_hp(cur_hp, cur_max);
-        if is_body && is_local && e.hp_initialized && e.shared_hp == 0 && !e.lethal_permitted() {
-            e.shared_hp = 1;
-            e.body_net_dirty = true;
+        if is_body
+            && is_local
+            && e.synced.hp_initialized
+            && e.synced.shared_hp == 0
+            && !e.lethal_permitted()
+        {
+            e.synced.shared_hp = 1;
+            e.stream.body_dirty = true;
         }
         if is_body {
             e.pending_body_dmg = 0;
-            for p in 0..5usize {
-                let c = ctx.part_break_state(p as u8);
-                if c > e.part_counts[p] {
-                    e.part_counts[p] = c;
-                    e.body_net_dirty = true;
-                }
-            }
         } else {
             e.pending_tail_dmg = 0;
-            for p in 5..8usize {
-                let c = ctx.part_break_state(p as u8);
-                if c > e.part_counts[p] {
-                    e.part_counts[p] = c;
-                    e.tail_net_dirty = true;
-                    e.body_net_dirty = true;
-                }
-            }
-            if ctx.tail_detached() && !e.tail_severed {
-                e.tail_severed = true;
-                e.tail_net_dirty = true;
-                e.body_net_dirty = true;
+            if ctx.tail_detached() && !e.synced.tail_severed {
+                e.synced.tail_severed = true;
+                e.stream.tail_dirty = true;
+                e.stream.body_dirty = true;
             }
         }
-        (e.hp_initialized, e.shared_hp, e.enraged, e.part_counts)
+        (
+            e.synced.hp_initialized,
+            e.synced.shared_hp,
+            e.synced.enraged,
+        )
     });
 
     // Never overwrite HP before BOTH the shared pool AND this actor's own max_hp are initialized!
@@ -815,125 +529,6 @@ pub fn sync_actor_parts_and_hp(ctx: &mut MonsterContext<'_>, is_body: bool) {
         if ctx.is_native_enraged() != enraged {
             ctx.set_native_enraged(enraged);
         }
-        for (p, &count) in part_snapshot.iter().enumerate() {
-            if ctx.part_break_state(p as u8) < count {
-                ctx.set_part_break_state(p as u8, count);
-            }
-        }
-    }
-}
-
-/// CommonLarge replication codec for Dalamadur front body (`em090_00`).
-pub static BODY_CODEC: CheckedCodec = CheckedCodec {
-    pack: pack_body_action,
-    unpack: unpack_body_action,
-    snapshot: Some(receive_body_snapshot),
-};
-
-/// CommonLarge replication codec for Dalamadur rear/tail (`em091_00`).
-pub static TAIL_CODEC: CheckedCodec = CheckedCodec {
-    pack: pack_tail_action,
-    unpack: unpack_tail_action,
-    snapshot: Some(receive_tail_snapshot),
-};
-
-extern "C" fn pack_body_action(_ctx: &MonsterContext<'_>, _action: ActionId, words: &mut Words) {
-    *words = ENCOUNTER.with(|e| e.pack_body_words_sequenced());
-}
-
-extern "C" fn unpack_body_action(_ctx: &MonsterContext<'_>, action: ActionId, words: &Words) -> bool {
-    let accepted = ENCOUNTER.with(|e| {
-        if !e.apply_body_words(words) {
-            return false;
-        }
-        e.body_action = action;
-        true
-    });
-    if accepted {
-        body::on_remote_action_change(action);
-    }
-    accepted
-}
-
-extern "C" fn receive_body_snapshot(_ctx: &MonsterContext<'_>, words: &Words) {
-    ENCOUNTER.with(|e| e.apply_body_words(words));
-}
-
-extern "C" fn pack_tail_action(ctx: &MonsterContext<'_>, _action: ActionId, words: &mut Words) {
-    let ctrl_opt = ctx.network_controller();
-    let ctrl = ctrl_opt.unwrap_or(0);
-    *words = ENCOUNTER.with(|e| {
-        e.note_tail_ownership(ctx.locally_owned(), ctrl_opt);
-        e.pack_tail_words_sequenced(ctrl)
-    });
-}
-
-extern "C" fn unpack_tail_action(ctx: &MonsterContext<'_>, action: ActionId, words: &Words) -> bool {
-    let body_local = body_is_locally_owned();
-    let expected_ctrl = ctx.network_controller();
-    let accepted = ENCOUNTER.with(|e| {
-        if !e.apply_tail_words(words, expected_ctrl, body_local) {
-            return false;
-        }
-        // GU packs the requested action before the local tail's next tick.
-        e.tail_action = action;
-        true
-    });
-    if accepted {
-        tail::on_remote_action_change(action);
-    }
-    accepted
-}
-
-extern "C" fn receive_tail_snapshot(ctx: &MonsterContext<'_>, words: &Words) {
-    let body_local = body_is_locally_owned();
-    let expected_ctrl = ctx.network_controller();
-    ENCOUNTER.with(|e| e.apply_tail_words(words, expected_ctrl, body_local));
-}
-
-/// Publish body encounter snapshots immediately on state changes or periodically on multiplayer.
-pub fn flush_body_network(ctx: &MonsterContext<'_>, dt: f32) {
-    if !ctx.locally_owned() {
-        return;
-    }
-    let words = ENCOUNTER.with(|e| {
-        if !e.hp_initialized {
-            return None;
-        }
-        e.body_net_timer += dt;
-        if e.body_net_dirty || e.body_net_timer >= NET_SNAPSHOT_INTERVAL {
-            e.body_net_dirty = false;
-            e.body_net_timer = 0.0;
-            Some(e.pack_body_words_sequenced())
-        } else {
-            None
-        }
-    });
-    if let Some(words) = words {
-        let _ = network::send(ctx, &words);
-    }
-}
-
-/// Publish tail state/damage/ack snapshots immediately on state changes or periodically.
-pub fn flush_tail_network(ctx: &MonsterContext<'_>, dt: f32) {
-    if !ctx.locally_owned() {
-        return;
-    }
-    let ctrl_opt = ctx.network_controller();
-    let ctrl = ctrl_opt.unwrap_or(0);
-    let words = ENCOUNTER.with(|e| {
-        e.note_tail_ownership(true, ctrl_opt);
-        e.tail_net_timer += dt;
-        if e.tail_net_dirty || e.tail_net_timer >= NET_SNAPSHOT_INTERVAL {
-            e.tail_net_dirty = false;
-            e.tail_net_timer = 0.0;
-            Some(e.pack_tail_words_sequenced(ctrl))
-        } else {
-            None
-        }
-    });
-    if let Some(words) = words {
-        let _ = network::send(ctx, &words);
     }
 }
 
@@ -962,14 +557,14 @@ pub fn dist_sq(a: [f32; 3], b: [f32; 3]) -> f32 {
     dx * dx + dy * dy + dz * dz
 }
 
-/// Trigger one of Speartip Crag's 3 destructibles (`id = 1..=3`) using native `sStage` state only.
-pub fn trigger_stage_break(area: u8, id: u8) -> bool {
-    if !(1..=3).contains(&id) {
-        return false;
+/// Only the controller of the acting body or tail can change the shared stage.
+pub fn trigger_stage_break(ctx: &MonsterContext<'_>, id: u8) {
+    if !ctx.locally_owned() || !(1..=3).contains(&id) {
+        return;
     }
+    let area = ctx.character().area();
     let target_area = if area != 0 { area } else { ARENA_AREA };
-    if stage::koware_is_broken(target_area, id) || stage::koware_is_triggered(target_area, id) {
-        return true;
+    if !stage::koware_is_broken(target_area, id) && !stage::koware_is_triggered(target_area, id) {
+        stage::trigger_koware(target_area, id);
     }
-    stage::trigger_koware(target_area, id)
 }

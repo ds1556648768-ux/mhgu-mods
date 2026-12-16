@@ -11,17 +11,18 @@ mod audio;
 mod body;
 mod charge;
 mod effects;
+mod interaction;
+mod network;
 mod shells;
 
 use alloc::collections::BTreeMap;
 use core::ffi::CStr;
 use mhgu_sdk::{
     monster::{
-        self, ActionDecision, ActionId, BehaviorEvent, MonsterDefinition, MonsterEntity, QuestRank,
-        Replication, TransitionMode,
+        self, ActionDecision, ActionId, MonsterDefinition, MonsterEntity, QuestRank, Replication,
+        TransitionMode,
         behavior::BehaviorHooks,
         context::MonsterContext,
-        network::{CheckedCodec, Words},
         species::{
             MonsterBase, SpeciesDefinition, SpeciesIcon, SpeciesName,
             notes::{MonsterNote, NoteText, NoteUnlock},
@@ -90,10 +91,9 @@ static NOTE: MonsterNote = MonsterNote {
 
 #[derive(Default)]
 struct Actor {
-    charge: charge::Charge,
-    parts: body::Parts,
+    synced: network::Synced,
+    stream: network::Stream,
     player: action::Player,
-    replica_entry: Option<(ActionId, charge::Charge, body::Parts)>,
 }
 
 static ACTORS: Shared<BTreeMap<u32, Actor>> = Shared::new(BTreeMap::new());
@@ -104,13 +104,18 @@ fn g_rank() -> bool {
     Scene::quest_rank() == Some(QuestRank::G)
 }
 
+// Both playback and GU query 12 use the accepted action's synchronized word.
+fn paw_variant(ctx: &MonsterContext<'_>) -> i32 {
+    port::emc_rank_roll(ctx.current_action(), g_rank(), ctx.action_seed())
+}
+
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     destroyed(ctx.actor_address());
     unsafe {
         port::EFFECTS.preload();
         audio::BANK.preload();
     }
-    body::draw(ctx, &body::Parts::default(), false, false);
+    body::draw(ctx, false, false);
 }
 
 extern "C" fn destroyed(actor: u32) {
@@ -119,32 +124,30 @@ extern "C" fn destroyed(actor: u32) {
 }
 
 extern "C" fn query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
-    let state = with_actor(ctx, |a| a.charge);
     match selector {
         8 => i32::from(
-            state.active && ctx.locally_owned() && Scene::quest_rank() != Some(QuestRank::Low),
+            with_actor(ctx, |a| a.synced.charge.active)
+                && ctx.locally_owned()
+                && Scene::quest_rank() != Some(QuestRank::Low),
         ),
         9 => i32::from(ctx.is_fatigued()),
-        _ => state.query(selector),
+        12 => paw_variant(ctx),
+        13 => i32::from(with_actor(ctx, |a| a.player.target_found == Some(true))),
+        _ => with_actor(ctx, |a| a.synced.charge.query(selector)),
     }
 }
 
-// 856A44 chooses a side at acceptance, before motion entry. A replica uses
-// the controller's choice even if its interpolated target has already crossed.
+// GU's EMC has already selected a side. For direct requests use 856A44's
+// remapping. A replica always accepts the controller's choice.
 unsafe extern "C" fn request(
     ctx: &mut MonsterContext<'_>,
     id: ActionId,
     mode: TransitionMode,
 ) -> ActionDecision {
-    if !ctx.locally_owned() || mode == TransitionMode::Sync {
+    if matches!(mode, TransitionMode::Sync | TransitionMode::Normal) {
         return ActionDecision::Native;
     }
-    let side = || {
-        u8::from(
-            ctx.target_yaw()
-                .is_some_and(|target| target.units().wrapping_sub(ctx.yaw()) < 0x8000),
-        )
-    };
+    let side = || u8::from(ctx.emc_target_positive());
     let slot = match (id.group, id.slot) {
         (2, 63..=70) => 63 + (id.slot - 63) / 2 * 2 + side(),
         (7, 4 | 5) => 4 + side(),
@@ -162,88 +165,64 @@ unsafe extern "C" fn request(
     }
 }
 
-unsafe extern "C" fn event(ctx: &mut MonsterContext<'_>, event: BehaviorEvent) {
-    if let BehaviorEvent::PartThresholdCrossed { part } = event {
-        with_actor(ctx, |a| a.parts.threshold(part));
-    }
-}
-
 unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, id: ActionId) {
     // GU may run a query, pack a chained action or report a part while we
     // advance the player. Never hold the actor lock across a GU call.
-    let (mut player, mut charge, mut parts, replica) = with_actor(ctx, |actor| {
-        (
-            core::mem::take(&mut actor.player),
-            actor.charge,
-            actor.parts,
-            actor.replica_entry.take(),
-        )
+    let native = interaction::handler(id);
+    // Native handlers must see phase zero on their first tick.
+    let entering = if native.is_some() {
+        ctx.entering_action()
+    } else {
+        ctx.take_action_entry()
+    };
+    let (mut player, charge, entry) = with_actor(ctx, |actor| {
+        let player = core::mem::take(&mut actor.player);
+        let entry = network::begin(ctx, actor, id, entering || player.action != Some(id));
+        (player, actor.synced.charge, entry)
     });
-    let replica = replica.filter(|(action, _, _)| *action == id && !ctx.locally_owned());
-    let entry = ctx.take_action_entry() || replica.is_some() || player.action != Some(id);
-    if entry {
-        let before = charge.active;
-        if let Some((_, synced_charge, synced_parts)) = replica {
-            charge = synced_charge;
-            parts = synced_parts;
-            with_actor(ctx, |actor| actor.parts = parts);
-        } else {
-            charge.accept(
-                id,
-                ctx.previous_action(),
-                ctx.health_ratio(),
-                ctx.break_reaction_part(),
-            );
-        }
+    if let Some(change) = &entry {
         // 856344 -> 911F58 requests one material on discharge, never death.
-        if before && !charge.active && id.group != 11 {
+        if change.discharged && id.group != 11 {
             ctx.drop_material(ctx.simulation_position());
         }
-        if before != charge.active || replica.is_some() {
+        if change.refresh_zones {
             ctx.select_alternate_zones(6, charge.active);
         }
-        with_actor(ctx, |actor| actor.charge = charge);
     }
-    let outcome = player.advance(ctx, id, entry, charge, &parts);
+    let outcome = player.advance(ctx, id, entry.is_some(), charge);
     with_actor(ctx, |actor| actor.player = player);
-    if ctx.locally_owned() {
-        match outcome {
-            action::Outcome::Continue => {}
-            action::Outcome::Return => ctx.resume_into_next_action(|_| true),
-            action::Outcome::Chain(next) => {
-                if !ctx.request_action(next, TransitionMode::Interrupt) {
-                    ctx.resume_emc();
+    if let Some(run) = native {
+        // GU can request another action here, including a synchronous codec call.
+        unsafe {
+            run(ctx.actor_address());
+        }
+        return;
+    }
+    match outcome {
+        action::Outcome::Continue | action::Outcome::Hold => {}
+        action::Outcome::Return => {
+            if !ctx.locally_owned() {
+                return;
+            }
+            match port::emc_step(id, ctx.emc_position()) {
+                port::EmcStep::Native => ctx.resume_into_next_action(|_| true),
+                port::EmcStep::Continue => ctx.schedule_emc(),
+                port::EmcStep::Detached => {
+                    if let Some(next) =
+                        port::emc_follow_up(id, |q| query(ctx, q), || ctx.emc_target_positive())
+                    {
+                        ctx.request_action(next, TransitionMode::Interrupt);
+                    } else {
+                        // The old owner's macro return stack was not sent.
+                        ctx.resume_emc_at_state(0);
+                    }
                 }
             }
         }
+        action::Outcome::Chain(next) => {
+            ctx.request_action(next, TransitionMode::Interrupt);
+        }
     }
-}
-
-// 76154 sends the action before its first tick. Resolve the gauge against
-// the controller's HP and stagger part, which can be a tick ahead of the peer.
-extern "C" fn pack(ctx: &MonsterContext<'_>, action: ActionId, words: &mut Words) {
-    let (mut charge, parts) = with_actor(ctx, |a| (a.charge, a.parts));
-    charge.accept(
-        action,
-        ctx.current_action(),
-        ctx.health_ratio(),
-        ctx.break_reaction_part(),
-    );
-    let [lo, hi] = parts.pack();
-    *words = [0x3439_0000 | charge.pack(), lo, hi, 0];
-}
-extern "C" fn unpack(ctx: &MonsterContext<'_>, action: ActionId, words: &Words) -> bool {
-    let [flags, lo, hi, reserved] = *words;
-    if flags >> 16 != 0x3439 || reserved != 0 {
-        return false;
-    }
-    let Some(charge) = charge::Charge::unpack(flags & 0xffff) else {
-        return false;
-    };
-    with_actor(ctx, |a| {
-        a.replica_entry = Some((action, charge, body::Parts::unpack([lo, hi])));
-    });
-    true
 }
 
 static DEFINITION: MonsterDefinition = MonsterDefinition {
@@ -251,16 +230,11 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
         hooks: Some(&BehaviorHooks {
             on_action_request: Some(request),
             on_action_tick: Some(tick),
-            on_event: Some(event),
             ..BehaviorHooks::EMPTY
         }),
         emc_query: Some(query),
         note: Some(&NOTE),
-        replication: Some(Replication::Checked(&CheckedCodec {
-            pack,
-            unpack,
-            snapshot: None,
-        })),
+        replication: Some(Replication::Checked(&network::CODEC)),
         ..MonsterEntity::new(&SPECIES)
     }],
     on_destroy: Some(destroyed),

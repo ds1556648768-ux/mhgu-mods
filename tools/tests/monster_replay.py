@@ -16,6 +16,34 @@ def member(path, key, kind=None):
     raise ValueError(key)
 
 
+def verify_mh4u_emc(game, image):
+    """Check converted 4U calls with the retail GU decoder, independently of the encoder."""
+    from verify_monster_emc import directories
+
+    assert image[:4] == b"EMC\0" and struct.unpack_from("<I", image, 8)[0] == 21
+    tables = list(directories(image))
+    widths, actions = {}, set()
+    for table, rows in enumerate(tables):
+        for slot, (size, pc) in enumerate(rows):
+            if not size:
+                continue
+            end = pc + size
+            assert 0 < pc < end <= len(image) and image[end - 1] == 255
+            while pc < end - 1:
+                op, arg = image[pc:pc + 2]
+                assert op != 0x46 and op <= 0xA6, (table, slot, pc, op)
+                if (op, arg) not in widths:
+                    widths[op, arg] = 1 + game.run(0x50C64, op, arg)
+                if op == 0x14 or (op == 0x20 and table == 0):
+                    targets = tables[1 if op == 0x14 else 0]
+                    assert arg < len(targets) and targets[arg][0], (table, slot, pc, op, arg)
+                elif op == 0:
+                    actions.add((arg, image[pc + 2]))
+                pc += widths[op, arg]
+            assert pc == end - 1, (table, slot, pc, end)
+    return actions - {(0, 255)}
+
+
 def _verify_initial_threat(game, actor, expected):
     status = game.get(actor + 5160)
     # A5198 calls BADAC before the first EMC dispatch. Table 3 would bypass BB154.
@@ -119,7 +147,7 @@ def bind_atan2(g):
 
 
 def load_defense(g, actor, arc, tag, species, *, tune_folder="data"):
-    # Decode and bind both parameter resources before GU reads scale or HP.
+    # Decode the DTT, DTB and DTP before GU reads HP or settles a part hit.
     tune_path = rf"enemy\{tune_folder}\{tag}_dttune"
     data = member(arc, tune_path)
     heap, methods, allocate = g.alloc(4), g.alloc(64), g.alloc(4)
@@ -171,6 +199,15 @@ def load_defense(g, actor, arc, tag, species, *, tune_folder="data"):
     for pc in (0x7AF37C, 0x7AF3A0):
         replace(pc, lambda size, *_: g.alloc(max(1, size)))
     assert g.run(0x538BC, base, blob) == 1 and sum(reads) == len(data)
+    data = member(arc, rf"enemy\dt_base\{tag}_dtbparts", 0x1BBC291E)
+    parts, blob = g.alloc(216), g.alloc(len(data))
+    g.put(parts, 0x1733020)
+    g.cpu.mem_write(blob, data)
+    reads.clear()
+    assert g.run(0x5575C, parts, blob) == 1 and sum(reads) == len(data)
+    assert g.cpu.mem_read(parts + 140, 1)[0] == data[8]
+    if data[8]:
+        assert g.cpu.mem_read(g.get(parts + 100), 4 * data[8]) == data[77:77 + 4 * data[8]]
     for pc in (0x7AF37C, 0x7AF3A0):
         g.cpu.hook_del(g.traps.pop(pc))
     replace(0x7AA47C, lambda *_: old_heap)
@@ -191,6 +228,8 @@ def load_defense(g, actor, arc, tag, species, *, tune_folder="data"):
     g.put(loader + 8, actor)
     g.put(loader + 148, 0x70A1C)
     assert g.run(0x4BD24, loader) == 1
+    g.run(0x70A4C, actor, parts)
+    assert g.get(actor + 30192) == parts
     for pc in (0x887648, 0x887660):
         g.cpu.hook_del(g.traps.pop(pc))
     assert (g.get(actor + 30184), g.get(actor + 30188)) == (base, tune)

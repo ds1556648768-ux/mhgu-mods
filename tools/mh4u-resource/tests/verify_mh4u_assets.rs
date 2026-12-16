@@ -12,6 +12,26 @@ fn mh4u_root() -> PathBuf {
 }
 
 #[test]
+fn lmt_end_needs_a_complete_clip_outside_the_directory() {
+    let mut lmt = [0u8; 16 + 56];
+    lmt[..8].copy_from_slice(b"LMT\0C\x00\x02\x00");
+    lmt[8..12].copy_from_slice(&16u32.to_le_bytes());
+    lmt[24..28].copy_from_slice(&177u32.to_le_bytes());
+    assert_eq!(effect::lmt_clip_end(&lmt, 0).unwrap(), 177);
+    assert!(effect::lmt_clip_end(&lmt, 1).is_err());
+    assert!(effect::lmt_clip_end(&lmt, 2).is_err());
+    assert!(effect::lmt_clip_end(&lmt[..71], 0).is_err());
+    assert!(effect::lmt_clip_end(&lmt[..15], 0).is_err());
+    lmt[4] = 66;
+    assert!(effect::lmt_clip_end(&lmt, 0).is_err());
+    lmt[4] = 67;
+    for offset in [8u32, 12, u32::MAX] {
+        lmt[8..12].copy_from_slice(&offset.to_le_bytes());
+        assert!(effect::lmt_clip_end(&lmt, 0).is_err());
+    }
+}
+
+#[test]
 fn separates_mef_layers_from_surface_selection() {
     for (surface, expected) in [3, 5, 9, 17, 33, 65].into_iter().enumerate() {
         assert_eq!(effect::surface_mask(0, surface as u8).unwrap(), expected);
@@ -286,6 +306,17 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
 
     // Verify em024 & em083 ETD/EMD parsing and GU BDD/HDE/HTS/DTT encoding.
     let em_data = arc::read_arc(&root.join("data/em_data.arc")).unwrap();
+    let break_rows = |emd: &etd::EmdFile| {
+        emd.breaks
+            .iter()
+            .map(|row| (row.part, row.count, row.condition))
+            .collect::<Vec<_>>()
+    };
+    let wolf = arc::find_asset(&em_data, r"enemy\em049\data\em049", etd::EMD_KIND).unwrap();
+    assert_eq!(
+        break_rows(&etd::EmdFile::parse(&wolf.data).unwrap()),
+        [(0, 1, 8), (0, 2, 2), (3, 1, 3), (4, 1, 3), (2, 1, 4)]
+    );
     let e24_etd = etd::EtdFile::parse(
         &arc::find_asset(&em_data, r"enemy\em024\data\em024", etd::ETD_KIND)
             .unwrap()
@@ -311,6 +342,19 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     )
     .unwrap();
     assert_eq!(e24_emd.body.len(), 61);
+    assert_eq!(
+        break_rows(&e24_emd),
+        [
+            (0, 1, 8),
+            (0, 4, 0),
+            (1, 3, 0x83),
+            (2, 3, 0x83),
+            (3, 1, 8),
+            (3, 2, 1),
+            (4, 1, 8),
+            (4, 2, 2)
+        ]
+    );
     assert_eq!(e24_emd.camera_body.len(), 34);
     assert_eq!(e24_emd.surface_sets.len(), 3);
     assert_eq!(e24_emd.surface_sets[0].len(), 0);
@@ -342,6 +386,7 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
     )
     .unwrap();
     assert_eq!(e83_emd.surface_sets.len(), 2);
+    assert_eq!(break_rows(&e83_emd), [(5, 1, 0), (6, 1, 1), (7, 1, 8)]);
     assert_eq!(e83_emd.surface_sets[1].len(), 7);
     for emd in [&e24_emd, &e83_emd] {
         assert_eq!(emd.push_priority, 9);

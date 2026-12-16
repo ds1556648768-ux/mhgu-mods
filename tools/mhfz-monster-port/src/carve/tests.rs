@@ -50,7 +50,7 @@ fn geometry_uses_source_but_counts_and_each_bank_use_plugin_data() -> Result<()>
     data[412 + 31] = 128;
     let mut out = Vec::new();
     assert_eq!(
-        assets(&monster, &gathering, &data, &mut out)?,
+        assets(&monster, &gathering, &[], &data, &mut out)?,
         Some([0, 0, -71])
     );
     // Frontier corpse rows may carry a local xyz offset (e.g. species 158's (0, 0, 100));
@@ -58,7 +58,7 @@ fn geometry_uses_source_but_counts_and_each_bank_use_plugin_data() -> Result<()>
     data[332 + 38..332 + 40].copy_from_slice(&100i16.to_le_bytes());
     let mut offset_out = Vec::new();
     assert_eq!(
-        assets(&monster, &gathering, &data, &mut offset_out)?,
+        assets(&monster, &gathering, &[], &data, &mut offset_out)?,
         Some([0, 0, -71])
     );
     assert_eq!(offset_out[0].data, out[0].data);

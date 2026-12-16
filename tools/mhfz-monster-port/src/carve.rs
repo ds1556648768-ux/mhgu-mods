@@ -1,7 +1,7 @@
 //! Read Frontier carve placement from mhfdat. The GU writer binds it to the drop list.
 use super::vita::word;
 use anyhow::{Context, Result, ensure};
-use mhgu_resource::arc::Asset;
+use mhgu_resource::{arc::Asset, dtp::PartBreak};
 use monster_port::{
     carve::{BodyCarve, CarveGeometry},
     gathering::Gathering,
@@ -13,6 +13,7 @@ mod tests;
 pub(super) fn assets(
     monster: &super::Monster<'_>,
     gathering: &Gathering,
+    breaks: &[PartBreak],
     dat: &[u8],
     assets: &mut Vec<Asset>,
 ) -> Result<Option<[i16; 3]>> {
@@ -73,6 +74,6 @@ pub(super) fn assets(
         body,
         tail_radius: tail.map(|(r, _)| r),
     }
-    .assets(em, gathering, assets)?;
+    .assets(em, gathering, breaks, assets)?;
     Ok(tail.map(|(_, offset)| offset))
 }

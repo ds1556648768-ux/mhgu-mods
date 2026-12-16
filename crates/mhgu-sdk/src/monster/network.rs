@@ -1,9 +1,41 @@
 //! CommonLarge replication. The controller supplies action data, and may
 //! publish independent snapshots between actions. Words are little-endian.
 use super::{ActionId, MonsterKind, context::MonsterContext};
-use crate::service;
+use crate::{entity::MonsterSpawn, service};
 
 pub type Words = [u32; 4];
+
+/// Optional ordering for checked codecs whose snapshots are independent of
+/// action entries. Keep one per actor and store the serial in the codec's
+/// own payload. A repeated action ID can still be a genuinely new action.
+#[derive(Default)]
+pub struct ActionSequence {
+    sender: Option<(MonsterSpawn, u8)>,
+    serial: u16,
+}
+
+impl ActionSequence {
+    pub fn issue(&mut self) -> u16 {
+        self.sender = None;
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+
+    /// Call only after validating the payload. GU has already matched the
+    /// controller and spawn. A handoff or new spawn starts a fresh stream.
+    pub fn accept(&mut self, ctx: &MonsterContext<'_>, serial: u16) -> bool {
+        let Some(controller) = ctx.network_controller() else {
+            return false;
+        };
+        let sender = Some((ctx.spawn(), controller));
+        if self.sender == sender && serial.wrapping_sub(self.serial) as i16 <= 0 {
+            return false;
+        }
+        self.sender = sender;
+        self.serial = serial;
+        true
+    }
+}
 
 pub type Unpack = extern "C" fn(&MonsterContext<'_>, ActionId, &Words);
 pub type CheckedUnpack = extern "C" fn(&MonsterContext<'_>, ActionId, &Words) -> bool;

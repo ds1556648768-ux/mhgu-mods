@@ -38,7 +38,7 @@
 
 从旧版升级时，先移出旧的极吼插件，避免重复登记同一物种。古迹的出生登记使用地图巡逻路线。升级时同时替换 `em057_11_howling_zinogre.nro` 和 `em057_11.arc`，使区域槽、空区域表和首次仇恨距离表配套。
 
-联机时所有玩家都要同步更新 `mhgu-sdk.nro` 和 `em057_11_howling_zinogre.nro`。主控同步出场倒计时、蓄雷决定、特殊肉质状态和换位落点，客机据此播放动作并生成对应的近身攻击、雷光虫和落雷判定。
+联机时所有玩家都要同步更新 `mhgu-sdk.nro` 和 `em057_11_howling_zinogre.nro`。[联机模块](src/network.rs)同步主控决定的出场、蓄雷、特殊肉质和换位落点。部位破坏和硬直次数沿用 GU 的进度。四肢分别计数，偶数次常规地面硬直触发倒地。某条腿的计数达到 14 后，该腿后续同类硬直都会触发倒地。各端按相同目标和动作帧执行转身、扑击、后撤和换位，并在本地生成近身攻击、雷光虫和落雷判定。
 
 先按[环境准备](../../docs/build.md#本地输入和构建)设置变量。动作跟踪需要 Unicorn 2，可用 `--python` 指定解释器。下面的命令准备完整任务环境。单独更新极吼时，只需执行最后一条。
 
@@ -54,7 +54,7 @@ python3 plugins/em057_11-howling-zinogre/package.py "$MHGU_ROMFS" --dat "$MHFZ_D
 
 ## 任务结算物品
 
-三个讨伐任务共用 [quest.json](quest.json) 的主报酬、[rewards.json](rewards.json) 的部位破坏报酬和 [gathering.json](gathering.json) 的本体、断尾剥取。全部使用 GU 已有的普通雷狼龙素材，可与原有物品叠加。**主报酬首格固定为重壳**，后续每格按下表独立抽选。部位破坏由主控个体在头/角（槽 1）、背（槽 2）、前爪（槽 3，左右共用）成立时经 `report_part_break_reward` 上报，三档任务共用 GU G 级雷狼龙破坏报酬表（分发为 `table/monster_reward/howling_zinogre.json`）。每格或每次剥取获得一件，第二报酬栏和支线报酬为空。
+三个讨伐任务共用 [quest.json](quest.json) 的主报酬、[rewards.json](rewards.json) 的部位破坏报酬和 [gathering.json](gathering.json) 的本体、断尾剥取。全部使用 GU 已有的普通雷狼龙素材，可与原有物品叠加。**主报酬首格固定为重壳**，后续每格按下表独立抽选。GU 按[部位表](docs/presentation.md)登记头角（槽 1）、背（槽 2）和前爪（槽 3，任一侧破坏即给一次）报酬。三档任务共用 GU G 级雷狼龙破坏报酬表（分发为 `table/monster_reward/howling_zinogre.json`）。每格或每次剥取获得一件，第二报酬栏和支线报酬为空。
 
 | 雷狼龙素材 | GU ID | 主报酬后续每格 | 本体每剥（3 次） | 断尾（1 次） |
 | --- | ---: | ---: | ---: | ---: |

@@ -117,8 +117,8 @@ fn update_surface(
 }
 
 pub fn update_body(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, head_broken, dead) =
-        ENCOUNTER.with(|e| (e.stance, e.part_counts[0] >= 1, e.is_dead()));
+    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
+    let head_broken = ctx.part_break_state(0) >= 1;
     if dead {
         teardown_body();
         return;
@@ -149,7 +149,7 @@ pub fn update_body(ctx: &MonsterContext<'_>, clip: u16) {
 }
 
 pub fn update_tail(ctx: &MonsterContext<'_>, clip: u16) {
-    let (stance, dead) = ENCOUNTER.with(|e| (e.stance, e.is_dead()));
+    let (stance, dead) = ENCOUNTER.with(|e| (e.synced.stance, e.is_dead()));
     if dead {
         teardown_tail();
         return;

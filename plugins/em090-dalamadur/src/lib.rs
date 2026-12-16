@@ -34,6 +34,7 @@ mod hyperbeam;
 mod meteors;
 mod mining;
 mod motion;
+mod network;
 #[allow(dead_code)]
 #[path = "../target/assets/bindings.rs"]
 pub(crate) mod port;
@@ -150,7 +151,7 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
             ailments: Some(&AILMENTS),
             on_damage_queued: Some(shared::on_damage_queued),
             attack_rate_bonus: Some(shared::attack_rate_bonus),
-            replication: Some(Replication::Checked(&shared::BODY_CODEC)),
+            replication: Some(Replication::Checked(&network::BODY_CODEC)),
             ..MonsterEntity::new(&SPECIES_BODY_DEF)
         },
         MonsterEntity {
@@ -159,7 +160,7 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
             ailments: Some(&AILMENTS),
             on_damage_queued: Some(shared::on_damage_queued),
             attack_rate_bonus: Some(shared::attack_rate_bonus),
-            replication: Some(Replication::Checked(&shared::TAIL_CODEC)),
+            replication: Some(Replication::Checked(&network::TAIL_CODEC)),
             ..MonsterEntity::new(&SPECIES_TAIL_DEF)
         },
     ],

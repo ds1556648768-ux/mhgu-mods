@@ -6,7 +6,8 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
-from verify_identity import HOWLING, ROOT, SDK_NRO, Game, boot, create, load_defense, member
+from verify_identity import HOWLING, ROOT, SDK_NRO, Game, MonsterLink, boot, create, load_defense, member
+from gu_replay import QUEST
 
 sys.path.insert(0, str(ROOT / "tools/mhfz-monster-port"))
 from trace_actions import machine
@@ -138,7 +139,7 @@ class Vita:
 
 def gu(arc, plugin, sdk):
     g = Game((ROOT / "mhgu/main.elf").read_bytes())
-    g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960, 0x99DB8}
+    g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960, 0x99DB8, 0x1EB1E8}
     g.inline_hooks |= g.grid_hooks
     parent, name = 0x18533F8, g.alloc(16)
     g.cpu.mem_write(name, b"uFestaEnemy\0")
@@ -159,6 +160,8 @@ def gu(arc, plugin, sdk):
     replace(0x13EFD7C, lambda dest, size, *_: g.cpu.mem_write(dest, bytes(size)))
     replace(0x13EFDD0, lambda dest, src, size, _: g.cpu.mem_write(dest, bytes(g.cpu.mem_read(src, size))))
     load_defense(g, actor, arc, "em057_11", HOWLING)
+    g.put(0x188CA48, g.alloc(256))
+    replace(0xA3E98, lambda *_: 0)  # part sound request, not the break check
     roster = g.alloc(128)
     g.put(0x1851FE0, roster)
     g.put(roster + 28, actor)
@@ -189,6 +192,94 @@ def gu(arc, plugin, sdk):
         tick()
     tick()
     return g, actor, status, hit
+
+
+def check_break_packets(arc, plugin, sdk, limits):
+    owner, peer = gu(arc, plugin, sdk), gu(arc, plugin, sdk)
+    for game, _, status, _ in (owner, peer):
+        game.cpu.mem_write(status + 438, struct.pack("<H", 1))
+    g, actor, state, hit = owner
+    other, replica, remote, hit_peer = peer
+    with (MonsterLink(g, actor, native_pose=True) as tx, tx.snapshots(),
+          MonsterLink(other, replica, native_pose=True) as rx, rx.snapshots()):
+        rx.owned(False)
+        expected = []
+        for part, hits, slot in [(0, 2, 1), (2, 2, 2), (3, 1, 3)]:
+            tx.owned(True)
+            for _ in range(hits):
+                g.put(state + 880, 8000)
+                hit((part, limits[part]))
+            g.cpu.mem_write(state + 23755, bytes([part << 3]))
+            wire = tx.pack_entry(10, 7)
+            notices = [n for n in tx.notices if n[8] == 2]
+            assert len(notices) == slot, notices
+            notice = notices[-1]
+            assert notice[10] == (2 << slot) - 2
+            # Type 5 may arrive before or after the first action carrying this break.
+            if slot != 2:
+                rx.receive_breaks(notice)
+            rx.action(wire, before_entry=True)
+            assert other.run(0x9D428, replica, part) == hits
+            assert other.cpu.mem_read(remote + 23742, 1)[0] == notice[10]
+            rx.receive_breaks(notice)
+            rx.receive_breaks(notice)
+            expected.append((HOWLING, 10 + 10 * slot, 1, 0))
+            for game in (g, other):
+                assert game.cpu.mem_read(QUEST + 1380, 1)[0] == slot
+                rows = game.cpu.mem_read(QUEST + 1382, 6 * slot)
+                assert list(struct.iter_unpack("<HBBH", rows)) == expected
+        # The former receiver now owns the other claw. No second foreleg reward.
+        rx.owned(True)
+        other.put(remote + 880, 8000)
+        hit_peer((4, limits[4]))
+        assert other.run(0x9D428, replica, 4) == 1
+        assert other.cpu.mem_read(QUEST + 1380, 1)[0] == 3
+        assert other.cpu.mem_read(QUEST + 1385 + 2 * 6, 1)[0] == 1
+    print("GU CB330 and CBF10/CCDE4 in both orders, duplicates and claw handoff verified")
+
+
+def check_native_staggers(owner, peer, limits):
+    # 97DDC saturates at 14. Both peers should keep selecting the even
+    # reaction after that, including when the previous replica takes over.
+    animations = []
+    for machine, obj, state, _ in (owner, peer):
+        machine.cpu.mem_write(state + 438, struct.pack("<H", 1))
+        machine.stub(0xAFF40, lambda _, clip, *_args: animations.append(clip))
+
+    def play(link):
+        machine, obj, state = link.g, link.actor, link.status
+        machine.cpu.mem_write(obj + 29664, bytes([10, 7]))
+        machine.cpu.mem_write(state + 417, bytes(1))
+        machine.cpu.mem_write(obj + 1206, bytes(1))
+        start = len(animations)
+        machine.run(0xADB3C, obj)
+        assert len(animations) == start + 1
+        return animations[-1]
+
+    leg = 5
+    g, actor, status, hit = owner
+    other, replica, _, peer_hit = peer
+    g.cpu.mem_write(status + 956 + 12 * leg, bytes([12]))
+    with (MonsterLink(g, actor, native_pose=True) as tx, tx.snapshots(),
+          MonsterLink(other, replica, native_pose=True) as rx, rx.snapshots()):
+        for crossing in range(13, 18):
+            if crossing == 16:
+                tx, rx = rx, tx
+                hit, peer_hit = peer_hit, hit
+            tx.owned(True)
+            tx.g.put(tx.status + 880, 8000)
+            tx.g.cpu.mem_write(tx.status + 958 + 12 * leg, struct.pack("<H", 1))
+            hit((leg, 1))
+            tx.g.cpu.mem_write(tx.status + 23755, bytes([leg << 3]))
+            wire = tx.pack_entry(10, 7)
+            assert wire[158:170] == bytes(12), (crossing, wire[158:170])
+            rx.g.cpu.mem_write(rx.status + 958 + 12 * leg, bytes(2))
+            rx.action(wire, before_entry=True)
+            for side in (tx, rx):
+                assert side.g.run(0x9D428, side.actor, leg) == min(crossing, 14)
+                assert side.g.half(side.status + 958 + 12 * leg) == limits[leg]
+                assert play(side) == (100 if crossing == 13 else 103), (crossing, animations)
+    print("GU native stagger count, 13..17 hindleg reactions and controller handoff verified")
 
 
 def check_back_glow(game, vita, arc):
@@ -282,6 +373,8 @@ def check(args):
         expected = ((counts[0] >= 2) << 1 | (counts[2] >= 2) << 2
                     | bool(counts[3] or counts[4]) << 3)
         assert credit == expected and g.half(status + 948) == credit | 0x4000
+        assert g.cpu.mem_read(status + 23742, 1)[0] == credit
+        assert g.cpu.mem_read(QUEST + 1380, 1)[0] == credit.bit_count()
         assert vita.get(vita.actor + 2908) & 0xFFFF == 0
         compare()
     # The sever bit changes both sides of the cut, including the stump on
@@ -322,10 +415,13 @@ def check(args):
     assert other.half(status2 + 948) == 0
     hit2((3, 850), (4, 850))
     assert other.half(status2 + 948) == 8
+    assert other.cpu.mem_read(QUEST + 1380, 1)[0] == 1
     for part, obj, slot, intact_object in ((3, 7, 1, 10), (4, 7, 2, 11)):
         assert other.run(0x9D428, actor2, part) == 1
         assert other.run(0x89079C, actor2, groups[obj, slot]) == 1
         assert other.run(0x89079C, actor2, groups[intact_object, 0]) == 0
+    check_native_staggers((g, actor, status, hit), (other, actor2, status2, hit2), limits)
+    check_break_packets(args.arc, args.plugin, args.sdk, limits)
     print(f"EMD rank 7 row {row:#x}, {limits}; native Vita/GU: 26 damage boundaries, "
           f"13 resets, credits {credit:#x}, {len(groups)} body draws, "
           f"{word(model, 32)} groups, tail swap, {closures} blinks, Vita render flags 0 vs 0xa and simultaneous foreclaw breaks checked.")

@@ -6,6 +6,7 @@ import json
 import math
 import struct
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
@@ -24,7 +25,7 @@ sys.path[:0] = [
 from frontier_quest import EXT, LINK, MESSAGE, SUPPLY, members, quest_messages
 from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame
 from monster_network import MonsterLink
-from monster_replay import bind_atan2, decode_boss, load_defense, member, verify_spawn
+from monster_replay import bind_atan2, decode_boss, load_defense, member, verify_mh4u_emc, verify_spawn
 from stygian_effects import verify_particles
 from verify_equipment_registry import install_fake_heap
 from verify_monster_emc import directories
@@ -277,14 +278,21 @@ def verify_bgm(g, dat):
 
 
 def verify_rewards():
-    g = boot(manifests=True)
-    g.stub(0x275A30, lambda *_: 0)
-    g.stub(0x3F8344, lambda *_: 0)
     for rank, first in ((2, 40534), (4, 41508)):
+        g = boot(manifests=True)
+        g.stub(0x275A30, lambda *_: 0)
+        g.stub(0x3F8344, lambda *_: 0)
         setup_quest_desc(g, rank)
         a = make_actor(g)
-        for slot in (1, 1, 2, 3):
-            g.run(0x9D458, a, slot, 0)
+        g.put(0x188CA48, g.alloc(256))
+        g.stub(0xA3E98, lambda *_: 0)
+        load_defense(g, a, ARC, "em057_01", STYGIAN, tune_folder="dt_tune")
+        # Replay each threshold through the packaged DTP, including a duplicate.
+        for part in (0, 0, 3, 4, 2):
+            g.run(0x99D64, a, part, 1)
+            g.run(0x99F98, a, part)
+            g.run(0x99F98, a, part)
+        assert g.cpu.mem_read(g.get(a + 5160) + 23742, 1)[0] == 0x0f
         g.run(0x3A6F54, QUEST, STYGIAN, 255, 0, 1, 0)
         assert g.cpu.mem_read(QUEST + 1380, 1) == bytes([4])
         items = allocate(g, 56 * 4)
@@ -296,7 +304,7 @@ def verify_rewards():
             result,
             g.logs[-6:],
         )
-    print("GU 9D458 -> 3828E8: HR/G material manifests, three break groups and capture rolls OK")
+    print("GU DTP 99F98 -> 3828E8: HR/G material manifests, three break groups and capture rolls OK")
 
 
 def boot(reverse=False, family=False, manifests=False):
@@ -333,6 +341,7 @@ def boot(reverse=False, family=False, manifests=False):
             0xC0654,
             0x170968,
             0x178B00,
+            0x1EB1E8,
             0x5E6280,
             0x5E6300,
             0x5E64B8,
@@ -347,7 +356,7 @@ def boot(reverse=False, family=False, manifests=False):
             0x319408,
         }
     )
-    g.grid_hooks = g.grid_hooks | {0x82F80, 0x7109C, 0x31B6E0, 0x31AAF4, 0x3186D4, 0x319408}
+    g.grid_hooks = g.grid_hooks | {0x82F80, 0x7109C, 0x1EB1E8, 0x31B6E0, 0x31AAF4, 0x3186D4, 0x319408}
     if manifests:
         g.inline_hooks |= ITEM_HOOKS | REWARD_HOOKS
         g.grid_hooks |= REWARD_HOOKS
@@ -519,9 +528,7 @@ class Replay:
             0xB0A84,
             0xC4194,
             0xBCB9C,
-            0x82510,
-            0xA3C94,
-            0x9D458,
+            0xA3E98,  # mixer for the native break sound
         ):
             g.stub(address, lambda *_: 0)
         g.stub(0x7DC2C, lambda _, channel, row, *args: self.hits.append((channel, row)) or 0)
@@ -530,6 +537,14 @@ class Replay:
         g.stub(g.trampolines[0xADB3C], lambda *_: 0)
         g.stub(g.trampolines[0x76154], self.accept)
         g.stub(0xAFF40, self.play)
+        self.interaction_target = None
+        self.interaction_ready = False
+        self.searches = []
+        def eligible(actor, kind, index, category):
+            assert actor == a and category in (1, 2)
+            self.searches.append((kind, index, category))
+            return int(self.interaction_target == (index, category) and kind == self.interaction_ready)
+        g.stub(0xC7318, eligible)
         self.clip = 0
         self.current = (0, 0)
         self.length = {}
@@ -592,8 +607,8 @@ class Replay:
         assert self.clip == clip, (self.current, self.clip, self.plays[-4:])
 
     def actions(self):
-        # Direct actions in the 4U scripts after replacing the route-only
-        # states. This also runs each hard-coded follow-up to its return.
+        # Every direct entry, including the generated chain steps, must also
+        # complete when requested without the originating macro cursor.
         clips = {
             1: {
                 0: 2,
@@ -603,6 +618,7 @@ class Replay:
                 4: 24,
                 6: 19,
                 9: 788,
+                12: 547,
                 15: 19,
                 16: 19,
                 18: 13,
@@ -611,8 +627,14 @@ class Replay:
                 23: 39,
                 26: 791,
                 27: 10,
+                28: 19,
+                29: 19,
+                32: 19,
+                33: 19,
                 34: 788,
                 35: 15,
+                36: 773,
+                37: 788,
                 38: 788,
                 39: 788,
             },
@@ -644,6 +666,8 @@ class Replay:
                 52: 517,
                 61: 516,
                 62: 517,
+                **{s: 516 + (s + 1) % 2 for s in range(63, 71)},
+                71: 28,
                 72: 28,
                 73: 28,
                 75: 28,
@@ -658,20 +682,37 @@ class Replay:
             7: {
                 0: 527,
                 1: 530,
+                2: 513,
+                3: 514,
+                4: 522,
+                5: 523,
+                6: 513,
+                7: 514,
                 14: 29,
+                15: 515,
+                16: 514,
+                20: 524,
+                21: 524,
                 22: 534,
+                31: 524,
+                32: 543,
                 33: 543,
                 34: 543,
                 35: 537,
                 36: 537,
                 40: 541,
                 51: 534,
+                52: 534,
+                53: 533,
                 54: 537,
+                61: 543,
                 62: 543,
                 63: 543,
                 65: 545,
                 66: 543,
                 67: 537,
+                68: 513,
+                69: 514,
                 85: 542,
                 86: 524,
                 87: 543,
@@ -680,34 +721,70 @@ class Replay:
                 91: 9,
                 100: 524,
                 109: 538,
+                112: 533,
                 113: 20,
                 115: 20,
+                126: 550,
+                160: 552,
+                164: 553,
+                168: 552,
+                172: 553,
+                176: 553,
+                177: 552,
+                186: 556,
+                187: 555,
+                188: 513,
+                189: 514,
+                190: 513,
+                191: 514,
                 192: 541,
                 193: 541,
                 194: 541,
                 195: 541,
                 196: 541,
                 197: 541,
+                198: 542,
+                200: 537,
+                201: 534,
+                203: 542,
                 204: 541,
                 205: 524,
+                206: 542,
+                207: 527,
+                208: 530,
                 209: 524,
+                210: 542,
                 211: 543,
                 212: 543,
+                215: 553,
+                216: 552,
+                217: 572,
+                218: 573,
+                220: 572,
             },
             13: {1: 26},
         }
         g, st = self.g, self.st
+        direct = verify_mh4u_emc(g, EMC.read_bytes())
+        # 8:0 runs GU's own handler. Supply engine services just for that entry.
+        assert direct == {(group, slot) for group, entries in clips.items() for slot in entries} | {(8, 0)}
+        g.put(self.a + 29432, 0)
+        g.cpu.mem_write(self.a + 29672, bytes(2))
         samples = 0
         for high in (True, False):
             for group, slots in clips.items():
                 for slot, clip in slots.items():
-                    self.place(g_rank=not high)
+                    # Stay on the requested side for direct calls to 856A44.
+                    left = (group == 2 and slot in range(63, 71, 2)) or (group == 7 and slot in (4, 207))
+                    self.place(-1000.0 if left else 1000.0, g_rank=not high)
                     self.start(11, 0)  # retire the previous encounter's shells
                     self.start(1, 5 if high else 4)
                     n = len(self.plays)
                     self.start(group, slot)
-                    assert self.plays[n:] == [clip], (group, slot, clip, self.plays[n:], self.current)
-                    for _ in range(64):
+                    expected = (group, slot + 29) if not high and group == 7 and slot in (186, 187) else (group, slot)
+                    assert self.current == expected, (group, slot, self.current)
+                    assert self.plays[n:] == [clips[expected[0]][expected[1]]], (group, slot, clip, self.plays[n:])
+                    for _ in range(160 if (group, slot) == (1, 35) else 64):
                         n = len(self.requests)
                         self.finish()
                         if len(self.requests) > n:
@@ -718,8 +795,18 @@ class Replay:
                         raise AssertionError((high, group, slot, self.current, self.plays[-6:]))
                     assert all(math.isfinite(v) for v in struct.unpack("<3f", g.cpu.mem_read(st + 64, 12)))
                     samples += 1
-        assert samples == 200
-        print("GU action callbacks: all 100 direct slots return in normal HR and charged G runs")
+            with self.interaction_services():
+                self.start(8, 0)
+                assert self.clip == 546
+                self.finish()
+                assert self.clip == 13
+                self.tick(1.)
+                self.chained(2, 10, 28)
+                self.finish()
+                assert g.cpu.mem_read(st + 417, 1) == b"\xff"
+                samples += 1
+        assert samples == 2 * len(direct)
+        print(f"GU action callbacks: all {len(direct)} direct slots return in normal HR and charged G runs")
 
     def insect_net(self):
         g, st = self.g, self.st
@@ -810,25 +897,30 @@ class Replay:
         g.put(roster + 28, a)
         self.start(1, 5)
         with MonsterLink(g, a) as link:
-            # The receiver's HP already dropped below 75%. It must consume
-            # the controller's 15 points, not recalculate 25 or charge twice.
+            # HP drops below 75% after serialization, before either first tick.
+            # Both peers must consume the same 15 points, exactly once.
             packet = link.pack(6, group=1)
             assert struct.unpack_from("<I", packet, 154)[0] == 0x3439000F
             g.put(st + 880, 2200)
-            link.action(packet)
+            self.start(1, 6)
+            assert self.query(1) == 0
+            assert link.action(packet)
             self.start(1, 6)
             assert self.query(1) == 0
             synced = link.pack(4, group=1)
-            link.action(synced)
+            assert link.action(synced)
             self.start(1, 4)
             assert self.query(0) == 1 and len(self.zones) == 6
-            # Invalid meter and reserved word must leave this state unchanged.
-            for offset, value in ((154, 0x34390100), (154, 0x34390065), (166, 1)):
-                invalid = bytearray(packet)
+            assert not link.action(synced) and not link.action(packet)
+            # Invalid fields must not advance the serial past the valid entry.
+            following = link.pack(4, group=1)
+            for offset, value in ((154, 0x34390100), (154, 0x34390065), (166, 0x10000)):
+                invalid = bytearray(following)
                 struct.pack_into("<I", invalid, offset, value)
-                link.action(bytes(invalid))
-                self.tick(2.0)
-                assert self.query(0) == 1
+                assert not link.action(bytes(invalid))
+            assert link.action(following)
+            self.start(1, 4)
+            assert self.query(0) == 1
             self.place(-1200.0, 0.0)
             self.start(7, 5)
             assert self.current == (7, 5) and self.clip == 523
@@ -836,10 +928,150 @@ class Replay:
             assert self.current == (7, 5) and g.cpu.mem_read(st + 417, 1) != b"\xff"
             link.owned(True)
             size = len(self.resumes)
+            self.tick(0.)
+            self.chained(7, 20, 524)
+            assert len(self.resumes) == size
+            for clip in (520, 521):
+                self.finish()
+                assert self.clip == clip
             self.finish()
             assert len(self.resumes) == size + 1
             self.finish()
             assert len(self.resumes) == size + 1
+            # Guest loops, an owner takeover in mid-loop, and cancellation
+            # by the next packet. No guest may queue the follow-up itself.
+            self.place(g_rank=True)
+            g.cpu.mem_write(a + 29672, struct.pack("<H", 51))
+            for slot, first, charged, wait, next_slot, next_clip in (
+                (2, None, 570, 574, 217, 572),
+                (3, None, 571, 575, 217, 572),
+                (168, 552, 571, 575, 218, 573),
+                (215, 553, 570, 574, 220, 572),
+                (216, 552, 571, 575, 220, 572),
+            ):
+                link.owned(False)
+                self.start(7, slot)
+                start = len(self.requests)
+                if first:
+                    assert self.clip == first
+                    self.finish()
+                assert self.clip == charged
+                self.finish()
+                assert self.clip == wait
+                self.finish()
+                assert self.clip == wait and len(self.requests) == start
+                link.owned(True)
+                self.tick(10.)
+                assert len(self.requests) == start
+                self.finish()
+                self.chained(7, next_slot, next_clip)
+                assert self.requests[start:] == [(7, next_slot)]
+            link.owned(False)
+            self.start(7, 2)
+            self.finish()
+            assert self.clip == 574
+            self.start(7, 89)
+            link.owned(True)
+            self.tick(1.)
+            assert self.current == (7, 89) and self.clip == 551
+            self.place()
+            g.cpu.mem_write(a + 29672, bytes(2))
+            # No local target search on a replica even after 12 scene frames.
+            link.owned(False)
+            self.searches.clear()
+            self.start(7, 65)
+            self.finish()
+            for i in range(8):
+                self.tick(i + 1.)
+            assert not self.searches and self.current == (7, 65)
+            link.owned(True)
+            self.tick(9.)
+            self.chained(1, 12, 547)
+            assert len(self.searches) == 8
+            # The guest advances the scene timer locally. At takeover the
+            # last four scene frames must still be consumed exactly once.
+            link.owned(False)
+            self.start(1, 35)
+            start = len(self.requests)
+            self.finish()
+            for _ in range(148):
+                self.tick(0.)
+            assert self.current == (1, 35) and len(self.requests) == start
+            link.owned(True)
+            self.tick(0.)
+            assert self.current == (1, 35) and len(self.requests) == start
+            self.tick(0.)
+            self.chained(1, 36, 773)
+            assert self.requests[start:] == [(1, 36)] and len(self.resumes) == size + 1
+            # The action packet carries no macro cursor. Recover both edges
+            # of the compiled chain even if the end pulse preceded ownership.
+            stale = allocate(g, 4)
+            g.cpu.mem_write(stale, bytes([0, 7, 89, 255]))
+            for slot, clip, cursor in ((14, 515, 0), (15, 514, stale)):
+                link.owned(True)
+                packet = link.pack(slot, group=7)
+                assert link.action(packet)
+                g.put(a + 29432, cursor)
+                self.start(7, slot)
+                start = len(self.requests)
+                self.finish()
+                self.tick(0.)
+                assert len(self.requests) == start
+                link.owned(True)
+                self.tick(0.)
+                self.chained(7, slot + 1, clip)
+                assert self.requests[start:] == [(7, slot + 1)]
+            g.put(a + 29432, 0)
+        with MonsterLink(g, a, native_pose=True) as link:
+            self.place(1200., 1600.)
+            g.cpu.mem_write(st + 560, bytes([1, 0, 0, 0, 0]))
+            wire = link.pack(22, group=7)
+            for owned in (True, False):
+                if not owned:
+                    self.place(-600., -800.)
+                    g.put(st + 84, 0x8000)
+                    link.action(wire)
+                self.start(7, 22)
+                self.tick(28.)
+                assert self.clip == 534 and g.get(st + 84) != 0
+                self.finish()
+                assert self.clip == 535
+                trace = []
+                for frame in (16., 16., 32., 36., 72.):
+                    self.tick(frame)
+                    trace.append((self.clip, link.pose()))
+                assert trace[0] == trace[1] and trace[3][1][1] > 600.
+                assert self.clip == 536 and (trace[-1][1][3] - trace[-2][1][3]) % 65536 == 32768
+                assert math.isclose(math.hypot(trace[-1][1][0], trace[-1][1][2]), 2000., abs_tol=.1)
+                if owned:
+                    expected = trace
+                else:
+                    assert trace == expected, (trace, expected)
+        print("GU Stygian 534..536 heading, jump arc, landing and reversal agree on both peers")
+        with MonsterLink(g, a, native_pose=True) as link, link.snapshots():
+            # The packet comes from CB330. Clear all receiver-side parts,
+            # including tail progress, before entering the group-10 action.
+            saved = bytes(g.cpu.mem_read(st + 956, 96))
+            slots = [st + 956 + 12 * i for i in range(8)]
+            for i, address in enumerate(slots):
+                g.cpu.mem_write(address, struct.pack("<BBHH", (2, 0, 1, 5, 3, 14, 7, 8)[i],
+                                                    int(i == 7), 345 + 7 * i, 185 if i == 7 else 0))
+            expected = [bytes(g.cpu.mem_read(address, 6)) for address in slots]
+            g.cpu.mem_write(st + 23755, bytes([5 << 3]))
+            packet = link.pack_entry(10, 7)
+            assert packet[158:166] == bytes(8)
+            for address in slots:
+                g.cpu.mem_write(address, bytes(6))
+            g.cpu.mem_write(st + 23755, bytes(1))
+            link.action(packet, before_entry=True)
+            assert [bytes(g.cpu.mem_read(address, 6)) for address in slots] == expected
+            assert g.cpu.mem_read(st + 23742, 1)[0] == 0x0f
+            assert g.cpu.mem_read(st + 23755, 1)[0] >> 3 & 7 == 5
+            self.start(10, 7)
+            assert self.clip == 771
+            g.cpu.mem_write(st + 956, saved)
+            g.cpu.mem_write(st + 23755, bytes(1))
+        print("GU CB330 -> CB22C restored all eight parts, tail stage and hindleg knockdown")
         g.put(st + 880, 5100)
         self.start(1, 5)
         print("Controller meter, HP divergence, invalid packets, remote side and ownership handoff OK")
@@ -1147,17 +1379,40 @@ class Replay:
         def timer(offset, frames):
             g.cpu.mem_write(st + offset, struct.pack("<f", frames))
 
-        timer(24076, 100.0)
+        # The action stub leaves native entry/exit to this fixture. Start
+        # from the packaged DT rows, then lose time during each fall.
+        tune = g.get(self.a + 30188)
+        difficulty = allocate(g, 32)
+        g.cpu.mem_write(difficulty, struct.pack("<8f", *([1.] * 8)))
+        g.stub(0xBAAAC, lambda *_: difficulty)
+        g.run(0xA28BC, self.a)
+        sleep = g.half(g.get(tune + 156) + 6)
+        assert sleep > 20
         self.start(10, 29)
+        timer(24076, sleep - 20)
         self.finish()
         self.chained(10, 30, 779)
+        assert g.cpu.mem_read(st + 24076, 4) == struct.pack("<f", sleep)
         self.finish()
         assert self.current == (10, 30)
         timer(24076, 0.0)
         self.tick(1.0)
         self.chained(10, 69, 773)
+        g.run(0xA29D0, self.a)
         self.finish()
         assert self.clip == 788
+        g.run(0xA2F0C, self.a)
+        stun = g.half(g.get(tune + 164) + 6)
+        assert stun > 20
+        timer(24076, stun - 3)
+        self.start(10, 32)
+        timer(24076, stun - 20)
+        self.finish()
+        assert self.clip == 785 and g.cpu.mem_read(st + 24076, 4) == struct.pack("<f", stun)
+        timer(24076, 0.)
+        self.tick(1.)
+        assert self.clip == 773 and not g.half(st + 24072) & 16
+        g.cpu.hook_del(g.traps.pop(0xBAAAC))
         timer(23996, 120.0)
         self.start(10, 96)
         self.finish()
@@ -1174,7 +1429,7 @@ class Replay:
         self.start(11, 0)
         self.finish()
         assert self.clip == 789 and g.cpu.mem_read(st + 417, 1) == b"\xff"
-        print("Discharge, sleep, trap escape, capture and slain terminal pose OK")
+        print("Discharge, native sleep and stun durations, trap escape, capture and slain terminal pose OK")
 
     def breaks(self):
         g, a, st = self.g, self.a, self.st
@@ -1182,34 +1437,19 @@ class Replay:
         def visible(group):
             return bool(g.get(a + 272 + 4 * (group // 32)) & 1 << (group % 32))
 
-        def mark(_, mask, *__):
-            g.cpu.mem_write(st + 948, struct.pack("<H", g.half(st + 948) | mask))
-            return 1
-
-        awards = []
-
-        def report(_, slot, *__):
-            awards.append(slot)
-            g.cpu.mem_write(st + 23742, bytes([g.cpu.mem_read(st + 23742, 1)[0] | 1 << slot]))
-            return 1
-
-        g.stub(0xA3C94, mark)
-        g.stub(0x9D458, report)
         self.start(1, 4)
         self.tick(35.0)
         assert visible(7) and not visible(10)
         self.tick(36.0)
         assert visible(10) and not visible(7)
-        for part, count, expected in [
-            (0, 1, []),
-            (0, 2, [1]),
-            (3, 1, [1]),
-            (4, 1, [1, 2]),
-            (2, 1, [1, 2, 3]),
-        ]:
-            g.cpu.mem_write(st + 956 + 12 * part, bytes([count]))
+        for part, expected in [(0, 0), (0, 2), (4, 2), (3, 6), (2, 14)]:
+            g.run(0x99D64, a, part, 1)
+            g.run(0x99F98, a, part)
+            # The first crack is slot zero. It must not detach the tail.
+            assert g.cpu.mem_read(st + 23742, 1)[0] == expected | 1
             self.tick(38.0)
-            assert awards == expected, (awards, expected)
+            assert g.half(st + 948) == expected
+            assert g.cpu.mem_read(QUEST + 1380, 1)[0] == expected.bit_count()
         assert visible(5) and visible(11) and visible(20) and visible(22)
         assert not any(visible(gr) for gr in (2, 4, 10, 19, 21))
         g.cpu.mem_write(a + 35732, b"\1")
@@ -1223,7 +1463,8 @@ class Replay:
 
         def detach(_, child, flags, idx):
             cuts.append((child, flags, idx))
-            return mark(0, 1)
+            g.cpu.mem_write(st + 948, struct.pack("<H", g.half(st + 948) | 1))
+            return 1
 
         g.stub(0xC2330, detach)
         g.cpu.mem_write(st + 956 + 7 * 12, b"\1")
@@ -1233,7 +1474,7 @@ class Replay:
         self.tick(42.0)
         self.tick(44.0)
         assert cuts == [(0, 0, 143)] and not visible(101) and visible(14)
-        assert awards == [1, 2, 3] and g.half(st + 948) == 15
+        assert g.cpu.mem_read(QUEST + 1380, 1)[0] == 3 and g.half(st + 948) == 15
         print("Head x2, paired forelegs, back, tail detach and group masks OK")
 
     def verify_interpreter(self):
@@ -1279,7 +1520,8 @@ class Replay:
 
         def dispatch(cpu, *_):
             table, state = g.cpu.mem_read(a + 29436, 2)
-            starts.append((table, state))
+            if not starts or starts[-1] != (table, state):
+                starts.append((table, state))
 
         hook = g.cpu.hook_add(UC_HOOK_CODE, dispatch, begin=0x83794, end=0x83794)
         scratch = allocate(g, 128)
@@ -1300,17 +1542,403 @@ class Replay:
             self.start(1, 4 if charged else 5)
             for roll, expected in zip((0, 12, 37, 67, 99), outcomes, strict=True):
                 slot = decide()
-                sequence = list(dict.fromkeys(starts))
-                assert sequence[:4] == [(0, 0), (0, 3), (0, 14), (0, 16 if charged else 15)], sequence
-                assert slot == expected, (charged, roll, slot, sequence)
+                assert starts[:4] == [(0, 0), (0, 3), (0, 14), (0, 16 if charged else 15)], starts
+                assert slot == expected, (charged, roll, slot, starts)
         self.start(1, 5)
         self.start(1, 3)
         self.start(1, 3)
         assert decide() == (1, 4) and (1, 42) in starts
+        g.cpu.mem_write(a + 29428, saved)
+        roll = 57  # Charged long-range choice in state 16.
+        self.verify_chains(tables, starts)
         g.cpu.hook_del(hook)
         g.cpu.mem_write(a + 29428, saved)
         self.start(1, 5)
         print("GU 82F80: 0 -> 3 -> 14 -> 15/16, ten exact choices and macro 42")
+
+    def verify_chains(self, tables, starts):
+        g, a, st = self.g, self.a, self.st
+        g.stub(0x49694, lambda *_: 0)  # Local hunter lookup in GU 75574.
+        g.cpu.mem_write(a + 29672, bytes(2))
+        resumed = len(self.resumes)
+        caller = allocate(g, 6)
+
+        def play(table, slot, steps):
+            starts.clear()
+            # 82DDC walks macro parents for interrupts. Let GU push a real
+            # return address when testing one macro in isolation.
+            g.cpu.mem_write(a + 29516, b"\0")
+            if table == 1:
+                # A known action after the call also tests empty branches.
+                g.cpu.mem_write(caller, bytes([0x14, slot, 0, 0, 0, 0xFF]))
+                entry = caller
+                table, slot = 0, 0
+            else:
+                entry = g.get(g.get(tables + 4 * table) + 4 * slot)
+            g.put(a + 29432, entry)
+            g.cpu.mem_write(a + 29436, bytes([table, slot]))
+            g.run(0x82510, a, 0)
+            start = len(self.requests)
+            for i, (group, action, clip) in enumerate(steps):
+                assert g.run(0x82538, a, 0) == 1
+                before = g.get(a + 29432)
+                g.run(0x82DDC, a)
+                cursor = g.get(a + 29432)
+                assert g.cpu.mem_read(cursor - 3, 3) == bytes([0, group, action])
+                assert (i == 0 or cursor == before + 3) and g.run(0x82538, a, 0) == 0
+                self.chained(group, action, clip)
+                if i + 1 < len(steps):
+                    if clip == 537:
+                        self.finish()
+                        assert self.clip == 540 and g.run(0x82538, a, 0) == 0
+                    self.finish()
+                    if (group, action) == (1, 35):
+                        assert g.cpu.mem_read(st + 417, 1)[0] != 0xff
+                        for _ in range(149):
+                            self.finish()
+                        assert g.cpu.mem_read(st + 417, 1)[0] != 0xff
+                        self.finish()
+                        assert g.cpu.mem_read(st + 417, 1)[0] == 0xff
+                    self.finish()  # A repeated end pulse cannot issue another action.
+                    assert g.cpu.mem_read(st + 417, 1)[0] == 0xff
+                assert len(self.requests) == start + i + 1 and len(self.resumes) == resumed
+
+        for macro, left, follow in ((4, 47, 2), (5, 49, 6), (33, 51, 68), (30, 61, 188)):
+            for side, x in enumerate((-1200.0, 1200.0)):
+                self.place(x)
+                play(1, macro, [(2, left + side, 516 + side), (7, follow + side, 513 + side)])
+        self.place(0.0, 1500.0)
+        play(1, 68, [(7, 54, 537), (7, 53, 533)])
+        play(1, 43, [(2, 10, 28), (7, 67, 537), (7, 112, 533)])
+        play(16, 0, [(1, 35, 15), (1, 36, 773), (1, 37, 788)])
+        play(16, 0, [(1, 39, 788)])  # Query 11 now selects the unmodified branch.
+        for macro in (83, 85):
+            self.place(0.0, 1500.0, g_rank=macro == 85)
+            steps = [(7, 14, 29), (7, 15, 515), (7, 16, 514)]
+            if macro == 85:
+                steps.insert(0, (2, 10, 28))
+            play(1, macro, steps)
+            assert self.at == 42.0
+            if macro == 85:
+                self.emc_step(7, 215, 553, at=102)
+                self.finish()
+                assert self.clip == 570
+                self.emc_step(7, 220, 572)
+            else:
+                self.emc_step(7, 186, 556, at=102)
+                for _ in range(25):  # 50 scene frames, even past the clip end
+                    self.finish()
+                    assert not g.run(0x82538, a, 0)
+                g.cpu.mem_write(a + 28, struct.pack("<f", 1.))
+                self.finish()
+                assert g.run(0x82538, a, 0)
+                self.emc_step(7, 190, 513)  # 51 scene frames from entry, not clip end
+                g.cpu.mem_write(a + 28, struct.pack("<f", 2.))
+        self.verify_branches(play)
+        assert len(self.resumes) == resumed
+        # Enter macro 41 through the real selector. GU calls turn helper 1,
+        # stays in 41 across both actions, then returns through the same caller.
+        self.place(0.0, 2200.0)
+        self.start(1, 4)
+        play(0, 0, [(7, 67, 537), (7, 112, 533)])
+        assert starts == [(0, 0), (0, 3), (0, 14), (0, 16), (1, 41), (1, 1), (1, 41)], starts
+        for clip in (535, 536):
+            self.finish()
+            assert self.clip == clip and g.run(0x82538, a, 0) == 0
+        vt = g.get(a)
+        resume = g.get(vt + 988)
+        g.put(vt + 988, g.get(0x1734D44 + 988))  # Restore the common actor's GU 75224.
+        self.finish()
+        assert self.current == (0, 1) and g.run(0x82538, a, 0) == 1
+        starts.clear()
+        g.run(0x82DDC, a)
+        assert starts[:5] == [(1, 41), (0, 16), (0, 14), (0, 3), (0, 0)], starts
+
+        # A flinch while 7:67 is playing must not resume the pending 7:112.
+        self.place(0.0, 2200.0)
+        play(0, 0, [(7, 67, 537)])
+        assert g.cpu.mem_read(g.get(a + 29432), 3) == bytes([0, 7, 112])
+        self.start(10, 7)
+        assert self.clip == 770 and g.get(a + 29432) == g.get(g.get(tables))
+        assert g.cpu.mem_read(a + 29516, 1) == b"\0"
+        self.finish()
+        starts.clear()
+        g.run(0xA59FC, a, 0)
+        assert starts[0] == (0, 0) and self.current != (7, 112)
+
+        # 1:4 is both a generated charge result and an original action of
+        # macro 42. Keep the independent caller and pop its stack normally.
+        play(1, 42, [(1, 4, 24)])
+        self.finish()
+        assert g.cpu.mem_read(a + 29516, 1) == b"\1"
+        starts.clear()
+        g.run(0x82DDC, a)
+        assert starts[:2] == [(1, 42), (0, 0)] and self.current == (0, 0)
+        # With no cursor, even the final action must leave GU a valid PC.
+        g.put(a + 29432, 0)
+        self.start(1, 37)
+        self.finish()
+        assert g.get(a + 29432) == g.get(g.get(tables)) and g.run(0x82538, a, 0)
+        g.run(0x82DDC, a)
+
+        # The old cursor and the received action both lead to 6F/12 in
+        # macro 26. A handoff must neither take 7:69's arm nor revisit it
+        # after the detached 7:68 chain finishes.
+        old_roster = g.get(0x1851FE0)
+        roster = allocate(g, 128)
+        g.put(0x1851FE0, roster)
+        g.put(roster + 28, a)
+        self.place(0., 1500., g_rank=True)
+        self.start(1, 5)
+        play(1, 26, [(7, 196, 541)])
+        self.place(1200., g_rank=True)
+        self.emc_step(2, 68, 517, at=80)
+        self.emc_step(7, 69, 514, seed=49)
+        assert g.cpu.mem_read(g.get(a + 29432), 3) == bytes([0x6F, 0, 12])
+        assert g.cpu.mem_read(a + 29516, 1) == b"\1"
+        with MonsterLink(g, a, native_pose=True) as link:
+            self.place(-1200., g_rank=True)
+            g.cpu.mem_write(st + 560, bytes([1, 0, 0, 0, 0]))
+            wire = link.pack(68, group=7)
+            g.cpu.mem_write(a + 29672, struct.pack("<H", 50))
+            assert link.action(wire) and g.half(a + 29672) == 49
+            g.run(0x82524, a, 0)
+            self.start(7, 68)
+            assert self.clip == 513
+            n = len(self.requests)
+            self.tick(105.)
+            self.tick(105.)
+            assert len(self.requests) == n and not g.run(0x82538, a, 0)
+            link.owned(True)
+            self.tick(105.)
+            self.chained(7, 168, 552)
+            self.finish()
+            self.tick(105.)
+            self.chained(7, 176, 553)
+            self.finish()
+            self.finish()
+            assert self.requests[n:] == [(7, 168), (7, 176), (0, 1)]
+            assert g.get(a + 29432) == g.get(g.get(tables))
+            assert g.cpu.mem_read(a + 29516, 1) == b"\0"
+            hunters = g.get(0x1885B58)
+            g.put(0x1885B58, allocate(g, 64))  # empty hunter list for GU C2EB4
+            starts.clear()
+            g.run(0x82DDC, a)
+            assert starts[0] == (0, 0) and self.current != (7, 172)
+            g.put(0x1885B58, hunters)
+        g.put(0x1851FE0, old_roster)
+        print("GU CC154: received seed, handoff across opposite paw branches and fresh selection OK")
+        g.put(vt + 988, resume)
+        g.cpu.hook_del(g.traps.pop(0x49694))
+        self.place()
+        print("GU 82538/82DDC: markers, both sides, charge, G paw branches, macro returns and flinch OK")
+
+    def emc_step(self, group, slot, clip, *, at=None, seed=None):
+        """Only 82DDC may dispatch the next action, once, from the loaded script."""
+        g, a = self.g, self.a
+        n = len(self.requests)
+        if at is not None:
+            self.tick(at - 1.)
+            assert not g.run(0x82538, a, 0), (self.current, self.clip, at)
+            self.tick(at + 1.)  # a skipped sample
+        elif not g.run(0x82538, a, 0):
+            self.finish()
+        self.tick(self.at)  # a held frame cannot consume a second action
+        assert len(self.requests) == n and g.run(0x82538, a, 0), (self.current, self.clip, self.at)
+        g.run(0x82DDC, a)
+        assert self.requests[n:] == [(group, slot)], (self.requests[-5:], group, slot)
+        assert g.cpu.mem_read(g.get(a + 29432) - 3, 3) == bytes([0, group, slot])
+        if seed is not None:  # new action word arrives after the preceding query
+            g.cpu.mem_write(a + 29672, struct.pack("<H", seed))
+            # Make the saved EMC roll disagree with the action seed.
+            g.cpu.mem_write(a + 29716, struct.pack("<H", 99 - seed))
+        if clip is None:
+            n = len(self.plays)
+            self.tick(0.)
+            assert len(self.plays) == n and g.run(0x82538, a, 0)
+        else:
+            self.chained(group, slot, clip)
+
+    @contextmanager
+    def interaction_services(self):
+        # Execute GU C752C, C6CE8, F01C18, F02164 and 76984. Supply target
+        # availability, geometry, hit/sound services and animation pulses.
+        g, a = self.g, self.a
+        old = dict(g.traps)
+        # C6CE8 updates both the current target and the saved target. Later
+        # selection tests use an empty hunter table and their own target.
+        targets = bytes(g.cpu.mem_read(self.st + 464, 132))
+        self.contact_pulse = False
+        try:
+            for pc in (0x49694, 0xC46C8):
+                if pc not in old:
+                    g.stub(pc, lambda *_: 0)
+            for pc in (0xC5B14, 0xBC8B0, 0xC43BC, 0x7A314, 0x7A338, 0x7BDD4,
+                       0xB09BC, 0xB0A24, 0x9CE58, 0xAA49C, 0xAA924, 0x7DF94, 0xCA68C):
+                g.stub(pc, lambda *_: 0)
+            g.stub(0xB0A84, lambda *_: bool(g.cpu.mem_read(a + 1206, 1)[0] & 4))
+            g.stub(0xC7640, lambda *_: self.interaction_target is not None)
+            g.stub(0xB0A30, lambda *_: self.contact_pulse)
+            g.stub(0xAFFAC, self.play)
+            yield
+        finally:
+            for pc, hook in g.traps.items():
+                if hook != old.get(pc):
+                    g.cpu.hook_del(hook)
+            g.traps = old
+            g.cpu.mem_write(self.st + 464, targets)
+            self.interaction_target = None
+            self.interaction_ready = False
+
+    def verify_target(self, begin):
+        g, a, st = self.g, self.a, self.st
+        for target, path in ((None, "miss"), ((2, 1), "lost"), ((0, 1), "timeout"),
+                             ((1, 2), "normal"), ((1, 1), "charged")):
+            begin(29, 7, 65, 545)
+            self.interaction_target = target
+            self.interaction_ready = False
+            self.searches.clear()
+            self.finish()
+            assert self.clip == 547
+            for i in range(6):
+                self.tick(i + 1.)
+                assert not g.run(0x82538, a, 0) and not self.searches
+            self.tick(7.)
+            assert self.searches and g.run(0x82538, a, 0)
+            count = len(self.searches)
+            if target is None:
+                self.emc_step(1, 12, 547)
+                assert len(self.searches) == count
+                continue
+            index, category = target
+            assert g.cpu.mem_read(st + 560, 6)[::2] == bytes([category, 2, index])
+            self.emc_step(8, 0, 546)
+            assert len(self.searches) == count
+            self.finish()
+            assert self.clip == 13 and g.cpu.mem_read(st + 417, 1) == b"\x02"
+            if path == "lost":
+                self.interaction_target = None
+                self.tick(1.)
+                self.chained(2, 10, 28)
+                continue
+            if path == "timeout":
+                g.cpu.mem_write(a + 28, struct.pack("<f", 90.))
+                self.tick(1.)
+                assert self.current == (8, 0)
+                self.tick(2.)
+                g.cpu.mem_write(a + 28, struct.pack("<f", 2.))
+                self.chained(2, 10, 28)
+                continue
+            self.interaction_ready = True
+            self.tick(1.)
+            self.chained(9, 0, 13)
+            self.contact_pulse = True
+            self.tick(2.)
+            assert self.current == (9, 0)
+            charged = path == "charged"
+            g.cpu.mem_write(st + 24051, bytes([charged]))
+            self.tick(3.)
+            self.chained(9, 1 if charged else 2, 548)
+            self.finish()
+            self.chained(1, 21 if charged else 20, 24 if charged else 20)
+            g.cpu.mem_write(st + 24051, bytes(1))
+            self.contact_pulse = False
+
+    def verify_branches(self, play):
+        g, a, st = self.g, self.a, self.st
+        step = self.emc_step
+
+        def begin(macro, group, slot, clip, *, rank=False, full=False):
+            self.place(0., 1500., g_rank=rank)
+            self.start(1, 4 if full else 5)
+            play(1, macro, [(group, slot, clip)])
+
+        for macro, slot, at, follow, clip in (
+            (28, 75, 60, 31, 524), (32, 72, 70, 200, 537), (38, 73, 80, 201, 534),
+            (80, 80, 60, 34, 543),
+        ):
+            begin(macro, 2, slot, 28)
+            step(7, follow, clip, at=at)
+        step(7, 198, 542, at=120)
+        begin(67, 7, 51, 534)
+        for clip in (535, 536):
+            self.finish()
+            assert self.clip == clip
+        step(7, 126, 550, at=194)
+        with self.interaction_services():
+            self.verify_target(begin)
+
+        # Full charge exits at 182/190. Otherwise 19 can chain at 212 or
+        # fall through the empty 6F arm and return to our macro caller.
+        for macro, slot, clip, at in ((58, 3, 20, 182), (3, 16, 19, 190)):
+            begin(macro, 1, slot, clip, full=True)
+            step(1, 4, 24, at=at)
+        begin(3, 1, 16, 19)
+        step(1, 29, 19, at=212)
+        step(1, 28, 19, at=212)
+        step(0, 0, 1)
+        assert not g.cpu.mem_read(a + 29516, 1)[0]
+
+        for macro, slot, at, landing in ((76, 205, 68, 521), (82, 209, 68, 525), (79, 100, 70, 525)):
+            begin(macro, 7, slot, 524, rank=True)
+            g.cpu.mem_write(st + 1304, bytes([int(landing == 525)]))
+            for clip in (520, landing):
+                self.finish()
+                assert self.clip == clip and not g.run(0x82538, a, 0)
+            if slot == 100:
+                self.place(1200., g_rank=True)
+                step(7, 5, 523, at=at)
+                step(7, 20, 524)
+            else:
+                step(7, slot + 1, 542, at=at)
+                if slot == 205:
+                    step(7, 207, 527, at=106)
+            g.cpu.mem_write(st + 1304, bytes(1))
+
+        # Switch target after the wind-up, then change the seed at each
+        # acceptance. Query 12 must use the outgoing action's own word.
+        for side, x in enumerate((-1200., 1200.)):
+            for macro, first, paw in ((24, 194, 2), (25, 195, 6), (26, 196, 68), (44, 197, 188)):
+                begin(macro, 7, first, 541, rank=True)
+                self.tick(78.)
+                self.place(x, g_rank=True)
+                step(2, 63 + 2 * (first - 194) + side, 516 + side, at=80)
+                step(7, paw + side, 570 + side, seed=50)
+                step(7, 217, 572)
+            for rank in (False, True):
+                begin(44, 7, 197, 541, rank=rank)
+                self.place(x, g_rank=rank)
+                step(2, 69 + side, 516 + side, at=80)
+                step(7, 188 + side, 513 + side, seed=49)
+                if rank:
+                    step(7, 216 - side, 552 + side, at=102)
+                else:
+                    step(7, 187 - side, 555 + side, at=102)
+
+            for second, last in ((50, None), (49, 50), (49, 51)):
+                begin(26, 7, 196, 541, rank=True)
+                self.place(x, g_rank=True)
+                step(2, 67 + side, 516 + side, at=80)
+                step(7, 68 + side, 513 + side, seed=49)
+                step(7, 168 + side * 4, 552 + side, at=102, seed=second)
+                self.finish()
+                if last is None:
+                    assert self.clip == 571 - side
+                    step(7, 218, 573)
+                    continue
+                assert self.clip == 514 - side
+                if last == 50:  # last paw uses > 50, earlier paws use >= 50
+                    step(7, 176 + side, 553 - side, at=102, seed=last)
+                    self.finish()
+                    assert self.clip == 513 + side
+                    step(0, 0, 1)
+                    assert not g.cpu.mem_read(a + 29516, 1)[0]
+                else:
+                    step(7, 176 + side, None, at=102, seed=last)
+                    step(7, 215 + side, 553 - side)
+                    self.finish()
+                    step(7, 220, 572)
+        g.cpu.mem_write(a + 29672, bytes(2))
 
     def check(self):
         assert self.query(0) == self.query(1) == self.query(10) == 0
@@ -1358,7 +1986,7 @@ def main():
     replay.movement()
     replay.network()
     replay.reactions()
-    replay.breaks()
+    Replay(args.romfs / "nativeNX").breaks()
 
 
 if __name__ == "__main__":
