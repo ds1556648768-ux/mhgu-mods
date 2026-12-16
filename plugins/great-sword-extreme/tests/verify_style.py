@@ -1854,10 +1854,38 @@ def verify_battle(g, p, remote, resources):
             and struct.unpack("<f", g.cpu.mem_read(p + 5088, 4))[0] == 300
         )
         assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 104
+        # Both recovery clips allow branch 65 at frame 64. The remaining
+        # 40 frames would otherwise mask even the longest guard window.
+        for frame in range(2, 65, 2):
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3F800000)
+            g.run(0x53AA84, p, p + 11072)
+            tick(frame, pressed=0x40 if frame == 64 else 0)
+        assert (g.half(p + 9478), g.half(p + 9482)) == (32, 0)
+        assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 40
+        tick()
+        assert g.run(0x2A680C, p) == 0
     f(5088, 900)
 
-    # Pressing R is not credit. The guard collision test must accept, then GU
-    # must actually enter recoil, and a monster must own the incoming hit.
+    # Only the opening of the ported 5005 clears an existing timer. Keep
+    # native holds, a missing motion bank and a running stance untouched.
+    f(11072, 6)
+    action(32, 1)
+    tick()
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+    banks = p + 3844 + 8 * 4
+    saved_banks = bytes(g.cpu.mem_read(banks, 32))
+    g.cpu.mem_write(banks, struct.pack("<8I", *([0x1234] * 8)))
+    action(32, 0)
+    tick()
+    assert g.run(ENCODE, p, 5005) == 0x505
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+    g.cpu.mem_write(banks, saved_banks)
+    h(1204, g.run(ENCODE, p, 5005))
+    phase(1)
+    tick(2)
+    assert struct.unpack("<f", g.cpu.mem_read(p + 11072, 4))[0] == 6
+
+    # Only a settled monster contact counts toward Radiance.
     heavy_recoil = []
     g.stub(0x2F4CC8, lambda *_: heavy_recoil.append(True) or 1)
     g.stub(0x2831E0, lambda *_: 0)
@@ -1867,11 +1895,11 @@ def verify_battle(g, p, remote, resources):
               stamina_value=900, angle=0, hit_flags=0, hit_kind=0, native_clip=False, delta=None,
               tap=0, held=0, pressed=0):
         action(32, 0)
-        f(11072, 0)
         saved_delta = g.get(p + 28)
         if delta is not None:
             f(28, delta)
         tick()
+        assert g.run(0x2A680C, p) == 0
         packed = g.run(g.hooks[ENCODE], p, 5005)
         h(1204, 0x501 if native_clip else packed)
         phase(1)

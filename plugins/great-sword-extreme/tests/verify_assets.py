@@ -168,14 +168,13 @@ def source(states):
     # native hit registration itself and the monster are outside this test.
     event_callback = 0x811D4328
     m.put(0x823D43DC, 0x823D43E0)
-    # For immediate callbacks unrelated to registering attacks, use a forwarding
-    # shim: real events 16/17 call the GS handler; stop at the attack allocator.
+    # Forward the invulnerability write and hit registrations to the GS handler.
     hits = []
     calls = []
 
     def event(actor, kind, param, _):
         calls.append((kind, param))
-        if kind in (16, 17):
+        if kind in (7, 16, 17):
             m.c.reg_write(arm.UC_ARM_REG_PC, event_callback | 1)
         else:
             m.c.reg_write(arm.UC_ARM_REG_PC, m.c.reg_read(arm.UC_ARM_REG_LR))
@@ -195,6 +194,15 @@ def source(states):
     m.c.mem_write(player + 3990, struct.pack("<H", 1))
     m.call(0x81816422, player, cb | 1)
     assert result[0][0] == 1406 and hits == [2]
+    # Opening a new guard replaces any remaining protection before event 10.
+    m.c.mem_write(player, bytes(4176))
+    m.c.mem_write(player + 20, b"\x41\x01")  # w00 state 65
+    m.c.mem_write(player + 3990, struct.pack("<H", 1))
+    m.c.mem_write(player + 1262, struct.pack("<H", 7))
+    calls.clear()
+    m.call(0x81816422, player, cb | 1)
+    assert calls.index((7, 0)) < calls.index((10, 3))
+    assert m.c.mem_read(player + 1262, 2) == bytes(2)
     # The common idle handler chooses 1001/1101 for an unsheathed great sword.
     m.c.mem_write(player, bytes(4176))
     m.c.mem_write(player + 18, b"\x01")

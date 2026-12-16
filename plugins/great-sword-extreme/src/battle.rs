@@ -1063,6 +1063,15 @@ impl Battle {
                 if phase == 0 {
                     self.guard_dash = false;
                     clear_guard_block();
+                    // GU 32:0 plays w00 state 65 without running its events.
+                    // Replay 7(0) once, before 2C5054 opens guard. Otherwise
+                    // 2A680C skips hits during the previous move's protection.
+                    if act == 0
+                        && movement::evade_invulnerability_remaining(p) > 0.
+                        && motion::encode(p, GUARD_MOTION) != PASS
+                    {
+                        movement::set_evade_invulnerability(p, 0.);
+                    }
                     // Both the native command table and the style can select
                     // 32:0. Align once before GU 2C5054 opens the guard.
                     if act == 0
