@@ -1,4 +1,6 @@
 //! MH4U 3DS `MRL\0` v0x20 parser.
+mod stage;
+
 use crate::{cstr_at, f32_le, u32_le};
 use anyhow::{Context, Result, ensure};
 
@@ -9,7 +11,11 @@ pub const TEX_SLOT_NORMAL: u32 = 0x2266_01a2;
 pub const BS_SOLID: u32 = 0x62b2_d09e;
 pub const BS_BLEND_ALPHA: u32 = 0x23ba_f0a0;
 pub const BS_ADD_ALPHA: u32 = 0xd3b1_d0a5;
+pub const BS_MUL: u32 = 0x81dd_40a4;
+pub const DS_DEFAULT: u32 = 0xeab4_20d1;
 pub const DS_ZTEST_WRITE: u32 = 0xb813_90d2;
+pub const DS_ZTEST: u32 = 0x7d2f_60d3;
+pub const DS_ZWRITE: u32 = 0xa967_c0d8;
 pub const RS_MESH: u32 = 0x108c_f0de;
 pub const RS_MESH_CF: u32 = 0x2ab0_10eb;
 pub const RS_MESH_CN: u32 = 0x9233_30ec;
@@ -24,7 +30,9 @@ pub struct MaterialStd {
     pub emission: [f32; 3],
     pub diffuse: [f32; 4],
     pub specular: [f32; 3],
+    pub specular_mask_ex: u32,
     pub reflect: [f32; 3],
+    pub ambient: [f32; 3],
     pub env_map: bool,
     pub albedo: [f32; 4],
     pub pre_light: [f32; 3],
@@ -47,7 +55,9 @@ impl MaterialStd {
             emission: [r, g, b],
             diffuse: rgba(16)?,
             specular: rgba(32)?[..3].try_into()?,
+            specular_mask_ex: u32_le(block, 148)?,
             reflect: rgba(48)?[..3].try_into()?,
+            ambient: rgba(64)?[..3].try_into()?,
             env_map: u32_le(block, 168)? != 0,
             albedo: rgba(80)?,
             pre_light: rgba(96)?[..3].try_into()?,
@@ -279,14 +289,23 @@ mod tests {
     #[test]
     fn standard_colours_and_alpha_sources_are_independent() -> Result<()> {
         let mut block = [0u8; 176];
-        for (at, value) in [(0, 0.25f32), (24, 0.5), (92, 0.75), (100, 0.625)] {
+        for (at, value) in [
+            (0, 0.25f32),
+            (24, 0.5),
+            (68, 0.125),
+            (92, 0.75),
+            (100, 0.625),
+        ] {
             block[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         block[124] = 1;
+        block[148] = 5;
         block[168] = 1;
         let material = MaterialStd::parse(&block)?;
         assert_eq!(material.emission, [0.25, 0., 0.]);
         assert_eq!(material.diffuse, [0., 0., 0.5, 0.]);
+        assert_eq!(material.ambient, [0., 0.125, 0.]);
+        assert_eq!(material.specular_mask_ex, 5);
         assert_eq!(material.albedo, [0., 0., 0., 0.75]);
         assert!(material.env_map);
         assert_eq!(material.pre_light, [0., 0.625, 0.]);

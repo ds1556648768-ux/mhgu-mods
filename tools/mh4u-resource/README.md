@@ -11,9 +11,11 @@ MH4U（3DS MT Framework Mobile）资源解析与 MHGU Switch 转换基础库，�
 - `arc`：MH4U ARC v19 读取与按路径/类型查找
 - `tex`：3DS PICA200 8×8 分块 ETC1（`0x0B`）与 ETC1A4（`0x0C`）解码（含 6 面立方体贴图 `TEX 0xA5`）
 - [model](src/model.rs) 解析 MOD `0xE6` 静态地形（`82917009` / `59DC400B` / `3F78800C`）、静态切线（`6180300A`）与二至四权重蒙皮（`D6784014`、`01B36016`、`F606F017`、`866B6018`、`CE5A801C`），保留稀疏绘制组号、骨骼重映射表及顶点 RGBA。`6180300A` 和 `F606F017` 从顶点 `+28` 读取有符号切线及副切线方向。`F606F017` 还从 `+15` 提取顶点透明度。模型 UV 统一转为 GU 的 `(U, 1 − V)`，贴图解码和 UI 图集不翻转。
-- [mrl](src/mrl.rs) 读取 MRL `0x20` 的贴图绑定、采样、混合、深度、剔除和 UV 滚动。`CBMaterialStd` 提供漫反射、底色、高光、环境反射颜色与开关、自发光、预光照倍率及顶点与贴图的 Alpha 开关。`CBMaterialConstant` 提供无光照材质的 RGBA。
+- [mrl](src/mrl.rs) 读取 MRL `0x20` 的贴图绑定、采样、混合、深度、剔除和 UV 滚动。[场景材质转换](src/mrl/stage.rs)按 `CBMaterialStd`、`CBMaterialConstant`、法线绑定和绘制状态选择 GU 材质。混合、深度写入、背面剔除、深度偏移和透明测试阈值分别转换。
+- `MrlMaterial::stage_surface` 接收引用该材质的 MOD 绘制组。`LtShaderPackage.lfx` 的 `CBMaterialStd +0x94` 是 `iMaterialStdSpecularMaskExType`，值 5、6、7 分别取顶点 RGB 通道。GU 场景材质用高光常量和 UV 贴图，平铺的同一 UV 可能对应不同顶点遮罩。转换时以三角形面积加权，将归一化通道均值乘入高光色，近似保留整体强度。跳过重启索引和零面积面片，无顶点遮罩的材质保留原高光色。
 - `sbc`：MH4U `SBC v2010091000` → MHGU `SBC v2015021600` 无损分组重建
-- `sdl`：MH4U `SDL v21` → MHGU `SDL v22` 转换（节点行扩充、类型重映射、保留资源路径 4 字节类型哈希前缀与 16 字节对齐）。`light_objects` 按父节点和数组索引解析静态光照属性，供场地转换器生成 GU 光照表。
+- [sdl](src/sdl.rs) 的 `convert_v21_to_v22` 将静态属性和多关键帧轨道统一转为 [GU SDL v22](../../crates/mhgu-resource/src/sdl.rs)，保留插值位、数组索引、资源路径的 4 字节类型哈希与 16 字节值对齐。[光照转换](src/sdl/lighting.rs)按对象类、光源组和 `StageDataSet` 识别场景主光，重建玩家、怪物和阴影绑定，并重排对象引用。辅助场景可以独立控制动态光。
+- 对照 4U 与 GU 的 `m03a08 → m13a08`、`m04a04 → m14a04`、`m10a01 → m25a01`，仅将 `BloomFilter.mThrethold` 在第 0 帧的单键默认值 `0.5` 转为 `0.9`。其他阈值和动画曲线保留源值。
 - `effect` 解析 MEF v9 与 LMT 动作事件，转换 EFL 与 EAN，重写粒子模型、纹理及动画路径，将生成器层和地表遮罩分别写入 GU PEL v15 的 `+72` 和 `+76`。`surface_mask` 处理 MEF 地表覆盖及通用位。`lmt_clip_end` 读取 LMT v67 指定片段头 `+8` 的末帧，用于核对提前收招的采样帧。槽号越界、空槽、与目录重叠或片段头不完整时返回错误。
 - [emc](src/emc.rs) 将 4U 23 表脚本转为 GU 21 表。4U `FFE9F4` 与 GU `1732C8C` 的前 `0x92` 项长度描述一致。`instructions` 按原生指令长度检查分支、循环和结束标记。`fold_species_checks` 按物种折叠 `0x46`，保留嵌套跳出。
 - 读取脚本、移动额外事件前和写出 GU 表时都检查引用。`0x14` 调用宏，只有主表内的 `0x20` 引用状态。零长度槽不可调用，只有 `FF` 的脚本可直接返回。额外事件在宏表末尾分配，容量不足时保留原表并报错。单区场地、固定派生和条件派生见[怪物转换器](../mh4u-monster-port/README.md#选招与动作派生)。
@@ -25,6 +27,8 @@ MH4U（3DS MT Framework Mobile）资源解析与 MHGU Switch 转换基础库，�
 - `lmd`：MH4U UTF-16LE `lmd\0` 本地化文本表解析
 
 ## 测试
+
+有本地 MH4U 数据时，[跨地图检查](tests/verify_mh4u_assets.rs)遍历 `loc/data/m??a??.arc` 中的 SDL 和 MRL，检查轨道布局、资源引用和材质绘制状态，并用其他地图的模型验证顶点高光遮罩和透明法线材质。
 
 ```sh
 cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml

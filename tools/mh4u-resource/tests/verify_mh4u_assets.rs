@@ -513,3 +513,143 @@ fn parses_all_speartip_crag_and_dalamadur_resources() {
         assert_eq!(u32::from_le_bytes(stqr[12..16].try_into().unwrap()), 2);
     }
 }
+
+#[test]
+fn stage_masks_and_blended_normals_follow_source_draws() {
+    use mhgu_resource::mrl::{StageBlendMode, StageDepth};
+    for (area, model_name, slot) in [("m03a08", "m03a08d", 4), ("m04a04", "m04a04d-a03", 0)] {
+        let path = mh4u_root().join(format!("loc/data/{area}.arc"));
+        if !path.is_file() {
+            continue;
+        }
+        let assets = arc::read_arc(&path).unwrap();
+        let data = |kind| {
+            assets
+                .iter()
+                .find(|a| a.kind == kind && a.name.ends_with(model_name))
+                .unwrap()
+                .data
+                .as_slice()
+        };
+        let model = model::ModFile::parse(data(arc::MODEL)).unwrap();
+        let mrl = mrl::MrlFile::parse(data(arc::MATERIAL)).unwrap();
+        let mat = mrl.find_by_name(&model.material_names[slot]).unwrap();
+        let draws = model
+            .meshes
+            .iter()
+            .filter(|m| usize::from(m.material_index) == slot);
+        let surface = mat.stage_surface("renamed", 0, draws).unwrap();
+        assert!(!surface.material.unlit);
+        if area == "m03a08" {
+            let source = mat.standard.unwrap();
+            assert_eq!(source.specular_mask_ex, 5);
+            assert_eq!(source.specular, [1.; 3]);
+            assert!((surface.specular[0] - 0.1255934).abs() < 0.000001);
+        } else {
+            assert!(mat.normal_tex.is_some());
+            assert_eq!(surface.material.blend, StageBlendMode::AlphaBlend);
+            assert!(matches!(surface.pass.depth, StageDepth::Test));
+            assert!(!surface.material.two_sided);
+        }
+    }
+}
+
+#[test]
+fn converts_area_schedules_and_materials_across_maps() {
+    let dir = mh4u_root().join("loc/data");
+    if !dir.is_dir() {
+        return;
+    }
+    let (mut schedules, mut rigs, mut draws) = (0, 0, 0);
+    for file in fs::read_dir(dir).unwrap() {
+        let path = file.unwrap().path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(stem) = name.strip_suffix(".arc") else {
+            continue;
+        };
+        let [b'm', a, b, b'a', c, d] = stem.as_bytes() else {
+            continue;
+        };
+        if ![a, b, c, d].iter().all(|x| x.is_ascii_digit()) {
+            continue;
+        }
+        let raw = fs::read(&path).unwrap();
+        for entry in arc::entries(&raw).unwrap() {
+            if entry.kind == arc::MATERIAL {
+                let file = mrl::MrlFile::parse(&entry.unpack().unwrap())
+                    .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+                for m in file.materials {
+                    let surface = m
+                        .stage_surface(
+                            "anonymous",
+                            m.albedo_tex.unwrap_or_default(),
+                            std::iter::empty(),
+                        )
+                        .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+                    assert_eq!(surface.material.two_sided, (m.raster_state & 0xfff) >= 0xec);
+                    assert_eq!(surface.pass.alpha_ref, m.flags.to_le_bytes()[1]);
+                    assert_eq!(
+                        surface.pass.bias,
+                        u8::try_from((m.flags >> 16) & 15).unwrap()
+                    );
+                    draws += 1;
+                }
+                continue;
+            }
+            if entry.kind != arc::SCHEDULER {
+                continue;
+            }
+            let src = entry.unpack().unwrap();
+            let gu = sdl::convert_v21_to_v22(&src, |s| format!("renamed/{s}"))
+                .unwrap_or_else(|e| panic!("{}: {e:#}", entry.name));
+            assert_eq!(&gu[..6], b"SDL\0\x16\0");
+            assert_eq!(&src[8..20], &gu[8..20]);
+            let word = |b: &[u8], at: usize| {
+                u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
+            };
+            let rows = u16::from_le_bytes(gu[6..8].try_into().unwrap()) as usize;
+            let end = word(&gu, 20);
+            let label = |i: usize| {
+                gu[end + word(&gu, 24 + i * 32 + 8)..]
+                    .split(|&v| v == 0)
+                    .next()
+                    .unwrap()
+            };
+            for i in 0..rows {
+                let at = 24 + i * 32;
+                let n = u16::from_le_bytes(gu[at + 2..at + 4].try_into().unwrap()) as usize;
+                if n == 0 {
+                    continue;
+                }
+                let time = word(&gu, at + 24);
+                let data = word(&gu, at + 28);
+                assert!(time >= 24 + 32 * rows && time + 4 * n <= data && data < end);
+                assert_eq!(data % 16, 0);
+                match gu[at] {
+                    12 => {
+                        for j in 0..n {
+                            let object = word(&gu, data + 4 * j);
+                            assert!(object < rows, "{}", entry.name);
+                            if label(i) == b"mpTargetLight" {
+                                assert_eq!(label(object), b"PL01-InfiniteLight");
+                            }
+                        }
+                    }
+                    13 => {
+                        for j in 0..n {
+                            let path = end + word(&gu, data + 4 * j) + 4;
+                            assert!(gu[path..].starts_with(b"renamed/"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            schedules += 1;
+            rigs += usize::from(entry.name.ends_with("-f"));
+        }
+    }
+    assert!(schedules >= rigs && rigs > 0 && draws > 0);
+    eprintln!("{schedules} area schedules, {rigs} light rigs, {draws} material rows");
+}

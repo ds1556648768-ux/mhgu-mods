@@ -1,7 +1,7 @@
 //! Switch MRL v0x22 materials for model particles, skinned meshes and stages.
 mod particle;
 mod stage;
-pub use stage::{StageLighting, encode_lit_stage};
+pub use stage::{StageSurface, encode_lit_stage};
 
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Context, Result, ensure};
@@ -182,19 +182,24 @@ pub struct UnlitSkin {
     pub depth_bias: u8,
 }
 
+// GU MFX: RSMesh, RSMeshBias1..12 are consecutive at 1c2..1ce.
+// Double-sided materials store their bias in the pass word.
+fn mesh_raster(double_sided: bool, bias: u32) -> Result<u32> {
+    ensure!(bias <= 12, "unsupported mesh depth bias {bias}");
+    Ok(if double_sided {
+        RS_MESH_CN
+    } else if bias == 0 {
+        RS_MESH
+    } else {
+        shader((RS_MESH & 0xfff) + bias, &format!("RSMeshBias{bias}"))
+    })
+}
+
 impl UnlitSkin {
     fn raster(&self) -> Result<(u32, u32)> {
-        // GU MFX: RSMesh, RSMeshBias1..12 are consecutive at 1c2..1ce.
         let bias = u32::from(self.depth_bias);
-        let state = match (self.double_sided, bias) {
-            (true, 0) => RS_MESH_CN,
-            (false, 0) => RS_MESH,
-            (false, 1..=12) => {
-                let hash = !crc32fast::hash(format!("RSMeshBias{bias}").as_bytes());
-                (hash << 12) | ((RS_MESH & 0xfff) + bias)
-            }
-            _ => anyhow::bail!("unsupported unlit skin rasterizer"),
-        };
+        ensure!(!self.double_sided || bias == 0, "unsupported unlit skin rasterizer");
+        let state = mesh_raster(self.double_sided, bias)?;
         let flags = if self.double_sided {
             0x9190_0000
         } else {
@@ -437,6 +442,13 @@ pub enum StageBlendMode {
     Cutout,
     AlphaBlend,
     Additive,
+    Multiply,
+}
+
+impl StageBlendMode {
+    pub fn transparent(self) -> bool {
+        matches!(self, Self::AlphaBlend | Self::Additive | Self::Multiply)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -503,7 +515,6 @@ const DS_ZTEST_WRITE: u32 = 0xb813_91b9; // DSZTestWrite (Z-test + Z-write)
 const DS_ZTEST: u32 = 0x7d2f_61bb; // DSZTest (Z-test, Z-write OFF)
 
 const RS_MESH: u32 = 0x108c_f1c2; // RSMesh (cull back)
-const RS_MESH_BIAS4: u32 = 0x6d68_41c6; // RSMeshBias4 (cull back + bias)
 const RS_MESH_CN: u32 = 0x9233_31d0; // RSMeshCN (cull none / two-sided)
 
 const SAMPLER_ALBEDO_HASH: u32 = 0xcaa7_9222; // SSAlbedoMap (wrap)
@@ -690,7 +701,7 @@ pub fn encode_stage_with_normals(
 
     let lit_opaque = lit_opaque.context("missing static stage lit opaque MRL template")?;
     let unlit_tmpl = unlit_base.or(unlit_fog_base);
-    write_stage(paths, materials, header_word16.unwrap_or(0), |out, row, i, m| {
+    write_stage(paths, materials.iter(), header_word16.unwrap_or(0), |out, row, i, m| {
         let normal = normals.get(&(i as u32));
         let t = if normal.is_some() {
             ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
@@ -736,15 +747,35 @@ pub fn encode_stage_with_normals(
             "stage MRL template for {} missing CBMaterial (0x6c801214)",
             m.name
         );
-        Ok(())
+        let transparent = m.blend.transparent();
+        Ok(StagePass {
+            depth: if transparent { StageDepth::Test } else { StageDepth::TestWrite },
+            bias: if transparent && !m.two_sided { 4 } else { 0 },
+            alpha_ref: if m.blend == StageBlendMode::Cutout { 128 } else { 0 },
+        })
     })
 }
 
-fn write_stage(
+#[derive(Clone, Copy, Debug)]
+pub enum StageDepth {
+    Default,
+    Test,
+    Write,
+    TestWrite,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StagePass {
+    pub depth: StageDepth,
+    pub bias: u8,
+    pub alpha_ref: u8,
+}
+
+fn write_stage<'a>(
     paths: &[String],
-    materials: &[StageMaterial],
+    materials: impl ExactSizeIterator<Item = &'a StageMaterial>,
     package: u32,
-    mut write_block: impl FnMut(&mut Vec<u8>, usize, usize, &StageMaterial) -> Result<()>,
+    mut write_block: impl FnMut(&mut Vec<u8>, usize, usize, &StageMaterial) -> Result<StagePass>,
 ) -> Result<Vec<u8>> {
     let mat_start = 28 + 76 * paths.len();
     let mut out = b"MRL\0".to_vec();
@@ -771,47 +802,38 @@ fn write_stage(
     }
     out.resize(mat_start + 60 * materials.len(), 0);
 
-    for (i, m) in materials.iter().enumerate() {
+    for (i, m) in materials.enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
-        let is_trans_depth = matches!(m.blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
         let bs = match m.blend {
             StageBlendMode::Opaque | StageBlendMode::Cutout => BS_SOLID,
             StageBlendMode::AlphaBlend => BS_BLEND_ALPHA,
             StageBlendMode::Additive => BS_ADD_ALPHA,
-        };
-        let ds = if is_trans_depth {
-            DS_ZTEST
-        } else {
-            DS_ZTEST_WRITE
-        };
-        let rs = if m.two_sided {
-            RS_MESH_CN
-        } else if is_trans_depth {
-            RS_MESH_BIAS4
-        } else {
-            RS_MESH
+            StageBlendMode::Multiply => shader(0x18d, "BSMul"),
         };
         let pass_word = match m.blend {
             StageBlendMode::Opaque => 0x8c80_0000,
-            StageBlendMode::Cutout => 0x8d90_8000,
-            StageBlendMode::AlphaBlend | StageBlendMode::Additive => {
-                if m.two_sided {
-                    0x8f90_0000
-                } else {
-                    0x8f94_0000
-                }
+            StageBlendMode::Cutout => 0x8d90_0000,
+            StageBlendMode::AlphaBlend | StageBlendMode::Additive | StageBlendMode::Multiply => {
+                0x8f90_0000
             }
         };
-
         let row = mat_start + i * 60;
         out.align(16);
         let pos = out.len();
-        write_block(&mut out, row, i, m)?;
+        let pass = write_block(&mut out, row, i, m)?;
+        let bias = u32::from(pass.bias);
+        let ds = match pass.depth {
+            StageDepth::Default => shader(0x1b8, "DSDefault"),
+            StageDepth::Test => DS_ZTEST,
+            StageDepth::Write => shader(0x1bc, "DSZWrite"),
+            StageDepth::TestWrite => DS_ZTEST_WRITE,
+        };
+        let rs = mesh_raster(m.two_sided, bias)?;
         out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
         out.patch(row + 12, bs);
         out.patch(row + 16, ds);
         out.patch(row + 20, rs);
-        out.patch(row + 28, pass_word);
+        out.patch(row + 28, pass_word | (bias << 16) | (u32::from(pass.alpha_ref) << 8));
 
         out.patch(row + 52, pos.try_into()?);
         if let Some(anim_bytes) = encode_uv_anim_block(m.uv_anim)? {

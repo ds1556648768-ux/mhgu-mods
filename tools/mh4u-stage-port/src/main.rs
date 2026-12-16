@@ -2,14 +2,12 @@
 //! 3 destructibles `k00/k01/k02` + minimap + genuine ambient BGM) into an
 //! independent MHGU 1.4 custom stage (`m60` by default under the MH4U `60..=69` convention).
 
-mod lighting;
-
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use mh4u_resource::{
     arc as arc4,
     model::{ModFile, ModMesh},
-    mrl::{BS_ADD_ALPHA, BS_BLEND_ALPHA, MrlFile},
+    mrl::MrlFile,
     opus,
     sbc::SbcFile,
     sdl as sdl4, tex as tex4,
@@ -17,7 +15,7 @@ use mh4u_resource::{
 use mhgu_resource::{
     arc::{self, Asset, MATERIAL, MODEL, TEXTURE},
     model::{GroupedStageMesh, StageMeshGroup, StageVertex, static_stage_grouped_with_normals},
-    mrl::{StageBlendMode, StageMaterial, StageUvAnim, StageLighting, encode_lit_stage},
+    mrl::encode_lit_stage,
     stage::{
         AREA_INFO, AreaInfo, AreaRecord, GUI_RESOURCE, ITEM_POP_LIST, ITEM_POP_SET, POINT_POS,
         SCENE_DRAW_LIST, SET_ITEM_DATA, STAGE_INFO_SET, SetItemData, WAY_POINT,
@@ -151,7 +149,6 @@ impl StageTexPool {
 fn convert_stage_model(
     src_arc: &[arc4::Asset],
     src_base: &str,
-    force_unlit: bool,
     map_id: u8,
     k_rewrite: Option<(&str, &str)>,
 ) -> Result<Vec<Asset>> {
@@ -160,9 +157,7 @@ fn convert_stage_model(
         None => rewrite_m08_stage_path(src_base, map_id),
     };
     let mut tex_pool = StageTexPool::default();
-    let mut stage_materials: Vec<StageMaterial> = Vec::new();
-    let mut lighting = Vec::new();
-    let mut material_names: Vec<String> = Vec::new();
+    let mut surfaces = Vec::new();
     let mut grouped_meshes: Vec<GroupedStageMesh> = Vec::new();
     let mut transparent_meshes: Vec<GroupedStageMesh> = Vec::new();
 
@@ -174,7 +169,6 @@ fn convert_stage_model(
         .with_context(|| format!("parse MRL {src_base}"))?;
 
     let mut normals = BTreeMap::new();
-    let mut mat_is_transparent = vec![false; mod_file.material_names.len()];
 
     for (mi, orig_name) in mod_file.material_names.iter().enumerate() {
         let m = mrl_file.find_by_name(orig_name)
@@ -187,72 +181,17 @@ fn convert_stage_model(
             let texture = tex_pool.register(src_arc, path, map_id, k_rewrite)?;
             normals.insert(mi as u32, texture);
         }
-        let tex_path_lower = tex_pool.paths[albedo_idx].to_ascii_lowercase();
-        let is_sky_or_cloud = force_unlit
-            || tex_path_lower.contains("sky")
-            || tex_path_lower.contains("kumo")
-            || tex_path_lower.contains("fog")
-            || tex_path_lower.contains("kiri")
-            || tex_path_lower.contains("hosi")
-            || tex_path_lower.contains("para");
-        // A texture can be shared between solid and cutout draws. The
-        // alpha-test bit belongs to the material, not the texture.
-        let blend = match m.blend_state {
-            BS_ADD_ALPHA => StageBlendMode::Additive,
-            BS_BLEND_ALPHA => StageBlendMode::AlphaBlend,
-            _ if m.flags & 0x0100_0000 != 0 => StageBlendMode::Cutout,
-            _ => StageBlendMode::Opaque,
-        };
-        // The opaque storm dome receives light group 4 and distance fog.
-        // Additive wisps above it have no lighting or depth writes.
-        let lit_cloud = m.normal_tex.is_some() && tex_path_lower.contains("kumo");
-        let unlit = (is_sky_or_cloud && !lit_cloud) || blend == StageBlendMode::Additive;
-        let two_sided = is_sky_or_cloud || blend != StageBlendMode::Opaque;
-        let uv_anim = m.uv_scroll
-            .and_then(|scroll| {
-                let du = (scroll.end_uv[0] - scroll.start_uv[0]).round() as i32;
-                let dv = (scroll.start_uv[1] - scroll.end_uv[1]).round() as i32;
-                (scroll.duration > 0 && (du != 0 || dv != 0)).then_some(StageUvAnim::Scroll {
-                    duration: scroll.duration,
-                    delta_u: du,
-                    delta_v: dv,
-                })
-            })
-            .unwrap_or(StageUvAnim::None);
-
-        mat_is_transparent[mi] =
-            matches!(blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
-        let standard = m.standard.with_context(|| format!("missing CBMaterialStd {src_base}/{orig_name}"))?;
-        lighting.push(StageLighting {
-            diffuse: standard.diffuse,
-            // EnvMap is off even on surfaces storing white reflection RGB.
-            reflect: if standard.env_map { standard.reflect } else { [0.; 3] },
-            specular: standard.specular,
-            albedo: standard.albedo,
-            pre_light: standard.pre_light,
-            emission: standard.emission,
-            // GU constant shaders have one RGB multiplier. Emissive layers
-            // supply their own tint, other unlit layers use vertex pre-light.
-            constant: if standard.emission == [0.; 3] { standard.pre_light } else { standard.emission },
-            constant_fog: src_base.ends_with("-sky"),
-        });
-        material_names.push(orig_name.clone());
-        stage_materials.push(StageMaterial {
-            name: orig_name.clone(),
-            albedo: albedo_idx,
-            blend,
-            unlit,
-            two_sided,
-            wrap_uv: true,
-            uv_anim,
-        });
+        let draws = mod_file.meshes.iter().filter(|mesh| usize::from(mesh.material_index) == mi);
+        surfaces.push(m.stage_surface(orig_name, albedo_idx, draws)
+            .with_context(|| format!("convert material {src_base}/{orig_name}"))?);
     }
 
     // A vertex stream cannot mix plain and normal-mapped draws.
     let mut by_key: BTreeMap<(u16, bool, bool), Vec<&ModMesh>> = BTreeMap::new();
     for mesh in &mod_file.meshes {
         let mi = usize::from(mesh.material_index);
-        let trans = mat_is_transparent.get(mi).copied().unwrap_or(false);
+        let surface = surfaces.get(mi).context("missing stage mesh material")?;
+        let trans = surface.material.blend.transparent();
         let gid = mesh.group_id;
         let mapped = normals.contains_key(&(mi as u32));
         by_key.entry((gid, trans, mapped)).or_default().push(mesh);
@@ -321,9 +260,9 @@ fn convert_stage_model(
     // Opaque meshes first, transparent passes after.
     grouped_meshes.extend(transparent_meshes);
 
-    let gu_mrl = encode_lit_stage(&tex_pool.paths, &stage_materials, &lighting, &normals)
+    let gu_mrl = encode_lit_stage(&tex_pool.paths, &surfaces, &normals)
         .with_context(|| format!("encode GU stage MRL {out_model_path}"))?;
-    let gu_mod = static_stage_grouped_with_normals(&grouped_meshes, &material_names, &normals)
+    let gu_mod = static_stage_grouped_with_normals(&grouped_meshes, &mod_file.material_names, &normals)
         .with_context(|| format!("encode GU stage MOD {out_model_path}"))?;
 
     // Dependency order inside GU ARC: TEX -> MRL -> MOD.
@@ -590,12 +529,8 @@ fn main() -> Result<()> {
             &["", "-a00", "-a01", "-sky"]
         };
         for &suffix in props {
-            let unlit = match area_idx {
-                0 => matches!(suffix, "-a03" | "-a04" | "-a05" | "-a06"),
-                _ => !suffix.is_empty(),
-            };
             let model = format!(r"{base}\{tag}{suffix}");
-            for a in convert_stage_model(src, &model, unlit, map_id, None)? {
+            for a in convert_stage_model(src, &model, map_id, None)? {
                 if seen.insert((a.name.clone(), a.kind)) {
                     out_assets.push(a);
                 }
@@ -617,7 +552,8 @@ fn main() -> Result<()> {
         out_assets.push(Asset {
             name: rewrite_m08_stage_path(&path, map_id),
             kind: SCENE_DRAW_LIST,
-            data: lighting::convert(&source.data).with_context(|| format!("convert {path}"))?,
+            data: sdl4::convert_v21_to_v22(&source.data, |s| rewrite_m08_stage_path(s, map_id))
+                .with_context(|| format!("convert {path}"))?,
         });
         // Retarget GU area footstep & ambience sound banks so footsteps on stone/soil/water/rock/ivy play cleanly.
         let sound_arc = native.join(format!("arc/stage/m16d/a{area_idx:02}.arc"));
@@ -678,7 +614,6 @@ fn main() -> Result<()> {
             let k_assets = convert_stage_model(
                 &m08_a01,
                 &src_mod_path,
-                false,
                 map_id,
                 Some((src_k, dst_k)),
             )?;

@@ -152,7 +152,10 @@ def verify_light(light, area):
     assert props["ColorFog", "mExponentDensity"] == ((6., 27.5)[area],)
     fog = ((0.189873, 0.276302, 0.410127), (0.153821, 0.138650, 0.099343))
     assert props["ColorFog", "mColor"][:3] == fog[area]
-    assert props["BloomFilter", "mThrethold"] == (0.5,)
+    assert props["BloomFilter", "mThrethold"] == (0.9,)
+    assert props["BloomFilter", "mBloomColor"][:3] == (
+        (0.8, 0.8, 0.8), (0.903067, 0.871452, 0.696933)
+    )[area]
     for i, (mode, factor) in enumerate(((2, 0.53), (5, 0.55))):
         assert props[f"mCorrector[{i}]", "mType"] == (mode,)
         assert props[f"mCorrector[{i}]", "mFactor"][:3] == (factor,) * 3
@@ -170,6 +173,34 @@ def material_rgb(mrl, index, buffer, offset):
             rgb = struct.unpack_from("<3f", mrl, row[13] + value + offset)
             return tuple(round(c, 6) for c in rgb)
     raise AssertionError(f"missing buffer {buffer:#x} in material {index}")
+
+
+def verify_storm_light(data, count, strings):
+    groups = {}
+    colors = {}
+    for i in range(count):
+        kind, prop, keys, parent, label, _, time, values = struct.unpack_from(
+            "<BBHIII8xII", data, 24 + i * 32
+        )
+        if not keys or struct.unpack_from("<I", data, 24 + parent * 32 + 12)[0] != 0x5982031D:
+            continue
+        field = data[strings + label:].split(b"\0", 1)[0]
+        if field == b"mGroup":
+            assert (kind, prop, keys) == (6, 6, 1)
+            groups[parent], = struct.unpack_from("<I", data, values)
+        elif field == b"mColor":
+            assert (kind, prop, keys) == (8, 20, 18)
+            colors[parent] = time, values
+    assert len(groups) == 1 and set(colors) == set(groups)
+    light, = groups
+    assert groups[light] == 4
+    time, values = colors[light]
+    frames = (0, 55, 63, 74, 155, 175, 252, 270, 472, 493, 726, 734, 745, 826, 846, 923, 941, 1164)
+    assert struct.unpack_from("<18I", data, time) == tuple(
+        f | (0x03000000 if f in (55, 63, 155, 252, 472) else 0) for f in frames
+    )
+    for i, brightness in enumerate((1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1)):
+        assert struct.unpack_from("<4f", data, values + 16 * i) == (brightness,) * 3 + (0.,)
 
 
 def verify_scene_assets(resources):
@@ -190,13 +221,11 @@ def verify_scene_assets(resources):
             strings, = struct.unpack_from("<I", data, 20)
             models = set()
             draw = None
-            flashes = []
+            if area == 1 and slot == 0:
+                verify_storm_light(data, count, strings)
             for i in range(count):
                 off = 24 + 32 * i
                 kind, prop, keys = struct.unpack_from("<BBH", data, off)
-                if area == 1 and slot == 0 and (kind, prop, keys) == (8, 20, 18):
-                    values, = struct.unpack_from("<I", data, off + 28)
-                    flashes.append(struct.unpack_from("<72f", data, values)[::4])
                 if targets == ("sky",):
                     label, = struct.unpack_from("<I", data, off + 8)
                     if data[strings + label:].startswith(b"Draw\0"):
@@ -213,12 +242,14 @@ def verify_scene_assets(resources):
                     model = data[start + 4:].split(b"\0", 1)[0].decode("ascii")
                     assert (model, resource) in entries and (model, 0x2749C8A8) in entries
                     models.add(model)
-            if area == 1 and slot == 0:
-                assert flashes == [(1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1)]
             if targets == ("sky",):
                 assert draw == 1
             assert models == {rf"{base}\{tag}-{target}" for target in targets}, models
             resources[path_hash(name), 0x4C0DB839] = 0x60020000 + area * 5 + slot
+        if area == 0:
+            camp = entries[rf"{base}\{tag}", 0x2749C8A8]()
+            start, = struct.unpack_from("<I", camp, 24)
+            assert struct.unpack_from("<I", camp, start + 22 * 60 + 28)[0] == 0x8D9C6000
         if area == 1:
             terrain = rf"{base}\{tag}"
             rock = "rock01_NM"
@@ -230,6 +261,8 @@ def verify_scene_assets(resources):
                 part = f"{tag}-k{i:02}"
                 expected = {0: rock, 2: rock, 6: "nobo02_NM"} if i == 3 else {0: rock}
                 verify_terrain_normals(props, rf"{base}\{part}\{part}", expected)
+                mrl = props[rf"{base}\{part}\{part}", 0x2749C8A8]()
+                assert material_rgb(mrl, 0, 0x7B2C216D, 176) == ((0.107828, 0., 0.136171)[i - 1],) * 3
             sky = entries[rf"{base}\{tag}-sky", 0x2749C8A8]()
             assert struct.unpack_from("<I", sky, struct.unpack_from("<I", sky, 24)[0])[0] == 0x3C8994E1
             storm = entries[rf"{base}\{tag}-a00", 0x2749C8A8]()
@@ -237,10 +270,25 @@ def verify_scene_assets(resources):
             assert [struct.unpack_from("<I", storm, start + i * 60)[0] for i in range(4)] == [
                 0x23823D1B, 0x23823D1B, 0x5FB0EBE4, 0x23823D1B,
             ]
+            # The storm overlays write depth and cull back faces, unlike
+            # the double-sided lightning sheets in the same light group.
+            for i, raster in ((0, 0x108CF1C2), (1, 0x5342A1CE), (3, 0x5342A1CE)):
+                assert struct.unpack_from("<3I", storm, start + i * 60 + 12) == (
+                    0xD3B1D18E, 0xB81391B9, raster,
+                )
+            bolt = entries[terrain + "-a01", 0x2749C8A8]()
+            offset, = struct.unpack_from("<I", bolt, 24)
+            assert struct.unpack_from("<3I", bolt, offset + 12) == (
+                0xD3B1D18E, 0xB81391B9, 0x923331D0,
+            )
             rock_mrl = entries[terrain, 0x2749C8A8]()
             assert material_rgb(rock_mrl, 1, 0x6C801214, 0) == (0.207878, 0.088363, 0.053804)
             assert material_rgb(rock_mrl, 2, 0x6C801214, 0) == (0.,) * 3
             assert material_rgb(rock_mrl, 2, 0x7B2C216D, 112) == (0.5,) * 3
+            assert material_rgb(rock_mrl, 0, 0x7B2C216D, 176) == (0.181112,) * 3
+            assert material_rgb(rock_mrl, 1, 0x7B2C216D, 176) == (0.122149, 0.064408, 0.064408)
+            assert material_rgb(rock_mrl, 5, 0x7B2C216D, 176) == (0.141076,) * 3
+            assert material_rgb(storm, 2, 0x7B2C216D, 176) == (1.,) * 3
             assert material_rgb(storm, 2, 0x6C801214, 0) == (0.485981,) * 3
             assert material_rgb(storm, 3, 0x7B2C216D, 208) == (0.915888,) * 3
             tex = rf"{base}\{tag}_sky05_BM"

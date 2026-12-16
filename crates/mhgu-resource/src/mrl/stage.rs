@@ -1,7 +1,9 @@
 //! GU stage shader permutations, constructed without a retail MRL.
 use super::*;
 
-pub struct StageLighting {
+pub struct StageSurface {
+    pub material: StageMaterial,
+    pub pass: StagePass,
     pub diffuse: [f32; 4],
     pub reflect: [f32; 3],
     pub albedo: [f32; 4],
@@ -117,25 +119,22 @@ fn commands(m: &StageMaterial, normal: Option<usize>) -> Vec<[u32; 3]> {
 
 pub fn encode_lit_stage(
     paths: &[String],
-    materials: &[StageMaterial],
-    lighting: &[StageLighting],
+    surfaces: &[StageSurface],
     normals: &BTreeMap<u32, usize>,
 ) -> Result<Vec<u8>> {
-    ensure!(
-        !materials.is_empty() && materials.len() == lighting.len(),
-        "invalid stage lighting count"
-    );
+    ensure!(!surfaces.is_empty(), "empty stage material table");
     for (&index, &tex) in normals {
-        let m = materials
+        let surface = surfaces
             .get(index as usize)
             .context("invalid stage normal material")?;
         ensure!(
-            !m.unlit && m.blend == StageBlendMode::Opaque && tex < paths.len(),
+            !surface.material.unlit && tex < paths.len(),
             "invalid stage normal binding"
         );
     }
+    let materials = surfaces.iter().map(|s| &s.material);
     write_stage(paths, materials, APP_SHADER_PACKAGE, |out, row, i, m| {
-        let l = &lighting[i];
+        let l = &surfaces[i];
         ensure!(
             l.diffuse
                 .iter()
@@ -195,6 +194,6 @@ pub fn encode_lit_stage(
         out.floats([l.albedo[3]]);
         out.floats([1.]); // shadow scale
         out.resize(base + 320, 0);
-        Ok(())
+        Ok(l.pass)
     })
 }

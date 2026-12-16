@@ -799,7 +799,7 @@ fn encode_static_stage_grouped(
         );
         let mapped = o.strips.keys().any(|m| normals.contains_key(m));
         ensure!(
-            !mapped || (!o.transparent && o.strips.keys().all(|m| normals.contains_key(m))),
+            !mapped || o.strips.keys().all(|m| normals.contains_key(m)),
             "mixed stage vertex declarations in one batch"
         );
         let stream = u32::try_from(vb.len())?;
@@ -962,7 +962,7 @@ impl StaticDraw {
         mesh_flags: 0xe4c1,
         model_flags: 1,
     };
-    // Retail stage terrain (e.g. m16a00d): unskinned IANonSkinBC with bones=0.
+    // IANonSkinTBNC is used for both opaque terrain and blended draws (m06a07d).
     const STAGE_NORMAL: Self = Self {
         vertex_layout: 0x926f_d032,
         draw: 0x0420_0001,
@@ -1130,6 +1130,24 @@ mod tests {
             strips: BTreeMap::from([(0u32, vec![0, 1, 2])]),
             transparent: false,
         }
+    }
+
+    #[test]
+    fn transparent_stage_normals_keep_their_vertex_layout_and_sort_order() {
+        let names = vec!["mapped".into(), "plain".into()];
+        let normals = BTreeMap::from([(0, 0)]);
+        let mut mesh = tri(0.);
+        mesh.transparent = true;
+        let encode = |mesh: &StageMeshGroup| {
+            encode_static_stage_grouped(&[(0, mesh)], &names, &normals)
+        };
+        let data = encode(&mesh).unwrap();
+        let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        let row = word(48) as usize;
+        assert_eq!(word(row + 20), 0x926f_d032);
+        assert_eq!(word(row + 8), 0x0420_1001);
+        mesh.strips.insert(1, vec![0, 1, 2]);
+        assert!(encode(&mesh).is_err());
     }
 
     #[test]
