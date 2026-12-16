@@ -3,6 +3,10 @@
 //! and character-sidecar persistence for the item box and pouch.
 
 pub mod manifest;
+mod pages;
+pub(crate) use pages::{Extra, valid_extra};
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod expanded;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod facility;
@@ -116,7 +120,7 @@ mod runtime {
         forge::install_hook!(base, bitmap_get);
         forge::install_hook!(base, bitmap_reset);
         super::facility::install(base);
-        super::sort::install(base);
+        super::install_box_hooks(base);
         super::storage::install(base);
     }
 
@@ -445,6 +449,7 @@ mod runtime {
             is_native: is_native_item,
             is_registered: is_registered_item,
         };
+        super::expanded::install(base);
         unsafe {
             mhgu_sdk::item::publish(&SERVICE);
         }
@@ -457,3 +462,15 @@ pub(crate) use runtime::{install, lookup_gmd, registered, scan_romfs};
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) use storage::{during_character_load, finish_character_load};
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) use expanded::start_new as start_new_box;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+fn install_box_hooks(base: u32) {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if !INSTALLED.swap(true, Ordering::Relaxed) {
+        sort::install(base);
+        storage::install_box(base);
+    }
+}

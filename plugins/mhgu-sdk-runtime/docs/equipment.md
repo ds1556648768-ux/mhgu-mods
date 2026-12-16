@@ -61,14 +61,24 @@
 
 ## 物品登记与配方
 
-[物品服务](../src/item/mod.rs)（`ITM1` / `IMS1`）扫描 `app:/nativeNX/table/item/**/*.json`，支持数组或 `{"items": [...]}`，也接受 C ABI 注册。只有登记[有效物品](../../../crates/mhgu-sdk/docs/equipment.md#自定义素材与道具注册)后才安装下列入口。
+[物品服务](../src/item/mod.rs)（`ITM1` / `IMS1`）扫描 `app:/nativeNX/table/item/**/*.json`，支持数组或 `{"items": [...]}`，也接受 C ABI 注册。登记[有效物品](../../../crates/mhgu-sdk/docs/equipment.md#自定义素材与道具注册)后启用自定义物品处理。道具箱的读写与整理入口也可由道具箱配置单独启用，两者只安装一次。
 
 - JSON 省略 `show_window` 时默认为 `false`。需要在战斗道具栏切换的道具显式设为 `true`。该字段不影响随身袋和道具箱的存放。
 - `0x19355C`（`sItemData::init`）及动态登记后追加 `rItemData` 的 56 字节行。`0x19222C` 析构前恢复原缓冲，避免跨分配器释放。
 - 九语言文本复用 `0xB84114`（`0x18583AC`）。`0x1943D4`、`0x194408`、`0x19443C`、`0x194460` 处理扩展编号，避免访问原版位图之外的地址。
 - 保存时，扩展物品的完整编号、格位和数量按角色写入 `custom_items`（道具箱）和 `custom_pouch`（随身袋）。原生槽写空记录，读档时恢复。旧档缺 `custom_pouch` 时使用空列表。
 
-工房配方、按类别选料、生产与强化确认、道具商店的商品栏和结算均可识别已注册的扩展道具。整理含扩展道具的箱子时，按道具排序号排列，每组最多 99 件，沿用 GU 的预览和确认流程。离线验证见 [素材与道具注册回放](../tests/verify_item_registry.py)。
+工房配方、按类别选料、生产与强化确认、道具商店的商品栏和结算均可识别已注册的扩展道具。整理含扩展道具的箱子时，按道具排序号排列，未启用扩容时每组最多 99 件，沿用 GU 的预览和确认流程。离线验证见 [素材与道具注册回放](../tests/verify_item_registry.py)。
+
+### 道具箱存档和分页
+
+[运行时](../src/item/expanded/mod.rs)在初始化时读取 `app:/nativeNX/config/mhgu-sdk.json`。开发包与整合包都包含[默认配置](../config/mhgu-sdk.json)。只有 `expand_item_box` 为 `true` 才启用扩容，缺少文件或配置无效时保留原版容量。无需 Utilities 或自定义道具。虚拟分页的设计参考 [Adam-MHGU-Mods](https://github.com/wxy5592/Adam-MHGU-Mods/tree/HEAD/plugins/extra-items/src/vault)，本实现使用本仓库的角色存档流程，不读取 Adam 的独立库存文件。
+
+- GU 1.4 的 `0x19A55C` 和 `0x19A4EC` 固定写入和读取 2300 格。保存前按逻辑顺序取前 2300 格，每格最多 99 件，自定义道具的基础部分仍由 `custom_items` 处理。超过 99 的差额以及第 2301 格起的全部数量写入 `item_box_extra`，每条是 `[从零开始的逻辑格号, 道具编号, 额外数量]`。没有余量时省略该字段，旧档按空数组读取。角色 JSON 仍由 SDK 在 GU 保存成功后提交。
+- 读档时先确定角色槽，再[恢复库存](../src/item/pages.rs)。优先保留每条记录原来的同种格或空格，再将冲突的记录按编号合堆，剩余数量放入空格。未注册道具和无法放下的余量保留到下次读档。关闭扩容时不消费扩展记录，重新开启时使用当前原版库存。例如 3000 个蜂蜜拆成 99 和 2901，关闭期间用完 99 个并换入秘药，再开启后保留秘药，另外恢复 2901 个蜂蜜。
+- [库存操作](../src/item/expanded/operations.rs)按逻辑库存查询、入箱和扣除。[翻页](../src/item/expanded/ui.rs)只在道具箱光标处理输入时使用逻辑页号，返回 GU 前换成已解锁的物理页号，并保留跨页移动的源格。整理预览与确认分别经过 `0x199AE4` 和 `0x199D6C`。
+
+构建运行时后执行 `python3 plugins/mhgu-sdk-runtime/tests/verify_item_box.py` 和 `python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py`。前者使用内存存档和 GU 原生道具箱读写、翻页、整理入口，绘制调用以替身记录参数。界面位置、分页动画及实机存档空间仍需在游戏中确认。
 
 ## 换装与装备实例
 

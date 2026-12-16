@@ -139,6 +139,8 @@ pub(crate) struct CharacterData {
     #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
     pub custom_items: alloc::vec::Vec<SavedCustomItem>,
     #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
+    pub item_box_extra: alloc::vec::Vec<crate::item::Extra>,
+    #[serde(default, skip_serializing_if = "alloc::vec::Vec::is_empty")]
     pub custom_pouch: alloc::vec::Vec<SavedCustomItem>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub quest_flags: BTreeMap<u32, u8>,
@@ -154,6 +156,7 @@ impl CharacterData {
                     && r[3] <= 9999
             })
             && self.custom_items.iter().all(|item| item.valid(2300))
+            && self.item_box_extra.iter().all(crate::item::valid_extra)
             && self.custom_pouch.iter().all(|item| item.valid(32))
             && self.quest_flags.iter().all(|(&id, &bits)| {
                 mhgu_sdk::quest::is_valid_custom_quest_id(id) && bits != 0 && (bits & !0x7) == 0
@@ -174,6 +177,7 @@ pub(crate) static CHARACTER: mhgu_sdk::sync::Shared<CharacterData> =
         guild_card: GuildCard::EMPTY,
         species_records: BTreeMap::new(),
         custom_items: alloc::vec::Vec::new(),
+        item_box_extra: alloc::vec::Vec::new(),
         custom_pouch: alloc::vec::Vec::new(),
         quest_flags: BTreeMap::new(),
     });
@@ -206,6 +210,46 @@ pub(super) use native::{character_loaded, install, preview_weapon};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_box_extra_is_optional_compact_and_checked() {
+        let mut save = Save {
+            version: VERSION,
+            slot: 0,
+            data: CharacterData::default(),
+        };
+        let old = serde_json::to_vec(&save).unwrap();
+        assert!(
+            !core::str::from_utf8(&old)
+                .unwrap()
+                .contains("item_box_extra")
+        );
+        assert!(
+            Save::decode(&old, 0)
+                .unwrap()
+                .data
+                .item_box_extra
+                .is_empty()
+        );
+        save.data.item_box_extra = vec![[0, 1, 2901], [9999, 5000, 9999]];
+        let bytes = serde_json::to_vec(&save).unwrap();
+        assert!(
+            core::str::from_utf8(&bytes)
+                .unwrap()
+                .contains("[[0,1,2901],[9999,5000,9999]]")
+        );
+        assert_eq!(Save::decode(&bytes, 0).unwrap().data, save.data);
+        for bad in [
+            [10000, 1, 1],
+            [0, 0, 1],
+            [0, 65535, 1],
+            [0, 1, 0],
+            [0, 1, 10000],
+        ] {
+            save.data.item_box_extra = vec![bad];
+            assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());
+        }
+    }
 
     #[test]
     fn versioned_character_data_round_trips_and_checks_identity() {

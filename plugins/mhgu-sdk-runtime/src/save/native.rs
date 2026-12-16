@@ -161,6 +161,8 @@ fn create(slot: u8) {
         error!("mhgu-sdk: failed to save new character data slot={slot}: {reason}");
     }
     use_character(slot, Ok(file), result.is_err());
+    // A new character has no retail box read to seed the expansion.
+    crate::item::start_new_box();
 }
 
 fn begin(slot: u8) {
@@ -217,7 +219,9 @@ unsafe fn update(manager: u32) -> u32 {
     unsafe {
         let mode = read::<u32>(manager, 56);
         let before = read::<u32>(manager, 60);
-        let out = if matches!(mode, 1 | 4 | 5) && before == 14 {
+        // New-slot states 4 and 5 already serialize the initial inventory.
+        // Discard any previous character's page map before that happens.
+        let out = if matches!((mode, before), (1 | 4 | 5, 14) | (0, 0..=6)) {
             crate::item::during_character_load(|| original!(manager))
         } else {
             original!(manager)

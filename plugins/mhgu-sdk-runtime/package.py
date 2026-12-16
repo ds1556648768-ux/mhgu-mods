@@ -14,6 +14,7 @@ def package():
     overlay = ROOT / "dist/mhgu-sdk"
 
     def populate(nx):
+        shutil.copytree(ROOT / "config", nx / "config")
         plugins = nx / "plugins"
         plugins.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "mhgu_sdk_runtime.nro", plugins / "mhgu-sdk.nro")

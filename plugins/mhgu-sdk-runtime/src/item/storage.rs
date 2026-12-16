@@ -6,7 +6,11 @@ use core::{
     slice,
     sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
 };
-use mhgu_sdk::item::is_valid_custom_item_id;
+use mhgu_sdk::{item::is_valid_custom_item_id, sync::Shared};
+
+// With expansion off, GU may have filled every base slot while a custom item
+// definition was absent. Preserve bases that could not be presented this load.
+static UNPLACED_BOX: Shared<Vec<SavedCustomItem>> = Shared::new(Vec::new());
 
 #[derive(Clone, Copy)]
 enum Store {
@@ -59,6 +63,9 @@ impl Store {
                         .binary_search_by_key(&e.slot, |s| s.slot)
                         .is_ok_and(|i| stripped[i].item_id == e.item_id)
             });
+            if matches!(self, Self::Box) {
+                UNPLACED_BOX.with(|items| saved.extend_from_slice(items));
+            }
             saved.extend(stripped.iter().map(|s| SavedCustomItem {
                 count: s.count.min(99),
                 ..*s
@@ -75,6 +82,12 @@ impl Store {
     }
 
     fn restore(self, owner: u32) {
+        if matches!(self, Self::Box) {
+            UNPLACED_BOX.with(Vec::clear);
+            if super::expanded::restore(owner) {
+                return;
+            }
+        }
         let slots = unsafe { slice::from_raw_parts_mut((owner + 26) as *mut [u16; 2], self.len()) };
         CHARACTER.with(|data| {
             for item in self.records(data).iter().filter(|e| registered(e.item_id)) {
@@ -83,7 +96,12 @@ impl Store {
                     Some([0, _]) => index,
                     _ => match slots.iter().position(|s| s[0] == 0) {
                         Some(index) => index,
-                        None => continue,
+                        None => {
+                            if matches!(self, Self::Box) {
+                                UNPLACED_BOX.with(|items| items.push(*item));
+                            }
+                            continue;
+                        }
                     },
                 };
                 slots[target] = [item.item_id, item.count];
@@ -108,6 +126,8 @@ static PENDING_BOX: AtomicU32 = AtomicU32::new(0);
 static PENDING_POUCH: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn during_character_load(f: impl FnOnce() -> u32) -> u32 {
+    UNPLACED_BOX.with(Vec::clear);
+    super::expanded::clear();
     let previous = SELECTING.swap(true, Relaxed);
     let result = f();
     SELECTING.store(previous, Relaxed);
@@ -125,7 +145,12 @@ pub(crate) fn finish_character_load() {
 
 #[forge::hook(offset = 0x19a55c)]
 unsafe fn box_save(owner: u32, stream: u32) -> u32 {
-    unsafe { Store::Box.save(owner, || original!(owner, stream)) }
+    let projected = crate::item::expanded::project(owner);
+    let result = unsafe { Store::Box.save(owner, || original!(owner, stream)) };
+    if projected {
+        crate::item::expanded::resume(owner);
+    }
+    result
 }
 #[forge::hook(offset = 0x19a4ec)]
 unsafe fn box_load(owner: u32, stream: u32) -> u32 {
@@ -144,9 +169,12 @@ unsafe fn pouch_load(owner: u32, stream: u32) -> u32 {
     result
 }
 
-pub(super) fn install(base: u32) {
+pub(super) fn install_box(base: u32) {
     forge::install_hook!(base, box_save);
     forge::install_hook!(base, box_load);
+}
+
+pub(super) fn install(base: u32) {
     forge::install_hook!(base, pouch_save);
     forge::install_hook!(base, pouch_load);
 }

@@ -17,6 +17,16 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |
 | [物种、任务与地图](docs/monsters.md) | [怪物服务迁移](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)、独立物种、地形校正、EMC、世界攻击、任务清单与地图 |
 
+## 道具箱扩展
+
+标准包默认开启，直接使用原来的道具箱。每页 100 格，每格最多 9999 件，超过后另开一格。保留已解锁页数，随着末尾格子被使用自动增加页面，最多 100 页。手动留空的位置会保留，确认整理才会合堆。选中格显示实际数量，右侧同种道具总数超过 9999 时显示红色 9999。随身袋和商店单次购买上限不变。
+
+要关闭，在 SDK 目录的 [`romfs/nativeNX/config/mhgu-sdk.json`](config/mhgu-sdk.json) 中将 `expand_item_box` 改为 `false`，重启游戏。改回 `true` 并重启即可恢复。这个设置对所有角色生效，与伤害数字开关无关。不要同时启用其他道具箱扩展。
+
+首次使用会保留现有库存。关闭后只能使用原版容量内的部分，其余数量仍在该角色的 `mhgu-sdk-<槽>.json` 中。重新开启时优先放回原格，原格被其他道具占用时先找同种道具，再找空格。满箱放不下的余量会保留，腾出空间并保存后，下一次读档再尝试恢复。备份和恢复时请将原版存档和角色 JSON 一起处理。旧 SDK 不认识这个字段，回退版本后保存可能丢失扩展数量。
+
+实现与验收见[道具箱存档和分页](docs/equipment.md#道具箱存档和分页)与[道具箱回放](tests/verify_item_box.py)。
+
 ## 构建与使用
 
 从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。

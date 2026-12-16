@@ -12,7 +12,7 @@ from monster_effect_routes import effect_routes
 from package_release import (
     ACCEL_AXE, DALAMADUR, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
-    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_CONFIG, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
     VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
@@ -212,7 +212,8 @@ def verify_payloads(
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
+    assert (sdk / "romfs/nativeNX" / SDK_CONFIG).read_bytes() == (SDK_NRO.parents[1] / SDK_CONFIG).read_bytes()
+    expected_files = 15 + 4 * (int(include_magnet_spike) + int(include_tonfa))
     native = Path("romfs/nativeNX")
     if include_utilities:
         nro = native / "plugins/mhgu-utilities.nro"

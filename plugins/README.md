@@ -4,6 +4,8 @@
 
 ## 实用工具
 
+[道具箱扩展](mhgu-sdk-runtime/README.md#道具箱扩展)内置于 SDK，随标准包默认开启。可独立关闭，不依赖实用插件。
+
 [MHGU 实用插件](mhgu-utilities/README.md)提供任务内伤害数字，默认只显示本人的命中。可在 Forge 菜单调整大小和队友显示，并支持外部 Mod 通过 `mhgu::DamageNumbersV1`（[Rust 客户端库](../crates/mhgu-utilities-api/README.md) 或 C ABI）为自定义 `DamageSource` 登记专用配色、缩放、会心角标开关与自动生成的 Forge UI 勾选框。配合新版 SDK 使用，可单独安装或启用整合包内的 `5-mhgu-utilities`。
 
 ## 武器
