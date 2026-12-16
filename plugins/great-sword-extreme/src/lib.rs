@@ -12,8 +12,6 @@ mod combat;
 #[cfg(target_arch = "arm")]
 mod fx;
 #[cfg(target_arch = "arm")]
-mod guard_body;
-#[cfg(target_arch = "arm")]
 mod program;
 #[cfg(target_arch = "arm")]
 mod sound;
@@ -72,8 +70,7 @@ mod entry {
         if let Err(err) = registry.register(
             &EXTREME,
             c"极之型大剑",
-            c"精准防御成功不耗耐力与锋利度，\r\n\
-              可短暂阻挡地面怪物的正面位移。\r\n\
+            c"精准防御成功不耗耐力与锋利度。\r\n\
               挡住怪物攻击三次可发动辉烈剑。\r\n\
               不动可抵抗硬直，兽魂附身强化下一击。\r\n\
               详见猎人笔记的武器操作指南。",
@@ -97,7 +94,6 @@ mod entry {
                 EXTREME.id
             );
         }
-        super::guard_body::install();
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gs", c"arc\\frontier\\gs");
         motion::install();
         if !unsafe {

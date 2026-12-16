@@ -3,7 +3,6 @@
 use crate::{
     combat,
     fx::{self, ChargeEffect},
-    guard_body::Hold,
     motion, program, sound,
 };
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -175,10 +174,10 @@ fn charge_animation_rate(cap: u8) -> f32 {
     if cap == 3 { 0.5 } else { 1. }
 }
 
-pub(super) unsafe fn read<T: Copy>(p: u32, n: u32) -> T {
+unsafe fn read<T: Copy>(p: u32, n: u32) -> T {
     unsafe { ((p + n) as *const T).read_unaligned() }
 }
-pub(super) unsafe fn write<T>(p: u32, n: u32, x: T) {
+unsafe fn write<T>(p: u32, n: u32, x: T) {
     unsafe { ((p + n) as *mut T).write_unaligned(x) }
 }
 macro_rules! native {
@@ -217,16 +216,10 @@ pub(super) unsafe fn local(p: u32) -> bool {
     }
 }
 mod peer;
-pub(super) use peer::PLAYBACK;
-pub(super) use peer::{
-    edit_guard_hold as edit_peer_guard_hold, guarding_slot as guarding_peer_slot, model_charge,
-    peer_action,
-};
+pub(super) use peer::{PLAYBACK, model_charge, peer_action};
 
 struct Battle {
     peer_slot: usize,
-    peer_guard: peer::GuardBody,
-    guard_hold: Option<Hold>,
     guard_protection: Option<GuardSuccessProtection>,
     audio: Clock,
     motion_fx: MotionClock,
@@ -295,8 +288,6 @@ impl Battle {
     fn fresh(p: u32, equip: u32) -> Self {
         Self {
             peer_slot: 0,
-            peer_guard: peer::GuardBody::Off,
-            guard_hold: None,
             guard_protection: None,
             audio: Default::default(),
             motion_fx: Default::default(),
@@ -333,8 +324,6 @@ impl Battle {
         // latch. Do not clear it here after a guard/damage state has taken over.
         self.charge_effect = None;
         self.radiance_contact = None;
-        self.peer_guard = peer::GuardBody::Off;
-        self.guard_hold = None;
         self.guard_protection = None;
         // Peer playback can end between local settlement and the next local tick.
         if self.peer_slot == 0 {
@@ -439,11 +428,7 @@ impl Battle {
             self.charge_effect = None;
             self.radiance_contact = None;
             self.cursor = cursor;
-            self.guard_hold = None;
             self.guard_protection = None;
-            if !is_guard_success(state) {
-                self.peer_guard = peer::GuardBody::Off;
-            }
             self.jump_finisher = None;
             self.hit = false;
             self.deflected = false;
@@ -511,15 +496,6 @@ impl Battle {
                                 Some(GuardSuccessProtection::set(read::<f32>(p, 28), remaining));
                         } else {
                             movement::grant_evade_invulnerability(p, remaining);
-                        }
-                        if let peer::GuardBody::Pending(area) = self.peer_guard {
-                            self.peer_guard = peer::GuardBody::Active { area, remaining };
-                        }
-                        if self.peer_slot == 0
-                            && is_guard_success(self.cursor.state)
-                            && remaining > 0.
-                        {
-                            crate::guard_body::arm_impact(p);
                         }
                     }
                     12 if self.peer_slot == 0 => movement::stamina(p, -150., false),
@@ -1198,14 +1174,6 @@ impl Battle {
 // outer call borrows the controller; contact callbacks publish through atomics.
 static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
 
-pub(super) fn edit_local_guard_hold(actor: u32, edit: impl FnOnce(&mut Option<Hold>)) {
-    BATTLE.try_with(|slot| {
-        if let Some(battle) = slot.as_mut().filter(|b| b.owner == actor) {
-            edit(&mut battle.guard_hold);
-        }
-    });
-}
-
 pub(super) fn radiance_origin(owner: u32, shapes: u32) -> Option<[f32; 3]> {
     if let Some(origin) = unsafe { peer::radiance_origin(owner, shapes) } {
         return Some(origin);
@@ -1348,14 +1316,4 @@ pub(super) unsafe extern "C" fn guard_policy(
 
 fn is_guard_success(state: u8) -> bool {
     matches!(state, MONSTER_GUARD_SUCCESS | OTHER_GUARD_SUCCESS)
-}
-
-unsafe fn guard_success_action(p: u32) -> bool {
-    let (group, slot) = unsafe { action::current(p) };
-    action::custom_id(group, slot).is_some_and(is_guard_success)
-}
-
-pub(super) unsafe fn guard_body_active(p: u32) -> bool {
-    // These states are entered only after consuming a confirmed precise block.
-    unsafe { guard_success_action(p) && read::<f32>(p, 11072) > 0. }
 }

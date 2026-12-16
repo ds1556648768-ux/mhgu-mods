@@ -24,7 +24,7 @@
 | Y | 持刀冲刺时使用冲刺收刀动作，站定、行走或刹停时普通收刀。极之型停用勇气槽和勇气纳刀。 |
 | GU 原生狩技指令 | 可在装备箱配置三个狩技。狩技槽由 GU 充能和显示，持刀冲刺或刹停时可发动，攻击中按各招式的窗口发动。 |
 
-精准防御成功后，在现有的短暂无敌窗口内可以挡住地面怪物的正面推进。首次正面顶住时猎人身前会闪光，随后持续挡住怪物朝猎人的推进。怪物可从侧面绕开或向后脱开，擦边仍可滑过。接反击或无敌到期时解除阻挡，怪物的攻击判定仍照常运行。每次精防成功都能触发，包括连续挡住不同的命中判定。联机时，负责怪物位移的玩家也会处理更新到本版的队友的精防。该玩家即使装备其他武器，也需要安装大剑插件。
+精准防御成功后，猎人会短暂无敌，怪物仍按原有轨迹移动。联机时，每名猎人对命中自己的攻击分别判定精防和反击。
 
 终结纵斩在出招时读取摇杆方向，最多修正 45°。摇杆回中时沿猎人当前朝向出刀。地面连段在对应收招片段第 68 帧起可点按 X 预输入，第 80 帧起执行。跳劈在落地前约 0.2 秒内可预输入，也可以落地后提前按 X，等落地片段第 54 帧执行。
 
@@ -34,12 +34,13 @@
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除蓄力和防御判定，保留已积累的防御次数。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。
 
-按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。在仓库根目录执行。
+按[构建说明](../../docs/build.md#本地输入和构建)准备环境并构建运行时。联机回放还需要[极之型双剑](../dual-blades-extreme/README.md)的构建产物。在仓库根目录执行。
 
 ```sh
 python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/great-sword-extreme/tests/verify_assets.py
 python3 plugins/great-sword-extreme/tests/verify_style.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_gs_db_multiplayer.py
 python3 plugins/great-sword-extreme/tests/verify_native_fx.py
 python3 plugins/great-sword-extreme/tests/verify_native_material.py
 ```

@@ -11,8 +11,7 @@ from verify_style import CHANGE_ACTION, COMMAND_BIND, DISPATCH, INIT_HUNTER
 
 MANUAL_HINT = "详见猎人笔记的武器操作指南。"
 GREAT_SWORD_DETAILS = (
-    "精准防御成功不耗耐力与锋利度，\r\n"
-    "可短暂阻挡地面怪物的正面位移。\r\n"
+    "精准防御成功不耗耐力与锋利度。\r\n"
     "挡住怪物攻击三次可发动辉烈剑。\r\n"
     "不动可抵抗硬直，兽魂附身强化下一击。\r\n"
     + MANUAL_HINT

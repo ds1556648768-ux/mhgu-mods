@@ -115,14 +115,6 @@ pub(super) unsafe fn radiance(p: u32, position: [f32; 3], yaw: u16) {
     unsafe { route(p, SHOCKWAVE_ROUTE, Attachment::World(position, yaw)) }
 }
 
-pub(super) unsafe fn guard_body_impact(p: u32) {
-    // The existing guard spark is spawned farther forward at the body barrier.
-    unsafe {
-        let (position, yaw) = hunter::world_offset(p, [0., 55., 95.]);
-        route(p, GUARD_SPARK_ROUTE, Attachment::World(position, yaw));
-    }
-}
-
 pub(super) unsafe fn motion_events(
     clock: &mut MotionClock,
     p: u32,
