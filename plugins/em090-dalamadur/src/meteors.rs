@@ -288,7 +288,7 @@ fn spawn_one_meteor(
     } else {
         (-90.0, port::HDE_SHELL_METEOR_HEAVY)
     };
-    let pos = [x, start_y.min(floor_y + 3600.0), z];
+    let pos = [x, start_y, z];
     let contact = ctx.spawn_world_attack(&WorldAttack {
         row,
         yaw: 0,

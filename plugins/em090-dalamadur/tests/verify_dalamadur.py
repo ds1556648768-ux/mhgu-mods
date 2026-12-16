@@ -1068,49 +1068,44 @@ def main():
     g.cpu.mem_write(body_actor + 29672, struct.pack("<H", 127))
     g.cpu.mem_write(tail_actor + 29672, struct.pack("<H", 1))
     g.cpu.mem_write(body_actor + 1206, bytes([0]))
-    impact_tick_seen = False
-    for _tick in range(30):
-        sweeps_before = len(meteor_sweeps)
-        cancels_before = len(meteor_cancels)
-        g.run(0xADB3C, body_actor)
-        new_sweeps = meteor_sweeps[sweeps_before:]
-        new_cancels = meteor_cancels[cancels_before:]
-        if any(pos[1] == 0.0 for _, pos in new_sweeps):
-            assert [r for r, _ in emitted if r in (fx_route("003"), fx_route("005"))] == [
-                fx_route("003"), fx_route("005")]
-            # On the EXACT landing tick: swept to floor_y == 0.0 AND NOT cancelled yet!
-            assert len(new_cancels) == 0, "Finding #11 regression: meteor cancelled on same tick as landing sweep!"
-            impact_tick_seen = True
-            # On the NEXT tick: MUST cancel!
-            cancels_next_before = len(meteor_cancels)
-            g.run(0xADB3C, body_actor)
-            assert len(meteor_cancels) > cancels_next_before, "Finding #11: meteor did not cancel on tick after impact!"
-            break
-    assert impact_tick_seen, "Finding #11: meteor never reached landing sweep during test"
-    meteor_units = [u for r, u in emitted if r == fx_route("003")]
-    assert len(meteor_units) == 1
-    start, angles = initial[meteor_units[0]]
-    assert start[1] > 0 and angles == (90., 0., 0.)
-    impact = next(u for r, u in emitted if r == fx_route("005"))
-    assert initial[impact][0] == (start[0], 0., start[2])
-    assert moved and moved[-1][0] in stopped, (emitted, moved, stopped)
-    assert (fx_route("003"), moved[-1][0]) in emitted
-    assert all(pos in [p for _, p in meteor_sweeps] for _, pos in moved)
-    # Leave before the impact burst finishes. The next rock falls and
-    # lands off-screen with live swept contacts, without any camp particles.
-    display_area(0)
-    before = len(emitted)
-    previous = len(meteor_sweeps)
-    g.cpu.mem_write(body_actor + 29672, struct.pack("<H", 0))
+    # Four frames per update. The next rock spawns before the first lands.
+    def heights(contact):
+        return [pos[1] for cid, pos in meteor_sweeps if cid == contact]
+
     for _ in range(35):
         g.run(0xADB3C, body_actor)
-        if len(meteor_sweeps) > previous and meteor_sweeps[-1][1][1] == 0:
+        if any(pos[1] == 0 for _, pos in meteor_sweeps):
             break
-    assert impact in stopped and len(emitted) == before
-    hidden_ys = [pos[1] for _, pos in meteor_sweeps[previous:]]
-    assert hidden_ys and hidden_ys[0] > 0 and hidden_ys[-1] == 0, hidden_ys
-    second = meteor_sweeps[previous][1]
+    first = meteor_sweeps[0][0]
+    assert heights(first) == list(range(9000 - 360, -1, -360)), heights(first)
+    assert first not in meteor_cancels
+    assert [r for r, _ in emitted if r in (fx_route("003"), fx_route("005"))] == [
+        fx_route("003"), fx_route("003"), fx_route("005")]
+    rock, next_rock = [u for r, u in emitted if r == fx_route("003")]
+    start, angles = initial[rock]
+    assert start[1] == 8640 and angles == (90., 0., 0.)
+    impact = next(u for r, u in emitted if r == fx_route("005"))
+    assert initial[impact][0] == (start[0], 0., start[2])
+    assert rock in stopped and next_rock not in stopped
+    assert any(u == rock for u, _ in moved)
+    assert all(pos in [p for _, p in meteor_sweeps] for _, pos in moved)
+    second_id, second = next(item for item in meteor_sweeps if item[0] != first)
+    assert initial[next_rock][0] == second
     assert (second[0] - start[0], second[2] - start[2]) == (170., -100.), (start, second)
+
+    # Leave before the second impact. Its contact continues off-screen.
+    display_area(0)
+    before = len(emitted)
+    g.cpu.mem_write(body_actor + 29672, struct.pack("<H", 0))
+    g.run(0xADB3C, body_actor)
+    assert first in meteor_cancels and second_id not in meteor_cancels
+    assert impact in stopped and next_rock in stopped
+    for _ in range(30):
+        g.run(0xADB3C, body_actor)
+        if heights(second_id)[-1] == 0:
+            break
+    assert len(emitted) == before
+    assert heights(second_id) == [*range(10000 - 360, 0, -360), 0], heights(second_id)
     display_area(1)
     g.run(0xADB3C, body_actor)
     assert not any(r == fx_route("005") for r, _ in emitted[before:])
@@ -1755,6 +1750,8 @@ def main():
                 next_rock = next(u for r, u in emitted[before:] if r == fx_route("003"))
                 assert 0 < initial[next_rock][0][1] < initial[first_rock][0][1]
                 advance_timer_ticks(actor, 52)
+                assert next_rock not in stopped
+                advance_timer_ticks(actor, 60)
                 assert next_rock in stopped
                 assert any(r == fx_route("005") for r, _ in emitted[before:])
                 g.put(0x188CA48, 0)
