@@ -11,7 +11,7 @@
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
-| `MH4U_DAT` | 仅[蛇王龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
+| `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
 | `MHGU_ROMFS` | 指向 GU 1.4 原版 RomFS 根，下一层为 `nativeNX/` |
 | 本地 ELF | `mhfz/eboot.bin.elf` 和 `mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `mhfz/out/` 和 `mhgu/out/` |
@@ -47,6 +47,7 @@ python3 plugins/accel-axe/package.py
 python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
+python3 plugins/em057_01-stygian-zinogre/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 ```
 
@@ -94,14 +95,16 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/em111-voljang/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
   python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
+  python3 plugins/em057_01-stygian-zinogre/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
          --include-howling-zinogre --include-supremacy-doragyurosu --include-voljang \
-         --include-mh4u-maps --include-dalamadur --include-utilities
+         --include-mh4u-maps --include-stygian-zinogre --include-dalamadur --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
   python3 plugins/mh4u-maps/tests/verify_m60.py
+  python3 plugins/em057_01-stygian-zinogre/tests/verify_stygian.py "$MHGU_ROMFS" --dat "$MH4U_DAT" --family
   python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
   python3 tools/package_release.py "$@" --7z
   python3 tools/tests/verify_packed_release.py "$@"
@@ -116,7 +119,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
 | `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |
-| `6-mh4u-monsters` | 用 `--include-dalamadur` 加入[蛇王龙](../plugins/em090-dalamadur/README.md)双实体资源、BGM、素材、报酬与任务 |
+| `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙](../plugins/em090-dalamadur/README.md)双实体资源、BGM、素材、报酬与任务 |
 | `7-mh4u-maps` | 用 `--include-mh4u-maps`（别名 `--include-speartip-crag`）加入[千剑山](../plugins/mh4u-maps/README.md)地图包。未启用时蛇王龙任务因 `required_map: 60` 自动保持锁定 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。

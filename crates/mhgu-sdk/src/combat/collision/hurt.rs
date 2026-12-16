@@ -84,6 +84,12 @@ impl MonsterSpawn {
 
 pub use crate::scene::QuestRank;
 
+pub(crate) fn drop_material(actor: Object<'_>, position: [f32; 3]) -> bool {
+    let drop: unsafe extern "C" fn(u32, &[f32; 3], u32, u32) -> u32 =
+        unsafe { core::mem::transmute(entry(0xac0ec)) };
+    unsafe { drop(actor.addr(), &position, 100, 0) != 0 }
+}
+
 /// A living monster in the local hunter's area during this collision pass.
 pub struct Monster<'a> {
     actor: Object<'a>,
@@ -121,9 +127,7 @@ impl Monster<'_> {
     /// Ask GU to place this monster's ordinary shiny in the current area.
     /// AC0EC uses the quest's rHagi row, monster quota, floor and native pickup pool.
     pub fn drop_material(&self, position: [f32; 3]) -> bool {
-        let drop: unsafe extern "C" fn(u32, &[f32; 3], u32, u32) -> u32 =
-            unsafe { core::mem::transmute(entry(0xac0ec)) };
-        unsafe { drop(self.actor.addr(), &position, 100, 0) != 0 }
+        drop_material(self.actor, position)
     }
 
     /// Initial stagger threshold for this part at the current quest scaling,

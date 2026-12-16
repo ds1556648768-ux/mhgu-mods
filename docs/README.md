@@ -19,7 +19,7 @@
 | GU 公共入口 | [Rust SDK](../crates/mhgu-sdk/README.md) · [Forge 运行时](../plugins/mhgu-sdk-runtime/README.md) | [扩展清单与回调示例](../plugins/mhgu-sdk-runtime/examples/README.md) |
 | 边境动作、判定、表现 | [边境共用库](../crates/mhfz-sdk/README.md) · [资源库](../tools/mhfz-resource/README.md) · [武器转换器](../tools/mhfz-weapon-port/README.md) | [武器时钟、命令与表现](reference/weapon-runtime.md) |
 | 探险武器、动作和特效 | [mhxr-sdk](../crates/mhxr-sdk/README.md) · [资源库](../tools/mhxr-resource/README.md) · [武器转换器](../tools/mhxr-weapon-port/README.md) | [爆速斧](../plugins/accel-axe/README.md) |
-| MH4U 怪物与场地 | [资源库](../tools/mh4u-resource/README.md) · [怪物转换器](../tools/mh4u-monster-port/README.md) · [场地转换器](../tools/mh4u-stage-port/README.md) | [蛇王龙](../plugins/em090-dalamadur/README.md) · [千剑山地图](../plugins/mh4u-maps/README.md) |
+| MH4U 怪物与场地 | [资源库](../tools/mh4u-resource/README.md) · [怪物转换器](../tools/mh4u-monster-port/README.md) · [场地转换器](../tools/mh4u-stage-port/README.md) | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md) · [蛇王龙](../plugins/em090-dalamadur/README.md) · [千剑山地图](../plugins/mh4u-maps/README.md) |
 | 升级已有资源转换流程 | [工具路径、库依赖与怪物清单迁移](porting/resource-migration.md) |
 | 怪物资源 | [公共配置与多实体](../tools/monster-port/README.md) · [边境转换入口](../tools/mhfz-monster-port/README.md) · [模型与动作](../tools/mhfz-monster-port/docs/model.md) | [战斗与选招](../tools/mhfz-monster-port/docs/behavior.md) · [音效和特效](../tools/mhfz-monster-port/docs/presentation.md) · [剥取与报酬](../tools/mhfz-monster-port/docs/rewards.md) |
 | 怪物脚本 | [MHF-Z 指令对照](reference/mhfz-monster-opcode-catalog.md) · [GU EMC 指令](reference/emc-opcode-catalog.md) | [EM 脚本与往返验证](../crates/mhgu-monster-dsl/README.md) |

@@ -19,6 +19,7 @@ const ACTION_GROUP: Field<u8> = Field::at(29664);
 const ACTION_SLOT: Field<u8> = Field::at(29665);
 const PREV_GROUP: Field<u8> = Field::at(29666);
 const PREV_SLOT: Field<u8> = Field::at(29667);
+const ACTION_SEED: Field<u16> = Field::at(29672);
 const OWNED: Field<u8> = Field::at(29728);
 const BASE_KIND: Field<u8> = Field::at(46580);
 const SUB_KIND: Field<u8> = Field::at(46581);
@@ -302,6 +303,16 @@ impl<'a> MonsterContext<'a> {
             unsafe { core::mem::transmute(entry(0x9d458)) };
         unsafe { report(self.actor.addr(), u32::from(slot), 0) };
         self.part_break_reward_reported(slot)
+    }
+
+    /// Request a regular GU material pickup using the active quest's rHagi
+    /// row. GU owns the actor quota, floor projection and pickup pool.
+    pub fn drop_material(&self, position: [f32; 3]) -> bool {
+        self.locally_owned()
+            && position.into_iter().all(f32::is_finite)
+            && self.actor.get::<u32>(Field::at(30184)) != 0
+            && (0..5).all(|i| self.actor.get::<u32>(Field::at(30260 + 4 * i)) != 0)
+            && crate::combat::collision::hurt::drop_material(self.actor, position)
     }
 
     pub fn tail_detached(&self) -> bool {
@@ -692,6 +703,12 @@ impl<'a> MonsterContext<'a> {
 
     pub fn current_action(&self) -> ActionId {
         ActionId::new(self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT))
+    }
+
+    /// GU 76154 stores the accepted action's random word here and copies it
+    /// into the native action message. Reading it does not advance the scene RNG.
+    pub fn action_seed(&self) -> u16 {
+        self.actor.get(ACTION_SEED)
     }
 
     /// Current sample on the active GU animation track.

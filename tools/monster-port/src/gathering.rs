@@ -41,6 +41,7 @@ pub struct Gathering {
     materials: BTreeSet<u16>,
     body: Option<Point>,
     tail: Option<Point>,
+    shiny: Option<Point>,
 }
 
 // Materials are published verbatim by the packager. Only IDs are needed here.
@@ -86,6 +87,10 @@ impl Gathering {
             return Ok(None);
         };
         ensure!(
+            gathering.shiny_count() <= i8::MAX as u8,
+            "shiny count exceeds GU's signed quota"
+        );
+        ensure!(
             gathering.has_tail() || gathering.has_body(),
             "no carve points for {role}"
         );
@@ -103,6 +108,10 @@ impl Gathering {
         Ok(Some(gathering))
     }
 
+    pub fn shiny_count(&self) -> u8 {
+        self.shiny.as_ref().map_or(0, |p| p.count.get())
+    }
+
     pub(crate) fn body_count(&self) -> Option<u8> {
         self.body.as_ref().map(|p| p.count.get())
     }
@@ -116,7 +125,8 @@ impl Gathering {
         data[..4].copy_from_slice(&0x14120103u32.to_le_bytes());
         let mut rows = 0;
         // ABA9C uses PSB byte 8 for the tail and byte 5 for the corpse.
-        for (header, point) in [(8, &self.tail), (5, &self.body)] {
+        // AC0EC uses byte 14 for ordinary shiny pickups.
+        for (header, point) in [(8, &self.tail), (5, &self.body), (14, &self.shiny)] {
             let Some(point) = point else { continue };
             let drops = point.drops(bank);
             ensure!(
@@ -158,6 +168,21 @@ impl Gathering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shiny_uses_a_separate_ranked_psb_row() {
+        let gathering: Gathering = serde_json::from_value(serde_json::json!({
+            "body":{"count":3,"items":[{"item":11,"quantity":1,"weight":100}]},
+            "shiny":{"count":2,"items":[{"item":12,"quantity":1,"weight":100}],
+                     "high":[{"item":13,"quantity":1,"weight":100}]}
+        }))
+        .unwrap();
+        assert_eq!(gathering.shiny_count(), 2);
+        for (bank, item) in [(2, 13), (4, 12)] {
+            let psb = gathering.psb(bank).unwrap();
+            assert_eq!((psb[5], psb[8], psb[14]), (0, 255, 2));
+            assert_eq!(&psb[34..42], &[100, 1, item, 0, 255, 255, 0, 0]);
+        }
+    }
     #[test]
     fn drops_do_not_select_geometry() {
         for field in ["joint", "radius", "object"] {

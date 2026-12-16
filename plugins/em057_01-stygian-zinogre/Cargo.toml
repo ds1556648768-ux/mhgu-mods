@@ -1,0 +1,14 @@
+[package]
+name = "em057_01-stygian-zinogre"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+mhgu-sdk = { path = "../../crates/mhgu-sdk" }
+mhgu-forge = "1.5.0"
+libm = "0.2"

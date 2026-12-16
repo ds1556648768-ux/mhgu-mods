@@ -2,18 +2,23 @@
 
 import argparse
 import json
-import re
 import os
-from pathlib import Path
+import re
 import subprocess
+from pathlib import Path
 
 from frontier_package import REPO, build_forge, stage_overlay
-from frontier_quest import build_slay_quests, emit, members, reward_table
+from frontier_quest import (
+    OBJECTIVES,
+    ArenaQuest,
+    build_arena_quests,
+    emit,
+    members,
+    reward_table,
+)
 from monster_port import actors, reward_manifest
 
 # Compact MH4U ID reservations (see docs/content-ids.md).
-MH4U_SPECIES_BASE_MIN = 90
-MH4U_SPECIES_BASE_MAX = 99
 MH4U_MAP_MIN = 60
 MH4U_MAP_MAX = 69
 MH4U_ICON_BASE = 14000
@@ -65,7 +70,7 @@ def quest_data(config, species, icon, map_id, ids):
             entry["unlock"]["kind"] != "mirror"
             or entry["required_species"] != species
             or entry["icons"] != [icon]
-            or entry.get("required_map", map_id) != map_id
+            or entry.get("required_map") != (map_id if map_id >= MH4U_MAP_MIN else None)
         ):
             raise ValueError(f"quest {target} does not match the packaged encounter")
         source = entry["unlock"]["quest_id"]
@@ -73,14 +78,30 @@ def quest_data(config, species, icon, map_id, ids):
             raise ValueError(f"unsupported quest template {source} for {target}")
         default_inc, default_hp = DIFFICULTY[source]
         hp_rank = entry.pop("hp_rank", default_hp)
+        if type(hp_rank) is not int or not 0 <= hp_rank <= 255:
+            raise ValueError(f"invalid hp_rank for {target}")
+        if "stat_ranks" in entry and "stat_increase" in entry:
+            raise ValueError(f"conflicting stat_ranks and stat_increase for {target}")
         increase = entry.pop("stat_increase", default_inc)
+        objective = entry.pop("objective", "slay")
+        if not isinstance(objective, str) or objective not in OBJECTIVES:
+            raise ValueError(f"invalid quest objective {objective!r}")
+        ranks = None
+        if "stat_ranks" in entry:
+            ranks = entry.pop("stat_ranks")
+            if not isinstance(ranks, list) or len(ranks) != 2 or any(
+                type(v) is not int or not 0 <= v <= 255 for v in ranks
+            ):
+                raise ValueError(f"invalid attack and defense ranks for {target}")
+            ranks = tuple(ranks)
+            increase = None
         q_titles = entry.pop("titles", None)
         main = (
             reward_table(entry.pop("main_rewards"), ids)
             if "main_rewards" in entry
             else shared
         )
-        quests.append((source, target, increase, hp_rank, main, q_titles))
+        quests.append(ArenaQuest(source, target, increase, hp_rank, main, q_titles, objective, ranks))
         manifest.append(entry)
     return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
@@ -106,8 +127,8 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
     if not args.dat:
         parser.error("supply --dat or MH4U_DAT")
 
-    if not MH4U_MAP_MIN <= map_id <= MH4U_MAP_MAX:
-        raise ValueError(f"map_id {map_id} outside MH4U range {MH4U_MAP_MIN}..={MH4U_MAP_MAX}")
+    if not (1 <= map_id <= 27 or MH4U_MAP_MIN <= map_id <= MH4U_MAP_MAX):
+        raise ValueError(f"expected a native GU or MH4U map, got {map_id}")
 
     profile = root / "port.toml"
     roster = actors(profile)
@@ -115,12 +136,10 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
     tag, species = primary.tag, primary.species
     targets = [actor.species for actor in roster]
     required_species = targets if len(targets) > 1 else species
-    for actor in roster:
-        if not MH4U_SPECIES_BASE_MIN <= actor.profile["target"] <= MH4U_SPECIES_BASE_MAX:
-            raise ValueError(f"{actor.tag} outside MH4U range")
+    # mh4u-monster-port checks the compact ID range and GU subspecies against RomFS.
     icon_code = source_icon(primary.profile["source"])
     plugin = root.name.replace("-", "_")
-    name = plugin.split("_", 1)[1]
+    name = root.name.split("-", 1)[1].replace("-", "_")
     romfs, dat = args.romfs.resolve(), args.dat.resolve()
     env = dict(os.environ)
     env.pop("RUSTUP_TOOLCHAIN", None)
@@ -148,7 +167,7 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
             map_id,
             ids,
         )
-        build_slay_quests(
+        build_arena_quests(
             romfs / "nativeNX",
             native,
             quests,

@@ -1,5 +1,5 @@
 //! Dependency resolution and MEF/LMT to GU particle routes.
-use super::{EffectRoute, appearance::mrl_albedo};
+use super::{Extensions, appearance::mrl_albedo};
 use crate::source::ResolvedAssets;
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
@@ -144,10 +144,14 @@ pub(super) fn convert_effects(
     core_common: &[ArcAsset],
     core_quest: &[ArcAsset],
     proof: &[u8; 160],
-    effect_routes: &[EffectRoute],
+    ext: &Extensions,
     tag_name: &str,
 ) -> Result<ConvertedEffects> {
     let pools = [em_arc, core_common, core_quest];
+    let surface_mask = |flags| match ext.effect_surface {
+        Some(surface) => effect::surface_mask(flags, surface),
+        None => Ok(u32::from_le_bytes(proof[76..80].try_into().unwrap())),
+    };
     let ns = format!(r"effect\mh4u_{tag_name}");
 
     // Parse all MEF defs and LMT group-2 effect spans.
@@ -305,6 +309,7 @@ pub(super) fn convert_effects(
             rotation: [0.0; 3],
             scale: [1.0; 3],
             generator_mask: u32::MAX,
+            surface_mask: surface_mask(0)?,
         });
     }
     let pel_path = format!(r"{ns}\particles");
@@ -324,6 +329,7 @@ pub(super) fn convert_effects(
         let mut entry = pel_entries[base].clone();
         entry.index = u16::try_from(pel_entries.len())?;
         entry.generator_mask = def.generator_mask();
+        entry.surface_mask = surface_mask(def.flags)?;
         if def.flags & 0x200 != 0 {
             entry.scale = def.scale;
             entry.rotation = def.rotation;
@@ -331,7 +337,7 @@ pub(super) fn convert_effects(
         mef_routes.insert(def.key, entry.index);
         pel_entries.push(entry);
     }
-    for spec in effect_routes {
+    for spec in ext.effect_routes {
         let name = spec.name;
         ensure!(
             !name.is_empty()

@@ -1,11 +1,14 @@
-"""Build GU slay quest overlays from the verified GU Sanctuary template."""
+"""Build GU single-arena encounters from the verified Sanctuary templates."""
 
 import struct
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 BOSS_SET = 0x2553701D
+SUPPLY = 0x54539AEE
 EX_QUEST = 41016
+OBJECTIVES = {"hunt": (0, 1), "slay": (1, 1), "capture": (2, 2)}
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
 
 
@@ -114,7 +117,18 @@ def reward_table(rows, material_ids):
     return data
 
 
-def build_slay_quests(
+class ArenaQuest(NamedTuple):
+    source: int
+    target: int
+    stat_increase: int | None
+    hp_rank: int
+    main_rewards: bytes
+    titles: dict | None = None
+    objective: str = "slay"
+    stat_ranks: tuple[int, int] | None = None
+
+
+def build_arena_quests(
     native,
     dest,
     quests,
@@ -152,14 +166,22 @@ def build_slay_quests(
     }
     extensions = {EXT: ".ext", LINK: ".qdl", MESSAGE: ".gmd"}
     empty = reward_table([], set())
+    kit = None
+    capture_failure = {}
+    if any(quest.objective == "capture" for quest in quests):
+        # The HR Sanctuary quest has no capture supplies. Copy GU 10706's
+        # three capture slots and localized failure text, keeping m16 supplies.
+        for name, kind, _, _, unpack in members((native / quest_file(10706)).read_bytes()):
+            if kind == MESSAGE:
+                capture_failure[name.split("\\")[0]] = quest_messages(unpack())[1][5]
+            elif kind == SUPPLY:
+                kit = unpack()[8 + 27 * 4:8 + 30 * 4]
+                if kit != struct.pack("<6H", 1721, 1, 73, 3, 131, 4):
+                    raise ValueError("unexpected capture supplies in GU 10706")
 
-    for qrow in quests:
-        if len(qrow) == 6:
-            source, target, increase, hp_rank, main_rewards, q_titles = qrow
-        else:
-            source, target, increase, hp_rank, main_rewards = qrow
-            q_titles = None
-        active_titles = q_titles or titles
+    def build(quest: ArenaQuest):
+        source, target = quest.source, quest.target
+        active_titles = quest.titles or titles
         old, new = f"{source:07d}", f"{target:07d}"
         if (native / quest_file(target)).exists():
             raise ValueError(f"quest ID {target} already occupied")
@@ -194,7 +216,7 @@ def build_slay_quests(
             if leaf in overrides:
                 seen.add(leaf)
                 if leaf in rewards:
-                    data = main_rewards if leaf == reward_names[0] else empty
+                    data = quest.main_rewards if leaf == reward_names[0] else empty
                 else:
                     raw_set = bytearray(unpack())
                     if spawn is not None:
@@ -212,7 +234,12 @@ def build_slay_quests(
                 return None
             name = name.replace(old, new)
             data = bytearray(unpack())
-            if kind == EXT:
+            if kind == SUPPLY and quest.objective == "capture":
+                # Only the first 32 slots are the initial supply box.
+                if kit is None or len(data) != 168 or any(data[8 + 16 * 4:8 + 19 * 4]):
+                    raise ValueError(f"unexpected supply layout in GU {source}")
+                data[8 + 16 * 4:8 + 19 * 4] = kit
+            elif kind == EXT:
                 if (
                     struct.unpack_from("<fI", data) != (203.0, 1)
                     or data[20] != 16
@@ -223,18 +250,20 @@ def build_slay_quests(
                     raise ValueError(f"unexpected Shagaru template {source}")
                 struct.pack_into("<I", data, 12, target)
                 data[20] = map_id
+                data[16], data[31] = OBJECTIVES[quest.objective]
                 for field in (32, 100):
                     struct.pack_into("<H", data, field, species)
                 if data[214:219] != bytes((61, 0, 0, 0, 0)):
                     raise ValueError(f"unexpected Shagaru quest icons {source}")
                 data[214] = 0  # Extended icon code is declared in the quest manifest.
                 data[40:46] = ex[40:46]  # no optional Shagaru break or mount objective
-                data[105:108] = (
-                    ex[105:108]
-                    if increase is None
-                    else bytes(value + increase for value in data[105:108])
-                )
-                data[105] = hp_rank
+                data[105] = quest.hp_rank
+                if quest.stat_ranks is not None:
+                    data[106:108] = bytes(quest.stat_ranks)
+                elif quest.stat_increase is None:
+                    data[106:108] = ex[106:108]
+                else:
+                    data[106:108] = bytes(value + quest.stat_increase for value in data[106:108])
                 if fixed_size_percent is not None:
                     # GU 684B4 replaces the base percentage whenever a size table
                     # is selected. Clear that selector before copying the boss row.
@@ -279,6 +308,8 @@ def build_slay_quests(
                 fields[1] = client
                 fields[2] = description
                 fields[4] = target_text
+                if quest.objective == "capture":
+                    fields[5] = capture_failure[lang]
                 fields[6] = no_sub[lang]
                 new_label = f"questData_{new}".encode("ascii")
                 payload = "\0".join(fields).encode()
@@ -294,3 +325,6 @@ def build_slay_quests(
         emit(dest, quest_file(target), archive(original, encounter))
         if seen != set(overrides):
             raise ValueError(f"incomplete quest template {source}")
+
+    for quest in quests:
+        build(quest)

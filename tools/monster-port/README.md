@@ -47,6 +47,8 @@ target = 91
 
 `gathering.json` 属于主实体，`gathering.<角色名>.json` 属于对应附属实体。每份清单都可以包含尸体 `body` 和断尾 `tail`，二者分别提供 `count`、`items` 及可选 `low`、`high`、`g`。角色名和剥取点是两个独立概念。例如[蛇王龙后半身](../../plugins/em090-dalamadur/gathering.tail.json)本身同时有尸体和断尾剥取。
 
+MH4U 插件可另填 `shiny`，使用相同的分阶掉落格式。`count` 是每只怪物的地面掉落上限（1–127），写入 GU 的 DTB。PSB 第 14 字节指向普通掉落行。由内容插件在对应动作中通过 `MonsterContext::drop_material` 请求，例见[狱狼龙采集清单](../../plugins/em057_01-stygian-zinogre/gathering.json)。
+
 [掉落清单解析和 PSB 写入器](src/gathering.rs)核对物品登记、权重、数量和槽位容量。系列转换器或插件提供 `CarveGeometry`。一个实体的几何点位与掉落必须对应。GU `5575C` 读取 DTP 的点位，`70D20` 读取五个 PSB，`ABA9C` 用第 5、8 字节分别索引本体与断尾。掉落清单不接受 `joint`、`radius` 或 `object`。
 
 ## 验证

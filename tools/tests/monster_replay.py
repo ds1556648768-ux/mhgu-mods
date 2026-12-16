@@ -1,5 +1,6 @@
 """Shared GU monster ARC and first-update checks for the packaged species."""
 
+import math
 import struct
 import zlib
 
@@ -105,3 +106,136 @@ def verify_spawn(game, actor, arc, tag, native, limits, *, stage_native=None):
     game.run(0x5B78C, roster, actor)
     game.put(0x18977A0, manager)
     _verify_initial_threat(game, actor, limits)
+
+
+def bind_atan2(g):
+    from unicorn import arm_const as arm
+
+    def atan2(*_):
+        values = (g.cpu.reg_read(reg) for reg in (arm.UC_ARM_REG_S0, arm.UC_ARM_REG_S1))
+        y, x = (struct.unpack("<f", struct.pack("<I", value))[0] for value in values)
+        g.cpu.reg_write(arm.UC_ARM_REG_S0, int.from_bytes(struct.pack("<f", math.atan2(y, x)), "little"))
+    g.stub(0x13EFD70, atan2)
+
+
+def load_defense(g, actor, arc, tag, species, *, tune_folder="data"):
+    # Decode and bind both parameter resources before GU reads scale or HP.
+    tune_path = rf"enemy\{tune_folder}\{tag}_dttune"
+    data = member(arc, tune_path)
+    heap, methods, allocate = g.alloc(4), g.alloc(64), g.alloc(4)
+    g.put(heap, methods)
+    g.put(methods + 28, allocate)
+    g.stub(allocate, lambda _, n, *args: g.alloc(n))
+
+    def replace(pc, fn):
+        if pc in g.traps:
+            g.cpu.hook_del(g.traps.pop(pc))
+        g.stub(pc, fn)
+
+    # Preserve the allocator used by the rest of the species tests.
+    old_heap = g.run(0x7AA47C, 0)
+    replace(0x7AA47C, lambda *_: heap)
+    reads = []
+
+    def stream(buf, src, *_):
+        g.put(buf + 8, src)
+        g.put(buf + 12, 0)
+        return buf
+
+    def read(buf, out, n, *_):
+        at = g.get(buf + 12)
+        assert at + n <= len(data)
+        g.cpu.mem_write(out, bytes(g.cpu.mem_read(g.get(buf + 8) + at, n)))
+        g.put(buf + 12, at + n)
+        reads.append(n)
+        return n
+
+    replace(0x8260D4, stream)
+    replace(0x826130, lambda *_: 0)  # No backing file to close on the memory stream.
+    replace(0x82710C, read)
+    replace(
+        0x13EFE30,
+        lambda dst, src, n, *_: (
+            g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))) or dst
+        ),
+    )
+    tune, blob = g.alloc(296), g.alloc(len(data))
+    g.cpu.mem_write(blob, data)
+    assert g.run(0x57740, tune, blob) == 1 and sum(reads) == len(data)
+    base_path = rf"enemy\dt_base\{tag}_dtbase"
+    data = member(arc, base_path)
+    base, blob = g.alloc(208), g.alloc(len(data))
+    g.put(base, 0x1732FEC)
+    g.cpu.mem_write(blob, data)
+    reads.clear()
+    for pc in (0x7AF37C, 0x7AF3A0):
+        replace(pc, lambda size, *_: g.alloc(max(1, size)))
+    assert g.run(0x538BC, base, blob) == 1 and sum(reads) == len(data)
+    for pc in (0x7AF37C, 0x7AF3A0):
+        g.cpu.hook_del(g.traps.pop(pc))
+    replace(0x7AA47C, lambda *_: old_heap)
+
+    cache, methods, lookup = g.alloc(4), g.alloc(60), g.alloc(4)
+    g.put(0x2126A64, cache)
+    g.put(cache, methods)
+    g.put(methods + 56, lookup)
+    resident = {
+        (zlib.crc32(base_path.encode()) ^ 0xFFFFFFFF, 0x59D9C3DA): base,
+        (zlib.crc32(tune_path.encode()) ^ 0xFFFFFFFF, 0x48E8AC29): tune,
+    }
+    g.stub(lookup, lambda _, __, h, k: resident.get((h, k), 0))
+    replace(0x887648, lambda *_: 0)
+    replace(0x887660, lambda *_: 0)
+    loader = actor + 30284
+    g.cpu.mem_write(loader + 4, struct.pack("<H", species))
+    g.put(loader + 8, actor)
+    g.put(loader + 148, 0x70A1C)
+    assert g.run(0x4BD24, loader) == 1
+    for pc in (0x887648, 0x887660):
+        g.cpu.hook_del(g.traps.pop(pc))
+    assert (g.get(actor + 30184), g.get(actor + 30188)) == (base, tune)
+    return base, tune
+
+
+def decode_boss(g, payload, number, *, map_id, species, native, position=None):
+    """Run GU quest deserialization and the main monster spawn reader."""
+    def buffered(stream, source, *_):
+        g.put(stream, 0x1787AD8)
+        g.put(stream + 8, source)
+        g.put(stream + 12, 0)
+        g.put(stream + 16, len(payload))
+        return stream
+
+    g.stub(0x8260D4, buffered)
+    g.stub(0x826130, lambda *_: 0)
+    g.stub(0x370778, g.alloc)
+    g.stub(0x13EFD7C, lambda p, n, *_: g.cpu.mem_write(p, bytes(n)))
+
+    def message_ref(stream, *_):
+        g.put(stream + 12, g.get(stream + 12) + 20)
+        return 0
+
+    g.stub(0x2321E8, message_ref)
+    data = g.alloc(len(payload))
+    res = g.alloc(128)
+    g.cpu.mem_write(data, payload)
+    assert g.run(0x39B658, res, data) == 1
+    desc = g.run(0x39B848, res, 0)
+    assert g.get(desc + 8) == number
+    assert g.cpu.mem_read(desc + 16, 1)[0] == map_id
+    g.put(QUEST + 164, desc)
+    assert g.run(0x499A0, 1) == payload[48] == {3: 1, 7: 2, 14: 4}[payload[18]]
+    spawn = g.alloc(128)
+    tag = f"em{species & 255:03}_{species >> 8:02}"
+    placement = member(native / f"loc/arc/quest/q{number:07d}.arc",
+                       rf"quest\boss\setEmMain\b_m{map_id:02}{tag}")
+    assert struct.unpack_from("<fI", placement) == (1.0, 1)
+    g.cpu.mem_write(spawn + 4, placement[8:])
+    g.put(QUEST + 5084, spawn)
+    g.run(0x3AADCC, QUEST)
+    assert g.half(QUEST + 4900) == species
+    assert g.cpu.mem_read(QUEST + 4905, 1)[0] == 1
+    if position is not None:
+        assert struct.unpack("<3f", g.cpu.mem_read(QUEST + 4912, 12)) == position
+    assert g.half(QUEST + 4928) == 0
+    return g.half(QUEST + 4900)

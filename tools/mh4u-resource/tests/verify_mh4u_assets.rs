@@ -12,6 +12,33 @@ fn mh4u_root() -> PathBuf {
 }
 
 #[test]
+fn separates_mef_layers_from_surface_selection() {
+    for (surface, expected) in [3, 5, 9, 17, 33, 65].into_iter().enumerate() {
+        assert_eq!(effect::surface_mask(0, surface as u8).unwrap(), expected);
+        assert_eq!(
+            effect::surface_mask(0x1000 << surface, 0).unwrap(),
+            expected
+        );
+    }
+    assert_eq!(effect::surface_mask(0x3000, 4).unwrap(), 3);
+    assert_eq!(effect::surface_mask(0xe000, 0).unwrap(), 17);
+    assert!(effect::surface_mask(0, 6).is_err());
+
+    let entry = effect::PelEntry {
+        efl_path: "ground".into(),
+        index: 0,
+        offset: [0.; 3],
+        rotation: [0.; 3],
+        scale: [1.; 3],
+        generator_mask: 1,
+        surface_mask: effect::surface_mask(0x226, 0).unwrap(),
+    };
+    let pel = effect::encode_gu_pel(&[entry], &[0xff; 160]).unwrap();
+    let start = 16 + 1 + "ground".len() + 1;
+    assert_eq!(&pel[start + 72..start + 80], &[1, 0, 0, 0, 3, 0, 0, 0]);
+}
+
+#[test]
 fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     let mut raw = vec![0; 0xc0];
     raw[..4].copy_from_slice(b"emd\0");
@@ -26,7 +53,7 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     raw.extend((14..=26).flat_map(|n| (n as f32).to_le_bytes()));
     raw.extend([8, 7, 0, 0]);
     let emd = etd::EmdFile::parse(&raw).unwrap();
-    let dtb = emd.encode_gu_dtb();
+    let dtb = emd.encode_gu_dtb(0);
     assert_eq!(&dtb[25..27], &[8, 3]);
     assert_eq!(&dtb[54..106], &raw[0xf4..0x128]);
     assert_eq!(&dtb[106..158], &raw[0xf4..0x128]);
@@ -34,9 +61,13 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     assert_eq!(&dtb[158..210], &raw[0xc0..0xf4]);
     assert_eq!(&dtb[210..212], &1800i16.to_le_bytes());
 
+    let with_shiny = emd.encode_gu_dtb(3);
+    assert_eq!(with_shiny[20], 1);
+    assert_eq!(with_shiny[54], 3);
+    assert_eq!(&with_shiny[55..], &dtb[54..]);
     raw[0x10] = 9;
     let special = etd::EmdFile::parse(&raw).unwrap();
-    assert_eq!(special.encode_gu_dtb()[25], 11);
+    assert_eq!(special.encode_gu_dtb(0)[25], 11);
     raw[0xc0..0xc4].copy_from_slice(&f32::NAN.to_le_bytes());
     assert!(etd::EmdFile::parse(&raw).is_err());
     raw[0xc0..0xc4].fill(0);
@@ -47,6 +78,21 @@ fn converts_actor_push_sphere_without_moving_recognition_into_it() {
     assert!(etd::EmdFile::parse(&raw).is_err());
     raw[0x54..0x58].fill(0);
     assert!(etd::EmdFile::parse(&raw).is_err());
+}
+
+#[test]
+fn resolves_a_subspecies_battle_track_by_its_shared_wave() {
+    let path = mh4u_root().join("sound/bgm/battle/bgm_bat.stq");
+    if !path.is_file() {
+        return;
+    }
+    let mut raw = fs::read(path).unwrap();
+    assert_eq!(sound::battle_wave(&raw, 21).unwrap(), "bgm_em048");
+    assert!(sound::battle_wave(&raw, 500).is_err());
+    assert!(sound::battle_wave(&raw[..960], 21).is_err());
+    let index = 960 + 21 * 100 + 92;
+    raw[index..index + 4].copy_from_slice(&26u32.to_le_bytes());
+    assert!(sound::battle_wave(&raw, 21).is_err());
 }
 
 #[test]

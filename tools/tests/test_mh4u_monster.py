@@ -57,24 +57,48 @@ target=91
                     profile.write_text(text)
                     actors(profile)
 
+    def test_gu_subspecies_native_map_and_quest_overrides(self):
+        row = {
+            "quest_id": 14000005, "required_species": 313, "icons": [14049],
+            "unlock": {"kind": "mirror", "quest_id": 10701},
+        }
+
+        def read(**fields):
+            config = {"main_rewards": [], "quests": [dict(row, **fields)]}
+            return m4.quest_data(config, 313, 14049, 16, set())
+
+        quests, manifest = read(hp_rank=44, stat_ranks=[68, 56], objective="capture")
+        self.assertEqual(json.loads(manifest), [row])
+        self.assertEqual(quests[0].objective, "capture")
+        self.assertEqual(quests[0].stat_ranks, (68, 56))
+        self.assertEqual(quests[0].hp_rank, 44)
+        self.assertEqual(read()[0][0].objective, "slay")
+        for fields in (
+            {"required_species": 57}, {"required_map": 16}, {"icons": [10146]},
+            {"objective": "defeat"}, {"stat_ranks": [1]}, {"stat_ranks": [False, 2]},
+            {"stat_ranks": [256, 1]}, {"stat_ranks": [2, 3], "stat_increase": 5}, {"hp_rank": -1},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                read(**fields)
+
     def test_arena_template_all_five_slots_and_overflow(self):
         import os
         import struct
         from tempfile import TemporaryDirectory
         from monster_port import Actor
-        from frontier_quest import BOSS_SET, EXT, LINK, build_slay_quests, members, reward_table
+        from frontier_quest import ArenaQuest, BOSS_SET, EXT, LINK, build_arena_quests, members, reward_table
 
         repo = Path(__file__).resolve().parents[2]
         native = Path(os.getenv("MHGU_ROMFS", repo / "game_resources/mhgu")) / "nativeNX"
         if not native.is_dir():
             self.skipTest("requires GU romfs")
         additional = [Actor(f"role{i}", i, f"em{i:03}_00", {}) for i in range(91, 96)]
-        quests = [(10701, 14000099, 5, 47, reward_table([], set()))]
+        quests = [ArenaQuest(10701, 14000099, 5, 47, reward_table([], set()))]
         titles = {lang: ("Example", "Slay") for lang in ("eng", "fre", "ita", "ger", "spa", "chS", "chT")}
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
             def build(count, **options):
-                build_slay_quests(native, out, quests, 90, "em090_00", 60, (10, 20, 30),
+                build_arena_quests(native, out, quests, 90, "em090_00", 60, (10, 20, 30),
                                   titles, additional=additional[:count], **options)
 
             build(4)

@@ -1,7 +1,7 @@
 //! MH4U 3DS `MOD\0` v0xE6 parser (static stage/prop/effect models and skinned monster models).
 use crate::{cstr_at, f32_le, u16_le, u32_le};
 use anyhow::{Context, Result, bail, ensure};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 pub const DECL_STATIC_PNU: u32 = 0x8291_7009; // 24B: pos(3f), norm(4i8), uv(2f)
 pub const DECL_STATIC_PNUC: u32 = 0x59dc_400b; // 28B: + rgba(4u8)
@@ -28,6 +28,8 @@ pub struct BoneRecord {
 pub struct ModVertex {
     pub position: Vec3,
     pub normal: Vec3,
+    /// Signed tangent XYZ and bitangent handedness. Zero for layouts without it.
+    pub tangent: Vec4,
     /// GU sampling coordinates. Only model UVs change origin, never UI atlas texels.
     pub uv: Vec2,
     pub color: [u8; 4],
@@ -221,6 +223,13 @@ impl ModFile {
                 let ny = (data[voff + 13] as i8) as f32 / 127.0;
                 let nz = (data[voff + 14] as i8) as f32 / 127.0;
                 let normal = Vec3::new(nx, ny, nz).normalize_or_zero();
+                let tangent = if matches!(decl, DECL_SKINNED_TANGENT | DECL_STATIC_TANGENT) {
+                    ensure!(stride >= 32, "short tangent vertex");
+                    let bytes: [u8; 4] = data[voff + 28..voff + 32].try_into()?;
+                    Vec4::from_array(bytes.map(|b| f32::from(b as i8) / 127.))
+                } else {
+                    Vec4::ZERO
+                };
                 // Matched MH4U m03a00 and GU m13a00 vertices retain U and use 1 - V,
                 // including tiled coordinates outside [0, 1].
                 let uv = Vec2::new(f32_le(data, voff + 16)?, 1.0 - f32_le(data, voff + 20)?);
@@ -232,6 +241,7 @@ impl ModFile {
                         vertices.push(ModVertex {
                             position: raw_pos,
                             normal,
+                            tangent,
                             uv,
                             color: [0x7f, 0x7f, 0x7f, 0xff],
                             bones: [0; 4],
@@ -248,6 +258,7 @@ impl ModFile {
                         vertices.push(ModVertex {
                             position: raw_pos,
                             normal,
+                            tangent,
                             uv,
                             color,
                             bones: [0; 4],
@@ -291,9 +302,15 @@ impl ModFile {
                         vertices.push(ModVertex {
                             position,
                             normal,
+                            tangent,
                             uv,
                             color: if decl == DECL_SKINNED_COLOR {
                                 data[voff + 28..voff + 32].try_into()?
+                            } else if decl == DECL_SKINNED_TANGENT {
+                                // The tangent occupies +28. Vertex opacity is
+                                // the fourth signed-normalized byte of NORMAL.
+                                let a = (data[voff + 15] as i8).max(0) as u16;
+                                [0x7f, 0x7f, 0x7f, ((a * 255 + 63) / 127) as u8]
                             } else {
                                 [0x7f, 0x7f, 0x7f, 0xff]
                             },

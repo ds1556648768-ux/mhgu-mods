@@ -97,6 +97,8 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 
 ### 联机动作与物种状态
 
+动作被接受后，可用 `MonsterContext::action_seed()` 读取 GU `76154` 保存的 16 位动作随机值（`actor + 29672`）。GU 发送动作时将它写入 `actor + 29678`，接收端沿用同步值。读取不会推进场景随机序列。需要按当前招式分支时，在 `on_action_tick` 读取，动作请求时可能仍是上一招的值。
+
 `CommonLarge` 与 `CommonLargeNoTerrain` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
 
 需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
@@ -142,6 +144,8 @@ GU 接受动作后在 `76154` 将 `status+417` 置零，包括连续两次进入
 物种可通过 `MonsterEntity::directions` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 
 ### 动态碰撞面与动态采集点
+
+`MonsterContext::drop_material(position)` 由主控在 DTB 和五张 rHagi 表就绪后请求普通掉落物。与碰撞回调中的 `Monster::drop_material` 共用 GU `AC0EC`，由原生入口决定地形、拾取池和剩余次数。返回 `false` 表示本次没有生成拾取点。
 
 - **动态 `rCollision` 碰撞面**（[dynamic_collision.rs](../src/monster/world/dynamic_collision.rs)）：`CollisionResource` + `DynamicCollisionHandle` 封装 GU `sCollision`（`0x21270E0`：`0xC47F68` / `0xC47DC8` / `0xC47DEC` / `0xC473C0` / `0xC482A0`），支持为巨型怪物按区域注册可攀爬/可站立的动态地面或墙体 `SBC\xff` 并逐帧提交 4×4 骨骼矩阵。句柄记录管理器、槽位、拥有者、资源与区域。用 `is_live_in(area)` 检查是否仍可复用。先调用 `set_enabled(true)` 再提交矩阵，`set_matrix` 仅在 GU 成功入队时返回真。提交失败时应禁用旧碰撞面。内容插件须在 `MonsterDefinition::on_destroy` 回调及死亡时主动调用 `unregister`。
 - **动态采集 / 采矿点**（[gather.rs](../src/gather.rs)）：`GatherNodeHandle` + `GatherNodeSpec` + `GatherDropRow` 封装 GU `sItemGather`（`0x1889EC0`：`0x31B6E0` / `0x3191A0` / `0x319358` / `0x319554` / `0x31ABAC` / `0x31B16C` / `0x31AAF4`），校验游戏线程、区域槽范围（`< 13`）、节点池指针及掉落表终止符 `GatherDropRow::END`。`spawn_attached` 借用活体 `&MonsterContext` 接入 GU 模式 1（跟随逻辑骨原点，不带局部偏移）；需要带骨骼局部偏移的节点可使用 `spawn` 配合 `Character::joint_transform` 与 `set_position` 逐帧更新。

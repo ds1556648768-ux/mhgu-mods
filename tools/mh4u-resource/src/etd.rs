@@ -644,7 +644,7 @@ impl EmdFile {
     }
 
     /// GU 538BC reads the actor push sphere between the wall and recognition rows.
-    pub fn encode_gu_dtb(&self) -> Vec<u8> {
+    pub fn encode_gu_dtb(&self, shiny_count: u8) -> Vec<u8> {
         let mut data = b"DTB\0".to_vec();
         data.extend(0x1502_2601u32.to_le_bytes());
         let mut sections = [0u8; 13];
@@ -652,6 +652,7 @@ impl EmdFile {
         sections[9] = 2; // 2 wall rows (set 103 reads row 1)
         sections[10] = 1; // 712E8 must return a row even before the first action tick.
         sections[11] = 1; // 1 recognition row
+        sections[12] = u8::from(shiny_count != 0);
         data.extend(sections);
         data.extend(self.scale.to_le_bytes());
         // MH4U BBE244 and GU 17CBF0 skip pairs when both have the special priority.
@@ -662,6 +663,11 @@ impl EmdFile {
         data.extend([priority, self.area_priority, 0, 0]);
         data.extend(0x02u32.to_le_bytes()); // enable part stagger thresholds
         data.extend([0u8; 21]);
+        // 538BC reads this optional byte before the wall spheres. GU 71340
+        // exposes the quota only when the matching PSB rows were supplied.
+        if shiny_count != 0 {
+            data.push(shiny_count);
+        }
         data.extend(self.wall_sphere);
         data.extend(self.wall_sphere);
         data.extend(self.push_sphere);

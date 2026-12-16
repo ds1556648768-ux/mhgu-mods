@@ -1,6 +1,6 @@
-//! MH4U `SNDB v11` -> GU `SBKR v4`, `SREQ v8` -> GU `SRQR v5`, and `MSS 0x20120123` -> GU `MSS 0x20131015`.
+//! MH4U STRQ battle tracks, `SNDB v11` -> GU `SBKR v4`, `SREQ v8` -> GU `SRQR v5`, and `MSS 0x20120123` -> GU `MSS 0x20131015`.
 use crate::{u16_le, u32_le};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 pub const MH4U_SNDB_KIND: u32 = 0x14b5_c8e6;
 pub const MH4U_SREQ_KIND: u32 = 0x2618_de3f;
@@ -205,7 +205,10 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
         frame_offs.push(t_off + special_rel);
 
         for f_abs in frame_offs {
-            ensure!(f_abs + 4 <= data.len(), "truncated MSS frame at 0x{f_abs:x}");
+            ensure!(
+                f_abs + 4 <= data.len(),
+                "truncated MSS frame at 0x{f_abs:x}"
+            );
             let cmd_count = usize::from(u16_le(data, f_abs + 2)?);
             ensure!(
                 f_abs + 4 + cmd_count * 4 <= data.len(),
@@ -214,14 +217,17 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
             for c in 0..cmd_count {
                 let c_rel = u32_le(data, f_abs + 4 + c * 4)? as usize;
                 let c_abs = f_abs + c_rel;
-                ensure!(c_abs + 4 <= data.len(), "truncated MSS command at 0x{c_abs:x}");
+                ensure!(
+                    c_abs + 4 <= data.len(),
+                    "truncated MSS command at 0x{c_abs:x}"
+                );
                 // Standard monster sound command: opcode 0x63, class 1, 22 bytes total.
                 if out[c_abs] == 0x63 && out[c_abs + 1] == 1 {
                     ensure!(c_abs + 22 <= out.len(), "truncated MSS 0x63 command");
                     let req = u16_le(&out, c_abs + 16)?;
-                    let shifted = req
-                        .checked_add(cue_offset)
-                        .ok_or_else(|| anyhow::anyhow!("MSS request {req} + {cue_offset} overflow"))?;
+                    let shifted = req.checked_add(cue_offset).ok_or_else(|| {
+                        anyhow::anyhow!("MSS request {req} + {cue_offset} overflow")
+                    })?;
                     out[c_abs + 16..c_abs + 18].copy_from_slice(&shifted.to_le_bytes());
                     rewritten_cmds += 1;
                 }
@@ -230,4 +236,44 @@ pub fn mss_to_gu_mss(data: &[u8], cue_offset: u16) -> Result<Vec<u8>> {
     }
     ensure!(rewritten_cmds > 0, "no 0x63 sound commands found in MSS");
     Ok(out)
+}
+
+/// Resolve one named battle wave in MH4U's STRQ v34 bank. Track IDs
+/// are not wave indices, and a subspecies can share its parent's track.
+pub fn battle_wave(data: &[u8], track: u16) -> Result<&str> {
+    ensure!(
+        data.len() >= 24 && &data[..4] == b"STRQ" && u32_le(data, 4)? == 34,
+        "expected MH4U STRQ v34"
+    );
+    let waves = u32_le(data, 8)? as usize;
+    let tracks = u32_le(data, 12)? as usize;
+    let wave_table = u32_le(data, 16)? as usize;
+    let track_table = u32_le(data, 20)? as usize;
+    ensure!(
+        wave_table == 24
+            && track_table == wave_table + waves * 36
+            && track_table + tracks * 100 <= data.len(),
+        "invalid STRQ directory"
+    );
+    let descriptions = &data[track_table..track_table + tracks * 100];
+    let row = descriptions
+        .chunks_exact(100)
+        .find(|row| row[..4] == u32::from(track).to_le_bytes())
+        .context("missing battle track")?;
+    let wave = u32_le(row, 92)? as usize;
+    ensure!(wave < waves, "invalid STRQ wave index {wave}");
+    let offset = u32_le(data, wave_table + wave * 36)? as usize;
+    ensure!(
+        offset >= track_table + tracks * 100 && offset < data.len(),
+        "invalid STRQ name offset"
+    );
+    let name = std::ffi::CStr::from_bytes_until_nul(&data[offset..])?.to_str()?;
+    let base = name
+        .strip_prefix("sound\\bgm\\battle\\wav\\")
+        .context("unexpected battle wave folder")?;
+    ensure!(
+        !base.is_empty() && base.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+        "invalid wave name"
+    );
+    Ok(base)
 }

@@ -4,6 +4,7 @@ mod attacks;
 mod companion;
 mod source;
 pub use attacks::WorldAttack;
+pub use mh4u_resource::emc::EmcFile;
 pub use mh4u_resource::etd::AttackRow;
 use source::ResolvedAssets;
 
@@ -12,12 +13,19 @@ pub struct Extensions {
     pub carve_geometry: CarveGeometry,
     pub world_attacks: Vec<WorldAttack>,
     pub effect_routes: &'static [EffectRoute],
+    /// Fixed MH4U surface for encounters on a single terrain (C09908).
+    /// Unset preserves the GU proof's surface selector.
+    pub effect_surface: Option<u8>,
     /// Logical root of the companion's relative subtree, if it shares the main skeleton.
     pub relative_root: Option<u8>,
     /// A shared model can include another actor's detachable tail.
     pub skip_tail_model: bool,
     /// A GUI atlas position verified by the content plugin.
     pub icon_tile: Option<[u32; 2]>,
+    /// Optional primary battle cue from sound/bgm/battle/bgm_bat.stq.
+    pub battle_track: Option<u16>,
+    /// Adapt stage-specific commands after folding the source species, before event relocation.
+    pub edit_commands: Option<fn(&mut EmcFile) -> Result<()>>,
 }
 
 pub struct EffectRoute {
@@ -32,7 +40,6 @@ use clap::Parser;
 use mh4u_resource::{
     arc::{self as m4_arc, Asset as ArcAsset},
     effect,
-    emc::EmcFile,
     etd::{EmdFile, EtdFile},
     model::ModFile,
     mrl::MrlFile,
@@ -205,12 +212,32 @@ fn build_entity_arc(
             "missing body carve joint {joint}"
         );
     }
+    // Both MRLs reference the same ARC, but a severed tail can have its
+    // own normal map even when its base colour is shared (em006).
+    let tail_name = format!("{}_tail", source.model.name);
+    let tail = em_arc
+        .iter()
+        .find(|a| a.kind == m4_arc::MODEL && a.name == tail_name);
+    ensure!(
+        tail.is_some() || !gathering.has_tail(),
+        "tail drops without a tail model"
+    );
+    ensure!(
+        !gathering.has_tail() || !inputs.extensions.skip_tail_model,
+        "tail drops on a suppressed model"
+    );
+    let tail = if let Some(model) = tail.filter(|_| !inputs.extensions.skip_tail_model) {
+        let mrl = m4_arc::find_asset(em_arc, &tail_name, m4_arc::MATERIAL)?;
+        Some((model, MrlFile::parse(&mrl.data)?))
+    } else {
+        None
+    };
     let (tex_assets, gu_mrl_bytes, gu_mod_bytes) = convert_skinned_body(
         &mod_file,
         &mrl_file,
+        tail.as_ref().map(|(_, mrl)| mrl),
         em_arc,
-        skin_mrl_tpl,
-        sphere_tpl,
+        inputs,
         &tag_name,
     )?;
     let body_tex_paths: Vec<String> = tex_assets.iter().map(|a| a.name.clone()).collect();
@@ -232,26 +259,11 @@ fn build_entity_arc(
         data: gu_mod_bytes,
     });
 
-    // Discover a severed model independently of drops.
-    let tail_name = format!("{}_tail", source.model.name);
-    let has_tail = em_arc
-        .iter()
-        .any(|a| a.kind == m4_arc::MODEL && a.name == tail_name);
-    ensure!(
-        has_tail || !gathering.has_tail(),
-        "tail drops without a tail model"
-    );
-    ensure!(
-        !gathering.has_tail() || !inputs.extensions.skip_tail_model,
-        "tail drops on a suppressed model"
-    );
-    if has_tail && !inputs.extensions.skip_tail_model {
-        let tail_mod =
-            ModFile::parse(&m4_arc::find_asset(em_arc, &tail_name, m4_arc::MODEL)?.data)?;
-        let tail_mrl_raw = &m4_arc::find_asset(em_arc, &tail_name, m4_arc::MATERIAL)?.data;
+    if let Some((model, tail_mrl)) = tail {
+        let tail_mod = ModFile::parse(&model.data)?;
         let (tail_mrl_bytes, tail_mod_bytes) = convert_tail_prop(
             &tail_mod,
-            tail_mrl_raw,
+            &tail_mrl,
             &body_tex_paths,
             spec_idx,
             skin_mrl_tpl,
@@ -391,7 +403,7 @@ fn build_entity_arc(
     assets.push(GuAsset {
         name: dtb_path,
         kind: KIND_DTB,
-        data: emd.encode_gu_dtb(),
+        data: emd.encode_gu_dtb(gathering.shiny_count()),
     });
 
     let dtt_path = format!(r"enemy\dt_tune\{tag_name}_dttune");
@@ -404,6 +416,9 @@ fn build_entity_arc(
     // EMC (fold MH4U 0x46 species checks and repack into GU 21-table EMC).
     let mut emc = EmcFile::parse(&source.commands.data)?;
     emc.fold_species_checks(source_species)?;
+    if let Some(edit) = inputs.extensions.edit_commands {
+        edit(&mut emc)?;
+    }
     let extra_events = emc.relocate_extra_events()?;
     let gu_emc = emc.encode_gu()?;
     let emc_path = format!(r"enemy\cmd_tbl\{tag_name}_cmdtbl");
@@ -459,11 +474,24 @@ pub fn run(extensions: Extensions) -> Result<()> {
 pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> Result<()> {
     let args = Args::parse();
     let profiles = monster_port::load(&args.profile)?;
+    let enemies = args.romfs.join("nativeNX/arc/enemy");
     for (_, entity) in &profiles {
+        let target = entity.target;
+        let tag = target.tag();
+        // Only native families can host subspecies outside the compact block.
+        // Never overwrite a resource from the unmodified GU RomFS.
+        let variant = target.base <= 88
+            && target.variant != 0
+            && enemies
+                .join(format!("em{:03}_00.arc", target.base))
+                .is_file();
         ensure!(
-            (90..=99).contains(&entity.target.base),
-            "outside MH4U target range: {}",
-            entity.target.tag()
+            (90..=99).contains(&target.base) || variant,
+            "outside MH4U target range or missing GU base: {tag}"
+        );
+        ensure!(
+            !enemies.join(format!("{tag}.arc")).exists(),
+            "occupied GU species: {tag}"
         );
     }
     // Load MH4U source archives.
@@ -471,8 +499,7 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     let core_common = m4_arc::read_arc(&args.dat.join("eng/data/core_common.arc"))?;
     let core_quest = m4_arc::read_arc(&args.dat.join("eng/data/core_quest.arc"))?;
 
-    // GU monster materials with and without a sphere map, both using the
-    // native skinned declaration without a tangent-space normal texture.
+    // em023 provides both normal-mapped and sphere-mapped skin permutations.
     let monster_mrl = |tag: &str| -> Result<Vec<u8>> {
         let raw = fs::read(args.romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
         gu_arc::entries(&raw)?
@@ -507,8 +534,13 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
         "//! Generated by mh4u-monster-port.\nuse core::ffi::CStr;\nuse mhgu_sdk::monster::species::{Resource, ResourceSlot};\n",
     );
     let mut primary_joints = BTreeMap::new();
+    let mut battle_track = None;
     for (role, entity) in &profiles {
         let ext = extensions(role)?;
+        if let Some(track) = ext.battle_track {
+            ensure!(role == "body", "a companion cannot own the battle track");
+            battle_track = Some(track);
+        }
         ensure!(
             role != "body" || ext.relative_root.is_none(),
             "primary cannot have relative motion"
@@ -536,7 +568,7 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             &core_common,
             &core_quest,
             &proof,
-            ext.effect_routes,
+            &ext,
             &tag,
         )?;
         let inputs = Inputs {
@@ -563,10 +595,20 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     }
     let primary_profile = &profiles[0].1;
     let primary_tag = primary_profile.target.tag();
-    let bgm_dir = args.dat.join("sound/bgm/stage/wav");
-    let music = format!("bgm_{}", primary_profile.source);
+    let (bgm_dir, music) = if let Some(id) = battle_track {
+        let bank = args.dat.join("sound/bgm/battle");
+        let stq = fs::read(bank.join("bgm_bat.stq"))?;
+        let wave = mh4u_resource::sound::battle_wave(&stq, id)?;
+        (bank.join("wav"), wave.to_owned())
+    } else {
+        (
+            args.dat.join("sound/bgm/stage/wav"),
+            format!("bgm_{}", primary_profile.source),
+        )
+    };
     let mut tracks = Vec::new();
-    for track in 1..=u16::MAX {
+    let last = if battle_track.is_some() { 1 } else { u16::MAX };
+    for track in 1..=last {
         let suffix = if track == 1 {
             String::new()
         } else {
@@ -574,6 +616,11 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
         };
         let file = bgm_dir.join(format!("{music}{suffix}.mca"));
         if !file.is_file() {
+            ensure!(
+                battle_track.is_none(),
+                "missing battle wave {}",
+                file.display()
+            );
             break;
         }
         let path = format!("sound/bgm/em/wav/bgm_{primary_tag}_p{track}");

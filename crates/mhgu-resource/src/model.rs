@@ -70,6 +70,17 @@ fn row(v: &Vertex, b: Bounds, side: f32, out: &mut Vec<u8>) {
         ((w0 * 32767.).round() as u16)
             .min(((1. - wh[0].to_f32() - wh[1].to_f32()) * 32767.).floor() as u16),
     );
+    for f in v.normal.extend(1.).to_array() {
+        out.push((f.clamp(-1., 1.) * 127.).round() as i8 as u8);
+    }
+    out.extend(packed_tangent(v));
+    out.extend(v.bones);
+    for h in [f16::from_f32(v.uv.x), f16::from_f32(v.uv.y), wh[0], wh[1]] {
+        out.u16(h.to_bits());
+    }
+}
+
+fn packed_tangent(v: &Vertex) -> [u8; 4] {
     let mut t = (v.tangent - v.normal * v.normal.dot(v.tangent)).normalize_or_zero();
     if t == Vec3::ZERO {
         t = if v.normal == Vec3::ZERO {
@@ -83,19 +94,9 @@ fn row(v: &Vertex, b: Bounds, side: f32, out: &mut Vec<u8>) {
     } else {
         1.
     };
-    for f in v
-        .normal
-        .extend(1.)
+    t.extend(sign)
         .to_array()
-        .into_iter()
-        .chain(t.extend(sign).to_array())
-    {
-        out.push((f.clamp(-1., 1.) * 127.).round() as i8 as u8);
-    }
-    out.extend(v.bones);
-    for h in [f16::from_f32(v.uv.x), f16::from_f32(v.uv.y), wh[0], wh[1]] {
-        out.u16(h.to_bits());
-    }
+        .map(|f| (f.clamp(-1., 1.) * 127.).round() as i8 as u8)
 }
 
 fn envelope(out: &mut Vec<u8>, bone: u8, b: Bounds) {
@@ -602,7 +603,12 @@ pub fn static_prop_parts(
         for x in v.normal.extend(0.).to_array() {
             vb.push((x.clamp(-1., 1.) * 127.).round() as i8 as u8);
         }
-        vb.extend([255; 4]);
+        // 0x5e7f2030 uses the signed tangent at +16 for normal-mapped props.
+        vb.extend(if v.tangent == Vec3::ZERO {
+            [255; 4]
+        } else {
+            packed_tangent(v)
+        });
         for x in [v.uv.x, v.uv.y, v.uv.x, v.uv.y] {
             vb.u16(f16::from_f32(x).to_bits());
         }

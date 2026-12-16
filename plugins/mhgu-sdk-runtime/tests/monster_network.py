@@ -34,14 +34,14 @@ class MonsterLink:
     def owned(self, value):
         self.g.cpu.mem_write(self.actor + 29728, bytes([value]))
 
-    def pack(self, slot, *, registered=True):
+    def pack(self, slot, *, group=3, registered=True):
         g = self.g
         self.owned(True)
         data, packet = g.alloc(192), g.alloc(204)
         g.cpu.mem_write(data, bytes([0, self.controller, 5, 1]))
         g.run(0xCB1F8, self.actor, 0, data + 4)
         g.cpu.mem_write(data + 69, bytes([slot]))
-        g.cpu.mem_write(data + 107, bytes([3]))
+        g.cpu.mem_write(data + 107, bytes([group]))
         g.put(data + 112, 0x5A512345)
         g.cpu.mem_write(data + 132, b"GU")
         g.run(g.hooks[0x1EB1E8], packet, data)

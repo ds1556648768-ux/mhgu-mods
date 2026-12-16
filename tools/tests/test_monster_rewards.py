@@ -29,11 +29,11 @@ class Rewards(unittest.TestCase):
         records, manifest = quest_data(config, 10, 10010, 16, {21001})
         self.assertEqual(json.loads(manifest), quests)
         for record, item, count in zip(records[:2], (1, 21001), (3, 2), strict=True):
-            data = record[-1]
+            data = record.main_rewards
             self.assertEqual(len(data), 184)
             self.assertEqual(data[8:10], bytes([1, 1]))
             self.assertEqual(struct.unpack_from("<HBBI", data, 24), (item, count, 100, 0xFF000000))
-        self.assertEqual(records[2][-1], struct.pack("<fI", 1, 1) + bytes(176))
+        self.assertEqual(records[2].main_rewards, struct.pack("<fI", 1, 1) + bytes(176))
 
     def test_quest_rejects_entity_combat_config(self):
         config = {"quests": [], "main_rewards": [], "combat": {"body": {"rank": 7}}}

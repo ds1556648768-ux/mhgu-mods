@@ -1,0 +1,89 @@
+{
+  "rewards": [
+    {
+      "species": 313,
+      "rank": 2,
+      "groups": [
+        {
+          "condition": "capture",
+          "entries": [
+            {"item": 40534, "quantity": 2, "weight": 10},
+            {"item": 40540, "quantity": 1, "weight": 28},
+            {"item": 40536, "quantity": 1, "weight": 20},
+            {"item": 40538, "quantity": 1, "weight": 28},
+            {"item": 40541, "quantity": 1, "weight": 2},
+            {"item": 40539, "quantity": 4, "weight": 12}
+          ]
+        },
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 40535, "quantity": 1, "weight": 76},
+            {"item": 40535, "quantity": 2, "weight": 10},
+            {"item": 40534, "quantity": 1, "weight": 11},
+            {"item": 40541, "quantity": 1, "weight": 3}
+          ]
+        },
+        {
+          "condition": "part_break_2",
+          "entries": [
+            {"item": 40536, "quantity": 2, "weight": 15},
+            {"item": 40536, "quantity": 1, "weight": 70},
+            {"item": 40538, "quantity": 1, "weight": 15}
+          ]
+        },
+        {
+          "condition": "part_break_3",
+          "entries": [
+            {"item": 40534, "quantity": 1, "weight": 10},
+            {"item": 40540, "quantity": 1, "weight": 30},
+            {"item": 40538, "quantity": 1, "weight": 60}
+          ]
+        }
+      ]
+    },
+    {
+      "species": 313,
+      "rank": 4,
+      "groups": [
+        {
+          "condition": "capture",
+          "entries": [
+            {"item": 41508, "quantity": 2, "weight": 10},
+            {"item": 41507, "quantity": 1, "weight": 27},
+            {"item": 41510, "quantity": 1, "weight": 20},
+            {"item": 41511, "quantity": 1, "weight": 27},
+            {"item": 40541, "quantity": 1, "weight": 6},
+            {"item": 41513, "quantity": 1, "weight": 2},
+            {"item": 40539, "quantity": 4, "weight": 8}
+          ]
+        },
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 41509, "quantity": 1, "weight": 76},
+            {"item": 41509, "quantity": 2, "weight": 10},
+            {"item": 41508, "quantity": 1, "weight": 11},
+            {"item": 41513, "quantity": 1, "weight": 3}
+          ]
+        },
+        {
+          "condition": "part_break_2",
+          "entries": [
+            {"item": 41510, "quantity": 2, "weight": 15},
+            {"item": 41510, "quantity": 1, "weight": 70},
+            {"item": 41511, "quantity": 1, "weight": 15}
+          ]
+        },
+        {
+          "condition": "part_break_3",
+          "entries": [
+            {"item": 41508, "quantity": 1, "weight": 10},
+            {"item": 41507, "quantity": 1, "weight": 30},
+            {"item": 41511, "quantity": 1, "weight": 60}
+          ]
+        }
+      ]
+    }
+  ]
+}

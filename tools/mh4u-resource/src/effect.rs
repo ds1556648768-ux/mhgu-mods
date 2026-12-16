@@ -151,6 +151,18 @@ impl MefDef {
     }
 }
 
+/// MH4U 391B50 resolves MEF overrides before C08060 selects the common
+/// generators (bit 0) and just one surface (bits 1..6). C07440 uses the
+/// same mask for shells. GU 9BE8C4 tests this separately from the layer.
+pub fn surface_mask(flags: u32, surface: u8) -> Result<u32> {
+    ensure!(surface <= 5, "invalid effect surface {surface}");
+    let selected = [0, 3, 1, 2, 4, 5]
+        .into_iter()
+        .find(|&i| flags & (0x1000 << i) != 0)
+        .unwrap_or(surface);
+    Ok(1 | (2 << selected))
+}
+
 pub fn parse_mef(data: &[u8]) -> Result<Vec<MefDef>> {
     ensure!(
         data.len() >= 12 && &data[..4] == b"MEF\0" && u32_le(data, 4)? == 9,
@@ -283,6 +295,7 @@ pub struct PelEntry {
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
     pub generator_mask: u32,
+    pub surface_mask: u32,
 }
 
 /// Keep GU's opacity, lifetime, visibility masks and animation defaults.
@@ -353,6 +366,7 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
         params[48..50].copy_from_slice(&entry.index.to_le_bytes());
         params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
         params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
+        params[76..80].copy_from_slice(&entry.surface_mask.to_le_bytes());
         out.extend_from_slice(&params);
     }
     out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0

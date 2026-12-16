@@ -40,6 +40,8 @@ MHGU 已包含绝大部分 MH4U 怪物与场地，因此 MH4U 专属移植使用
 
 极吼源 PAC 是 `em146_b`，目标为 `57 + 11 × 256 = 2873`。因此敌人资源名是 `em057_11`，任务的 `required_species` 是 `2873`，图标用 `10146`。可对照[源配置](../plugins/em057_11-howling-zinogre/port.toml)、[任务清单](../plugins/em057_11-howling-zinogre/quest.json)和[登记代码](../plugins/em057_11-howling-zinogre/src/lib.rs)。
 
+[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)源为 MH4U `em049`，在 GU 的雷狼龙族中登记为 `em057_01`（`57 + 1 × 256 = 313`），图标 `14049`。GU 原生 `em057_00`、`em057_04` 和边境极吼 `em057_11` 各自保留。集会所任务用 `14000004..=14000006`，专属素材用 `40534..=40541` 和 `41507..=41513`。复用 GU 禁足地 `m16` 时不声明扩展地图依赖。
+
 蛇王龙沿用 MH4U 双实体结构，本体来自 `em024`、后半身来自 `em083`，目标分别落在 MH4U 紧凑怪物号段 `90..=99` 的 `em090_00`（`90`）与 `em091_00`（`91`），图标为 `14024` / `14083`（`GUI/mh4u/species/`），场地千剑山 `m08` 使用 `m60`，三项讨伐任务号为 `14000001..=14000003`（`required_species: [90, 91]`、`required_map: 60`），19 项专属素材位于 `40677..=40687` 与 `41369..=41376`。可对照[蛇王龙配置](../plugins/em090-dalamadur/port.toml)、[任务清单](../plugins/em090-dalamadur/quest.json)和[千剑山说明](../plugins/mh4u-maps/README.md)。
 
 ## 运行时扫描位置

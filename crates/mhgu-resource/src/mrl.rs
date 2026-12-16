@@ -35,11 +35,17 @@ struct Template<'a> {
     row: &'a [u8],
     block: &'a [u8],
     slots: Vec<(usize, u32)>,
-    has_cb_material: bool,
+    cb_material: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SkinTemplate { Standard, Unlit, Sphere, ConstantFog }
+enum SkinTemplate {
+    Standard,
+    Unlit,
+    Sphere,
+    Normal,
+    ConstantFog,
+}
 
 fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]> {
     ensure!(src.starts_with(b"MRL\0\x22\0\0\0"), "expected GU MRL v0x22");
@@ -53,7 +59,11 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
         .0
         .iter()
     {
-        if word(row, 48)? != 0 && mode != SkinTemplate::ConstantFog {
+        if word(row, 48)? != 0 && !matches!(mode, SkinTemplate::ConstantFog | SkinTemplate::Normal)
+        {
+            continue;
+        }
+        if mode == SkinTemplate::Normal && word(row, 12)? != BS_SOLID {
             continue;
         }
         let start = word(row, 52)? as usize;
@@ -62,35 +72,45 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
             .context("invalid MRL parameter block")?;
         let n = (word(row, 24)? & 0xfff) as usize;
         let mut slots = vec![];
+        let mut cb_material = None;
         let mut vertex_color = false;
         let mut vertex_alpha = false;
         for i in 0..n {
-            if word(block, 12 * i)? & 15 == 3 {
+            let kind = word(block, 12 * i)? & 15;
+            if kind == 3 {
                 slots.push((12 * i + 4, word(block, 12 * i + 8)?));
-            } else if mode == SkinTemplate::Unlit && word(block, 12 * i)? & 15 == 0 {
+            } else if kind == 1 && word(block, 12 * i + 8)? == CB_MATERIAL_HASH {
+                cb_material = Some(word(block, 12 * i + 4)? as usize);
+            } else if mode == SkinTemplate::Unlit && kind == 0 {
                 let feature = word(block, 12 * i + 4)?;
                 vertex_color |= feature == FEAT_CONSTANT_COLOR;
                 vertex_alpha |= feature == FEAT_TRANSPARENCY_ALPHA_CONST;
             }
         }
-        if mode == SkinTemplate::Unlit && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha) {
+        if mode == SkinTemplate::Unlit
+            && !(word(row, 0)? == MAT_STAGE_CONSTANT && vertex_color && vertex_alpha)
+        {
             continue;
         }
         if mode == SkinTemplate::ConstantFog && word(row, 0)? != MAT_STAGE_CONSTANT_FOG {
             continue;
         }
-        if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere) {
+        if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere)
+            || slots.iter().any(|&(_, h)| h == NORMAL) != (mode == SkinTemplate::Normal)
+        {
             continue;
         }
         if slots.iter().any(|&(_, h)| h == ALBEDO)
-            && slots.iter().all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | SPHERE))
+            && slots
+                .iter()
+                .all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | SPHERE | NORMAL))
         {
             let cut = ((word(row, 28)? >> 24) & 1) as usize;
             variants[cut].get_or_insert(Template {
                 row,
                 block,
                 slots,
-                has_cb_material: false,
+                cb_material,
             });
         }
     }
@@ -137,10 +157,49 @@ pub fn encode_skin(
     encode_skin_with_maps(template, paths, materials, specular, blends, unlit_template, None)
 }
 
+/// GU FBumpNormalMap with a separate scalar specular map.
+pub struct NormalMappedSkin {
+    pub normal: usize,
+    pub specular: usize,
+    pub diffuse: [f32; 4],
+    pub double_sided: bool,
+}
+
+/// Textured MaterialConstant with vertex colour and continuous opacity.
+pub struct UnlitSkin {
+    pub color: [f32; 4],
+    pub double_sided: bool,
+    pub depth_bias: u8,
+}
+
+impl UnlitSkin {
+    fn raster(&self) -> Result<(u32, u32)> {
+        // GU MFX: RSMesh, RSMeshBias1..12 are consecutive at 1c2..1ce.
+        let bias = u32::from(self.depth_bias);
+        let state = match (self.double_sided, bias) {
+            (true, 0) => RS_MESH_CN,
+            (false, 0) => RS_MESH,
+            (false, 1..=12) => {
+                let hash = !crc32fast::hash(format!("RSMeshBias{bias}").as_bytes());
+                (hash << 12) | ((RS_MESH & 0xfff) + bias)
+            }
+            _ => anyhow::bail!("unsupported unlit skin rasterizer"),
+        };
+        let flags = if self.double_sided {
+            0x9190_0000
+        } else {
+            0x9180_0000 | (bias << 16)
+        };
+        Ok((state, flags))
+    }
+}
+
 /// Native shader variants and texture indices for each skinned draw material.
 pub struct SkinMaps<'a> {
     pub template: &'a [u8],
     pub sphere: BTreeMap<u32, usize>,
+    pub normal: BTreeMap<u32, NormalMappedSkin>,
+    pub unlit: BTreeMap<u32, UnlitSkin>,
     pub specular: BTreeMap<u32, usize>,
     pub constant_fog: std::collections::BTreeSet<u32>,
 }
@@ -150,6 +209,8 @@ impl<'a> SkinMaps<'a> {
         Self {
             template,
             sphere: BTreeMap::new(),
+            normal: BTreeMap::new(),
+            unlit: BTreeMap::new(),
             specular: BTreeMap::new(),
             constant_fog: Default::default(),
         }
@@ -166,9 +227,19 @@ pub fn encode_skin_with_maps(
     maps: Option<&SkinMaps<'_>>,
 ) -> Result<Vec<u8>> {
     let choices = templates(template, SkinTemplate::Standard)?;
-    let unlit = unlit_template.map(|src| templates(src, SkinTemplate::Unlit)).transpose()?;
-    let sphere = maps.map(|m| templates(m.template, SkinTemplate::Sphere)).transpose()?;
-    let mut constant = maps.map(|m| templates(m.template, SkinTemplate::ConstantFog)).transpose()?;
+    let unlit = unlit_template
+        .map(|src| templates(src, SkinTemplate::Unlit))
+        .transpose()?;
+    let sphere = maps
+        .map(|m| templates(m.template, SkinTemplate::Sphere))
+        .transpose()?;
+    let normal = maps
+        .filter(|m| !m.normal.is_empty())
+        .map(|m| templates(m.template, SkinTemplate::Normal))
+        .transpose()?;
+    let mut constant = maps
+        .map(|m| templates(m.template, SkinTemplate::ConstantFog))
+        .transpose()?;
     if let Some(variants) = &mut constant
         && maps.is_some_and(|m| !m.constant_fog.is_empty())
     {
@@ -208,12 +279,33 @@ pub fn encode_skin_with_maps(
         let blend = blends.get(&(i as u32));
         let index = i as u32;
         let env = maps.and_then(|maps| maps.sphere.get(&index).copied());
-        let spec = maps.and_then(|maps| maps.specular.get(&index).copied()).unwrap_or(specular);
+        let surface = maps.and_then(|maps| maps.normal.get(&index));
+        let overlay = maps.and_then(|maps| maps.unlit.get(&index));
+        let spec = surface
+            .map(|s| s.specular)
+            .or_else(|| maps.and_then(|maps| maps.specular.get(&index).copied()))
+            .unwrap_or(specular);
+        ensure!(
+            surface.is_none() || (env.is_none() && blend.is_none()),
+            "incompatible skin maps for {}",
+            m.name
+        );
+        ensure!(
+            overlay.is_none()
+                || (env.is_none() && matches!(blend, Some(SkinBlend::Alpha | SkinBlend::AddAlpha))),
+            "expected alpha blending for unlit skin {}",
+            m.name
+        );
         let choice = match blend {
+            None if surface.is_some() => {
+                normal.as_ref().and_then(|v| v[m.cutout as usize].as_ref())
+            }
             None if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
-            None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) =>
-                constant.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
+            None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) => constant
+                .as_ref()
+                .and_then(|v| v[m.cutout as usize].as_ref()),
             Some(SkinBlend::InverseSourceColor) => unlit.as_ref().and_then(|t| t[0].as_ref()),
+            _ if overlay.is_some() => unlit.as_ref().and_then(|t| t[0].as_ref()),
             Some(mode) if !mode.uses_source_alpha() => choices[0].as_ref(),
             _ => choices[m.cutout as usize].as_ref(),
         };
@@ -238,19 +330,48 @@ pub fn encode_skin_with_maps(
             };
             out.patch(row + 12, state);
             out.patch(row + 16, DS_ZTEST);
-            out.patch(row + 20, RS_MESH);
-            out.patch(row + 28, 0x8f90_0000u32);
+            let (raster, flags) = match overlay {
+                Some(layer) => layer.raster()?,
+                None => (RS_MESH, 0x8f90_0000),
+            };
+            out.patch(row + 20, raster);
+            out.patch(row + 28, flags);
         }
         out.resize(out.len().next_multiple_of(16), 0);
         let pos = out.len();
-        // Copy only the static parameters, never a donor's eye animation.
+        // Copy only the static parameters, never the source animation.
         out.patch(row + 48, 0);
         out.patch(row + 52, pos.try_into()?);
         out.patch(row + 56, 0);
         out.extend(t.block);
+        if let Some(surface) = surface {
+            out.patch(
+                row + 20,
+                if surface.double_sided {
+                    RS_MESH_CN
+                } else {
+                    RS_MESH
+                },
+            );
+        }
+        if let Some(color) = surface
+            .map(|s| s.diffuse)
+            .or_else(|| overlay.map(|s| s.color))
+        {
+            let n = (word(t.row, 24)? & 0xfff) as usize;
+            let offset = t.cb_material.context("missing skin CBMaterial")?;
+            ensure!(
+                offset >= n * 12 && offset + 16 <= t.block.len(),
+                "invalid skin CBMaterial"
+            );
+            for (i, channel) in color.iter().enumerate() {
+                out.patch(pos + offset + 4 * i, channel.to_bits());
+            }
+        }
         for &(off, h) in &t.slots {
             let idx = match h {
                 ALBEDO => m.albedo,
+                NORMAL => surface.context("missing skin normal map")?.normal,
                 SPHERE => env.context("missing skin sphere map")?,
                 _ => spec,
             };
@@ -501,7 +622,7 @@ pub fn encode_stage_with_normals(
             let mut has_std_alpha = false;
             let mut has_const_color = false;
             let mut has_const_alpha = false;
-            let mut has_cb_material = false;
+            let mut cb_material = None;
             for i in 0..n {
                 let cmd = word(block, 12 * i)? & 15;
                 let val = word(block, 12 * i + 4)?;
@@ -509,7 +630,7 @@ pub fn encode_stage_with_normals(
                 if cmd == 3 {
                     slots.push((12 * i + 4, h));
                 } else if cmd == 1 && h == CB_MATERIAL_HASH {
-                    has_cb_material = true;
+                    cb_material = Some(val as usize);
                 } else if cmd == 0 {
                     if val == FEAT_TRANSPARENCY_ALPHA {
                         has_std_alpha = true;
@@ -529,7 +650,7 @@ pub fn encode_stage_with_normals(
                 row,
                 block,
                 slots,
-                has_cb_material,
+                cb_material,
             };
             if tmpl.slots.iter().any(|&(_, h)| h == NORMAL) {
                 // m16a00d rock01: lit opaque, no alpha test or overlay pass.
@@ -668,7 +789,7 @@ pub fn encode_stage_with_normals(
 
         if let Some(anim_bytes) = encode_uv_anim_block(m.uv_anim)? {
             ensure!(
-                t.has_cb_material,
+                t.cb_material.is_some(),
                 "stage MRL template for {} missing CBMaterial (0x6c801214)",
                 m.name
             );

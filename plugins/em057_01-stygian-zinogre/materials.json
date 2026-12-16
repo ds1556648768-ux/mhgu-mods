@@ -1,0 +1,319 @@
+{
+  "items": [
+    {
+      "id": 40534,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 2500,
+      "buy_price": 25000,
+      "icon_type": 50,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の堅殻",
+        "eng": "S.Zinogre Carapace",
+        "chT": "獄狼龍的堅殼",
+        "chS": "狱狼龙的坚壳"
+      },
+      "description": {
+        "jpn": "深紅の筋が走る黒い甲殻。",
+        "eng": "A black carapace streaked\nwith crimson.",
+        "chT": "黑色甲殼，表面留有暗紅的紋路。",
+        "chS": "黑色甲壳，表面留有暗红的纹路。"
+      }
+    },
+    {
+      "id": 40535,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 3300,
+      "buy_price": 33000,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の尖角",
+        "eng": "S.Zinogre Horn+",
+        "chT": "獄狼龍的尖角",
+        "chS": "狱狼龙的尖角"
+      },
+      "description": {
+        "jpn": "先端に龍気が残る硬い角。",
+        "eng": "A sturdy horn with a tip\nstill charged with energy.",
+        "chT": "堅硬的角，尖端殘留著龍氣。",
+        "chS": "坚硬的角，尖端残留着龙气。"
+      }
+    },
+    {
+      "id": 40536,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 2730,
+      "buy_price": 27300,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の尖爪",
+        "eng": "S.Zinogre Claw+",
+        "chT": "獄狼龍的尖爪",
+        "chS": "狱狼龙的尖爪"
+      },
+      "description": {
+        "jpn": "岩盤を深く抉る鋭い前爪。",
+        "eng": "A sharp foreclaw that cuts\ndeep into rock.",
+        "chT": "鋒利的前爪，深深嵌入岩層。",
+        "chS": "锋利的前爪，深深嵌入岩层。"
+      }
+    },
+    {
+      "id": 40537,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 3200,
+      "buy_price": 32000,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の尻尾",
+        "eng": "S.Zinogre Tail",
+        "chT": "獄狼龍的尾巴",
+        "chS": "狱狼龙的尾巴"
+      },
+      "description": {
+        "jpn": "棘に覆われた太い尻尾。",
+        "eng": "A heavy tail covered in spines.",
+        "chT": "覆滿棘刺的粗壯尾巴。",
+        "chS": "覆满棘刺的粗壮尾巴。"
+      }
+    },
+    {
+      "id": 40538,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 3120,
+      "buy_price": 31200,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の龍殻",
+        "eng": "S.Zin Drakeshell",
+        "chT": "獄狼龍的龍殼",
+        "chS": "狱狼龙的龙壳"
+      },
+      "description": {
+        "jpn": "背を幾重にも覆う龍殻。",
+        "eng": "One of the overlapping shells\nthat protect its back.",
+        "chT": "層疊生長在背部的甲殼。",
+        "chS": "层叠生长在背部的甲壳。"
+      }
+    },
+    {
+      "id": 40539,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 500,
+      "buy_price": 5000,
+      "icon_type": 6,
+      "icon_color": 10,
+      "name": {
+        "jpn": "蝕龍蟲",
+        "eng": "Dracophage Bug",
+        "chT": "蝕龍蟲",
+        "chS": "蚀龙虫"
+      },
+      "description": {
+        "jpn": "獄狼竜の背に棲み、\n龍殺しの実を好む蟲。",
+        "eng": "An insect that feeds on\nDragonfell Berries and lives\non a Stygian Zinogre.",
+        "chT": "棲息於獄狼龍背上的甲蟲。\n以滅龍果實為食。",
+        "chS": "栖息于狱狼龙背上的甲虫。\n以龙杀果为食。"
+      }
+    },
+    {
+      "id": 40540,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 1900,
+      "buy_price": 19000,
+      "icon_type": 11,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の龍毛",
+        "eng": "S.Zinogre Dragonhair",
+        "chT": "獄狼龍的龍毛",
+        "chS": "狱狼龙的龙毛"
+      },
+      "description": {
+        "jpn": "龍気を蓄えると逆立つ剛毛。",
+        "eng": "Stiff hairs that rise as the\nmonster gathers energy.",
+        "chT": "粗硬的體毛，蓄龍時會豎起。",
+        "chS": "粗硬的体毛，蓄龙时会竖起。"
+      }
+    },
+    {
+      "id": 40541,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 9700,
+      "buy_price": 97000,
+      "icon_type": 28,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の昏玉",
+        "eng": "S.Zinogre Umbrage",
+        "chT": "獄狼龍的昏玉",
+        "chS": "狱狼龙的昏玉"
+      },
+      "description": {
+        "jpn": "深紅の龍気を宿した希少な玉。",
+        "eng": "A rare gem with crimson\nenergy trapped inside.",
+        "chT": "凝聚著暗紅龍氣的稀有寶玉。",
+        "chS": "凝聚着暗红龙气的稀有宝玉。"
+      }
+    },
+    {
+      "id": 41507,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 5700,
+      "buy_price": 57000,
+      "icon_type": 11,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の龍毛束",
+        "eng": "S.Zin Dragonlocks",
+        "chT": "獄狼龍的龍毛束",
+        "chS": "狱狼龙的龙毛束"
+      },
+      "description": {
+        "jpn": "蝕龍蟲が潜む分厚い毛束。",
+        "eng": "Dense locks where Dracophage\nBugs make their home.",
+        "chT": "蝕龍蟲藏身的厚實毛束。",
+        "chS": "蚀龙虫藏身的厚实毛束。"
+      }
+    },
+    {
+      "id": 41508,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 6440,
+      "buy_price": 64400,
+      "icon_type": 50,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の重殻",
+        "eng": "S.Zinogre Cortex",
+        "chT": "獄狼龍的重殼",
+        "chS": "狱狼龙的重壳"
+      },
+      "description": {
+        "jpn": "幾度も脱皮を重ねた黒い重殻。",
+        "eng": "Layers of black armor formed\nover many molts.",
+        "chT": "歷經多次蛻變的厚重黑甲。",
+        "chS": "历经多次蜕变的厚重黑甲。"
+      }
+    },
+    {
+      "id": 41509,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 8320,
+      "buy_price": 83200,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の剛角",
+        "eng": "S.Zinogre Hardhorn",
+        "chT": "獄狼龍的剛角",
+        "chS": "狱狼龙的刚角"
+      },
+      "description": {
+        "jpn": "根元から先まで頑強な角。",
+        "eng": "A horn hard from base to tip.",
+        "chT": "從根部到尖端都異常堅硬。",
+        "chS": "从根部到尖端都异常坚硬。"
+      }
+    },
+    {
+      "id": 41510,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 6930,
+      "buy_price": 69300,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の剛爪",
+        "eng": "S.Zinogre Hardclaw",
+        "chT": "獄狼龍的剛爪",
+        "chS": "狱狼龙的刚爪"
+      },
+      "description": {
+        "jpn": "巨岩を砕く強靭な前爪。",
+        "eng": "A foreclaw strong enough to\nshatter a boulder.",
+        "chT": "能將巨岩擊碎的堅硬前爪。",
+        "chS": "能将巨岩击碎的坚硬前爪。"
+      }
+    },
+    {
+      "id": 41511,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 7920,
+      "buy_price": 79200,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の滅龍殻",
+        "eng": "S.Zinogre Drakehold",
+        "chT": "獄狼龍的滅龍殼",
+        "chS": "狱狼龙的灭龙壳"
+      },
+      "description": {
+        "jpn": "大量の龍気を溜め込む背の殻。",
+        "eng": "A dorsal plate that stores\nvast amounts of energy.",
+        "chT": "儲存著大量龍氣的背甲。",
+        "chS": "储存着大量龙气的背甲。"
+      }
+    },
+    {
+      "id": 41512,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 10120,
+      "buy_price": 101200,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の靭尾",
+        "eng": "S.Zinogre Lash",
+        "chT": "獄狼龍的韌尾",
+        "chS": "狱狼龙的韧尾"
+      },
+      "description": {
+        "jpn": "しなやかで強靭な長い尻尾。",
+        "eng": "A long, remarkably supple tail.",
+        "chT": "兼具韌性與力量的長尾。",
+        "chS": "兼具韧性与力量的长尾。"
+      }
+    },
+    {
+      "id": 41513,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 15620,
+      "buy_price": 156200,
+      "icon_type": 28,
+      "icon_color": 10,
+      "name": {
+        "jpn": "獄狼竜の天玉",
+        "eng": "S.Zinogre Skymerald",
+        "chT": "獄狼龍的天玉",
+        "chS": "狱狼龙的天玉"
+      },
+      "description": {
+        "jpn": "奥に赤い光が瞬く幻の天玉。",
+        "eng": "An elusive gem with a spark\nof red light at its core.",
+        "chT": "極為罕見，深處閃爍著赤光。",
+        "chS": "极为罕见，深处闪烁着赤光。"
+      }
+    }
+  ]
+}

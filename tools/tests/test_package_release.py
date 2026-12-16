@@ -91,6 +91,22 @@ class ReleaseSelection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Conflicting monster material ID"):
             release.package(include_supremacy_doragyurosu=True, include_voljang=True)
 
+    def test_stygian_uses_only_the_mh4u_monster_folder(self):
+        self.howling_overlay()
+        stygian = self.overlay(release.STYGIAN_ZINOGRE)
+        quest = stygian / "table/quest/stygian_zinogre.json"
+        quest.parent.mkdir(parents=True)
+        quest.write_text('[{"quest_id":14000004,"required_species":313}]')
+        output = release.package(include_howling_zinogre=True, include_stygian_zinogre=True)
+        native = Path("romfs/nativeNX")
+        four = output / release.MH4U_MONSTERS_FOLDER / native
+        frontier = output / release.MONSTERS_FOLDER / native
+        self.assertTrue((four / "plugins/em057_01_stygian_zinogre.nro").exists())
+        self.assertTrue((frontier / "plugins/em057_11_howling_zinogre.nro").exists())
+        self.assertEqual((four / quest.relative_to(stygian)).read_bytes(), quest.read_bytes())
+        self.assertFalse((frontier / quest.relative_to(stygian)).exists())
+        self.assertFalse((output / release.MH4U_MAPS_FOLDER).exists())
+
     def test_dalamadur_and_mh4u_maps_independent_folders(self):
         monster = self.overlay(release.DALAMADUR)
         quest = monster / "table/quest/dalamadur.json"

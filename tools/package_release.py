@@ -33,6 +33,7 @@ VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
 MH4U_MONSTERS_FOLDER = "6-mh4u-monsters"
 MH4U_MAPS_FOLDER = "7-mh4u-maps"
+STYGIAN_ZINOGRE = "em057_01-stygian-zinogre"
 DALAMADUR = "em090-dalamadur"
 MH4U_MAPS = "mh4u-maps"
 WEAPONS = {
@@ -171,7 +172,7 @@ def package(
     *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_frontier_maps=False, include_utilities=False,
-    include_dalamadur=False, include_mh4u_maps=False,
+    include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
     standalone = {SDK_FOLDER: SDK}
@@ -238,6 +239,7 @@ def package(
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre", monsters_nx),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu", monsters_nx),
             (include_voljang, VOLJANG, "voljang", monsters_nx),
+            (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", mh4u_monsters_nx),
             (include_dalamadur, DALAMADUR, "dalamadur", mh4u_monsters_nx),
         ):
             if not enabled:
@@ -349,6 +351,8 @@ if __name__ == "__main__":
                         help="include Voljang and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
                         help="include the independent Frontier map pack")
+    parser.add_argument("--include-stygian-zinogre", action="store_true",
+                        help="include MH4U Stygian Zinogre (em057_01) and three GU Sanctuary quests")
     parser.add_argument("--include-dalamadur", action="store_true",
                         help="include MH4U Dalamadur (em090_00 + em091_00) and its three Hub quests "
                              "(add --include-mh4u-maps to bundle Speartip Crag m60)")
@@ -368,6 +372,7 @@ if __name__ == "__main__":
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_voljang=args.include_voljang,
         include_frontier_maps=args.include_frontier_maps,
+        include_stygian_zinogre=args.include_stygian_zinogre,
         include_dalamadur=args.include_dalamadur,
         include_mh4u_maps=args.include_mh4u_maps,
     )

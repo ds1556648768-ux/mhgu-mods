@@ -1,0 +1,64 @@
+{
+  "body": {
+    "count": 3,
+    "items": [
+      {"item": 41508, "quantity": 1, "weight": 44},
+      {"item": 41507, "quantity": 1, "weight": 24},
+      {"item": 41510, "quantity": 1, "weight": 15},
+      {"item": 41511, "quantity": 1, "weight": 14},
+      {"item": 41513, "quantity": 1, "weight": 3}
+    ],
+    "high": [
+      {"item": 40534, "quantity": 1, "weight": 44},
+      {"item": 40540, "quantity": 1, "weight": 24},
+      {"item": 40536, "quantity": 1, "weight": 15},
+      {"item": 40538, "quantity": 1, "weight": 14},
+      {"item": 40541, "quantity": 1, "weight": 3}
+    ],
+    "g": [
+      {"item": 41508, "quantity": 1, "weight": 44},
+      {"item": 41507, "quantity": 1, "weight": 24},
+      {"item": 41510, "quantity": 1, "weight": 15},
+      {"item": 41511, "quantity": 1, "weight": 14},
+      {"item": 41513, "quantity": 1, "weight": 3}
+    ]
+  },
+  "tail": {
+    "count": 1,
+    "items": [
+      {"item": 41512, "quantity": 1, "weight": 69},
+      {"item": 41508, "quantity": 1, "weight": 20},
+      {"item": 41507, "quantity": 1, "weight": 9},
+      {"item": 41513, "quantity": 1, "weight": 2}
+    ],
+    "high": [
+      {"item": 40537, "quantity": 1, "weight": 69},
+      {"item": 40534, "quantity": 1, "weight": 20},
+      {"item": 40540, "quantity": 1, "weight": 9},
+      {"item": 40541, "quantity": 1, "weight": 2}
+    ],
+    "g": [
+      {"item": 41512, "quantity": 1, "weight": 69},
+      {"item": 41508, "quantity": 1, "weight": 20},
+      {"item": 41507, "quantity": 1, "weight": 9},
+      {"item": 41513, "quantity": 1, "weight": 2}
+    ]
+  },
+  "shiny": {
+    "count": 3,
+    "items": [
+      {"item": 41507, "quantity": 1, "weight": 10},
+      {"item": 2129, "quantity": 1, "weight": 55},
+      {"item": 41508, "quantity": 1, "weight": 28},
+      {"item": 40541, "quantity": 1, "weight": 5},
+      {"item": 41513, "quantity": 1, "weight": 2}
+    ],
+    "high": [
+      {"item": 2128, "quantity": 1, "weight": 25},
+      {"item": 2129, "quantity": 1, "weight": 50},
+      {"item": 40534, "quantity": 1, "weight": 15},
+      {"item": 40539, "quantity": 1, "weight": 9},
+      {"item": 40541, "quantity": 1, "weight": 1}
+    ]
+  }
+}

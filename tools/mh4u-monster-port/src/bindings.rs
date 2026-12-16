@@ -131,5 +131,13 @@ fn write_effects(out: &mut String, effects: &ConvertedEffects) -> Result<()> {
     }
     writeln!(out, "];")?;
 
+    // One definition can be used by many clips. Keep placement flags per
+    // route so plugins that only need follow don't grow their event tables.
+    let mut flags = vec![0u32; effects.route_count];
+    for (&key, &route) in &effects.mef_routes {
+        flags[usize::from(route)] = effects.mef_defs[&key].flags;
+    }
+    writeln!(out, "pub const MEF_FLAGS: &[u32] = &{flags:?};")?;
+
     Ok(())
 }

@@ -12,7 +12,7 @@ from monster_effect_routes import effect_routes
 from package_release import (
     ACCEL_AXE, DALAMADUR, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
-    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
+    PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
     VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
@@ -48,9 +48,10 @@ def verify_particle_material(name, data):
         if frontier:
             assert emission == (0.,) * 3 and raster == 0x923331d0, (name, index)
         elif name.startswith(r"effect\mh4u_"):
-            opaque = name.endswith("_qe000_001")
-            assert emission == (0. if opaque else 1.,) * 3, (name, index)
-            assert raster == (0x108cf1c2 if opaque else 0x923331d0), (name, index)
+            # MH4U cm000_002 is emissive but uses RSMesh (0x108cf0de).
+            cull_back = name.endswith(("_qe000_001", "_cm000_002"))
+            assert emission == (0. if name.endswith("_qe000_001") else 1.,) * 3, (name, index)
+            assert raster == (0x108cf1c2 if cull_back else 0x923331d0), (name, index)
         else:
             assert emission in ((0.,) * 3, (1.,) * 3), (name, index)
             assert raster in (0x108cf1c2, 0x2ab011cf, 0x923331d0), (name, index)
@@ -184,7 +185,7 @@ def verify_payloads(
     release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_frontier_maps=False, include_utilities=False,
-    include_dalamadur=False, include_mh4u_maps=False,
+    include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
@@ -196,7 +197,7 @@ def verify_payloads(
         folders.append(XR_WEAPONS_FOLDER)
     if include_utilities:
         folders.append(UTILITIES_FOLDER)
-    if include_dalamadur:
+    if include_dalamadur or include_stygian_zinogre:
         folders.append(MH4U_MONSTERS_FOLDER)
     if include_mh4u_maps:
         folders.append(MH4U_MAPS_FOLDER)
@@ -285,38 +286,40 @@ def verify_payloads(
         for relative in files:
             assert (maps / relative).read_bytes() == (source / relative).read_bytes(), relative
         expected_files += len(files)
-    if include_dalamadur:
-        source = PLUGINS / DALAMADUR / "dist" / DALAMADUR / native
-        mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
-        files = {
-            "plugins/em090_dalamadur.nro",
-            "arc/enemy/em090_00.arc",
-            "arc/enemy/em091_00.arc",
-            "GUI/mh4u/species/em090_00.tex",
-            "GUI/mh4u/species/em091_00.tex",
-            "enemy/em090_00/main.emc",
-            "enemy/em091_00/main.emc",
-            "sound/bgm/em/bgm_em090_00.stqr",
-            "sound/bgm/em/wav/bgm_em090_00_p1.opus",
-            "sound/bgm/em/wav/bgm_em090_00_p2.opus",
-            "table/quest/dalamadur.json",
-            "table/item/dalamadur.json",
-            "table/monster_reward/dalamadur.json",
-        }
-        for quest in (14000001, 14000002, 14000003):
+    mh4u_mon = release / MH4U_MONSTERS_FOLDER / native
+    mh4u_files = set()
+    for enabled, plugin, manifest, actors, first in (
+        (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), 14000004),
+        (include_dalamadur, DALAMADUR, "dalamadur", ("em090_00", "em091_00"), 14000001),
+    ):
+        if not enabled:
+            continue
+        source = PLUGINS / plugin / "dist" / plugin / native
+        files = {f"plugins/{plugin.replace('-', '_')}.nro"}
+        files.update(f"table/{kind}/{manifest}.json" for kind in ("quest", "item", "monster_reward"))
+        for species in actors:
+            files.update((f"arc/enemy/{species}.arc", f"GUI/mh4u/species/{species}.tex",
+                          f"enemy/{species}/main.emc"))
+            resources = assets(mh4u_mon / f"arc/enemy/{species}.arc")
+            assert any(kind == KINDS[".mrl"] and name.startswith(rf"effect\mh4u_{species}")
+                       for name, kind in resources), species
+        primary = actors[0]
+        files.update((f"sound/bgm/em/bgm_{primary}.stqr", f"sound/bgm/em/wav/bgm_{primary}_p1.opus"))
+        if plugin == DALAMADUR:
+            files.add("sound/bgm/em/wav/bgm_em090_00_p2.opus")
+        for quest in range(first, first + 3):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
                          for lang in ("chS", "chT", "eng", "fre", "ger", "ita", "spa"))
-        assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == files
+        assert mh4u_files.isdisjoint(files)
         for relative in files:
             assert (mh4u_mon / relative).read_bytes() == (source / relative).read_bytes(), relative
-        for species in ("em090_00", "em091_00"):
-            resources = assets(mh4u_mon / f"arc/enemy/{species}.arc")
-            assert any(kind == KINDS[".mrl"] and name.startswith(rf"effect\mh4u_{species}")
-                       for name, kind in resources), species
+        mh4u_files.update(files)
+    if mh4u_files:
+        assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == mh4u_files
         verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
-        expected_files += len(files)
+        expected_files += len(mh4u_files)
     if include_mh4u_maps:
         source = PLUGINS / MH4U_MAPS / "dist" / MH4U_MAPS / native
         mh4u_maps = release / MH4U_MAPS_FOLDER / native
@@ -658,6 +661,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
     parser.add_argument("--include-voljang", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
+    parser.add_argument("--include-stygian-zinogre", action="store_true")
     parser.add_argument("--include-dalamadur", action="store_true")
     parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true")
     args = parser.parse_args()

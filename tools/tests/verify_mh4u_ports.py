@@ -116,12 +116,17 @@ def verify(source, tag, nx, bindings, elf, check, *, base_hp=None):
         assert "Motion0" not in bindings and "SoundCall" not in bindings
 
 
-def convert(root, config):
+def convert(root, config, *, rejected=None):
     profile = root / "port.toml"
     profile.write_text(config)
     bindings = root / "bindings.rs"
-    subprocess.run([TOOL / "target/release/mh4u-monster-port", "--dat", DAT, "--romfs", ROMFS,
-                    "--profile", profile, "--output-native", root, "--bindings", bindings], check=True)
+    result = subprocess.run([TOOL / "target/release/mh4u-monster-port", "--dat", DAT, "--romfs", ROMFS,
+                             "--profile", profile, "--output-native", root, "--bindings", bindings],
+                            check=rejected is None, capture_output=rejected is not None, text=True)
+    if rejected is not None:
+        assert result.returncode and rejected in result.stderr, (config, result.stderr)
+        assert not bindings.exists() and not (root / "arc").exists()
+        return
     return bindings.read_text()
 
 
@@ -149,7 +154,13 @@ def main():
     parser.add_argument("--all", action="store_true", help="check every local emNNN.arc")
     args = parser.parse_args()
     subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", TOOL / "Cargo.toml"], check=True)
-    sources = [1, 2, 24, 26, 45, 46, 66, 81, 109]
+    with tempfile.TemporaryDirectory() as tmp:
+        # Reject the base species, its occupied deviant and an out-of-range
+        # family before the converter writes any output.
+        for base, variant in [(57, 0), (57, 4), (110, 1)]:
+            convert(Path(tmp), f"source = 'em049'\ntarget = {base}\ntarget_variant = {variant}\n",
+                    rejected=f"em{base:03}_{variant:02}")
+    sources = [1, 2, 24, 26, 45, 46, 49, 66, 81, 109]
     if args.all:
         sources = sorted(int(p.stem[2:]) for p in (DAT / "data").glob("em[0-9][0-9][0-9].arc"))
     assert sources
@@ -159,9 +170,11 @@ def main():
         check = native_loaders(gu)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            bindings = convert(root, f"source = 'em{source:03}'\ntarget = 92\n")
+            target, variant = (57, 1) if source == 49 else (92, 0)
+            config = f"source = 'em{source:03}'\ntarget = {target}\ntarget_variant = {variant}\n"
+            bindings = convert(root, config)
             try:
-                verify(source, "em092_00", root, bindings, elf, check)
+                verify(source, f"em{target:03}_{variant:02}", root, bindings, elf, check)
             except Exception as e:
                 e.add_note(f"MH4U source em{source:03}")
                 raise

@@ -1,0 +1,1365 @@
+"""Replay the packaged MH4U subspecies through GU 1.4 and the resident SDK."""
+
+import argparse
+import hashlib
+import json
+import math
+import struct
+import sys
+from pathlib import Path
+
+from unicorn import UC_HOOK_CODE
+from unicorn import arm_const as arm
+
+PLUGIN = Path(__file__).resolve().parents[1]
+ROOT = PLUGIN.parents[1]
+sys.path[:0] = [
+    str(ROOT / p)
+    for p in (
+        "plugins/mhgu-sdk-runtime/tests",
+        "tools/tests",
+        "tools",
+    )
+]
+from frontier_quest import EXT, LINK, MESSAGE, SUPPLY, members, quest_messages
+from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame
+from monster_network import MonsterLink
+from monster_replay import bind_atan2, decode_boss, load_defense, member, verify_spawn
+from stygian_effects import verify_particles
+from verify_equipment_registry import install_fake_heap
+from verify_monster_emc import directories
+from verify_monster_rewards import (
+    ELF,
+    ITEM_HOOKS,
+    REWARD_HOOKS,
+    SPECIES_HOOKS,
+    alloc_cstr,
+    setup_quest_desc,
+)
+
+STYGIAN = 57 | 1 << 8
+HOWLING = 57 | 11 << 8
+NATIVE = PLUGIN / "dist" / PLUGIN.name / "romfs/nativeNX"
+NRO = NATIVE / "plugins/em057_01_stygian_zinogre.nro"
+ARC = NATIVE / "arc/enemy/em057_01.arc"
+EMC = NATIVE / "enemy/em057_01/main.emc"
+HOWLING_NRO = (
+    ROOT
+    / "plugins/em057_11-howling-zinogre/dist/em057_11-howling-zinogre/romfs/nativeNX/plugins/em057_11_howling_zinogre.nro"
+)
+
+
+def verify_quests():
+    manifest = json.loads((NATIVE / "table/quest/stygian_zinogre.json").read_bytes())
+    assert [row["quest_id"] for row in manifest] == [14000004, 14000005, 14000006]
+    for i, row in enumerate(manifest):
+        assert row["required_species"] == STYGIAN and row["icons"] == [14049]
+        assert "required_map" not in row
+        q = row["quest_id"]
+        quest = NATIVE / f"loc/arc/quest/q{q}.arc"
+        rows = [(name, kind, d()) for name, kind, _, _, d in members(quest.read_bytes())]
+        (ext,) = (b for _, kind, b in rows if kind == EXT)
+        (link,) = (b for _, kind, b in rows if kind == LINK)
+        (supply,) = (b for _, kind, b in rows if kind == SUPPLY)
+        kit = struct.unpack_from("<6H", supply, 8 + 16 * 4)
+        assert kit == ((1721, 1, 73, 3, 131, 4) if i == 1 else (0,) * 6)
+        assert ext[16] == (0, 2, 0)[i] and ext[31] == (1, 2, 1)[i]
+        assert struct.unpack_from("<HH", ext, 32) == (STYGIAN, 1)
+        assert struct.unpack_from("<H", ext, 100)[0] == STYGIAN
+        assert tuple(ext[105:108]) == [(38, 61, 56), (44, 68, 56), (61, 104, 82)][i]
+        assert link[12:28].split(b"\0")[0] == b"b_m16em057_01"
+        rem = link[172:188].split(b"\0")[0].decode()
+        rewards = member(quest, rf"quest\rem\{rem}")
+        entries = [struct.unpack_from("<HBB", rewards, 24 + 4 * i) for i in range(rewards[9])]
+        assert sum(w for _, _, w in entries) == 100
+        assert entries[0] == ((41508, 1, 22) if i == 2 else (40534, 1, 24))
+        assert entries[-1] == ((41513, 1, 1) if i == 2 else (40541, 1, 1))
+        messages = {name.split("\\")[0]: quest_messages(b)[1] for name, kind, b in rows if kind == MESSAGE}
+        assert len(messages) == 7 and "狱狼龙" in messages["chS"][4]
+        assert ("capture target slain" in messages["eng"][5]) == (i == 1)
+        g = StrictGame(ELF)
+        decode_boss(g, ext, q, map_id=16, species=STYGIAN, native=NATIVE, position=(343.0, 16.0, -2087.0))
+        assert g.run(0x49938) == (5 if i == 2 else 3)
+    print("GU quest reader: hunt / capture / G hunt, spawn, ranks, localized messages and REM OK")
+
+
+def verify_skin(original):
+    def word(data, offset):
+        return struct.unpack_from("<I", data, offset)[0]
+
+    # Base mips checked texel by texel against the right half of the 4U
+    # ETC1A4 pair. The first surface carries XYZ, the second carries specular A.
+    for part, width, expected in (
+        ("01", 256, "8a0bf98507f714cb8484abcc98e4a65fd0c372079488aa62443827a6808d701d"),
+        ("04", 128, "119ee99b17fa92aac94bffa77f8a25035b555c9d31ebbe82ab84d1324df20b06"),
+    ):
+        digest = hashlib.sha256()
+        for suffix in ("", "+A"):
+            tex = member(ARC, rf"enemy\em057_01\tex\em049_{part}_NM_MIRROR{suffix}")
+            dims = word(tex, 8)
+            assert (dims >> 6 & 8191, dims >> 19, tex[13]) == (width, 256, 7)
+            base = 20 + 4 * (dims & 63)
+            digest.update(tex[base : base + width * 256 * 4])
+        assert digest.hexdigest() == expected, part
+
+    sheet = member(ARC, r"enemy\em057_01\tex\em049_03_BM")
+    base = 20 + 4 * (word(sheet, 8) & 63)
+    assert set(sheet[base + 3 : base + 64 * 64 * 4 : 4]) == set(range(0, 256, 17))
+    for suffix, materials in (("", {0: "01", 2: "04", 4: "04"}), ("_tail", {0: "01", 1: "04"})):
+        path = rf"enemy\em057_01\mod\em057_01{suffix}"
+        mrl = member(ARC, path, 0x2749C8A8)
+        overlays = {} if suffix else {1: "02", 3: "02", 6: "03"}
+        for index, part in (materials | overlays).items():
+            row = word(mrl, 24) + index * 60
+            block = word(mrl, row + 52)
+            textures = {}
+            features = set()
+            color = None
+            for i in range(word(mrl, row + 24) & 0xFFF):
+                kind, slot, key = struct.unpack_from("<3I", mrl, block + i * 12)
+                if kind & 15 == 0:
+                    features.add(slot)
+                elif kind & 15 == 1 and key == 0x6C801214:
+                    color = struct.unpack_from("<4f", mrl, block + slot)
+                elif kind & 15 == 3:
+                    start = word(mrl, 20) + (slot - 1) * 76 + 12
+                    textures[key] = mrl[start : start + 64].split(b"\0")[0].decode().split("\\")[-1]
+            assert textures[0xCD06F371] == f"em049_{part}_BM"
+            if index in overlays:
+                assert word(mrl, row) == 0x23823D1B and word(mrl, row + 48) == 0
+                assert {0x36DA5770, 0x3EF66776, 0x8CABC775} <= features
+                assert word(mrl, row + 16) == 0x7D2F61BB
+                if part == "03":
+                    assert word(mrl, row + 12) == 0x23BAF188
+                    assert word(mrl, row + 20) == 0x923331D0
+                    assert color == (1., 1., 1., 1.)
+                else:
+                    assert word(mrl, row + 12) == 0xD3B1D18E
+                    assert word(mrl, row + 20) == 0x5342A1CE
+                    assert math.dist(color, (1.2, 1.2, 1.2, 1.)) < 1e-6
+                continue
+            assert textures[0x22660374] == f"em049_{part}_NM_MIRROR"
+            assert textures[0x0ED1B385] == f"em049_{part}_NM_MIRROR+A"
+            hair = index == (1 if suffix else 4)
+            assert bool(word(mrl, row + 28) & 0x01000000) == hair
+            assert word(mrl, row + 20) == (0x923331D0 if hair else 0x108CF1C2)
+            assert word(mrl, row + 48) == 0  # no donor animation
+
+        source = member(original, rf"enemy\em049\mod\em049{suffix}", 0x58A15856)
+        model = member(ARC, path, 0x58A15856)
+        assert word(source, 12) == word(model, 12)
+        alpha = []
+        for i in range(struct.unpack_from("<H", source, 8)[0]):
+            row = word(source, 52) + i * 48
+            target = word(model, 48) + i * 48
+            slot = word(source, row + 4) >> 12 & 0xFFF
+            assert word(model, target + 4) & 0xFFFFFF == word(source, row + 4) & 0xFFFFFF
+            first = word(source, row + 12)
+            for j in range(struct.unpack_from("<H", source, row + 2)[0]):
+                src = word(source, 56) + word(source, row + 16) + (first + j) * source[row + 10]
+                # The static tail has one shared stream. Each skinned draw
+                # can choose its own stride and byte offset.
+                vertex = first + j if suffix else j
+                dst = word(model, 52) + word(model, target + 16) + vertex * model[target + 10]
+                if slot in materials:
+                    assert source[src + 31] == model[dst + (19 if suffix else 15)], (suffix, i, j)
+                elif slot in overlays:
+                    assert word(model, target + 20) == 0x77D87024
+                    assert model[dst + 28 : dst + 31] == b"\x7f" * 3
+                    if slot == 6:
+                        assert model[dst + 31] == round(source[src + 15] * 255 / 127)
+                        alpha.append(model[dst + 31])
+                    else:
+                        assert model[dst + 31] == 255
+        if not suffix:
+            assert (alpha.count(0), alpha.count(255)) == (191, 252)
+    print("4U body, hair, tail, tangent signs, specular masks, unlit strips and 443 dorsal alpha values OK")
+
+
+def verify_source(dat):
+    # Check the package against em049 itself, including shared em048 banks.
+    original = dat / "data/em049.arc"
+    verify_skin(original)
+    for bank in (0, 2, 3):
+        assert member(ARC, rf"enemy\em057_01\mot\em057_01_{bank}") == member(
+            original, rf"enemy\em048\mot\em048_{bank}"
+        )
+    etd = member(dat / "data/em_data.arc", r"enemy\em049\data\em049", 0x3D8BBBAC)
+    hde = member(ARC, r"enemy\hit_data\em057_01_attackdata")
+    hts = member(ARC, r"enemy\hit_data\em057_01_hitsize")
+    word = lambda b, o: struct.unpack_from("<I", b, o)[0]
+    emd = member(dat / "data/em_data.arc", r"enemy\em049\data\em049", 0x0A0E48D4)
+    assert emd[word(emd, 0x68)] == 3
+    assert word(etd, 16) == 5100 and word(etd, 12) == 74 and word(hde, 8) == 76
+    for row in range(74):
+        offset = word(etd, 0x70) + 40 * row
+        expected = bytearray(etd[offset : offset + 32])
+        expected[18] = 0
+        assert hde[16 + row * 32 : 48 + row * 32] == expected, row
+    assert all(i < word(hts, 8) for i in hde[41::32])
+    for row, delay, duration, power, radius in [(74, 0, 99, 60, 100.0), (75, 50, 10, 80, 200.0)]:
+        o = 16 + row * 32
+        assert struct.unpack_from("<3H", hde, o) == (delay, duration, power)
+        assert word(hde, o + 12) == 0x21 and hde[o + 16] == 0x80
+        group = hde[o + 25]
+        size, pos = struct.unpack_from("<II", hts, 16 + 8 * group)
+        assert size == 1 and struct.unpack_from("<f", hts, pos + 12)[0] == radius
+    image = EMC.read_bytes()
+    assert image == member(ARC, r"enemy\cmd_tbl\em057_01_cmdtbl")
+    scripts = list(directories(image))
+    assert len(scripts[0]) == 19 and len(scripts[1]) == 95
+    # Species folding removes the base-only command from the relocated event.
+    size, pos = scripts[1][94]
+    assert image[pos : pos + size] == b"\xff"
+    # The 4U board uses icon 50, distinct from species 49 and GU icon 14049.
+    for quest in (10603, 10616, 10930):
+        row = member(dat / "loc/data/quest01.arc", rf"loc\quest\m{quest}", EXT)
+        assert struct.unpack_from("<H", row, 0xE8) == (50,)
+    # Verified 128px TEX from cmn_micon_BM_MQ_NOMIP cell (1, 7).
+    icon = (NATIVE / "GUI/mh4u/species/em057_01.tex").read_bytes()
+    assert hashlib.sha256(icon).hexdigest() == "44a82cd04639805a6539e896d580fde534dfb54017d1cec45f483592be841be3"
+    assert not (NATIVE / "arc/enemy/em057_00.arc").exists()
+    assert not (NATIVE / "arc/enemy/em057_11.arc").exists()
+    print("4U source motions, 74 ETD and two shell rows, separate resources, 21-table EMC OK")
+
+
+def verify_bgm(g, dat):
+    original = (dat / "sound/bgm/battle/bgm_bat.stq").read_bytes()
+    assert struct.unpack_from("<4sIIIII", original) == (b"STRQ", 34, 26, 40, 24, 960)
+    track = 960 + 21 * 100
+    assert struct.unpack_from("<I", original, track)[0] == 21
+    wave = struct.unpack_from("<I", original, track + 92)[0]
+    assert wave == 9
+    offset = struct.unpack_from("<I", original, 24 + 36 * wave)[0]
+    assert original[offset:].split(b"\0")[0] == rb"sound\bgm\battle\wav\bgm_em048"
+    mca = (dat / "sound/bgm/battle/wav/bgm_em048.mca").read_bytes()
+    samples, rate, begin, end = struct.unpack_from("<4I", mca, 12)
+    output = (NATIVE / "sound/bgm/em/wav/bgm_em057_01_p1.opus").read_bytes()
+    total, channels, loop_start, loop_end = struct.unpack_from("<4I", output)
+    assert channels == 2 and 0 < loop_start < loop_end <= total
+    for before, after in zip((samples, begin, end), (total, loop_start, loop_end), strict=True):
+        assert after == (before * 48000 + rate // 2) // rate
+    stqr = (NATIVE / "sound/bgm/em/bgm_em057_01.stqr").read_bytes()
+    assert struct.unpack_from("<4sIII", stqr) == (b"STQR", 8, 1, 1)
+    off, desc = struct.unpack_from("<II", stqr, 32)
+    assert struct.unpack_from("<I", stqr, desc)[0] & 65535 == 1
+    assert struct.unpack_from("<6I", stqr, off + 4) == (len(output), total, 2, 48000, loop_start, loop_end)
+    assert (
+        stqr[struct.unpack_from("<I", stqr, off)[0] :].split(b"\0")[0]
+        == rb"sound\bgm\em\wav\bgm_em057_01_p1"
+    )
+    cache, methods, load, bank, sound, candidate, out, selected = (
+        allocate(g, n) for n in (4, 60, 4, 192, 7232, 16, 4, 4)
+    )
+    g.put(0x2126A64, cache)
+    g.put(cache, methods)
+    g.put(methods + 48, load)
+    g.put(bank + 80, 1)
+    paths = []
+
+    def lookup(_, kind, path, mode):
+        assert kind == 0x2125D40
+        paths.append(g.string(path))
+        return bank
+
+    g.stub(load, lookup)
+    g.stub(0x887648, lambda *_: 0)
+    g.stub(0xB6D72C, lambda res, idx, *_: int(res == bank and idx == 1))
+    g.stub(g.trampolines[0x4E60D4], lambda *_: 91)
+    g.cpu.mem_write(sound + 6805, b"\1")
+    for species in (57, 57 | (4 << 8), STYGIAN):
+        g.put(candidate, species)
+        result = g.run(0x4E60D4, sound, candidate, out, selected)
+        assert result == (1 if species == STYGIAN else 91)
+    assert g.get(sound + 6800) == bank and g.get(out) == 4 and g.get(selected) == 1
+    assert paths == [r"sound\bgm\em\bgm_em057_01"]
+    print("Battle music: 4U bank 2 track 21, preserved Opus loop, GU original and deviant untouched")
+
+
+def verify_rewards():
+    g = boot(manifests=True)
+    g.stub(0x275A30, lambda *_: 0)
+    g.stub(0x3F8344, lambda *_: 0)
+    for rank, first in ((2, 40534), (4, 41508)):
+        setup_quest_desc(g, rank)
+        a = make_actor(g)
+        for slot in (1, 1, 2, 3):
+            g.run(0x9D458, a, slot, 0)
+        g.run(0x3A6F54, QUEST, STYGIAN, 255, 0, 1, 0)
+        assert g.cpu.mem_read(QUEST + 1380, 1) == bytes([4])
+        items = allocate(g, 56 * 4)
+        box = allocate(g, 4)
+        g.put(box, items)
+        g.run(0x3828E8, 0, box)
+        result = list(struct.iter_unpack("<HH", g.cpu.mem_read(items, 7 * 4)))
+        assert result == [(first + 1, 1), (first + 2, 2), (first, 1)] + [(first, 2)] * 3 + [(0, 0)], (
+            result,
+            g.logs[-6:],
+        )
+    print("GU 9D458 -> 3828E8: HR/G material manifests, three break groups and capture rolls OK")
+
+
+def boot(reverse=False, family=False, manifests=False):
+    g = StrictGame(ELF)
+    g.inline_hooks = (
+        g.inline_hooks
+        | SPECIES_HOOKS
+        | {
+            0x3A30F4,
+            0x3BD2A8,
+            0x3AD988,
+            0x15339C,
+            0x4FE9C0,
+            0x4E60D4,
+            0x518C08,
+            0xC9D98,
+            0x61225C,
+            0x613170,
+            0x6135FC,
+            0x614778,
+            0x7109C,
+            0x76154,
+            0x823A8,
+            0x837EC,
+            0x978F8,
+            0x99BA4,
+            0x9D6F8,
+            0x9D8B4,
+            0xA59FC,
+            0xA8138,
+            0xADB3C,
+            0xB4660,
+            0xC0528,
+            0xC0654,
+            0x170968,
+            0x178B00,
+            0x5E6280,
+            0x5E6300,
+            0x5E64B8,
+            0x5E71B4,
+            0x5E77F8,
+            0x5E7840,
+            0x5E7C14,
+            0x5E8078,
+            0x31B6E0,
+            0x31AAF4,
+            0x3186D4,
+            0x319408,
+        }
+    )
+    g.grid_hooks = g.grid_hooks | {0x82F80, 0x7109C, 0x31B6E0, 0x31AAF4, 0x3186D4, 0x319408}
+    if manifests:
+        g.inline_hooks |= ITEM_HOOKS | REWARD_HOOKS
+        g.grid_hooks |= REWARD_HOOKS
+        g.io_mount = True
+        for folder in ("item", "monster_reward"):
+            path = f"table/{folder}/stygian_zinogre.json"
+            g.files["app:/nativeNX/" + path] = (NATIVE / path).read_bytes()
+    install_fake_heap(g)
+    g.put(0x188A12C, g.run(0x7AA47C, 0))
+    parent = g.get(0x1731E2C + 44 * 4)
+    g.run(0x7AEDCC, parent, alloc_cstr(g, "uEm057_00"), 0, 52000, 0, 0, 0)
+    g.put(parent, 0x17324E8)
+    g.run(0x7AEDCC, 0x18533F8, alloc_cstr(g, "uFestaEnemy"), 0, 51904, 0, 1, 0)
+    g.put(0x18533F8, 0x17351C4)
+    base = g.run(0x50B64, 57)
+    assert base != 0xFFFFFFFF
+    original = bytes(g.cpu.mem_read(0x17D19BC, 286 * 4))
+    order = [(SDK_NRO, 0x6000000), (NRO, 0x6800000)]
+    if family:
+        order.append((HOWLING_NRO, 0x6900000))
+    for path, addr in reversed(order) if reverse else order:
+        ex = g.load(path, addr)
+        for fn in ("forge_onLoad", "forge_onInit"):
+            g.run(ex[fn], MANAGER)
+        if path == SDK_NRO and not reverse:
+            assert g.run(0x50B64, STYGIAN) == 0xFFFFFFFF
+    assert g.run(0x50B64, 57) == base
+    assert bytes(g.cpu.mem_read(0x17D19BC, 286 * 4)) == original
+    ids = [57, STYGIAN] + ([HOWLING] if family else [])
+    rows = {g.run(0x50B64, sp) for sp in ids}
+    assert 0xFFFFFFFF not in rows and len(rows) == len(ids), (rows, g.logs)
+    for sp in ids[1:]:
+        name = f"uEm057_{sp >> 8:02d}"
+        h = g.run(0x7CBDB4, alloc_cstr(g, name), 0xFFFFFFFF) & 0x7FFFFFFF
+        desc = g.run(0x7AEF68, h)
+        assert desc and g.get(desc + 16) == 0x18533F8, (name, g.logs)
+        assert g.get(desc + 24) & 0x7FFFFF == 51904 // 4
+    return g
+
+
+def allocate(g, size):
+    return g.calloc(1, size)
+
+
+def make_actor(g):
+    g.put(g.get(0x1731E2C + 44 * 4), 0x17324E8)
+
+    def base(actor, *_):
+        g.put(actor + 5160, allocate(g, 24576))
+        g.put(actor + 12, 2)
+        return actor
+
+    g.stub(0xACC8C, base)
+    g.stub(0xC067EC, lambda *_: 0)
+    actor = g.run(0x4EBCC, STYGIAN, 0, 0, 0, 0, 0)
+    assert g.get(actor + 46576) == STYGIAN
+    assert bytes(g.cpu.mem_read(actor + 46580, 3)) == bytes([57, 1, g.run(0x50B64, STYGIAN)])
+    vt = g.get(actor)
+    assert vt not in (0x17D19BC, 0x1734D44)
+    assert g.get(vt + 133 * 4) != g.get(0x1734D44 + 133 * 4)
+    assert g.get(vt + 680) == g.get(0x1734D44 + 680)
+    return actor
+
+
+def bind_contacts(g):
+    data = member(ARC, r"enemy\hit_data\em057_01_attackdata")
+    buf = g.alloc(len(data))
+    g.cpu.mem_write(buf, data)
+    count = struct.unpack_from("<I", data, 8)[0]
+    assert count == 76
+    shapes = member(ARC, r"enemy\hit_data\em057_01_hitsize")
+    groups = struct.unpack_from("<I", shapes, 8)[0]
+    obj, header, table, vt = (allocate(g, n) for n in (128, 16, 4 * groups, 80))
+    g.put(obj, vt)
+    g.put(vt + 64, 0x16A4D8)
+    g.put(vt + 68, 0x16A4E4)
+    g.put(obj + 100, header)
+    g.put(obj + 104, table)
+    g.put(header + 8, groups)
+    for i in range(groups):
+        n, offset = struct.unpack_from("<II", shapes, 16 + i * 8)
+        group, ptrs = allocate(g, 12), allocate(g, 4 * max(n, 1))
+        g.put(group + 4, n)
+        g.put(group + 8, ptrs)
+        for j in range(n):
+            ptr = g.alloc(48)
+            g.cpu.mem_write(ptr, shapes[offset + 48 * j : offset + 48 * (j + 1)])
+            g.put(ptrs + 4 * j, ptr)
+        g.put(table + i * 4, group)
+    contacts = []
+
+    def lookup(actor, row, *_):
+        assert row < count, row
+        contacts.append(row)
+        return buf + 16 + 32 * row
+
+    g.stub(0x70FFC, lookup)
+    g.stub(0x7105C, lambda *_: obj)
+    return contacts
+
+
+class Replay:
+    def __init__(self, native):
+        g = self.g = boot()
+        a = self.a = make_actor(g)
+        st = self.st = g.get(a + 5160)
+        vt = g.get(a)
+        self.query_pc = g.get(vt + 133 * 4)
+        self.hits, self.zones, self.plays, self.requests, self.resumes = [], [], [], [], []
+        self.scene = allocate(g, 160)
+        g.put(0x1857830, self.scene)
+        g.put(0x188CA48, allocate(g, 256))
+        g.put(0x18977A0, allocate(g, 1200))
+        self.floor = lambda x, z: 0.0
+        g.put(0x21270E0, allocate(g, 64))
+
+        def probe(_, actor, pos, __):
+            assert actor == a
+            x, _, z = struct.unpack("<3f", g.cpu.mem_read(pos, 12))
+            y = self.floor(x, z)
+            if y is None:
+                return 0
+            sp = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+            g.cpu.mem_write(g.get(sp + 4), struct.pack("<f", y))
+            return 1
+
+        g.stub(0x18192C, probe)
+        g.stub(0x49C68, lambda *_: 0)  # unobstructed flight in the test arena
+        clock = allocate(g, 128)
+        g.put(0x2126764, clock)
+        g.cpu.mem_write(clock + 104, struct.pack("<f", 2.0))
+        self.desc = allocate(g, 768)
+        g.put(QUEST + 164, self.desc)
+        g.cpu.mem_write(self.desc + 16, bytes([16]))
+        g.cpu.mem_write(self.desc + 44, bytes([2]))
+        g.cpu.mem_write(a + 96, struct.pack("<3f", 1.0, 1.0, 1.0))
+        g.cpu.mem_write(a + 272, b"\xff" * 64)
+        g.cpu.mem_write(a + 4180, b"\1")
+        g.cpu.mem_write(a + 29728, b"\1")
+        g.put(a + 1188, 2)
+        g.put(a + 30192, allocate(g, 160))
+        g.cpu.mem_write(st + 564, b"\xff")
+        g.cpu.mem_write(a + 28, struct.pack("<f", 2.0))
+        g.put(st + 880, 5100)
+        g.put(st + 884, 5100)
+        noop, resume = g.alloc(4), g.alloc(4)
+        g.stub(noop, lambda *_: 0)
+        g.stub(resume, lambda *_: self.resumes.append(self.current) or 0)
+        for offset in (228, 304, 1056):
+            g.put(vt + offset, noop)
+        g.put(vt + 988, resume)
+        bind_atan2(g)
+
+        def math1(fn):
+            def apply(*_):
+                (f,) = struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(arm.UC_ARM_REG_S0)))
+                g.cpu.reg_write(arm.UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", fn(f)))[0])
+
+            return apply
+
+        for pc, fn in ((0x13EFDE8, math.sin), (0x13EFDF4, math.cos), (0x13EFDDC, math.sqrt)):
+            g.stub(pc, math1(fn))
+        load_defense(g, a, ARC, "em057_01", STYGIAN, tune_folder="dt_tune")
+        verify_spawn(g, a, ARC, "em057_01", native, (500.0, 1200.0, 2300.0, 3000.0))
+        self.contacts = bind_contacts(g)
+        for address in (
+            0x887648,
+            0x887660,
+            0xB0A84,
+            0xC4194,
+            0xBCB9C,
+            0x82510,
+            0xA3C94,
+            0x9D458,
+        ):
+            g.stub(address, lambda *_: 0)
+        g.stub(0x7DC2C, lambda _, channel, row, *args: self.hits.append((channel, row)) or 0)
+        g.stub(0xBABF4, lambda *_: self.zones.clear() or 0)
+        g.stub(0xBABB8, lambda _, slot, alt, *args: self.zones.append((slot, alt)) or 0)
+        g.stub(g.trampolines[0xADB3C], lambda *_: 0)
+        g.stub(g.trampolines[0x76154], self.accept)
+        g.stub(0xAFF40, self.play)
+        self.clip = 0
+        self.current = (0, 0)
+        self.length = {}
+        for bank in (0, 2, 3):
+            lmt = member(ARC, rf"enemy\em057_01\mot\em057_01_{bank}")
+            for i in range(struct.unpack_from("<H", lmt, 6)[0]):
+                offset = struct.unpack_from("<I", lmt, 8 + 4 * i)[0]
+                if offset:
+                    self.length[256 * bank + i] = struct.unpack_from("<I", lmt, offset + 8)[0]
+        self.at = 0.0
+        self.serial = 0
+
+    def query(self, selector):
+        return self.g.run(self.query_pc, self.a, selector)
+
+    def accept(self, actor, group, slot, mode):
+        assert actor == self.a
+        self.requests.append((group, slot))
+        self.g.cpu.mem_write(actor + 29664, bytes((group, slot, *self.current)))
+        self.g.cpu.mem_write(self.st + 417, b"\0")
+        self.current = (group, slot)
+        return 1
+
+    def play(self, actor, clip, *_):
+        assert actor == self.a and clip in self.length, (self.current, clip)
+        self.at = struct.unpack("<f", struct.pack("<I", self.g.cpu.reg_read(arm.UC_ARM_REG_S1)))[0]
+        assert 0 <= self.at < self.length[clip], (clip, self.at)
+        self.clip = clip
+        self.serial += 1
+        self.plays.append(clip)
+        return 0
+
+    def start(self, group, slot):
+        assert self.g.run(0x76154, self.a, group, slot, 5, 0) == 1
+        self.tick(0.0)
+
+    def tick(self, frame):
+        g = self.g
+        end = self.length.get(self.clip, 0)
+        g.cpu.mem_write(self.a + 1206, bytes([4 if end and frame >= end else 0]))
+        g.cpu.mem_write(self.a + 1276, struct.pack("<3f", frame + 2.0, frame, end))
+        self.at = frame
+        g.run(0xADB3C, self.a)
+
+    def place(self, x=1000.0, z=600.0, g_rank=False):
+        g, st = self.g, self.st
+        g.cpu.mem_write(self.desc + 44, bytes([4 if g_rank else 2]))
+        g.cpu.mem_write(self.desc + 15, bytes([5 if g_rank else 3]))
+        g.cpu.mem_write(st + 64, bytes(12))
+        g.put(st + 84, 0)
+        g.cpu.mem_write(st + 564, b"\0")
+        g.cpu.mem_write(st + 464, struct.pack("<3f", x, 0.0, z))
+
+    def finish(self):
+        self.tick(self.length[self.clip])
+
+    def chained(self, group, slot, clip):
+        assert self.current == (group, slot), (self.current, self.clip, self.requests[-4:], group, slot)
+        self.tick(0.0)
+        assert self.clip == clip, (self.current, self.clip, self.plays[-4:])
+
+    def actions(self):
+        # Direct actions in the 4U scripts after replacing the route-only
+        # states. This also runs each hard-coded follow-up to its return.
+        clips = {
+            1: {
+                0: 2,
+                1: 12,
+                2: 788,
+                3: 20,
+                4: 24,
+                6: 19,
+                9: 788,
+                15: 19,
+                16: 19,
+                18: 13,
+                19: 39,
+                22: 10,
+                23: 39,
+                26: 791,
+                27: 10,
+                34: 788,
+                35: 15,
+                38: 788,
+                39: 788,
+            },
+            2: {
+                0: 3,
+                1: 8,
+                2: 8,
+                3: 22,
+                10: 28,
+                15: 537,
+                19: 5,
+                21: 3,
+                22: 23,
+                26: 9,
+                32: 8,
+                33: 8,
+                35: 537,
+                36: 8,
+                38: 27,
+                39: 26,
+                40: 3,
+                45: 537,
+                46: 537,
+                47: 516,
+                48: 517,
+                49: 516,
+                50: 517,
+                51: 516,
+                52: 517,
+                61: 516,
+                62: 517,
+                72: 28,
+                73: 28,
+                75: 28,
+                76: 28,
+                77: 28,
+                78: 8,
+                79: 28,
+                80: 28,
+                81: 5,
+            },
+            3: {1: 37, 4: 37, 6: 38, 7: 40, 10: 46, 11: 46, 12: 46},
+            7: {
+                0: 527,
+                1: 530,
+                14: 29,
+                22: 534,
+                33: 543,
+                34: 543,
+                35: 537,
+                36: 537,
+                40: 541,
+                51: 534,
+                54: 537,
+                62: 543,
+                63: 543,
+                65: 545,
+                66: 543,
+                67: 537,
+                85: 542,
+                86: 524,
+                87: 543,
+                89: 551,
+                90: 8,
+                91: 9,
+                100: 524,
+                109: 538,
+                113: 20,
+                115: 20,
+                192: 541,
+                193: 541,
+                194: 541,
+                195: 541,
+                196: 541,
+                197: 541,
+                204: 541,
+                205: 524,
+                209: 524,
+                211: 543,
+                212: 543,
+            },
+            13: {1: 26},
+        }
+        g, st = self.g, self.st
+        samples = 0
+        for high in (True, False):
+            for group, slots in clips.items():
+                for slot, clip in slots.items():
+                    self.place(g_rank=not high)
+                    self.start(11, 0)  # retire the previous encounter's shells
+                    self.start(1, 5 if high else 4)
+                    n = len(self.plays)
+                    self.start(group, slot)
+                    assert self.plays[n:] == [clip], (group, slot, clip, self.plays[n:], self.current)
+                    for _ in range(64):
+                        n = len(self.requests)
+                        self.finish()
+                        if len(self.requests) > n:
+                            self.tick(0.0)
+                        if g.cpu.mem_read(st + 417, 1)[0] == 255:
+                            break
+                    else:
+                        raise AssertionError((high, group, slot, self.current, self.plays[-6:]))
+                    assert all(math.isfinite(v) for v in struct.unpack("<3f", g.cpu.mem_read(st + 64, 12)))
+                    samples += 1
+        assert samples == 200
+        print("GU action callbacks: all 100 direct slots return in normal HR and charged G runs")
+
+    def insect_net(self):
+        g, st = self.g, self.st
+        manager = allocate(g, 256)
+        pool = allocate(g, 128 * 128)
+        g.put(0x1889EC0, manager)
+        g.put(manager + 36, pool)
+        scene = g.get(0x188CA48)
+        g.put(scene + 28, 5)
+        g.cpu.mem_write(scene + 73, b"\1")
+        for high in (True, False):
+            self.place(g_rank=not high)
+            g.cpu.mem_write(st + 64, struct.pack("<3f", 210.0, 12.0, 300.0))
+            self.start(10, 167)
+            assert self.clip == 772 and g.get(manager + 44) == 0
+            self.finish()
+            assert self.clip == 786
+            node = g.get(manager + 44)
+            assert node and g.get(node + 100) == 16
+            assert struct.unpack("<3f", g.cpu.mem_read(node + 4, 12)) == (210.0, 12.0, 300.0)
+            assert struct.unpack("<2f", g.cpu.mem_read(node + 68, 8)) == (350.0, 200.0)
+            assert g.half(node + 78) == 65535
+            drops = g.get(node + 56)
+            assert list(struct.iter_unpack("<BBH", g.cpu.mem_read(drops, 12))) == [
+                (90, 1, 40539),
+                (10, 1, 40540 if high else 41507),
+                (255, 255, 0),
+            ]
+            self.tick(22.0)
+            assert g.get(manager + 44) == node and g.get(manager + 92) == node
+            self.start(10, 68)
+            assert not g.get(manager + 44) and not g.get(manager + 92)
+        print("GU 31B6E0: prone-only Bug Net point, HR/G drop rows and recovery cleanup OK")
+
+    def materials(self):
+        g, a, st = self.g, self.a, self.st
+        quota = g.run(0x71340, a)
+        assert quota and g.cpu.mem_read(quota, 1) == b"\3"
+        for bank in range(5):
+            data = member(ARC, rf"enemy\hagi\hagi_s{bank}_em057_01")
+            ptr = allocate(g, 104 + len(data))
+            g.cpu.mem_write(ptr + 104, data)
+            g.put(a + 30260 + 4 * bank, ptr)
+        g.put(0x18570D0, allocate(g, 64))
+        manager = allocate(g, 196)
+        g.put(0x1889EC0, manager)
+        g.put(0x18977A0, allocate(g, 1200))
+        for field in (1048, 1052):
+            slot = g.alloc(4)
+            g.stub(slot, lambda *_: 0)
+            g.put(g.get(a) + field, slot)
+        for pc in (0x496F0, 0x3F8344, 0x49AF8, 0x31945C):
+            g.stub(pc, lambda *_: 0)
+        allocated = []
+
+        def reserve(_, kind, limit, *__):
+            assert (kind, limit) == (9, 3)
+            allocated.append(allocate(g, 128))
+            return allocated[-1]
+
+        g.stub(0x31B454, reserve)
+        g.cpu.mem_write(st + 23892, bytes(g.cpu.mem_read(quota, 1)))
+        g.cpu.mem_write(st + 23868, b"\xff" * 12)
+        for i in range(4):
+            self.place(g_rank=i > 0)
+            self.start(1, 4)
+            self.start(10, 167)
+            assert len(allocated) == min(i, 3)
+            self.start(10, 167)
+            assert len(allocated) == min(i + 1, 3), (i, allocated)
+            pickup = allocated[-1]
+            assert g.half(pickup + 82) == (2128 if i == 0 else 41507), g.half(pickup + 82)
+            assert g.get(pickup + 100) == 17 and g.get(pickup + 104) == 31
+            assert g.cpu.mem_read(st + 23892, 1)[0] == max(2 - i, 0)
+            # Simulate collecting the previous drop, keeping the monster quota.
+            g.cpu.mem_write(st + 23868, b"\xff" * 12)
+            g.cpu.mem_write(st + 23880, bytes(12))
+        self.start(1, 4)
+        g.cpu.mem_write(st + 23892, b"\1")
+        self.start(11, 0)
+        assert len(allocated) == 3 and g.cpu.mem_read(st + 23892, 1) == b"\1"
+        print("GU AC0EC: HR and G shinies use the correct PSB rows, stop at three and skip death")
+
+    def network(self):
+        g, a, st = self.g, self.a, self.st
+        roster = allocate(g, 128)
+        g.put(0x1851FE0, roster)
+        g.put(roster + 28, a)
+        self.start(1, 5)
+        with MonsterLink(g, a) as link:
+            # The receiver's HP already dropped below 75%. It must consume
+            # the controller's 15 points, not recalculate 25 or charge twice.
+            packet = link.pack(6, group=1)
+            assert struct.unpack_from("<I", packet, 154)[0] == 0x3439000F
+            g.put(st + 880, 2200)
+            link.action(packet)
+            self.start(1, 6)
+            assert self.query(1) == 0
+            synced = link.pack(4, group=1)
+            link.action(synced)
+            self.start(1, 4)
+            assert self.query(0) == 1 and len(self.zones) == 6
+            # Invalid meter and reserved word must leave this state unchanged.
+            for offset, value in ((154, 0x34390100), (154, 0x34390065), (166, 1)):
+                invalid = bytearray(packet)
+                struct.pack_into("<I", invalid, offset, value)
+                link.action(bytes(invalid))
+                self.tick(2.0)
+                assert self.query(0) == 1
+            self.place(-1200.0, 0.0)
+            self.start(7, 5)
+            assert self.current == (7, 5) and self.clip == 523
+            self.finish()
+            assert self.current == (7, 5) and g.cpu.mem_read(st + 417, 1) != b"\xff"
+            link.owned(True)
+            size = len(self.resumes)
+            self.finish()
+            assert len(self.resumes) == size + 1
+            self.finish()
+            assert len(self.resumes) == size + 1
+        g.put(st + 880, 5100)
+        self.start(1, 5)
+        print("Controller meter, HP divergence, invalid packets, remote side and ownership handoff OK")
+
+    def bind_sound(self):
+        g, a = self.g, self.a
+        name = r"sound\se\em\em057_01\snd_em057_01"
+        sound = member(ARC, name, 0x1BCC4966)
+        assert sound[:8] == b"SRQR\5\0\0\0"
+        assert member(ARC, name, 0x15D782FB)[:4] == b"SBKR"
+        assert member(ARC, r"sound\call\em\em057_01")[:4] == b"MSS\0"
+        cues = {
+            struct.unpack_from("<H", sound, 52 + 132 * i)[0]
+            for i in range(struct.unpack_from("<I", sound, 8)[0])
+        }
+        assert len(cues) == 272 and min(cues) >= 4096
+        engine = allocate(g, 2600)
+        g.put(0x1896F5C, engine)
+        cache = g.get(0x2126A64)
+        res = allocate(g, 128)
+        g.put(res + 80, 1)
+        load = g.alloc(4)
+        g.put(g.get(cache) + 48, load)
+        g.stub(load, lambda _, kind, path, mode: res if g.string(path) == name else 0)
+        g.stub(0xB68280, lambda resource, cue, *_: int(resource == res and cue in cues))
+        played = []
+
+        def queue(mixer, group, resource, cue):
+            sp = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+            assert (mixer, group, resource, g.get(sp)) == (engine, 8, res, a)
+            assert all(math.isfinite(x) for x in struct.unpack("<3f", g.cpu.mem_read(g.get(sp + 4), 12)))
+            played.append(cue - 4096)
+            return 0
+
+        g.stub(0x4EEAA4, queue)
+        return played
+
+    def sweeps(self):
+        # Expand the packaged HDE and HTS through the runtime, then ask GU
+        # itself to compare a tiny standing hunter against those contacts.
+        g, a = self.g, self.a
+        cues = self.bind_sound()
+        roster = allocate(g, 128)
+        g.put(0x1851FE0, roster)
+        g.put(roster + 28, a)
+        manager = allocate(g, 65536)
+        g.put(0x1857830, manager)
+        g.stub(0x16ABAC, lambda *_: 0)
+        g.stub(0x16B15C, lambda *_: 0)
+        hunter = allocate(g, 16000)
+        g.put(hunter + 12896, 31)
+
+        def standing(x, y, z):
+            g.cpu.mem_write(manager + 28 + 31 * 32, struct.pack("<B3x7f", 2, 2, x, y - 3, z, x, y + 3, z))
+
+        def geometry(hit):
+            g.put(manager + 10288, 0)
+            assert g.run(g.hooks[0x1696FC], hit) == 1
+            return struct.unpack("<B3x7f", g.cpu.mem_read(manager + 8240, 32))
+
+        def collect():
+            g.put(manager + 8224, 0)
+            g.run(g.hooks[0x16ABAC], manager)
+            hit = g.get(manager + 8224)
+            result = {}
+            while hit:
+                assert hit not in result
+                result[hit] = geometry(hit)
+                hit = g.get(hit + 44)
+            return result
+
+        self.place(1200.0, 1600.0, g_rank=True)
+        self.start(7, 211)
+        self.tick(88.0)
+        (sphere,) = collect().values()
+        assert sphere[:2] == (1, 100.0) and sphere[2:4] == (-400.0, 300.0)
+        g.run(g.hooks[0x16B15C], manager)
+        g.cpu.mem_write(a + 28, struct.pack("<f", 120.0))
+        self.tick(209.0)
+        assert cues == [209, 207, 215, 224], cues
+        legs = collect()
+        assert len(legs) == 61, len(legs)
+        prev = sphere[2:5]
+        bend_hit = None
+        for hit, shape in legs.items():
+            assert shape[:2] == (2, 100.0) and math.dist(prev, shape[2:5]) < 0.01
+            prev = shape[5:]
+            if math.dist(prev, (-1000.0, 250.0, sphere[4] - 200.0)) < 0.01:
+                bend_hit = hit
+        assert bend_hit
+        # The midpoint of one long capsule intersects none of the real legs.
+        standing(*[(x + y) / 2 for x, y in zip(sphere[2:5], prev, strict=True)])
+        for hit in legs:
+            geometry(hit)
+            g.run(0x16BB38, manager, hit, hunter)
+            assert not g.get(hunter + 12768)
+        standing(*geometry(bend_hit)[5:])
+        g.run(0x16BB38, manager, bend_hit, hunter, until=0x178B00)
+        assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == bend_hit
+        g.run(g.hooks[0x16B15C], manager)
+        (final,) = collect().values()
+        assert final[0] == 1 and math.dist(final[2:5], prev) < 0.01
+        g.cpu.mem_write(a + 28, struct.pack("<f", 2.0))
+        self.start(11, 0)
+        assert not collect()
+        cues.clear()
+        self.start(7, 113)
+        self.tick(66.0)
+        self.tick(67.0)
+        assert cues == [207] * 4 + [217], cues
+
+        def sample_shot(frame, dt):
+            g.cpu.mem_write(a + 28, struct.pack("<f", dt))
+            self.tick(frame)
+            trail = list(collect().values())
+            g.run(g.hooks[0x16B15C], manager)
+            return trail
+
+        # The type 4 follow-up waits 30 frames above the bend, then heads
+        # for the position saved when it was launched, with zero curvature.
+        self.start(11, 0)
+        self.place(0.0, 1500.0, g_rank=True)
+        self.start(7, 0)
+        self.tick(118.0)
+        g.cpu.mem_write(self.st + 464, struct.pack("<3f", 1500.0, 0.0, 0.0))
+        bend = (100.0, 450.0, 450.0)
+        assert math.dist(sample_shot(120.0, 100.0)[-1][5:], bend) < 0.01
+        assert math.dist(sample_shot(122.0, 24.0)[-1][5:], bend) < 0.01
+        after = sample_shot(124.0, 2.0)[-1][5:]
+        assert after[2] > 500.0 and after[0] < 100.0 and after[1] < 450.0, after
+        assert abs((after[2] - 450.0) / (100.0 - after[0]) - 10.5) < 0.01
+
+        # The high-rank untargeted leg is independent of hunter position.
+        # Its 50-unit oscillation also has to be identical on both peers.
+        # Unicorn accepts VSHLL.I32 #32, MHGURecomp's 2misc decoder does not.
+        # Ignore the destination and source registers (D, Vd, M, Vm).
+        def check_drift(cpu, address, size, _):
+            word, = struct.unpack("<I", cpu.mem_read(address, 4))
+            assert word & 0xFFBF0FD0 != 0xF3BA0300, f"VSHLL.I32 #32 at {address:#x}"
+
+        hook = g.cpu.hook_add(UC_HOOK_CODE, check_drift, begin=0x6800000, end=0x68FFFFF)
+        trails = []
+        for x in (500.0, -500.0):
+            self.start(11, 0)
+            self.place(x)
+            self.start(7, 62)
+            self.tick(88.0)
+            trails.append(sample_shot(120.0, 32.0))
+        g.cpu.hook_del(hook)
+        assert len(trails[0]) == 17 and trails[0] == trails[1]
+        assert math.dist(trails[0][-1][5:], (-22.82739, 194.52766, 877.89984)) < 0.01
+        assert 207 in cues and 215 in cues and 224 in cues
+        print("GU contact and cue queues: bend hit, chord miss, delayed and fixed shots, shell audio OK")
+
+    def claw_rolls(self):
+        g, a = self.g, self.a
+        self.place(g_rank=True)
+        for seed in (49, 50, 51, 149, 150, 151):
+            g.cpu.mem_write(a + 29672, struct.pack("<H", seed))
+            self.start(7, 2)
+            if seed % 100 >= 50:
+                assert self.clip == 570
+                self.finish()
+                self.chained(7, 217, 572)
+                assert self.hits[-1] == (0, 72)
+            else:
+                assert self.clip == 513
+            self.start(7, 168)
+            self.finish()
+            if seed % 100 >= 50:
+                assert self.clip == 571
+                self.finish()
+                self.chained(7, 218, 573)
+                assert self.hits[-1] == (0, 73)
+            else:
+                assert self.clip == 514
+            self.start(7, 176)
+            if seed % 100 > 50:
+                self.chained(7, 215, 553)
+            else:
+                assert self.current == (7, 176) and self.clip == 553
+        self.place()
+        self.start(7, 2)
+        assert self.clip == 513
+        g.cpu.mem_write(a + 29672, bytes(2))
+        print("GU action random word: G rank claw gates at 49/50/51, modulo 100 and HR bypass OK")
+
+    def movement(self):
+        g, a, st = self.g, self.a, self.st
+
+        def pos():
+            return struct.unpack("<3f", g.cpu.mem_read(st + 64, 12))
+
+        def speed():
+            (v,) = struct.unpack("<f", g.cpu.mem_read(st + 920, 4))
+            assert g.get(st + 920) == g.get(a + 1292) == g.get(a + 1612)
+            return v
+
+        self.start(11, 0)
+        for x, clip, yaw in ((1000.0, 8, 16384), (-1000.0, 9, 49152)):
+            self.place(x, 0.0)
+            self.start(2, 1)
+            assert self.clip == clip and speed() == 1.0
+            self.tick(20.0)
+            assert g.half(st + 84) == 0
+            self.tick(28.0)
+            assert g.half(st + 84) == yaw and pos() == (0.0, 0.0, 0.0)
+        self.start(1, 4)
+        self.place(0.0, 1600.0)
+        self.start(7, 2)
+        assert self.clip == 513 and abs(speed() - 1.2) < 1e-5
+        self.tick(24.0)
+        self.tick(36.0)
+        assert math.dist(pos(), (0.0, 0.0, 500.0)) < 0.01
+        self.place(0.0, 1600.0)
+        self.start(7, 2)
+        for frame in range(2, 41, 2):
+            self.tick(float(frame))
+        assert math.dist(pos(), (0.0, 0.0, 500.0)) < 0.01
+        # Use GU BC8B0 directly, including the DTB wall sphere lookup and
+        # status floor snap for an interruption without its own replacement clip.
+        for interrupt in ((0, 255), (10, 7), (11, 0)):
+            self.place(0.0, 1600.0)
+            g.cpu.mem_write(st + 1460, struct.pack("<f", 35.0))
+            self.start(7, 22)
+            assert abs(speed() - 1.25) < 1e-5
+            self.finish()
+            assert self.clip == 535 and g.cpu.mem_read(st + 442, 1) == b"\1"
+            self.tick(36.0)
+            assert pos()[1] > 500.0 and abs(pos()[2] - 1600.0) < 0.01, pos()
+            self.start(*interrupt)
+            assert g.cpu.mem_read(st + 442, 1) == b"\0" and pos()[1] == 35.0
+        g.put(st + 1460, 0)
+        print("Native B0870 and BC8B0: both turns, skipped samples, jump interruption and landing OK")
+
+    def combos(self):
+        self.start(1, 4)
+        for side in (0, 1):
+            self.place()
+            self.hits.clear()
+            self.start(2, 51 + side)
+            self.finish()
+            self.chained(7, 68 + side, 513 + side)
+            self.tick(102.0)
+            self.chained(7, 168 + 4 * side, 552 + side)
+            self.finish()
+            assert self.clip == 514 - side and self.at == 24.0
+            self.tick(102.0)
+            self.chained(7, 176 + side, 553 - side)
+            self.finish()
+            assert self.clip == 513 + side
+            assert self.hits == [(0, 55 + side), (0, 58 - side), (0, 61 + side)], self.hits
+            self.place(g_rank=True)
+            self.start(7, 189 - side)
+            self.tick(102.0)
+            self.chained(7, 215 + side, 553 - side)
+            self.finish()
+            assert self.clip == 570 + side and self.at == 24.0
+            self.finish()
+            self.chained(7, 220, 572)
+            assert self.hits[-1] == (0, 72)
+            self.place(1000.0 if side else -1000.0)
+            self.start(7, 4)
+            assert self.current == (7, 4 + side)
+            self.finish()
+            self.chained(7, 21 - side, 524)
+            self.finish()
+            assert self.clip == 520
+            self.finish()
+            assert self.clip == 521
+        self.place()
+        self.start(7, 205)
+        for clip in (520, 521):
+            self.finish()
+            assert self.clip == clip
+        self.tick(68.0)
+        self.chained(7, 206, 542)
+        self.tick(106.0)
+        assert self.current in ((7, 207), (7, 208))
+        self.place(g_rank=True)
+        self.contacts.clear()
+        self.start(7, 0)
+        self.tick(116.0)
+        assert self.contacts == []
+        self.tick(118.0)
+        self.tick(120.0)
+        assert self.contacts == [74, 74], self.contacts
+        self.start(7, 113)
+        self.tick(248.0)
+        self.tick(250.0)
+        assert self.contacts.count(75) == 12, self.contacts
+        self.tick(278.0)
+        assert self.clip == 24 and self.hits[-1] == (0, 53)
+        print("Paired claws, G follow-ups, jumps, two delayed bugs and 12 timed lightning strikes OK")
+
+    def reactions(self):
+        g, st = self.g, self.st
+        self.place()
+        self.start(1, 4)
+        for level in (2, 0):
+            self.start(10, 167)
+            assert self.query(1) == level, (level, self.query(1))
+        assert not self.zones and self.query(0) == 0
+
+        def timer(offset, frames):
+            g.cpu.mem_write(st + offset, struct.pack("<f", frames))
+
+        timer(24076, 100.0)
+        self.start(10, 29)
+        self.finish()
+        self.chained(10, 30, 779)
+        self.finish()
+        assert self.current == (10, 30)
+        timer(24076, 0.0)
+        self.tick(1.0)
+        self.chained(10, 69, 773)
+        self.finish()
+        assert self.clip == 788
+        timer(23996, 120.0)
+        self.start(10, 96)
+        self.finish()
+        assert self.current == (10, 96)
+        timer(23996, 0.0)
+        self.tick(1.0)
+        self.chained(10, 98, 782)
+        self.finish()
+        self.finish()
+        assert self.plays[-3:] == [782, 783, 784]
+        self.start(11, 16)
+        self.finish()
+        assert self.plays[-2:] == [778, 779]
+        self.start(11, 0)
+        self.finish()
+        assert self.clip == 789 and g.cpu.mem_read(st + 417, 1) == b"\xff"
+        print("Discharge, sleep, trap escape, capture and slain terminal pose OK")
+
+    def breaks(self):
+        g, a, st = self.g, self.a, self.st
+
+        def visible(group):
+            return bool(g.get(a + 272 + 4 * (group // 32)) & 1 << (group % 32))
+
+        def mark(_, mask, *__):
+            g.cpu.mem_write(st + 948, struct.pack("<H", g.half(st + 948) | mask))
+            return 1
+
+        awards = []
+
+        def report(_, slot, *__):
+            awards.append(slot)
+            g.cpu.mem_write(st + 23742, bytes([g.cpu.mem_read(st + 23742, 1)[0] | 1 << slot]))
+            return 1
+
+        g.stub(0xA3C94, mark)
+        g.stub(0x9D458, report)
+        self.start(1, 4)
+        self.tick(35.0)
+        assert visible(7) and not visible(10)
+        self.tick(36.0)
+        assert visible(10) and not visible(7)
+        for part, count, expected in [
+            (0, 1, []),
+            (0, 2, [1]),
+            (3, 1, [1]),
+            (4, 1, [1, 2]),
+            (2, 1, [1, 2, 3]),
+        ]:
+            g.cpu.mem_write(st + 956 + 12 * part, bytes([count]))
+            self.tick(38.0)
+            assert awards == expected, (awards, expected)
+        assert visible(5) and visible(11) and visible(20) and visible(22)
+        assert not any(visible(gr) for gr in (2, 4, 10, 19, 21))
+        g.cpu.mem_write(a + 35732, b"\1")
+        joint = allocate(g, 64)
+        g.put(a + 1172, joint)
+        g.put(a + 1176, allocate(g, 256))
+        g.stub(g.get(g.get(a) + 208), lambda _, idx, *__: joint if idx == 143 else 0)
+        for i in range(5):
+            g.put(a + 30260 + 4 * i, allocate(g, 16))
+        cuts = []
+
+        def detach(_, child, flags, idx):
+            cuts.append((child, flags, idx))
+            return mark(0, 1)
+
+        g.stub(0xC2330, detach)
+        g.cpu.mem_write(st + 956 + 7 * 12, b"\1")
+        self.tick(40.0)
+        assert not cuts and visible(101) and not visible(14)
+        g.cpu.mem_write(st + 957 + 7 * 12, b"\1")
+        self.tick(42.0)
+        self.tick(44.0)
+        assert cuts == [(0, 0, 143)] and not visible(101) and visible(14)
+        assert awards == [1, 2, 3] and g.half(st + 948) == 15
+        print("Head x2, paired forelegs, back, tail detach and group masks OK")
+
+    def verify_interpreter(self):
+        g, a, st = self.g, self.a, self.st
+        image = EMC.read_bytes()
+        resource, blob = allocate(g, 192), g.alloc(len(image))
+        g.cpu.mem_write(blob, image)
+        for i, rows in enumerate(directories(image)):
+            if rows:
+                table = allocate(g, 4 * (len(rows) + 1))
+                g.put(resource + 104 + 4 * i, table)
+                for j, (_, off) in enumerate(rows):
+                    g.put(table + 4 * j, blob + off)
+        g.put(a + 30196, resource)
+        g.io_mount = True
+        g.files["app:/nativeNX/enemy/em057_01/main.emc"] = image
+        tables = g.run(0x7109C, a)
+        assert tables != resource + 104, g.logs
+        g.put(a + 29428, tables)
+        for i, rows in enumerate(directories(image)):
+            for j, (size, off) in enumerate(rows):
+                p = g.get(g.get(tables + 4 * i) + 4 * j)
+                assert bytes(g.cpu.mem_read(p, size)) == image[off : off + size]
+        empty = allocate(g, 64)
+        g.stub(0x48CBA4, lambda *_: empty)
+        for pc in (0xC6E14, 0xC46C8):
+            g.stub(pc, lambda *_: 0)
+        g.stub(
+            0x13EFDD0,
+            lambda dst, src, size, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, size))) or dst,
+        )
+        g.stub(0x862CC, lambda actor, *_: g.cpu.mem_write(st + 564, b"\0") or 0)
+        g.stub(0x496F0, lambda *_: roll)
+        g.cpu.mem_write(st + 424, b"\1")
+        g.put(st + 704, 1)
+        g.put(st + 908, 0x3F800000)
+        g.put(st + 916, 0x3F800000)
+        g.cpu.mem_write(st + 560, b"\x07")
+        g.cpu.mem_write(st + 564, b"\0")
+        g.cpu.mem_write(st + 464, struct.pack("<3f", 0.0, 0.0, 300.0))
+        g.cpu.mem_write(self.desc + 15, b"\x03")
+        starts = []
+
+        def dispatch(cpu, *_):
+            table, state = g.cpu.mem_read(a + 29436, 2)
+            starts.append((table, state))
+
+        hook = g.cpu.hook_add(UC_HOOK_CODE, dispatch, begin=0x83794, end=0x83794)
+        scratch = allocate(g, 128)
+        saved = bytes(g.cpu.mem_read(a + 29428, 236))
+
+        def decide():
+            starts.clear()
+            g.cpu.mem_write(a + 29428, saved)
+            g.put(a + 29432, g.get(g.get(tables)))
+            g.cpu.mem_write(a + 29436, bytes(2))
+            g.run(0x82F80, a, 0, scratch, until=0x85A00)
+            return (g.cpu.reg_read(arm.UC_ARM_REG_R1), g.cpu.reg_read(arm.UC_ARM_REG_R2))
+
+        for charged, outcomes in (
+            (False, [(7, 89), (7, 89), (2, 75), (7, 193), (1, 19)]),
+            (True, [(7, 89), (7, 89), (7, 192), (2, 73), (2, 22)]),
+        ):
+            self.start(1, 4 if charged else 5)
+            for roll, expected in zip((0, 12, 37, 67, 99), outcomes, strict=True):
+                slot = decide()
+                sequence = list(dict.fromkeys(starts))
+                assert sequence[:4] == [(0, 0), (0, 3), (0, 14), (0, 16 if charged else 15)], sequence
+                assert slot == expected, (charged, roll, slot, sequence)
+        self.start(1, 5)
+        self.start(1, 3)
+        self.start(1, 3)
+        assert decide() == (1, 4) and (1, 42) in starts
+        g.cpu.hook_del(hook)
+        g.cpu.mem_write(a + 29428, saved)
+        self.start(1, 5)
+        print("GU 82F80: 0 -> 3 -> 14 -> 15/16, ten exact choices and macro 42")
+
+    def check(self):
+        assert self.query(0) == self.query(1) == self.query(10) == 0
+        self.start(1, 3)
+        assert self.plays == [20] and self.query(1) == 2
+        self.start(1, 3)
+        assert self.query(5) == self.query(10) == 1 and self.query(0) == 0
+        self.tick(184.0)
+        assert self.requests[-1] == (1, 4)
+        self.tick(0.0)
+        assert self.query(0) == 1 and self.zones == [(i, i) for i in range(6)]
+        self.tick(26.0)
+        self.tick(27.0)
+        assert self.hits == [(0, 54), (1, 51)], self.hits
+        self.start(7, 63)
+        self.tick(88.0)
+        self.tick(110.0)
+        self.tick(58.0)
+        assert self.plays[-2:] == [543, 544]
+        assert self.contacts.count(74) == 4, self.contacts
+        print("Stygian charge, alternate zones and paired volley OK")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("romfs", type=Path)
+    parser.add_argument("--family", action="store_true")
+    parser.add_argument("--dat", type=Path, default=ROOT / "game_resources/mh4u")
+    args = parser.parse_args()
+    verify_source(args.dat)
+    verify_quests()
+    verify_rewards()
+    for reverse in (False, True):
+        verify_bgm(boot(reverse, args.family), args.dat)
+    replay = Replay(args.romfs / "nativeNX")
+    replay.check()
+    replay.verify_interpreter()
+    verify_particles(Replay(args.romfs / "nativeNX"), ARC)
+    Replay(args.romfs / "nativeNX").sweeps()
+    Replay(args.romfs / "nativeNX").materials()
+    Replay(args.romfs / "nativeNX").insect_net()
+    replay.claw_rolls()
+    replay.combos()
+    replay.actions()
+    replay.movement()
+    replay.network()
+    replay.reactions()
+    replay.breaks()
+
+
+if __name__ == "__main__":
+    main()

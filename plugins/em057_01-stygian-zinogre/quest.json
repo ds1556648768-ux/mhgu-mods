@@ -1,0 +1,98 @@
+{
+  "main_rewards": [
+    {"item": 40534, "quantity": 1, "weight": 24},
+    {"item": 40538, "quantity": 1, "weight": 16},
+    {"item": 40540, "quantity": 1, "weight": 22},
+    {"item": 40536, "quantity": 2, "weight": 12},
+    {"item": 40539, "quantity": 4, "weight": 10},
+    {"item": 415, "quantity": 2, "weight": 15},
+    {"item": 40541, "quantity": 1, "weight": 1}
+  ],
+  "quests": [
+    {
+      "quest_id": 14000004,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": 313,
+      "icons": [14049],
+      "objective": "hunt",
+      "hp_rank": 38,
+      "stat_ranks": [61, 56],
+      "titles": {
+        "chS": ["狱中的霸主", "狩猎一头狱狼龙", "禁足地一带出现了漆黑的雷狼龙。\n注意它身边盘旋的蚀龙虫。"],
+        "chT": ["獄中的霸主", "狩獵一頭獄狼龍", "禁足地一帶出現了漆黑的雷狼龍。\n注意牠身旁盤旋的蝕龍蟲。"],
+        "eng": ["Infernal Overlord", "Hunt a Stygian Zinogre", "A dark wyvern stalks the Sanctuary.\nWatch the bugs circling its back."],
+        "fre": ["Seigneur infernal", "Chasser un Zinogre stygien", "Chasser un Zinogre stygien"],
+        "ger": ["Höllischer Herrscher", "Erjage einen Höllen-Zinogre", "Erjage einen Höllen-Zinogre"],
+        "ita": ["Sovrano infernale", "Caccia uno Zinogre Stigeo", "Caccia uno Zinogre Stigeo"],
+        "spa": ["Soberano infernal", "Caza un Zinogre Estigio", "Caza un Zinogre Estigio"]
+      }
+    },
+    {
+      "quest_id": 14000005,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [0, 0, 0],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": 313,
+      "icons": [14049],
+      "objective": "capture",
+      "hp_rank": 44,
+      "stat_ranks": [68, 56],
+      "titles": {
+        "chS": ["高难度：捕虫行动", "捕获一头狱狼龙", "调查队要研究狱狼龙与蚀龙虫的关系。\n请带上陷阱和捕获用麻醉球，务必将它活捉。"],
+        "chT": ["高難度：捕蟲行動", "捕獲一頭獄狼龍", "調查隊要研究獄狼龍與蝕龍蟲的關係。\n請帶上陷阱和捕獲用麻醉球，務必將牠活捉。"],
+        "eng": ["Advanced: Insecticide", "Capture a Stygian Zinogre", "Our researchers need a living specimen.\nBring traps and tranq bombs."],
+        "fre": ["Avancé : Insecticide", "Capturer un Zinogre stygien", "Capturer un Zinogre stygien"],
+        "ger": ["Erweitert: Insektenjagd", "Fange einen Höllen-Zinogre", "Fange einen Höllen-Zinogre"],
+        "ita": ["Avanzata: Insetticida", "Cattura uno Zinogre Stigeo", "Cattura uno Zinogre Stigeo"],
+        "spa": ["Avanzada: Insecticida", "Captura un Zinogre Estigio", "Captura un Zinogre Estigio"]
+      }
+    },
+    {
+      "quest_id": 14000006,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [0, 0, 1],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": 313,
+      "icons": [14049],
+      "objective": "hunt",
+      "hp_rank": 61,
+      "stat_ranks": [104, 82],
+      "titles": {
+        "chS": ["山中的救援", "狩猎一头狱狼龙", "救援队在山顶遭到袭击。\n赶往禁足地，替他们打开退路。"],
+        "chT": ["山中的救援", "狩獵一頭獄狼龍", "救援隊在山頂遭到襲擊。\n趕往禁足地，替他們打開退路。"],
+        "eng": ["Mountain Rescue", "Hunt a Stygian Zinogre", "The rescue team is trapped near the peak.\nClear a path through the Sanctuary."],
+        "fre": ["Secours en montagne", "Chasser un Zinogre stygien", "Chasser un Zinogre stygien"],
+        "ger": ["Bergrettung", "Erjage einen Höllen-Zinogre", "Erjage einen Höllen-Zinogre"],
+        "ita": ["Soccorso in montagna", "Caccia uno Zinogre Stigeo", "Caccia uno Zinogre Stigeo"],
+        "spa": ["Rescate en la montaña", "Caza un Zinogre Estigio", "Caza un Zinogre Estigio"]
+      },
+      "main_rewards": [
+        {"item": 41508, "quantity": 1, "weight": 22},
+        {"item": 41511, "quantity": 1, "weight": 16},
+        {"item": 41507, "quantity": 1, "weight": 22},
+        {"item": 41510, "quantity": 2, "weight": 12},
+        {"item": 40539, "quantity": 4, "weight": 10},
+        {"item": 417, "quantity": 2, "weight": 14},
+        {"item": 40541, "quantity": 1, "weight": 3},
+        {"item": 41513, "quantity": 1, "weight": 1}
+      ]
+    }
+  ]
+}

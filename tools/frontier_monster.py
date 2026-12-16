@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from frontier_package import REPO, build_forge, stage_overlay
-from frontier_quest import build_slay_quests, emit, members, reward_table
+from frontier_quest import ArenaQuest, build_arena_quests, emit, members, reward_table
 from monster_port import actors, reward_manifest
 
 # GU Sanctuary templates and their difficulty adjustments (increase, HP index).
@@ -47,7 +47,7 @@ def quest_data(config, species, icon, map_id, ids):
         if source not in DIFFICULTY:
             raise ValueError(f"unsupported quest template {source} for {target}")
         main = reward_table(entry.pop("main_rewards"), ids) if "main_rewards" in entry else shared
-        quests.append((source, target, *DIFFICULTY[source], main))
+        quests.append(ArenaQuest(source, target, *DIFFICULTY[source], main))
         manifest.append(entry)
     return quests, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
 
@@ -99,7 +99,7 @@ def package_monster(root, titles, *, map_id=16, spawn=None):
         quests, manifest = quest_data(
             json.loads((root / "quest.json").read_bytes()), required_species, 10000 + source, map_id, ids
         )
-        build_slay_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles, additional=roster[1:])
+        build_arena_quests(romfs / "nativeNX", native, quests, species, tag, map_id, spawn, titles, additional=roster[1:])
         emit(native, f"table/quest/{name}.json", manifest)
 
         for actor in roster:
