@@ -2363,23 +2363,57 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
 
     stub(0x539F4C, lambda *_: 0)
     stub(0x2A84D8, lambda *_: 1)
+    g.cpu.mem_write(actor + 10058, bytes(1))
     for level, extra in ((0, 0), (1, 6), (2, 10)):
         stub(0x2A69DC, lambda *_: level)
-        for jump, base in ((11, 14), (12, 14), (145, 28)):
-            g.cpu.mem_write(actor + 11072, struct.pack("<f", 90.))
-            private(jump, 0)
-            assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))[0] == base + extra
-            assert not g.cpu.mem_read(actor + 10057, 1)[0] & 0x40
+        # Hops extend the clock. Event-driven evades replace it, even when
+        # entering partway through a clip. Only large air evades keep 28.
+        for slot in (
+            6, 7, 11, 12, 23, *range(40, 44), 77, 80, 84, 85, *range(100, 118),
+            141, 142, *range(145, 153), *range(202, 210),
+        ):
+            prior = 90. if slot in (11, 12, 145) else 0.
+            g.cpu.mem_write(actor + 11072, struct.pack("<f", prior))
+            private(slot, 0)
+            base = 28 if 145 <= slot <= 148 else 18
+            remaining, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
+            assert remaining == base + extra, (slot, level, remaining)
+            assert g.run(0x2A680C, actor) == 1, slot
+            if slot in (11, 12, 145):
+                assert not g.cpu.mem_read(actor + 10057, 1)[0] & 0x40
+        # Sprint attack, kick rebound and fixed recovery clocks are unchanged.
+        for slot, expected in ((1, 14 + extra), (34, 14 + extra), (26, 40), (27, 118), (29, 120)):
+            g.put(actor + 11072, 0)
+            private(slot, 0)
+            remaining, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
+            assert remaining == expected, (slot, level, remaining)
+        # Backward EX -> forward EX (80 -> 136). The turn has no protection.
+        # The full evade starts when 1430 enters at authored frame 6.
+        for _ in range(40):
+            if charge() >= 1000:
+                break
+            hit(36)
+        assert charge() >= 1000
+        yaw = 0x8000
+        private(201, 0)
+        buttons(r | 0x10, 4)
+        assert state() == (16, 0x8000 | 80), state()
+        assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))[0] == 18 + extra
+        buttons(0, 34)
+        g.put(actor + 11072, 0)  # The previous evade has expired by frame 36.
+        yaw = 0
+        buttons(r | 0x10, 36)
+        assert state() == (16, 0x8000 | 136) and motions[-1] == 0x10000 | 1470
+        assert g.run(0x2A680C, actor) == 0
+        pos(2)
+        g.cpu.mem_write(actor + 1206, bytes([4]))
+        pad.poll(0)
+        pad.dispatch()
+        assert motions[-1] == 0x10000 | 1430
+        remaining, = struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))
+        assert remaining == 18 + extra, (level, remaining)
+        assert g.run(0x2A680C, actor) == 1
     stub(0x2A69DC, lambda *_: 0)
-    g.cpu.mem_write(actor + 10058, bytes(1))
-    # Test the native invulnerability query on the real entry path. The
-    # lateral clips start at frame 38 or 8, so both protect on entry.
-    for id in (6, 7, 77, 80, 84, 85, *range(100, 114), *range(145, 153)):
-        g.put(actor + 11072, 0)
-        private(id, 0)
-        expected = 28. if id in range(145, 149) else 14.
-        assert struct.unpack("<f", g.cpu.mem_read(actor + 11072, 4))[0] == expected, id
-        assert g.run(0x2A680C, actor) == 1, id
     g.put(actor + 11072, 0)
     g.put(actor + 10288, 0)
     private(37, 0)

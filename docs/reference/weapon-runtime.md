@@ -92,9 +92,9 @@ GU 墙面受击槽 `64:64/65` 由 `2BB808` 更新，墙面吼叫槽 `64:86–90`
 
 ### 专用回避与回避距离
 
-私有回避通过 `movement::record_drawn_evade` 或 `movement::record_airborne_evade` 一次接入 GU 的火属性异常、爆破异常恢复和刃鳞研磨。穿龙棍的跳步、侧移及空中 EX 回避 145–148 使用 `Step`。片手剑的后跳步使用 `Step`，回避斩使用 `Roll`。双剑的鬼人回避使用 `DemonStep`。无敌在各自的动作事件中重设或延长，穿龙棍的擦过攻击加成仍由其接触判定处理。[回避效果回放](../../plugins/mhgu-sdk-runtime/tests/verify_bladescale.py) · [穿龙棍回放](../../plugins/tonfa/tests/verify_port.py)
+私有回避通过 `movement::record_drawn_evade` 或 `movement::record_airborne_evade` 一次接入 GU 的火属性异常、爆破异常恢复和刃鳞研磨。穿龙棍的跳步、侧移、空中大回避和 EX 回避攻击使用 `Step`。片手剑的后跳步使用 `Step`，回避斩使用 `Roll`。双剑的鬼人回避使用 `DemonStep`。无敌在各自的动作事件中重设或延长，穿龙棍的擦过攻击加成仍由其接触判定处理。[回避效果回放](../../plugins/mhgu-sdk-runtime/tests/verify_bladescale.py) · [穿龙棍回放](../../plugins/tonfa/tests/verify_port.py)
 
-太刀回避斩、双剑真／极鬼人的地面回避斩、片手小后跳及回避斩、铳枪普通及排热跳步在 GU 中使用 18 个场景帧的基础无敌。回避性能 +1／+2 分别追加 6／10 帧。无敌仍在各招式的入场或原定事件起算。
+太刀回避斩、双剑真／极鬼人的地面回避斩、片手小后跳及回避斩、铳枪普通及排热跳步、穿龙棍的跳步、侧移、跳跃回避、普通空中回避及地空 EX 回避攻击在 GU 中使用 18 个场景帧的基础无敌。回避性能 +1／+2 分别追加 6／10 帧。无敌仍在各招式的入场或原定事件起算。穿龙棍的[空中大回避](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)保留 28 帧基础无敌。
 
 斩斧的专用侧跳及方向袈裟斩、磁斩锤的专用地面回避也使用 18 个场景帧的基础无敌。斩斧回避性能 +1／+2 追加 6／10 帧，磁斩锤按 w13 参数追加 10／20 帧。磁界脱离的基础无敌为 28 帧，打击形态强化磁冲击的接触窗口为 14 帧。
 

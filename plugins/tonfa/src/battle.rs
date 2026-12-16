@@ -4,6 +4,7 @@ use crate::{
 };
 use mhfz_sdk::{
     action::{Cursor, Time, blend_ticks},
+    combat::{GU_EVADE_BASE_FRAMES, evade_bonus_frames},
     effects::MotionClock,
 };
 use mhgu_sdk::weapon::controller::ExitReason;
@@ -410,18 +411,30 @@ impl Battle {
                 }
                 12 if local => self.poise = true,
                 13 | 14 if local => {
+                    // The sprint attack (1) and kick rebound (34) also use
+                    // event 14 with seven ticks, but are not evades.
+                    let base = if event == 14 && value == 7 && !matches!(cursor.state, 1 | 34) {
+                        GU_EVADE_BASE_FRAMES
+                    } else {
+                        2. * f32::from(value)
+                    };
                     let bonus = if event == 14 {
-                        unsafe { mhfz_sdk::combat::evade_bonus_frames(actor) }
+                        unsafe { evade_bonus_frames(actor) }
                     } else {
                         0.
+                    };
+                    // 136 starts its second clip at 6, 141/142 start at 40.
+                    // Only elapsed playback can count against the evade.
+                    let late = if late > 0. {
+                        let step = program::step(cursor.state, cursor.time.step).unwrap();
+                        late.min((cursor.time.frame - f32::from(step.start)).max(0.))
+                    } else {
+                        late
                     };
                     unsafe {
                         // 81ECB76C assigns the new evade clock, including on
                         // a cancel out of another evade with time remaining.
-                        movement::set_evade_invulnerability(
-                            actor,
-                            (2. * f32::from(value) + bonus - late).max(0.),
-                        )
+                        movement::set_evade_invulnerability(actor, (base + bonus - late).max(0.))
                     };
                 }
                 16 if local => {
@@ -595,7 +608,7 @@ impl Battle {
                 movement::spend_stamina(actor, 150., 150.);
                 movement::grant_evade_invulnerability(
                     actor,
-                    14. + mhfz_sdk::combat::evade_bonus_frames(actor),
+                    GU_EVADE_BASE_FRAMES + evade_bonus_frames(actor),
                 );
             }
         }
