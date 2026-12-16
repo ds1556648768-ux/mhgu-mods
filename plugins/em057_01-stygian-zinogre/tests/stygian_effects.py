@@ -94,9 +94,12 @@ def verify_particles(r, arc):
         r.finish()
         assert r.clip == 520
         emitted.clear()
-        r.tick(17.)
-        assert not emitted
+        # Only the paw offsets probe the ledge below. The body lands on
+        # the arena floor before sampling those two independent positions.
+        floor = r.floor
+        r.floor = lambda x, z: 0.
         r.finish()
+        r.floor = floor
         assert r.clip == (525 if tired else 521) and not emitted
         # Stale visual root in midair, independent simulation and floor.
         g.cpu.mem_write(a + 64, struct.pack("<3f", 28., 405., 600.))

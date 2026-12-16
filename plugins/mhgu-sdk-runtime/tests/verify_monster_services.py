@@ -129,6 +129,11 @@ pub unsafe extern "C" fn probe_motion(actor: u32, op: u32) -> u32 {
             (u32::from(table) << 24) | (u32::from(slot) << 16) | offset
         }),
         9 => return u32::from(ctx.emc_target_positive()),
+        10 => {
+            ctx.apply_motion_track(u16::MAX, yaw);
+            ctx.set_local_motion(p, [0., f32::NAN, 0.]);
+            return u32::from(ctx.take_off(100.) || ctx.check_landing(10.));
+        }
         _ => {
             use monster::context::MotionSegment;
             let track = [MotionSegment { clip: 1, markers: &[], transition: 0 }];
@@ -159,6 +164,15 @@ def check_motion(game, probe):
         assert game.cpu.mem_read(status + 64, 12) == (point if owned else bytes(12))
         game.cpu.mem_write(status, bytes(96))
         game.put(status + 23765, 0)
+        # No DTB or active terrain. Invalid motion input and a rejected
+        # lift must leave the current mode, pose and velocity intact.
+        game.put(actor + 30184, 0)
+        for mode in (0, 3):
+            game.cpu.mem_write(status + 442, bytes([mode]))
+            assert not game.run(probe, actor, 10)
+            assert game.cpu.mem_read(status + 442, 1) == bytes([mode])
+            assert game.cpu.mem_read(status, 96) == bytes(96)
+        game.cpu.mem_write(status + 442, b"\0")
         assert game.run(probe, actor, 2) == seed
         assert game.cpu.mem_read(status, 96) == bytes(96)
         assert game.run(probe, actor, 1) == seed

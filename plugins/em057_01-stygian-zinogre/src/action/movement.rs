@@ -9,7 +9,13 @@ pub(super) struct Movement {
     target: Angle,
     distance: f32,
     volley: Angle,
-    vertical: Option<f32>,
+    flight: Option<Flight>,
+}
+
+#[derive(Default)]
+struct Flight {
+    sampled: Option<f32>,
+    falling: bool,
 }
 
 fn bearing(ctx: &MonsterContext<'_>) -> Option<Bearing> {
@@ -29,7 +35,9 @@ fn steer(ctx: &mut MonsterContext<'_>, frames: f32, degrees: f32, offset: i32) {
     if frames > 0.
         && let Some(goal) = ctx.target_yaw()
     {
-        let max = (degrees * frames * 65536. / 720. + 0.5) as u16;
+        // 91AB28 multiplies the angular rate by the scene delta. The
+        // animation interval already includes that delta and the clip rate.
+        let max = (degrees * frames * 65536. / 360. + 0.5) as u16;
         let yaw = Angle::from_units(ctx.yaw()).step_toward(goal.offset(offset), max);
         ctx.set_yaw(yaw);
     }
@@ -59,7 +67,8 @@ impl Movement {
         }
     }
     pub(super) fn land(&mut self, ctx: &mut MonsterContext<'_>) {
-        if self.vertical.take().is_some() {
+        if self.flight.take().is_some() {
+            ctx.set_local_motion([0.; 3], [0.; 3]);
             ctx.set_flying(false);
         }
     }
@@ -72,12 +81,64 @@ impl Movement {
         if clip == 536 {
             ctx.set_yaw(self.yaw.offset(32768));
         }
-        if matches!(clip, 520 | 535) {
-            ctx.set_flying(true);
-            self.vertical = Some(ctx.simulation_position()[1]);
-        } else {
-            self.land(ctx);
+        let height = match clip {
+            520 => 254.,
+            535 => 490.69,
+            _ => return self.land(ctx),
+        };
+        if ctx.take_off(height) {
+            self.flight = Some(Flight::default());
+            if clip == 520 {
+                // 84A59C / GU EFFC00: this impulse runs only on entry.
+                ctx.set_local_motion([-9.0322, 0., 120.5111], [0.; 3]);
+                ctx.step_local_motion();
+            } else {
+                // 84AB60 -> 856D6C locks the range after the wind-up.
+                ctx.set_local_motion([0., 0., self.distance.min(2200.) / 32.], [0.; 3]);
+            }
         }
+    }
+
+    /// Both airborne poses loop. An animation wrap never restarts the jump.
+    pub(super) fn advance_flight(&mut self, ctx: &mut MonsterContext<'_>, clip: u16) -> bool {
+        let Some(flight) = &mut self.flight else {
+            // No collision row: don't leave a grounded actor in a flight loop.
+            return true;
+        };
+        let frame = ctx.character().motion_frame();
+        if ctx.character().scene_frames() <= 0.
+            || flight.sampled.replace(frame.frame) == Some(frame.frame)
+        {
+            return false;
+        }
+        let pounce = clip == 520;
+        if !flight.falling {
+            if pounce {
+                // 94461C samples the separate, non-looping translation LMT.
+                ctx.apply_motion_track(611, Angle::from_units(ctx.yaw()));
+                if frame.next < 18. {
+                    return false;
+                }
+                ctx.set_local_motion([-9.0322, -8., 25.], [0., -1., 0.]);
+            } else {
+                if frame.next <= 32. {
+                    ctx.step_local_motion();
+                }
+                if frame.frame < 40. {
+                    return false;
+                }
+                ctx.set_local_motion([0.; 3], [0., -6., 0.]);
+            }
+            flight.falling = true;
+        }
+        ctx.step_local_motion();
+        if ctx.check_landing(if pounce { 298. } else { 66. }) {
+            return true;
+        }
+        // A missing triangle leaves BDF1C's last valid floor in place.
+        // Don't descend through that floor forever or cut a real drop short.
+        let p = ctx.simulation_position();
+        p[1] <= ctx.ground_height() && ctx.character().floor_at(p).is_none()
     }
 
     pub(super) fn update(&mut self, ctx: &mut MonsterContext<'_>, id: ActionId, c: u16, t: Sample) {
@@ -95,11 +156,6 @@ impl Movement {
         };
         let live = Angle::from_units(ctx.yaw());
         match c {
-            3 | 5 if id.group == 2 => {
-                let step = if c == 5 { 5.0 } else { 2.4 };
-                let gap = bearing(ctx).map_or(0., |b| (b.distance - 480.).max(0.));
-                slide(ctx, live, 0., (step * t.over(0., 280.)).min(gap));
-            }
             8 | 9 => {
                 let turn = if id.group == 2 && s == 26 {
                     -16384
@@ -163,32 +219,12 @@ impl Movement {
                 let rate = if s >= 63 { -12.5 } else { -10. };
                 slide(ctx, self.target, 0., rate * t.over(start, 40.));
             }
-            520 | 535 => {
-                let fly = if c == 520 { 48. } else { 72. };
-                let advance = if c == 520 { 18. } else { 32. };
-                let n = t.over(0., advance);
-                if c == 520 {
-                    slide(
-                        ctx,
-                        self.yaw,
-                        -9.0322 * n,
-                        120.5111 * n + 25. * t.over(18., fly),
-                    );
-                } else {
-                    slide(ctx, self.yaw, 0., self.distance.min(2200.) * n / advance);
-                }
-                // GU follows the owner position during these two looping clips.
-                let mut p = ctx.simulation_position();
-                let u = (t.now / fly).clamp(0., 1.);
-                let start = self.vertical.unwrap_or(p[1]);
-                p[1] = start
-                    + (ctx.ground_height() - start) * u
-                    + 4. * u * (1. - u) * if c == 535 { 640. } else { 340. };
-                ctx.set_motion_position(p);
-            }
             522 | 523 => {
+                // 8499BC retreats along the saved bearing while turning, then
+                // reacquires the target before the short 524 wind-up.
                 rotate(ctx, t, 18., 40., directed(c == 522));
-                steer(ctx, t.over(18., 42.), 1., 0);
+                slide(ctx, self.target, 0., -23.75 * t.over(18., 42.));
+                steer(ctx, t.over(42., 59.), 1., 0);
             }
             524 => steer(ctx, t.over(0., 24.), 2., 0),
             527 | 530 if s >= 207 => rotate(ctx, t, 4., 36., if c == 527 { 10923 } else { -10923 }),
@@ -204,22 +240,15 @@ impl Movement {
                     steer(ctx, t.over(100., 110.), 1.5, 0);
                 }
             }
-            537 => {
-                steer(ctx, t.over(0., 20.), 2.5, 0);
-                let n = t.over(54., 150.);
-                let step = if id.group == 7 { 28. } else { 18. };
-                let d = bearing(ctx).map_or(0., |b| b.distance);
-                // Once the rush starts, keep going along the locked heading.
-                if d > 0. {
-                    slide(ctx, live, 0., step * n);
-                }
-            }
+            // Like walk/run (3/5), 537 already travels via its LMT root.
+            // 84B548 uses 92DD04 to track progress, not to add forward speed.
+            537 => steer(ctx, t.over(0., 20.), 2.5, 0),
             538 => steer(ctx, t.over(14., 24.), 3., 0),
             539 => {
                 rotate(ctx, t, 8., 24., -21481);
                 rotate(ctx, t, 42., 62., -11287);
             }
-            540 => rotate(ctx, t, 8., 54., -32768),
+            540 => rotate(ctx, t, 0., 60., -32768),
             541 => {
                 steer(ctx, t.over(12., 22.), 5., 0);
                 if t.crossed(30.) {

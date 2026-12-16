@@ -483,6 +483,18 @@ class Replay:
             g.cpu.mem_write(g.get(sp + 4), struct.pack("<f", y))
             return 1
 
+        def terrain(actor, pos, previous, area):
+            # Only replace the area raycast. BF178 must scale the contact
+            # height and refresh the collision floor before BC8B0 snaps to it.
+            assert actor == a and pos == st + 64 and previous == st
+            x, _, z = struct.unpack("<3f", g.cpu.mem_read(pos, 12))
+            y = self.floor(x, z)
+            sp = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+            g.cpu.mem_write(g.get(sp), bytes([y is not None]))
+            height = -100000. if y is None else y
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", height))[0])
+
+        g.stub(0x49B4C, terrain)
         g.stub(0x18192C, probe)
         g.stub(0x49C68, lambda *_: 0)  # unobstructed flight in the test arena
         clock = allocate(g, 128)
@@ -521,6 +533,11 @@ class Replay:
             g.stub(pc, math1(fn))
         load_defense(g, a, ARC, "em057_01", STYGIAN, tune_folder="dt_tune")
         verify_spawn(g, a, ARC, "em057_01", native, (500.0, 1200.0, 2300.0, 3000.0))
+        g.cpu.mem_write(st + 428, struct.pack("<2f", 1., 1.))
+        # The fixture bypasses the normal spawn initializers. B0870 multiplies
+        # the clip rate by both factors when advancing the two motion layers.
+        for offset in (908, 916):
+            g.put(st + offset, 0x3F800000)
         self.contacts = bind_contacts(g)
         for address in (
             0x887648,
@@ -550,6 +567,23 @@ class Replay:
         self.length = {}
         for bank in (0, 2, 3):
             lmt = member(ARC, rf"enemy\em057_01\mot\em057_01_{bank}")
+            if bank == 2:
+                # Relocate the first track as B49E78 does. GU B0EB0 reads the
+                # auxiliary pounce motion rather than the displayed pose.
+                resource, data = allocate(g, 104), g.alloc(len(lmt))
+                g.cpu.mem_write(data, lmt)
+                g.put(resource + 100, data)
+                g.put(a + 3844 + 4 * bank, resource)
+                for clip in (537, 611):
+                    entry = data + 8 + 4 * (clip % 256)
+                    header = data + g.get(entry)
+                    track = data + g.get(header)
+                    g.put(entry, header)
+                    g.put(header, track)
+                    assert g.cpu.mem_read(track + 1, 3) == bytes([4, 0, 255])
+                    for field in (12, 32):
+                        if g.get(track + field):
+                            g.put(track + field, data + g.get(track + field))
             for i in range(struct.unpack_from("<H", lmt, 6)[0]):
                 offset = struct.unpack_from("<I", lmt, 8 + 4 * i)[0]
                 if offset:
@@ -581,11 +615,11 @@ class Replay:
         assert self.g.run(0x76154, self.a, group, slot, 5, 0) == 1
         self.tick(0.0)
 
-    def tick(self, frame):
+    def tick(self, frame, *, delta=2.):
         g = self.g
         end = self.length.get(self.clip, 0)
         g.cpu.mem_write(self.a + 1206, bytes([4 if end and frame >= end else 0]))
-        g.cpu.mem_write(self.a + 1276, struct.pack("<3f", frame + 2.0, frame, end))
+        g.cpu.mem_write(self.a + 1276, struct.pack("<3f", frame + delta, frame, end))
         self.at = frame
         g.run(0xADB3C, self.a)
 
@@ -598,8 +632,28 @@ class Replay:
         g.cpu.mem_write(st + 564, b"\0")
         g.cpu.mem_write(st + 464, struct.pack("<3f", x, 0.0, z))
 
+    def flight_ticks(self):
+        clip = self.clip
+        assert clip in (520, 535)
+        dt = struct.unpack("<f", self.g.cpu.mem_read(self.a + 28, 4))[0]
+        step = struct.unpack("<f", self.g.cpu.mem_read(self.a + 1292, 4))[0] * dt
+        frame = self.at
+        for _ in range(80):
+            self.tick(frame, delta=step)
+            yield frame
+            if self.clip != clip:
+                return
+            frame += step
+            if frame >= self.length[clip]:
+                frame += (16 if clip == 520 else 40) - self.length[clip]
+        raise AssertionError(("no landing", clip, self.current))
+
     def finish(self):
-        self.tick(self.length[self.clip])
+        if self.clip in (520, 535):
+            for _ in self.flight_ticks():
+                pass
+        else:
+            self.tick(self.length[self.clip])
 
     def chained(self, group, slot, clip):
         assert self.current == (group, slot), (self.current, self.clip, self.requests[-4:], group, slot)
@@ -1023,31 +1077,34 @@ class Replay:
                 assert self.requests[start:] == [(7, slot + 1)]
             g.put(a + 29432, 0)
         with MonsterLink(g, a, native_pose=True) as link:
-            self.place(1200., 1600.)
-            g.cpu.mem_write(st + 560, bytes([1, 0, 0, 0, 0]))
-            wire = link.pack(22, group=7)
-            for owned in (True, False):
-                if not owned:
-                    self.place(-600., -800.)
-                    g.put(st + 84, 0x8000)
-                    link.action(wire)
-                self.start(7, 22)
-                self.tick(28.)
-                assert self.clip == 534 and g.get(st + 84) != 0
-                self.finish()
-                assert self.clip == 535
-                trace = []
-                for frame in (16., 16., 32., 36., 72.):
-                    self.tick(frame)
-                    trace.append((self.clip, link.pose()))
-                assert trace[0] == trace[1] and trace[3][1][1] > 600.
-                assert self.clip == 536 and (trace[-1][1][3] - trace[-2][1][3]) % 65536 == 32768
-                assert math.isclose(math.hypot(trace[-1][1][0], trace[-1][1][2]), 2000., abs_tol=.1)
-                if owned:
-                    expected = trace
-                else:
-                    assert trace == expected, (trace, expected)
-        print("GU Stygian 534..536 heading, jump arc, landing and reversal agree on both peers")
+            for slot, windup, air, landing in ((86, 524, 520, 521), (22, 534, 535, 536)):
+                self.place(1200., 1600.)
+                g.cpu.mem_write(st + 560, bytes([1, 0, 0, 0, 0]))
+                wire = link.pack(slot, group=7)
+                for owned in (True, False):
+                    if not owned:
+                        self.place(-600., -800.)
+                        g.put(st + 84, 0x8000)
+                        assert link.action(wire)
+                    self.start(7, slot)
+                    self.tick(28.)
+                    assert self.clip == windup and g.get(st + 84) != 0
+                    self.finish()
+                    assert self.clip == air
+                    trace = [(air, link.pose())]
+                    for frame in self.flight_ticks():
+                        trace.append((self.clip, link.pose()))
+                        if frame == 0.:
+                            self.tick(frame)
+                            assert trace[-1] == (self.clip, link.pose())
+                    assert self.clip == landing and trace[-1][1][1] == 0.
+                    if air == 535:
+                        assert (trace[-1][1][3] - trace[-2][1][3]) % 65536 == 32768
+                    if owned:
+                        expected = trace
+                    else:
+                        assert trace == expected, (trace, expected)
+        print("GU Stygian 520/535: synchronized take-off, heading, flight and landing on both peers")
         with MonsterLink(g, a, native_pose=True) as link, link.snapshots():
             # The packet comes from CB330. Clear all receiver-side parts,
             # including tail progress, before entering the group-10 action.
@@ -1291,21 +1348,119 @@ class Replay:
         for frame in range(2, 41, 2):
             self.tick(float(frame))
         assert math.dist(pos(), (0.0, 0.0, 500.0)) < 0.01
-        # Use GU BC8B0 directly, including the DTB wall sphere lookup and
-        # status floor snap for an interruption without its own replacement clip.
-        for interrupt in ((0, 255), (10, 7), (11, 0)):
-            self.place(0.0, 1600.0)
-            g.cpu.mem_write(st + 1460, struct.pack("<f", 35.0))
-            self.start(7, 22)
-            assert abs(speed() - 1.25) < 1e-5
+        # 522/523 retreat along the bearing acquired before the turn. A
+        # repeated sample must not move again or turn toward a new target.
+        for slot, side in ((4, -1.), (5, 1.)):
+            self.place(side * 1000., 0.)
+            self.start(7, slot)
+            self.tick(18.)
+            assert pos() == (0., 0., 0.)
+            self.tick(42.)
+            self.tick(42.)
+            assert math.dist(pos(), (-side * 570., 0., 0.)) < .1, pos()
+
+        def check_close(at):
+            g.cpu.mem_write(st + 2461, b"\1")
+            self.tick(at - 1.)
+            assert g.cpu.mem_read(st + 2461, 1) == b"\1"
+            self.tick(at + 1.)
+            assert g.cpu.mem_read(st + 2461, 1) == b"\0"
+
+        # The replay replaces the model tick. Sample the real 537 track
+        # separately with B0EB0 and ensure the handler adds no second rush.
+        axes = allocate(g, 16)
+        g.cpu.mem_write(axes, struct.pack("<3f", 1., 1., 1.))
+        for group, slot in ((2, 21), (2, 19), (2, 46), (7, 35), (7, 67), (13, 2)):
+            self.place(0., 1600.)
+            self.start(group, slot)
+            if self.clip == 537:
+                g.cpu.mem_write(a + 1276, struct.pack("<2f", 148., 0.))
+                g.run(0xB0EB0, a, 537, 0, axes)
+                assert 2627. < pos()[2] < 2629., pos()
+            before = pos()
+            self.tick(self.length[self.clip] - 2.)
+            assert pos() == before, (group, slot, pos())
+            if group == 7:
+                self.finish()
+                assert self.clip == (539 if slot == 35 else 540)
+                check_close(10)
+
+        self.start(1, 5)
+        for slot in (20, 21, 31, 86, 100, 205, 209):
+            self.place(0., 1600.)
+            self.start(7, slot)
             self.finish()
-            assert self.clip == 535 and g.cpu.mem_read(st + 442, 1) == b"\1"
-            self.tick(36.0)
-            assert pos()[1] > 500.0 and abs(pos()[2] - 1600.0) < 0.01, pos()
-            self.start(*interrupt)
-            assert g.cpu.mem_read(st + 442, 1) == b"\0" and pos()[1] == 35.0
+            assert self.clip == 520 and g.cpu.mem_read(st + 442, 1) == b"\1"
+            assert math.dist(pos(), (-18.0644, 254., 241.0222)) < .01, pos()
+            for frame in self.flight_ticks():
+                if frame == 14.:
+                    # Actual LMT 611 ends at frame 16, independent of pose 520.
+                    assert math.dist(pos(), (2.0633, 299.5733, 841.8819)) < .1, pos()
+            assert frame == 16. and self.clip == 521
+            assert math.dist(pos(), (-16.0011, 0., 891.8819)) < .1, pos()
+            assert g.cpu.mem_read(st + 442, 1) == b"\0"
+            assert all(g.cpu.mem_read(st + off, 12) == bytes(12) for off in (16, 32))
+            check_close(26)
+
+        # Downhill: BF178 must use the actual contact XZ, not the high
+        # cached floor. Vary scene rate, size, facing and fatigue together.
+        self.floor = lambda x, z: -200. - x / 10.
+        g.cpu.mem_write(a + 28, struct.pack("<f", 1.))
+        g.cpu.mem_write(st + 428, struct.pack("<2f", 1.25, 1.))
+        g.cpu.mem_write(st + 1304, b"\1")
+        self.place(1600., 0.)
+        g.put(st + 84, 0x4000)
+        self.start(7, 20)
+        self.finish()
+        assert math.isclose(pos()[1], 317.5)
+        for frame in self.flight_ticks():
+            if frame == 17.:
+                assert self.clip == 520 and pos()[1] > 350.
+        x, y, z = pos()
+        assert self.clip == 525 and x > 850. and math.isclose(y, self.floor(x, z), abs_tol=.01), pos()
+        assert g.get(st + 68) == g.get(st + 1460) == g.get(a + 4336)
+        check_close(26)
+        g.cpu.mem_write(st + 1304, b"\0")
+        g.cpu.mem_write(st + 428, struct.pack("<2f", 1., 1.))
+        g.cpu.mem_write(a + 28, struct.pack("<f", 2.))
+        self.floor = lambda x, z: 0.
+        for slot, distance in ((22, 1600.), (51, 2600.), (52, 800.), (53, 0.), (112, 300.), (201, 2200.)):
+            self.place(0., distance)
+            self.start(7, slot)
+            self.finish()
+            for frame in self.flight_ticks():
+                if frame == 36.:
+                    assert math.dist(pos(), (0., 490.69, min(distance, 2200.))) < .01, pos()
+                if frame == 40.:
+                    assert math.isclose(pos()[1], 478.69, abs_tol=.01)
+            assert self.clip == 536 and frame == 50. and pos()[1] == 0.
+            assert g.half(st + 84) == 32768 and self.hits[-1] == (0, 50)
+
+        # Lose the raycast at an edge. A missing floor can't cause an endless
+        # descent. Once back over a real lower floor the prior test must still fall.
+        self.floor = lambda x, z: None
+        for slot, landing in ((20, 521), (22, 536)):
+            self.place(0., 1600.)
+            g.put(st + 1460, 0)
+            self.start(7, slot)
+            self.finish()
+            self.finish()
+            assert self.clip == landing and pos()[1] == 0.
+        self.floor = lambda x, z: 0.
+        # Interrupt in mid-air, including an action without a replacement clip.
+        for slot in (20, 22):
+            for interrupt in ((0, 255), (10, 7), (11, 0)):
+                self.place(0., 1600.)
+                g.cpu.mem_write(st + 1460, struct.pack("<f", 35.0))
+                self.start(7, slot)
+                self.finish()
+                self.tick(4.)
+                assert g.cpu.mem_read(st + 442, 1) == b"\1"
+                self.start(*interrupt)
+                assert g.cpu.mem_read(st + 442, 1) == b"\0" and pos()[1] == 35.0
+                assert all(g.cpu.mem_read(st + off, 12) == bytes(12) for off in (16, 32))
         g.put(st + 1460, 0)
-        print("Native B0870 and BC8B0: both turns, skipped samples, jump interruption and landing OK")
+        print("Stygian: LMT 611, single impulse, native gravity, slope, landing, interruptions and root travel OK")
 
     def combos(self):
         self.start(1, 4)
@@ -1510,8 +1665,6 @@ class Replay:
         g.stub(0x496F0, lambda *_: roll)
         g.cpu.mem_write(st + 424, b"\1")
         g.put(st + 704, 1)
-        g.put(st + 908, 0x3F800000)
-        g.put(st + 916, 0x3F800000)
         g.cpu.mem_write(st + 560, b"\x07")
         g.cpu.mem_write(st + 564, b"\0")
         g.cpu.mem_write(st + 464, struct.pack("<3f", 0.0, 0.0, 300.0))
@@ -1609,6 +1762,9 @@ class Replay:
                 play(1, macro, [(2, left + side, 516 + side), (7, follow + side, 513 + side)])
         self.place(0.0, 1500.0)
         play(1, 68, [(7, 54, 537), (7, 53, 533)])
+        # The model tick is stubbed. Supply a fresh front-facing start for
+        # macro 43 instead of inheriting 540's half-turn without 537's root.
+        self.place(0.0, 1500.0)
         play(1, 43, [(2, 10, 28), (7, 67, 537), (7, 112, 533)])
         play(16, 0, [(1, 35, 15), (1, 36, 773), (1, 37, 788)])
         play(16, 0, [(1, 39, 788)])  # Query 11 now selects the unmodified branch.

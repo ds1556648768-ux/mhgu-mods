@@ -197,11 +197,7 @@ impl Player {
                 return Continue;
             }
             520 => {
-                if t.now >= 18.
-                    && (t.ended
-                        || self.elapsed >= 48.
-                        || ctx.simulation_position()[1] <= ctx.ground_height() + 1.)
-                {
+                if self.movement.advance_flight(ctx, clip) {
                     self.play(
                         ctx,
                         if ctx.is_fatigued() { 525 } else { 521 },
@@ -212,12 +208,13 @@ impl Player {
                 }
                 return Continue;
             }
+            521 | 525 if t.crossed(26.) => ctx.close_attack_channel(AttackChannel::Primary),
             533 | 534 if t.ended => {
                 self.play(ctx, 535, 0, 0., fast(1.15));
                 return Continue;
             }
             535 => {
-                if t.ended || t.now >= 72. {
+                if self.movement.advance_flight(ctx, clip) {
                     self.play(ctx, 536, 0, 0., fast(1.15));
                     ctx.open_attack(50);
                 }
@@ -240,6 +237,7 @@ impl Player {
                     return Continue;
                 }
             }
+            539 | 540 if t.crossed(10.) => ctx.close_attack_channel(AttackChannel::Primary),
             542 if t.crossed(40.) => self.rate(ctx, 0.95),
             // 84C280 samples the volley basis once, before the two spins.
             543 | 544 => {

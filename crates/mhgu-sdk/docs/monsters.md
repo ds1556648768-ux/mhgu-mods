@@ -62,7 +62,13 @@
 
 `CommonLargeNoTerrain` 的地形标志在每帧 GU 处理地形前设置。在动作被接受后的 `on_action_tick` 中可用 `set_motion_pose(position, heading)` 同步调整当前坐标、前一帧坐标与朝向。两端都要根据已接受的动作和采样帧计算同一姿态。切换坐标原点时用 `play_clip_blended(clip, 0, 0.0)` 避免混合两个原点下的局部骨骼。普通动作使用 `set_motion_position` 和 `set_yaw`，保留上一采样点与 GU 地形处理。
 
-普通大型怪可在动作回调中显式调用 [`MonsterContext::set_flying(bool)`](../src/monster/context.rs)，由 GU `BC8B0` 在地面模式 0 与飞行模式 1 之间切换，同时更新墙面探测球。两端根据已接受的动作设置模式，控制端另行推进位置。飞行时 `BF340` 保留高度，切回地面时按原生地面高度落地。已处于目标模式时直接返回 `true`。特殊移动模式或切换所需的 DTB 碰撞行缺失时返回 `false`，保持原状态。未调用时沿用 GU 的移动规则。
+普通大型怪可在动作回调中显式调用 [`MonsterContext::set_flying(bool)`](../src/monster/context.rs)，由 GU `BC8B0` 在地面模式 0 与飞行模式 1 之间切换，同时更新墙面探测球。各端根据已接受的动作设置模式并推进位置。飞行时 `BF340` 约束地面和顶面高度，切回地面时按原生地面高度落地。已处于目标模式时直接返回 `true`。特殊移动模式或切换所需的 DTB 碰撞行缺失时返回 `false`，保持原状态。未调用时沿用 GU 的移动规则。
+
+需要起跳和着地判定时，内容插件可按以下顺序调用原生接口。各接口只处理当前个体，不安装全局钩子。
+
+1. `take_off(height)` 用 GU `BCA40` 按个体缩放抬高模拟坐标并切换飞行碰撞球。已在飞行模式时不会重复抬高。
+2. `set_local_motion(velocity, acceleration)` 设置局部速度、加速度。`step_local_motion()` 调用 `7A8DC`，按当前姿态和场景帧增量积分一次。额外位移轨用 `apply_motion_track(clip, heading)`，由 `B0EB0` 采样主层当前帧到下一帧的差值。主动画自带的根位移由 GU 推进，调用方避免重复叠加。
+3. 下降时用 `check_landing(height)` 调用 `BF178`，按当前位置、体型和接触偏移检测地形并更新落点。接触或中断时清零局部运动量，调用 `set_flying(false)` 恢复贴地。
 
 在 `on_action_tick` 中调用 [`MonsterContext::suppress_monster_push()`](../src/monster/context.rs) 可让该怪物在本次 GU 推挤检查中跳过与其他怪物的互推。它只设置 `status + 1321`，保留猎人接触标志 `+1320`。GU `A5198` 会清除该标志，持续禁用时需在每个模拟帧调用，包括客机。出生时仍需提供有效的 DTB 推挤球。
 

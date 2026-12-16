@@ -118,6 +118,12 @@ unsafe extern "C" fn set_motion_float(_actor: u32, _bits: u32, _entry: usize) {
     core::arch::naked_asm!("vmov s0, r1", "bx r2");
 }
 
+// BF178 takes the contact height in s0 and reports contact in r0.
+#[unsafe(naked)]
+unsafe extern "C" fn landing_contact(_actor: u32, _bits: u32, _entry: usize) -> u32 {
+    core::arch::naked_asm!("vmov s0, r1", "bx r2");
+}
+
 // GU 49C68 -> 1835B8 adds hard-float s0 to the segment Y height.
 // GU EMC 0x71 (8959C -> 89624) loads 30.0f into s0 before calling 49C68.
 #[unsafe(naked)]
@@ -441,23 +447,81 @@ impl<'a> MonsterContext<'a> {
         if mode == u8::from(flying) {
             return true;
         }
-        if mode > 1 {
-            return false;
-        }
-        // BC8B0 dereferences the DTB collision row returned by 712A4.
-        let Some(base) = (unsafe { Object::at(self.actor.get(Field::at(30184))) }) else {
-            return false;
-        };
-        let row = usize::from(self.status.get::<u8>(Field::at(23734)) == 103);
-        if usize::from(base.get::<u8>(Field::at(197))) <= row
-            || base.get::<u32>(Field::at(132)) == 0
-        {
+        if mode > 1 || !self.has_movement_collision() {
             return false;
         }
         let switch: unsafe extern "C" fn(u32, u32) -> u32 =
             unsafe { core::mem::transmute(entry(0xbc8b0)) };
         unsafe { switch(self.actor_address(), u32::from(flying)) };
         true
+    }
+
+    fn has_movement_collision(&self) -> bool {
+        // BC8B0 and BCA40 dereference the DTB collision row returned by 712A4.
+        let Some(base) = (unsafe { Object::at(self.actor.get(Field::at(30184))) }) else {
+            return false;
+        };
+        let row = usize::from(self.status.get::<u8>(Field::at(23734)) == 103);
+        usize::from(base.get::<u8>(Field::at(197))) > row && base.get::<u32>(Field::at(132)) != 0
+    }
+
+    /// GU BCA40 raises a grounded actor by a size-scaled height and switches
+    /// to its flying collision row. Re-entering flight never adds height twice.
+    pub fn take_off(&mut self, height: f32) -> bool {
+        let mode = self.status.get(MOVE_MODE);
+        if mode == 1 {
+            return true;
+        }
+        if mode != 0 || !height.is_finite() || !self.has_movement_collision() {
+            return false;
+        }
+        unsafe { set_motion_float(self.actor.addr(), height.to_bits(), entry(0xbca40)) };
+        true
+    }
+
+    /// GU BF178 checks the current position against the terrain, including
+    /// the scaled contact offset. On contact it refreshes the floor used by
+    /// set_flying(false). The action decides when to switch movement modes.
+    pub fn check_landing(&mut self, height: f32) -> bool {
+        self.status.get(MOVE_MODE) == 1
+            && height.is_finite()
+            && unsafe { crate::memory::singleton(0x21270e0) }.is_some()
+            && unsafe { landing_contact(self.actor.addr(), height.to_bits(), entry(0xbf178)) == 1 }
+    }
+
+    /// Set the actor-local velocity and acceleration consumed by GU 7A8DC.
+    pub fn set_local_motion(&mut self, velocity: [f32; 3], acceleration: [f32; 3]) {
+        if velocity.into_iter().chain(acceleration).all(f32::is_finite) {
+            self.status.set(Field::at(16), velocity);
+            self.status.set(Field::at(32), acceleration);
+        }
+    }
+
+    /// Integrate one scene tick in GU's current pitch, yaw and roll. Call
+    /// once per moving tick, independently of the animation playback speed.
+    pub fn step_local_motion(&mut self) {
+        let step: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0x7a8dc)) };
+        unsafe { step(self.actor.addr(), self.status.addr() + 80, 0) };
+    }
+
+    /// Add the root delta of a separate LMT track over the primary layer's
+    /// current-to-next interval. GU B0EB0 applies actor size and heading.
+    pub fn apply_motion_track(&mut self, clip: u16, heading: Angle) {
+        if clip >> 8 >= 16 {
+            return;
+        }
+        let apply: unsafe extern "C" fn(u32, u32, u32, *const f32) =
+            unsafe { core::mem::transmute(entry(0xb0eb0)) };
+        let axes = [1., 1., 1., 0.];
+        unsafe {
+            apply(
+                self.actor.addr(),
+                clip.into(),
+                heading.units().into(),
+                axes.as_ptr(),
+            )
+        };
     }
 
     pub fn primary_target_position(&self) -> Option<[f32; 3]> {
