@@ -105,6 +105,8 @@ def verify_frontier_shading(name, efl, resources):
     flags = efl[model + 119]
     count = (flags >> 2) & 3
     assert count in (0, 1, 3) and flags & 0xc0 == 0, name
+    light_group, = struct.unpack_from("<I", efl, model + 8)
+    assert light_group == (4 if count else 0), (name, "stage light group", light_group, count)
     if flags & 0x3c == 0:
         return
     assert efl[model + 136:model + 139] == b"FZF", name

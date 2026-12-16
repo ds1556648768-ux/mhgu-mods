@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EFL: u32 = 0x6d5ae854;
 const PEL: u32 = 0x5a525c16;
+const STAGE_LIGHT_GROUP: u32 = 0x04;
 const FACE_CAMERA_ALONG_Z: u8 = 1 << 2;
 pub const CAMERA_DEPTH_ALONG_VIEW: u8 = 1 << 3;
 const MESH_WINDOW: u8 = 1 << 4;
@@ -70,7 +71,12 @@ impl MeshDraw {
         if self.lights == 0 && self.runtime_tint {
             return Ok(());
         }
-        params[119] |= self.lights << 2;
+        if self.lights != 0 {
+            // A9AF40 passes model +8 to C9016C. A zero mask excludes both
+            // the stage ambient (BD0DAC) and directional lights (BD25BC).
+            put(params, 8, STAGE_LIGHT_GROUP);
+            params[119] |= self.lights << 2;
+        }
         if !self.runtime_tint {
             params[119] |= FIXED_TINT;
             // GU can cull zero-alpha nodes in A956D8 before our draw callback.
@@ -1808,6 +1814,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_lit_meshes_request_gu_stage_lights() -> Result<()> {
+        for lights in [0, 1, 3] {
+            let model = 80;
+            let mut efl = vec![0; model + 320];
+            put(&mut efl, 52, ((model - 48) as u32) << 8 | 5);
+            MeshDraw {
+                lights,
+                runtime_tint: true,
+                fog: true,
+                lighting: vec![],
+            }
+            .write(&mut efl, 0)?;
+            assert_eq!(word(&efl, model + 8), if lights == 0 { 0 } else { 4 });
+            assert_eq!(efl[model + 119], lights << 2);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn light_table_coexists_with_birth_wide_camera_and_depth_fields() -> Result<()> {
         let model = 80;
         let mut efl = vec![0; model + 512];
@@ -1836,6 +1861,7 @@ mod tests {
         assert_eq!(word(&efl, 8) as usize, efl.len() - 48);
         assert_eq!(word(&efl, 64), 432);
         let params = &efl[model..];
+        assert_eq!(word(params, 8), 4);
         assert_eq!(half(params, 112)?, 512);
         assert_eq!(params[114..119], original[model + 114..model + 119]);
         assert_eq!(params[119], 3 | 3 << 2 | FIXED_TINT | MATERIAL_LIGHT);
@@ -1863,6 +1889,7 @@ mod tests {
             lighting: vec![],
         }
         .write(&mut efl, 4)?;
+        assert_eq!(word(&efl, model + 8), 0);
         assert_eq!(efl[model + 119], FIXED_TINT);
         let curve = &efl[model + 320..];
         assert_eq!(word(curve, 0), 0x204);

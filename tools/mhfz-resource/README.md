@@ -40,16 +40,19 @@ cargo test --release --manifest-path tools/mhfz-resource/Cargo.toml
 
 [边境绘制适配](../../crates/mhfz-sdk/src/effects/model_light.rs)读取 GU 当前场景的环境光和方向光，按粒子最终姿态和法线计算顶点 RGB。沿用 GU 1.4 原有粒子着色器及其雾和体积透明度绑定。场景光源来自 GU，光源数量上限和着色规则来自边境。
 
+受光网格在 EFL 的模型参数中选择场景光源组。GU `A9AF40 → C90094 → C9016C` 将组掩码传给环境光绑定 `BD0DAC` 和动态光筛选 `BD2ADC → BD25BC`。两者都检查掩码与 `uLight.mGroup` 的交集。掩码为零时仍可能得到已绑定的全黑环境光缓冲区。排查[极吼地裂](../../plugins/em057_11-howling-zinogre/docs/presentation.md#地裂与碎岩)等受光层时，先核对成品掩码和场景光源，再检查顶点颜色。
+
 设置 `MHGU_ROMFS` 后，运行 `cargo test --release --manifest-path crates/mhgu-resource/Cargo.toml particle_bindings_match_gu_shader_dictionary -- --ignored`，核对 GU 着色器字典中的状态、功能、采样器和缓冲区。常规构建无需读取这份字典。
 
 | 模型参数偏移 | 用途 |
 | --- | --- |
+| +8 至 +11 | GU 光源组掩码。单光源和三光源层均写 `0x04`，选择场景光。无光照层保持零。与发射器公共参数的 +8 独立 |
 | +112 至 +113 | 受光材质系数表相对模型参数的字节偏移。表追加在 EFL 关节之后，先写 32 位槽数，每槽依次写环境光和漫反射各三个浮点数。使用时路径须在 +112 前结束 |
 | +114 至 +118、+120 至 +127 | 宽定义系数表相对偏移、`FZR` 标记、换模组和分段顺序。使用时路径须在 +114 前结束 |
 | +119 | 位 0、1 分别表示共享缩放和宽定义偏差。位 2–3 为方向光数量 0、1、3，位 4 固定白色染色，位 5 表示存在材质系数表。光照和染色位随 `FZF` 生效 |
 | +128 至 +135 | 原有 `FZD1` 镜头偏移轨 |
 | +136 至 +143 | `FZF`、绘制标志和深度淡化阈值。标志位 5 关闭雾，位 6 禁止写深度，位 7 在缺少深度图时只绘制一次 |
 
-构建 SDK、大剑、极吼雷狼龙、霸种冥雷龙和红莲狮子后，运行 `python3 tools/tests/verify_frontier_lighting.py`。该回放执行 Vita 的光照与染色分支、雷球场地色回调，以及 GU 的光源绑定和成品绘制入口。检查单光源、三光源、关闭染色、多材质、深度淡化和顶点缓冲区复用。
+构建 SDK、大剑、极吼雷狼龙、霸种冥雷龙和红莲狮子后，运行 `python3 tools/tests/verify_frontier_lighting.py`。该回放执行 Vita 的光照与染色分支、雷球场地色回调，以及 GU 的光源绑定和成品绘制入口。检查单光源、三光源、关闭染色、多材质、深度淡化和顶点缓冲区复用。极吼六组地裂另从成品 EFL 走 GU 原生选光，逐层对照正常掩码与零掩码的顶点色。[合包检查](../tests/verify_packed_release.py)核对所有边境模型粒子的受光标志与组掩码。
 
 构建大剑、穿龙棍、斩斧和 SDK 后，在仓库根目录运行 `python3 tools/tests/verify_frontier_mesh_tracks.py`。回放从本地 `target/assets` 读取原表，在 Vita 执行取样函数，逐帧核对 GU 成品的模型、空帧、重叠和结束时间。覆盖 `4011:0` 的两种倍率、`4012:0` 的延迟宽定义和 `4014:26` 的 0.6 倍率。

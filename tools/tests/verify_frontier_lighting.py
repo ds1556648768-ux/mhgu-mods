@@ -4,7 +4,8 @@ import math
 import struct
 from tempfile import TemporaryDirectory
 
-from verify_packed_release import REPO, assets
+from monster_effect_routes import effect_routes
+from verify_packed_release import HOWLING_ZINOGRE, REPO, assets
 from verify_native_fx import SUBMIT_MODEL, boot, emit_model_layer, model_renderer
 from verify_assets import Machine, MEM
 
@@ -118,49 +119,62 @@ def verify_vita():
 
 
 def scene(game, ctx):
-    # Use GU's actual infinite-light setup, slot sorting, binding and constant
-    # packing. Only light discovery, shadow updates and GPU allocation are stubbed.
+    # Let GU filter the light list by view and group before it packs the buffers.
     alloc, put, write = game.alloc, game.put, game.cpu.mem_write
-    renderer, manager, control = alloc(0x35000), alloc(0x48000), alloc(2048)
+    renderer, manager, control = alloc(0x35000), alloc(0x48000), alloc(4096)
     put(0x2126998, renderer)
     put(0x2126AFC, manager)
     put(0x2126AD0, control)
-    descriptors, defaults, cb, uniforms = (alloc(n) for n in (12000, 24000, 64, 65536))
-    put(descriptors + 0x21F * 4, cb)
-    put(cb + 24, 384)
-    put(cb + 36, alloc(1536))
+    effects = alloc(512)
+    put(0x21268B4, effects)
+    put(effects + 292, 8)
+    descriptors, defaults, uniforms = (alloc(n) for n in (12000, 24000, 65536))
+    for slot, size in ((0x21C, 160), (0x21F, 1536)):
+        cb = alloc(64)
+        put(descriptors + slot * 4, cb)
+        put(cb + 24, size // 4)
+        put(cb + 36, alloc(size))
     write(defaults, b"".join(struct.pack("<II", i, 0) for i in range(3000)))
     write(ctx + 8, struct.pack("<5I", descriptors, defaults, defaults, uniforms, uniforms + 65536))
     write(renderer + 212952, struct.pack("<II", uniforms, 65536))
     game.stub(0x86A438, lambda *_: 16)
     game.stub(0xBD3814, lambda *_: 0)
     game.stub(0x922CD4, lambda *_: 0)
+    game.stub(0xC08458, lambda *_: 1)  # All fixture lights are visible.
     lights = []
     vtable = alloc(128)
     put(vtable + 76, 0x921FDC)
+
+    def stage_light(color):
+        light = alloc(1104)
+        put(light, vtable)
+        put(light + 12, 0x3FF << 16)
+        put(light + 52, 4)  # uLight.mGroup, as on m70a01d-f.
+        write(light + 80, struct.pack("<3f", *color))
+        return light
+
     # The fourth directional light must be ignored even in three-light mode.
     for direction, color in (
         ((1, 0, 0), (1, 0, 0)), ((0, 1, 0), (0, 1, 0)),
         ((0, 0, 1), (0, 0, 1)), ((-1, 0, 0), (1, 1, 1)),
     ):
-        light = alloc(1104)
-        put(light, vtable)
-        write(light + 80, struct.pack("<3f", *color))
+        light = stage_light(color)
         write(light + 960, struct.pack("<3f", *direction))
         game.run(0x923650, light)
         lights.append(light)
 
-    def visible(_, table, *_args):
-        write(table, struct.pack("<4I", *lights))
-        return len(lights)
-
-    game.stub(0xBD25BC, visible)
-    game.run(0xBD2ADC, control, ctx, 0, 8, alloc(2048))
+    table = alloc(20)
+    write(table, struct.pack("<5I", *lights, stage_light((.25, .375, .5))))
+    put(control + 28, table)
+    put(control + 52, len(lights))
+    put(control + 64, len(lights))
+    put(control + 68, 1)
+    # The buffer-isolation tests below edit the same bindings across draws.
+    sphere = alloc(16)
+    game.run(0xBD0DAC, control, ctx, 4, 7, sphere)
+    game.run(0xBD2ADC, control, ctx, 4, 8, sphere)
     assert all(game.get(ctx + 520 + 8 * (0x53E + i)) & 4095 == 0x54E for i in range(4))
-    ambient = alloc(160)
-    write(ambient, struct.pack("<3f", .25, .375, .5))
-    put(ctx + 4836, ambient)
-    return ambient, game.get(ctx + 4860) & ~15
+    return game.get(ctx + 4836) & ~15, game.get(ctx + 4860) & ~15
 
 
 def verify_gu(root):
@@ -195,7 +209,7 @@ def verify_gu(root):
     original, vertices = None, b""
     sampled = (32, 64, 96, 128)
 
-    def emit(resources, tag, layer, mesh, mode):
+    def emit(resources, tag, layer, mesh, mode, *, inject_tint=True):
         nonlocal original, vertices
         namespace = rf"effect\frontier_{tag}"
         data = bytearray(resources[rf"{namespace}\e{layer}", 0x6D5AE854])
@@ -205,10 +219,11 @@ def verify_gu(root):
         assert data[params+119] >> 2 == mode, (name, layer)
         # Inject non-white RGBA even on fixed-tint layers. A baked white key
         # alone would give the same colour with the switch implemented wrongly.
-        curve = params + half(data, params + 66)
-        for i in range(data[curve]):
-            at = curve + 8 + 12*i
-            data[at:at+8] = bytes(sampled) * 2
+        if inject_tint:
+            curve = params + half(data, params + 66)
+            for i in range(data[curve]):
+                at = curve + 8 + 12*i
+                data[at:at+8] = bytes(sampled) * 2
         mod = resources[name, 0x58A15856]
         path = root / (name.replace("\\", "/") + ".mod")
         path.parent.mkdir(exist_ok=True, parents=True)
@@ -223,7 +238,8 @@ def verify_gu(root):
         original = buffer(alloc(120), len(vertices))
         write(get(original + 24), vertices)
         put(draw.model + 164, original)
-        return emit_model_layer(game, load, bytes(data), 2)
+        joint = 48 + word(data, 64)
+        return emit_model_layer(game, load, bytes(data), word(data, joint + 100) + 2)
 
     def submit(gen, tint=sampled, slots=(0,)):
         streams.clear()
@@ -284,7 +300,7 @@ def verify_gu(root):
     write(params + 80, b"_")
     assert submit(ball) == vertices
     put(ctx + 4860, 0)
-    zino = monster("em057_11-howling-zinogre", "em057_11")
+    zino = monster(HOWLING_ZINOGRE, "em057_11")
     both = emit(zino, "em057_11", 220, 32823, 15)
     submit(both, fixed, (0, 1))
     # Material 56 uses 0.5 ambient. Material 57 uses 0.3 with blue diffuse 0.957.
@@ -329,6 +345,29 @@ def verify_gu(root):
     put(0x2124120, 18)
     assert submit(soft) == frozen and streams[0][1] == page
     print("GU single/three lights, fixed tint, per-material draws, depth and buffer isolation passed")
+
+    # Restore A9AF40 so GU selects both buffers from the actual EFL model +8.
+    # Howling Zinogre's claw slams, landing and discharges share two rock meshes.
+    game.cpu.hook_del(game.traps.pop(0xA9AF40))
+    put(0x2124120, 22)
+    dust = (126, 118, 109, 255)
+    bindings = REPO / "plugins" / HOWLING_ZINOGRE / "target/assets/bindings.rs"
+    routes = effect_routes(bindings.read_text())
+    for route in ("1230_2", "1230_19", "1230_26", "1231_25", "1231_26", "1233_7"):
+        for mesh in (33190, 33191):
+            path = rf"effect\frontier_em057_11\m{mesh}".encode() + b"\0"
+            layer, = (
+                i for i in routes[route]
+                if path in zino[rf"effect\frontier_em057_11\e{i}", 0x6D5AE854]
+            )
+            gen = emit(zino, "em057_11", layer, mesh, 3, inject_tint=False)
+            lit = submit(gen, dust)
+            assert lit != vertices and all(all(lit[i::24]) for i in (20, 21, 22)), (route, mesh)
+            # A zero mask reproduces the regression even with visible lights.
+            put(get(gen + 52) + 8, 0)
+            dark = submit(gen, dust)
+            assert all(not any(dark[i::24]) for i in (20, 21, 22)), (route, mesh)
+    print("GU native EFL light selection: six Howling Zinogre ground effects passed")
 
 
 if __name__ == "__main__":

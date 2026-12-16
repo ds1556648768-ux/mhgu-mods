@@ -15,7 +15,7 @@
 | [出场与选招](docs/behavior.md) | 原版入口、EMD 权重、阶段切换与 EMC |
 | [攻击与受击](docs/combat.md) | 硬直、死亡、近身和离体判定 |
 | [异常与耐性](docs/status.md) | 怪物耐性、落穴、猎人雷异常与麻痹 |
-| [表现与部位](docs/presentation.md) | 背光、虫点、音轨、破坏、断尾与剥取点 |
+| [表现与部位](docs/presentation.md) | 地裂与碎岩、背光、虫点、音轨、破坏、断尾与剥取点 |
 | [离线验收](docs/validation.md) | 成品路径、各脚本输入、预期与故障定位 |
 
 ## 任务与登记
