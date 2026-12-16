@@ -1,10 +1,20 @@
 //! Switch MRL v0x22 materials for model particles, skinned meshes and stages.
 mod particle;
+mod stage;
+pub use stage::{StageLighting, encode_lit_stage};
 
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Context, Result, ensure};
 pub use particle::{EffectCull, EffectMaterial, encode_effects};
 use std::collections::BTreeMap;
+
+const APP_SHADER_PACKAGE: u32 = 0xb2d3_4c60;
+const GLOBALS: u32 = 0x7b2c_216d;
+// AppShaderPackage.mfx uses a 20-bit name hash and a 12-bit descriptor
+// index. B458EC resolves these keys and relocates the two buffer offsets.
+fn shader(index: u32, name: &str) -> u32 {
+    (!crc32fast::hash(name.as_bytes()) << 12) | index
+}
 
 const ALBEDO: u32 = 0xcd06f371;
 const NORMAL: u32 = 0x2266_0374;
@@ -680,13 +690,69 @@ pub fn encode_stage_with_normals(
 
     let lit_opaque = lit_opaque.context("missing static stage lit opaque MRL template")?;
     let unlit_tmpl = unlit_base.or(unlit_fog_base);
+    write_stage(paths, materials, header_word16.unwrap_or(0), |out, row, i, m| {
+        let normal = normals.get(&(i as u32));
+        let t = if normal.is_some() {
+            ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
+            normal_opaque.as_ref().context("missing GU stage normal shader")?
+        } else if m.unlit {
+            unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
+        } else if m.blend == StageBlendMode::Cutout {
+            lit_cutout.as_ref().unwrap_or(&lit_opaque)
+        } else {
+            &lit_opaque
+        };
+
+        out[row..row + 60].copy_from_slice(t.row);
+        let pos = out.len();
+        out.extend(t.block);
+
+        for &(off, h) in &t.slots {
+            let one_based = match h {
+                ALBEDO => (m.albedo + 1) as u32,
+                NORMAL => (*normal.context("missing stage normal map")? + 1) as u32,
+                _ => specular.map_or(0, |sp| (sp + 1) as u32),
+            };
+            out.patch(pos + off, one_based);
+        }
+
+        let pcnt = (word(t.row, 24)? & 0xfff) as usize;
+        for pi in 0..pcnt {
+            let p = pos + 12 * pi;
+            if word(out, p)? & 15 == 2 && word(out, p + 8)? == SAMPLER_ALBEDO_HASH {
+                out.patch(
+                    p + 4,
+                    if m.wrap_uv {
+                        SAMPLER_ALBEDO_HASH
+                    } else {
+                        SAMPLER_ALBEDO_CLAMP_HASH
+                    },
+                );
+            }
+        }
+
+        ensure!(
+            m.uv_anim == StageUvAnim::None || t.cb_material.is_some(),
+            "stage MRL template for {} missing CBMaterial (0x6c801214)",
+            m.name
+        );
+        Ok(())
+    })
+}
+
+fn write_stage(
+    paths: &[String],
+    materials: &[StageMaterial],
+    package: u32,
+    mut write_block: impl FnMut(&mut Vec<u8>, usize, usize, &StageMaterial) -> Result<()>,
+) -> Result<Vec<u8>> {
     let mat_start = 28 + 76 * paths.len();
     let mut out = b"MRL\0".to_vec();
     for n in [
         0x22,
         materials.len().try_into()?,
         paths.len().try_into()?,
-        header_word16.unwrap_or(0),
+        package,
         28,
         mat_start.try_into()?,
     ] {
@@ -707,18 +773,6 @@ pub fn encode_stage_with_normals(
 
     for (i, m) in materials.iter().enumerate() {
         ensure!(m.albedo < paths.len(), "missing albedo for {}", m.name);
-        let normal = normals.get(&(i as u32));
-        let t = if normal.is_some() {
-            ensure!(!m.unlit && m.blend == StageBlendMode::Opaque, "expected opaque lit normal material");
-            normal_opaque.as_ref().context("missing GU stage normal shader")?
-        } else if m.unlit {
-            unlit_tmpl.as_ref().unwrap_or(&lit_opaque)
-        } else if m.blend == StageBlendMode::Cutout {
-            lit_cutout.as_ref().unwrap_or(&lit_opaque)
-        } else {
-            &lit_opaque
-        };
-
         let is_trans_depth = matches!(m.blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
         let bs = match m.blend {
             StageBlendMode::Opaque | StageBlendMode::Cutout => BS_SOLID,
@@ -750,49 +804,17 @@ pub fn encode_stage_with_normals(
         };
 
         let row = mat_start + i * 60;
-        out[row..row + 60].copy_from_slice(t.row);
+        out.align(16);
+        let pos = out.len();
+        write_block(&mut out, row, i, m)?;
         out.patch(row + 4, !crc32fast::hash(m.name.as_bytes()));
         out.patch(row + 12, bs);
         out.patch(row + 16, ds);
         out.patch(row + 20, rs);
         out.patch(row + 28, pass_word);
 
-        out.resize(out.len().next_multiple_of(16), 0);
-        let pos = out.len();
         out.patch(row + 52, pos.try_into()?);
-        out.patch(row + 56, 0);
-        out.extend(t.block);
-
-        for &(off, h) in &t.slots {
-            let one_based = match h {
-                ALBEDO => (m.albedo + 1) as u32,
-                NORMAL => (*normal.context("missing stage normal map")? + 1) as u32,
-                _ => specular.map_or(0, |sp| (sp + 1) as u32),
-            };
-            out.patch(pos + off, one_based);
-        }
-
-        let pcnt = (word(t.row, 24)? & 0xfff) as usize;
-        for pi in 0..pcnt {
-            let p = pos + 12 * pi;
-            if word(&out, p)? & 15 == 2 && word(&out, p + 8)? == SAMPLER_ALBEDO_HASH {
-                out.patch(
-                    p + 4,
-                    if m.wrap_uv {
-                        SAMPLER_ALBEDO_HASH
-                    } else {
-                        SAMPLER_ALBEDO_CLAMP_HASH
-                    },
-                );
-            }
-        }
-
         if let Some(anim_bytes) = encode_uv_anim_block(m.uv_anim)? {
-            ensure!(
-                t.cb_material.is_some(),
-                "stage MRL template for {} missing CBMaterial (0x6c801214)",
-                m.name
-            );
             out.resize(out.len().next_multiple_of(16), 0);
             let anim_pos = out.len();
             out.patch(row + 48, u32::try_from(anim_bytes.len())?);

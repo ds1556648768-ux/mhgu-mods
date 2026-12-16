@@ -5,26 +5,6 @@ use anyhow::{Result, bail, ensure};
 pub const MH4U_SDL_VERSION: u16 = 21;
 pub const MHGU_SDL_VERSION: u16 = 22;
 
-#[derive(Clone, Debug)]
-pub struct SdlNode {
-    pub node_type: u8,
-    pub prop_type: u8,
-    pub key_count: u16,
-    pub parent: u32,
-    pub name: String,
-    pub class_hash: u32,
-    pub time_bytes: Vec<u8>,
-    pub value_bytes: Vec<u8>,
-}
-
-#[derive(Clone, Debug)]
-pub struct SdlFile {
-    pub header_hash: u32,
-    pub duration: u32,
-    pub unk10: u32,
-    pub nodes: Vec<SdlNode>,
-}
-
 fn remap_node_type_v21_to_v22(nt: u8) -> Result<u8> {
     match nt {
         1 => Ok(1),
@@ -33,9 +13,9 @@ fn remap_node_type_v21_to_v22(nt: u8) -> Result<u8> {
         4 => Ok(4),
         5 => Ok(5),
         6 => Ok(6),
-        7 => Ok(8),  // Vector3/4 / Color
-        8 => Ok(9),  // Float
-        9 => Ok(11), // Bool
+        7 => Ok(8),   // Vector3/4 / Color
+        8 => Ok(9),   // Float
+        9 => Ok(11),  // Bool
         10 => Ok(12), // Object ref
         11 => Ok(13), // Resource path
         13 => Ok(15), // Event / method
@@ -60,7 +40,10 @@ fn value_stride(nt_v21: u8, pt: u8) -> Result<usize> {
 /// Convert a MH4U `SDL\0` v21 binary directly into a valid MHGU `SDL\0` v22 binary,
 /// expanding 24-byte node rows to 32-byte rows, remapping node type enums, and
 /// rewriting string table entries via `rewrite_str`.
-pub fn convert_v21_to_v22(data: &[u8], mut rewrite_str: impl FnMut(&str) -> String) -> Result<Vec<u8>> {
+pub fn convert_v21_to_v22(
+    data: &[u8],
+    mut rewrite_str: impl FnMut(&str) -> String,
+) -> Result<Vec<u8>> {
     ensure!(
         data.len() >= 24 && &data[..4] == b"SDL\0",
         "expected MH4U SDL\\0 header"
@@ -126,7 +109,11 @@ pub fn convert_v21_to_v22(data: &[u8], mut rewrite_str: impl FnMut(&str) -> Stri
     for rn in &raw_nodes {
         if !name_map.contains_key(&rn.name_off) {
             let abs = str_off + rn.name_off as usize;
-            ensure!(abs < data.len(), "SDL name offset 0x{:x} out of bounds", rn.name_off);
+            ensure!(
+                abs < data.len(),
+                "SDL name offset 0x{:x} out of bounds",
+                rn.name_off
+            );
             let s = cstr_at(data, abs)?;
             let new_rel = new_strings.len() as u32;
             name_map.insert(rn.name_off, new_rel);
@@ -210,47 +197,103 @@ pub fn convert_v21_to_v22(data: &[u8], mut rewrite_str: impl FnMut(&str) -> Stri
     Ok(out)
 }
 
-/// Transfer single-key properties between v22 schedulers without replacing
-/// GU-only nodes (shadow cameras, light indices and object references).
-pub fn copy_static_properties(
-    dst: &mut [u8],
-    src: &[u8],
-    properties: &[(&str, &str, &[&str])],
-) -> Result<()> {
-    fn fields(data: &[u8]) -> Result<std::collections::BTreeMap<(String, String), (u8, u8, usize)>> {
-        ensure!(data.starts_with(b"SDL\0\x16\0"), "expected SDL v22");
-        let count = usize::from(u16_le(data, 6)?);
-        let strings = u32_le(data, 20)? as usize;
-        ensure!(24 + 32 * count <= strings && strings <= data.len(), "invalid SDL table");
-        let name = |i: usize| cstr_at(data, strings + u32_le(data, 24 + i * 32 + 8)? as usize);
-        let mut fields = std::collections::BTreeMap::new();
-        for i in 0..count {
-            let row = 24 + 32 * i;
-            if !matches!(data[row], 6 | 8 | 9 | 11) || u16_le(data, row + 2)? != 1 {
-                continue;
+/// Read a static v21 stage light table. Keep array indices (not just the
+/// property name) since each color corrector is a separate mCorrector.
+pub struct LightObject {
+    pub name: String,
+    pub class: u32,
+    pub layer: u32,
+    pub fields: Vec<(String, mhgu_resource::sdl::Value)>,
+    pub elements: Vec<LightObject>,
+}
+
+pub fn light_objects(data: &[u8]) -> Result<Vec<LightObject>> {
+    use anyhow::Context;
+    use mhgu_resource::sdl::Value::*;
+    ensure!(
+        data.starts_with(b"SDL\0\x15\0") && u32_le(data, 12)? == 1,
+        "expected static SDL v21"
+    );
+    let count = usize::from(u16_le(data, 6)?);
+    let strings = u32_le(data, 20)? as usize;
+    let start = 24 + 24 * count;
+    ensure!(
+        start <= strings && strings <= data.len(),
+        "invalid SDL table"
+    );
+    let mut objects = Vec::<LightObject>::new();
+    let mut root = None;
+    let mut element = None;
+    for i in 0..count {
+        let row = 24 + i * 24;
+        let parent = u32_le(data, row + 4)? as usize;
+        let name = cstr_at(data, strings + u32_le(data, row + 8)? as usize)?;
+        let kind = data[row];
+        let ty = data[row + 1];
+        let keys = u16_le(data, row + 2)?;
+        if kind == 1 && i == 0 {
+            continue;
+        }
+        // The second root contains 3DS-only MhEffect surface colors.
+        if kind == 4 {
+            break;
+        }
+        if kind == 2 || kind == 5 {
+            let object = LightObject {
+                name,
+                class: u32_le(data, row + 12)?,
+                layer: parent as u32,
+                fields: vec![],
+                elements: vec![],
+            };
+            if kind == 2 {
+                objects.push(object);
+                root = Some(i);
+                element = None;
+            } else {
+                ensure!(root == Some(parent), "invalid SDL array parent");
+                objects
+                    .last_mut()
+                    .context("missing array owner")?
+                    .elements
+                    .push(object);
+                element = Some(i);
             }
-            let parent = u32_le(data, row + 4)? as usize;
-            ensure!(parent < count, "invalid SDL parent");
-            let offset = u32_le(data, row + 28)? as usize;
-            let kind = data[row];
-            let size = match kind { 8 => 16, 11 => 1, _ => 4 };
-            ensure!(offset >= 24 + 32 * count && offset + size <= strings, "invalid SDL key");
-            fields.insert((name(parent)?, name(i)?), (kind, data[row + 1], offset));
+            continue;
         }
-        Ok(fields)
+        ensure!(keys == 1, "expected single light key for {name}");
+        let off = u32_le(data, row + 20)? as usize;
+        ensure!(
+            off >= start && off + value_stride(kind, ty)? <= strings,
+            "invalid key for {name}"
+        );
+        let v = match (kind, ty) {
+            (9, 3) => Bool(data[off] != 0),
+            (6, 6) => Uint(u32_le(data, off)?),
+            (6, 5) => Int(u32_le(data, off)? as i32),
+            (6, 4) => Enum(u32_le(data, off)?),
+            (8, 12) => Float(crate::f32_le(data, off)?),
+            (7, 15 | 20) => {
+                let mut values = [0.; 4];
+                for (k, x) in values.iter_mut().enumerate() {
+                    *x = crate::f32_le(data, off + 4 * k)?;
+                }
+                if ty == 15 {
+                    Color(values)
+                } else {
+                    Vector(values)
+                }
+            }
+            _ => bail!("unsupported light key {name} ({kind},{ty})"),
+        };
+        let owner = objects.last_mut().context("missing light parent")?;
+        let target = if element == Some(parent) {
+            owner.elements.last_mut().context("missing array element")?
+        } else {
+            ensure!(root == Some(parent), "invalid SDL parent for {name}");
+            owner
+        };
+        target.fields.push((name, v));
     }
-    let source = fields(src)?;
-    let target = fields(dst)?;
-    for &(from, to, props) in properties {
-        for &prop in props {
-            let &(kind, ty, a) = source.get(&(from.into(), prop.into()))
-                .ok_or_else(|| anyhow::anyhow!("missing {from}.{prop}"))?;
-            let &(other, dst_ty, b) = target.get(&(to.into(), prop.into()))
-                .ok_or_else(|| anyhow::anyhow!("missing {to}.{prop}"))?;
-            ensure!((kind, ty) == (other, dst_ty), "incompatible {to}.{prop}");
-            let size = match kind { 8 => 16, 11 => 1, _ => 4 };
-            dst[b..b + size].copy_from_slice(&src[a..a + size]);
-        }
-    }
-    Ok(())
+    Ok(objects)
 }

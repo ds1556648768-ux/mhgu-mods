@@ -1,7 +1,8 @@
 //! GU 1.4 MaterialStd commands for the 24-byte model-particle vertex layout.
 use super::{
-    ALBEDO, BS_BLEND_ALPHA, CB_MATERIAL_HASH, DS_ZTEST_WRITE, FEAT_TRANSPARENCY_ALPHA,
-    MAT_STAGE_STD, RS_MESH, RS_MESH_CN, SAMPLER_ALBEDO_HASH, SPECULAR,
+    ALBEDO, APP_SHADER_PACKAGE, BS_BLEND_ALPHA, CB_MATERIAL_HASH, DS_ZTEST_WRITE,
+    FEAT_TRANSPARENCY_ALPHA, GLOBALS, MAT_STAGE_STD, RS_MESH, RS_MESH_CN, SAMPLER_ALBEDO_HASH,
+    SPECULAR, shader,
 };
 use crate::{arc::TEXTURE, binary::Fields};
 use anyhow::{Result, ensure};
@@ -36,18 +37,10 @@ pub struct EffectMaterial<'a> {
     pub emission: [f32; 3],
 }
 
-const APP_SHADER_PACKAGE: u32 = 0xb2d3_4c60;
-const GLOBALS: u32 = 0x7b2c_216d;
 const COMMAND_COUNT: usize = 27;
 const MATERIAL_OFFSET: usize = (COMMAND_COUNT * 12).next_multiple_of(16);
 const GLOBALS_OFFSET: usize = MATERIAL_OFFSET + 128;
 const BLOCK_SIZE: usize = GLOBALS_OFFSET + 320;
-
-// AppShaderPackage.mfx uses a 20-bit name hash and a 12-bit descriptor
-// index. B458EC resolves these keys and relocates the two buffer offsets.
-fn shader(index: u32, name: &str) -> u32 {
-    (!crc32fast::hash(name.as_bytes()) << 12) | index
-}
 
 fn commands(texture: u32, wrap: bool) -> [[u32; 3]; COMMAND_COUNT] {
     let bind = |kind, key: u32, value| [(key << 20) | kind, value, key];

@@ -121,6 +121,57 @@ def verify_terrain_normals(entries, model, expected):
     assert used == set(bindings)
 
 
+def verify_light(light, area):
+    assert light[:6] == b"SDL\0\x16\0"
+    count, = struct.unpack_from("<H", light, 6)
+    strings, = struct.unpack_from("<I", light, 20)
+    nodes = []
+    props = {}
+    for i in range(count):
+        kind, ty, keys, parent, label, index, time, value = struct.unpack_from(
+            "<BBHIII8xII", light, 24 + i * 32
+        )
+        name = light[strings + label:].split(b"\0", 1)[0].decode("ascii")
+        if kind == 5:
+            assert nodes[parent] == "ColorCorrectFilter"
+            name = f"{name}[{index}]"
+        nodes.append(name)
+        if not keys:
+            continue
+        assert keys == 1 and 24 + count * 32 <= time < value < strings and value % 16 == 0
+        assert parent < i
+        key = nodes[parent], name
+        assert key not in props
+        fmt = {6: "<I", 8: "<4f", 9: "<f", 11: "<B", 12: "<I"}[kind]
+        props[key] = tuple(round(x, 6) for x in struct.unpack_from(fmt, light, value))
+    assert not {"s2-InfiniteLight", "AmbientLight", "GodRaysFilter"}.intersection(nodes)
+    assert props["StableShadow", "mpTargetLight"] == (nodes.index("PL01-InfiniteLight"),)
+    for prefix in ("PL", "EM"):
+        assert props[prefix + "02-InfiniteLight", "mColor"] == (0.,) * 4
+    assert props["ColorFog", "mDistanceType"] == (2 + area,)
+    assert props["ColorFog", "mExponentDensity"] == ((6., 27.5)[area],)
+    fog = ((0.189873, 0.276302, 0.410127), (0.153821, 0.138650, 0.099343))
+    assert props["ColorFog", "mColor"][:3] == fog[area]
+    assert props["BloomFilter", "mThrethold"] == (0.5,)
+    for i, (mode, factor) in enumerate(((2, 0.53), (5, 0.55))):
+        assert props[f"mCorrector[{i}]", "mType"] == (mode,)
+        assert props[f"mCorrector[{i}]", "mFactor"][:3] == (factor,) * 3
+    for group in (2, 3):
+        assert props["StageDataSet", f"light{group}-inf1-Color"][:3] == ((1., 0.6)[area],) * 3
+
+
+def material_rgb(mrl, index, buffer, offset):
+    table, = struct.unpack_from("<I", mrl, 24)
+    row = struct.unpack_from("<15I", mrl, table + 60 * index)
+    for j in range(row[6] & 4095):
+        cmd, value, key = struct.unpack_from("<3I", mrl, row[13] + j * 12)
+        if cmd & 15 == 1 and key == buffer:
+            assert value % 16 == 0 and value + offset + 12 <= row[2]
+            rgb = struct.unpack_from("<3f", mrl, row[13] + value + offset)
+            return tuple(round(c, 6) for c in rgb)
+    raise AssertionError(f"missing buffer {buffer:#x} in material {index}")
+
+
 def verify_scene_assets(resources):
     # Check the *value offsets* used by GU, not just strings surviving in SDL.
     scenes = ((("a00", "a01", "a02"), ("a03", "a04", "a05"), ("a06",)),
@@ -130,6 +181,7 @@ def verify_scene_assets(resources):
         base = rf"stage\m60d\{tag}"
         arc = MH4U_MAPS_DIST / f"arc/stage/m60d/a{area:02}.arc"
         entries = {(n, k): u for n, k, _, _, u in members(arc.read_bytes())}
+        verify_light(entries[rf"{base}\sdl\{tag}-f", 0x4C0DB839](), area)
         for slot, targets in enumerate(slots):
             name = rf"{base}\sdl\{tag}-a{slot:02}"
             data = entries[name, 0x4C0DB839]()
@@ -138,9 +190,13 @@ def verify_scene_assets(resources):
             strings, = struct.unpack_from("<I", data, 20)
             models = set()
             draw = None
+            flashes = []
             for i in range(count):
                 off = 24 + 32 * i
                 kind, prop, keys = struct.unpack_from("<BBH", data, off)
+                if area == 1 and slot == 0 and (kind, prop, keys) == (8, 20, 18):
+                    values, = struct.unpack_from("<I", data, off + 28)
+                    flashes.append(struct.unpack_from("<72f", data, values)[::4])
                 if targets == ("sky",):
                     label, = struct.unpack_from("<I", data, off + 8)
                     if data[strings + label:].startswith(b"Draw\0"):
@@ -157,6 +213,8 @@ def verify_scene_assets(resources):
                     model = data[start + 4:].split(b"\0", 1)[0].decode("ascii")
                     assert (model, resource) in entries and (model, 0x2749C8A8) in entries
                     models.add(model)
+            if area == 1 and slot == 0:
+                assert flashes == [(1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1)]
             if targets == ("sky",):
                 assert draw == 1
             assert models == {rf"{base}\{tag}-{target}" for target in targets}, models
@@ -179,21 +237,12 @@ def verify_scene_assets(resources):
             assert [struct.unpack_from("<I", storm, start + i * 60)[0] for i in range(4)] == [
                 0x23823D1B, 0x23823D1B, 0x5FB0EBE4, 0x23823D1B,
             ]
-            light = entries[rf"{base}\sdl\{tag}-f", 0x4C0DB839]()
-            strings, = struct.unpack_from("<I", light, 20)
-            def label(i):
-                offset, = struct.unpack_from("<I", light, 24 + 32 * i + 8)
-                return light[strings + offset:].split(b"\0", 1)[0]
-            props = {}
-            for i in range(struct.unpack_from("<H", light, 6)[0]):
-                off = 24 + i * 32
-                if light[off] in (6, 8, 9):
-                    parent, = struct.unpack_from("<I", light, off + 4)
-                    props[label(parent), label(i)] = struct.unpack_from("<I", light, off + 28)[0]
-            assert struct.unpack_from("<I", light, props[b"ColorFog", b"mDistanceType"]) == (3,)
-            assert struct.unpack_from("<f", light, props[b"ColorFog", b"mExponentDensity"]) == (27.5,)
-            fog = struct.unpack_from("<3f", light, props[b"ColorFog", b"mColor"])
-            assert tuple(round(c, 6) for c in fog) == (0.153821, 0.138650, 0.099343)
+            rock_mrl = entries[terrain, 0x2749C8A8]()
+            assert material_rgb(rock_mrl, 1, 0x6C801214, 0) == (0.207878, 0.088363, 0.053804)
+            assert material_rgb(rock_mrl, 2, 0x6C801214, 0) == (0.,) * 3
+            assert material_rgb(rock_mrl, 2, 0x7B2C216D, 112) == (0.5,) * 3
+            assert material_rgb(storm, 2, 0x6C801214, 0) == (0.485981,) * 3
+            assert material_rgb(storm, 3, 0x7B2C216D, 208) == (0.915888,) * 3
             tex = rf"{base}\{tag}_sky05_BM"
             assert tex.encode("ascii") + b"\0" in sky
             assert entries[tex, 0x241F5DEB]()[:4] == b"TEX\0"

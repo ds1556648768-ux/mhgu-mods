@@ -23,7 +23,11 @@ const CB_MATERIAL_CONSTANT: u32 = 0xfd5f_7129;
 pub struct MaterialStd {
     pub emission: [f32; 3],
     pub diffuse: [f32; 4],
+    pub specular: [f32; 3],
+    pub reflect: [f32; 3],
+    pub env_map: bool,
     pub albedo: [f32; 4],
+    pub pre_light: [f32; 3],
     pub vertex_alpha: bool,
     pub albedo_alpha: bool,
 }
@@ -42,7 +46,11 @@ impl MaterialStd {
         Ok(Self {
             emission: [r, g, b],
             diffuse: rgba(16)?,
+            specular: rgba(32)?[..3].try_into()?,
+            reflect: rgba(48)?[..3].try_into()?,
+            env_map: u32_le(block, 168)? != 0,
             albedo: rgba(80)?,
+            pre_light: rgba(96)?[..3].try_into()?,
             vertex_alpha: u32_le(block, 124)? != 0,
             albedo_alpha: u32_le(block, 132)? != 0,
         })
@@ -270,15 +278,18 @@ mod tests {
 
     #[test]
     fn standard_colours_and_alpha_sources_are_independent() -> Result<()> {
-        let mut block = [0u8; 136];
-        for (at, value) in [(0, 0.25f32), (24, 0.5), (92, 0.75)] {
+        let mut block = [0u8; 176];
+        for (at, value) in [(0, 0.25f32), (24, 0.5), (92, 0.75), (100, 0.625)] {
             block[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         block[124] = 1;
+        block[168] = 1;
         let material = MaterialStd::parse(&block)?;
         assert_eq!(material.emission, [0.25, 0., 0.]);
         assert_eq!(material.diffuse, [0., 0., 0.5, 0.]);
         assert_eq!(material.albedo, [0., 0., 0., 0.75]);
+        assert!(material.env_map);
+        assert_eq!(material.pre_light, [0., 0.625, 0.]);
         assert!(material.vertex_alpha && !material.albedo_alpha);
         block[124] = 0;
         block[132] = 1;

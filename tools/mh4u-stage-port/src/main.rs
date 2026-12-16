@@ -2,6 +2,8 @@
 //! 3 destructibles `k00/k01/k02` + minimap + genuine ambient BGM) into an
 //! independent MHGU 1.4 custom stage (`m60` by default under the MH4U `60..=69` convention).
 
+mod lighting;
+
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use mh4u_resource::{
@@ -15,7 +17,7 @@ use mh4u_resource::{
 use mhgu_resource::{
     arc::{self, Asset, MATERIAL, MODEL, TEXTURE},
     model::{GroupedStageMesh, StageMeshGroup, StageVertex, static_stage_grouped_with_normals},
-    mrl::{StageBlendMode, StageMaterial, StageUvAnim, encode_stage_with_normals},
+    mrl::{StageBlendMode, StageMaterial, StageUvAnim, StageLighting, encode_lit_stage},
     stage::{
         AREA_INFO, AreaInfo, AreaRecord, GUI_RESOURCE, ITEM_POP_LIST, ITEM_POP_SET, POINT_POS,
         SCENE_DRAW_LIST, SET_ITEM_DATA, STAGE_INFO_SET, SetItemData, WAY_POINT,
@@ -151,7 +153,6 @@ fn convert_stage_model(
     src_base: &str,
     force_unlit: bool,
     map_id: u8,
-    mrl_templates: &[&[u8]],
     k_rewrite: Option<(&str, &str)>,
 ) -> Result<Vec<Asset>> {
     let out_model_path = match k_rewrite {
@@ -160,6 +161,7 @@ fn convert_stage_model(
     };
     let mut tex_pool = StageTexPool::default();
     let mut stage_materials: Vec<StageMaterial> = Vec::new();
+    let mut lighting = Vec::new();
     let mut material_names: Vec<String> = Vec::new();
     let mut grouped_meshes: Vec<GroupedStageMesh> = Vec::new();
     let mut transparent_meshes: Vec<GroupedStageMesh> = Vec::new();
@@ -220,6 +222,20 @@ fn convert_stage_model(
 
         mat_is_transparent[mi] =
             matches!(blend, StageBlendMode::AlphaBlend | StageBlendMode::Additive);
+        let standard = m.standard.with_context(|| format!("missing CBMaterialStd {src_base}/{orig_name}"))?;
+        lighting.push(StageLighting {
+            diffuse: standard.diffuse,
+            // EnvMap is off even on surfaces storing white reflection RGB.
+            reflect: if standard.env_map { standard.reflect } else { [0.; 3] },
+            specular: standard.specular,
+            albedo: standard.albedo,
+            pre_light: standard.pre_light,
+            emission: standard.emission,
+            // GU constant shaders have one RGB multiplier. Emissive layers
+            // supply their own tint, other unlit layers use vertex pre-light.
+            constant: if standard.emission == [0.; 3] { standard.pre_light } else { standard.emission },
+            constant_fog: src_base.ends_with("-sky"),
+        });
         material_names.push(orig_name.clone());
         stage_materials.push(StageMaterial {
             name: orig_name.clone(),
@@ -305,7 +321,7 @@ fn convert_stage_model(
     // Opaque meshes first, transparent passes after.
     grouped_meshes.extend(transparent_meshes);
 
-    let gu_mrl = encode_stage_with_normals(mrl_templates, &tex_pool.paths, &stage_materials, None, &normals)
+    let gu_mrl = encode_lit_stage(&tex_pool.paths, &stage_materials, &lighting, &normals)
         .with_context(|| format!("encode GU stage MRL {out_model_path}"))?;
     let gu_mod = static_stage_grouped_with_normals(&grouped_meshes, &material_names, &normals)
         .with_context(|| format!("encode GU stage MOD {out_model_path}"))?;
@@ -551,23 +567,6 @@ fn main() -> Result<()> {
     let native = args.romfs.join("nativeNX");
     ensure!(native.is_dir(), "missing nativeNX under {}", args.romfs.display());
 
-    // Load GU stage MRL templates (`MaterialStd` + `MaterialConstant`) from retail m16d & m02d.
-    let m16_a00_arc = read_gu_arc(&native.join("arc/stage/m16d/a00.arc"))?;
-    let m02_a00_arc = read_gu_arc(&native.join("arc/stage/m02d/a00.arc"))?;
-    let m16_mrl = m16_a00_arc
-        .iter()
-        .find(|a| a.kind == MATERIAL && a.name.ends_with("m16a00d"))
-        .context("missing m16a00d MRL")?
-        .data
-        .clone();
-    let m02_mrl = m02_a00_arc
-        .iter()
-        .find(|a| a.kind == MATERIAL && a.name.ends_with("m02a00d"))
-        .context("missing m02a00d MRL")?
-        .data
-        .clone();
-    let mrl_templates: [&[u8]; 2] = [&m16_mrl, &m02_mrl];
-
     // Read MH4U Speartip Crag (`m08`) source ARCs.
     let m08_com = arc4::read_arc(&args.dat.join("loc/data/m08.arc"))?;
     let m08_a00 = arc4::read_arc(&args.dat.join("loc/data/m08a00.arc"))?;
@@ -596,10 +595,7 @@ fn main() -> Result<()> {
                 _ => !suffix.is_empty(),
             };
             let model = format!(r"{base}\{tag}{suffix}");
-            // m16 supplies MaterialConstantFog for the lower sky. Including
-            // m02 here would select its fog-free additive material instead.
-            let templates = if suffix == "-sky" { &mrl_templates[..1] } else { &mrl_templates[..] };
-            for a in convert_stage_model(src, &model, unlit, map_id, templates, None)? {
+            for a in convert_stage_model(src, &model, unlit, map_id, None)? {
                 if seen.insert((a.name.clone(), a.kind)) {
                     out_assets.push(a);
                 }
@@ -616,30 +612,13 @@ fn main() -> Result<()> {
                 data,
             });
         }
-        // GU m25 has the exponential fog fields and the same gradient filter
-        // as the arena. Keep its Switch shadow bindings and independent lights.
-        let light_map = if area_idx == 1 { "m25" } else { "m02" };
-        let light_arc = native.join(format!("arc/stage/{light_map}d/a{area_idx:02}.arc"));
-        let mut light = read_gu_arc(&light_arc)?.into_iter()
-            .find(|a| a.kind == SCENE_DRAW_LIST && a.name.ends_with("-f"))
-            .context("missing GU light scheduler")?;
-        light.name = light.name.replace(light_map, &m_tag);
-        light.data = retarget_fixed_ascii(light.data, &[(light_map, &m_tag)])?;
-        if area_idx == 1 {
-            let path = format!(r"{base}\sdl\{tag}-f");
-            let source = arc4::find_asset(src, &path, arc4::SCHEDULER)?;
-            let lighting = sdl4::convert_v21_to_v22(&source.data, |s| rewrite_m08_stage_path(s, map_id))?;
-            sdl4::copy_static_properties(&mut light.data, &lighting, &[
-                ("ColorFog", "ColorFog", &["mDistanceType", "mDensity", "mExponentDensity", "mStart", "mEnd", "mColor"]),
-                ("MhFilter", "MhFilter", &["mSunPos", "mBreandState", "Top Front", "Top Back", "Top Near", "Top Far",
-                    "Btm Front", "Btm Back", "Btm Near", "Btm Far"]),
-                ("base01-InfiniteLight", "EM01-InfiniteLight", &["mDir", "mColor"]),
-                ("base01-HemiSphereLight", "EM03-HemiSphereLight", &["mDir", "mColor", "mRevColor"]),
-                ("StageDataSet", "StageDataSet", &["light2-inf1-Color", "light2-hemi-Color", "light2-hemi-RevColor"]),
-                ("BloomFilter", "BloomFilter", &["mBloomColor"]),
-            ])?;
-        }
-        out_assets.push(light);
+        let path = format!(r"{base}\sdl\{tag}-f");
+        let source = arc4::find_asset(src, &path, arc4::SCHEDULER)?;
+        out_assets.push(Asset {
+            name: rewrite_m08_stage_path(&path, map_id),
+            kind: SCENE_DRAW_LIST,
+            data: lighting::convert(&source.data).with_context(|| format!("convert {path}"))?,
+        });
         // Retarget GU area footstep & ambience sound banks so footsteps on stone/soil/water/rock/ivy play cleanly.
         let sound_arc = native.join(format!("arc/stage/m16d/a{area_idx:02}.arc"));
         for mut a in read_gu_arc(&sound_arc)? {
@@ -701,7 +680,6 @@ fn main() -> Result<()> {
                 &src_mod_path,
                 false,
                 map_id,
-                &mrl_templates,
                 Some((src_k, dst_k)),
             )?;
             for ka in k_assets {

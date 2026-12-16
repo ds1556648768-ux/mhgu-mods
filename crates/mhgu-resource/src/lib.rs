@@ -8,5 +8,6 @@ pub mod model;
 pub mod mrl;
 pub mod quest;
 pub mod sbc;
+pub mod sdl;
 pub mod stage;
 pub mod tex;
