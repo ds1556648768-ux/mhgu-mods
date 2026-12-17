@@ -622,6 +622,135 @@ def verify_save_and_quit():
     print("GU prepared and serialized saves retained a forged weapon and its upgrade on slot reload")
 
 
+def verify_facilities():
+    from verify_menu import setup_decorations
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    register_weapon(g, price=150, max_slots=3)
+    g.put(0x188C670, g.alloc(27712))
+    bank = g.alloc(0x41000)
+    g.put(0x1856FE8, bank)
+    wallet = g.get(0x1897F78)
+    g.put(wallet + 36, 1400)
+    g.put(bank + 32, 7 | 1 << 16)
+    g.files[SAVE] = json.dumps({"version": 2, "slot": 0, "data": {"equipment_box": {
+        "next_id": 5, "instances": {"1": {"equipment": 4097, "upgrade": 3},
+        "2": {"equipment": 4097, "upgrade": 3, "decorations": [2638]},
+        "3": {"equipment": 4353}, "4": {"equipment": 4097}},
+        "positions": {"1": 1001, "2": 1002, "3": 1003, "4": 1004}, "equipped": 1
+    }}}).encode()
+    select_character(g, 0)
+    box, _ = setup_decorations(g)
+    rows = g.get(g.get(g.get(0x18583A8) + 28) + 108)
+    for i in (2638, 2639):
+        g.cpu.mem_write(rows + i * 56 + 12, bytes([3]))
+    g.put(rows + 2638 * 56 + 28, 37)
+    g.stub(0x65F8C4, lambda *_: 0x200)
+    g.stub(0x65F914, lambda *_: 0x100)
+    # Keep GU input, jewel lists, wallet and savedata. Stub the preview actor.
+    for addr in (0x552988, 0x26FD98, 0x13F03C, 0x55BAC0, 0x560E5C,
+                 0x560D3C, 0x525878, 0x277454, 0x275A30):
+        g.stub(addr, lambda *_: 0)
+    g.stub(g.trampolines[0x26E964], lambda dst, *_: dst)
+
+    def saved():
+        save_character(g)
+        return json.loads(g.files[SAVE])["data"]["equipment_box"]
+
+    # Both GU facilities use panel 8 with different page cursors.
+    def bind_grid(owner, cursor, mode):
+        panel = g.alloc(256)
+        g.put(g.get(owner + 52) + 32, panel)
+        g.put(panel + 84, mode)
+        g.put(panel + 88, cursor)
+        g.put(panel + 92, g.alloc(160))
+        g.put(panel + 96, g.alloc(160))
+        return panel
+
+    for addr in (0x545A40, 0x545AC0, 0x56FC58, 0x5B87FC,
+                 g.trampolines[0x56EA38], g.trampolines[0x5B973C]):
+        g.stub(addr, lambda *_: 0)
+    names, quotes, masks = [], [], []
+    g.stub(0x5B8F38, lambda _, name, *_args: names.append(g.string(name)))
+    g.stub(g.trampolines[0x5B90A8], lambda _, name, price, *_args: quotes.append((g.string(name), price)))
+    g.stub(0x5B8E54, lambda *_: masks.append(bytes(g.cpu.mem_read(bank + 236028, 4))))
+
+    smith = Facility(g, True)
+    smith.connect()
+    o = smith.owner
+    for off in (8288, 8324):
+        g.run(0x54ED74, o + off)
+    g.put(o + 4, 2)
+    g.cpu.mem_write(o + 76, b"\x03")
+    g.run(0x54EDEC, smith.cursor, 2, 1, 0)
+    g.run(0x557D90, smith.cursor, 1)
+    grid = bind_grid(o, o + 8360, 1)
+    smith.press(A)
+    assert g.half(o + 4) == 0x106 and g.half(o + 8384) == 10 and g.half(o + 8380) == 1
+    assert g.half(o + 12478) == 3 and g.string(g.get(o + 12488)) == "Custom weapon"
+    g.run(0x5B91E0, grid)
+    assert masks[-1] == bytes([0, 1, 1, 0]) and names[-1] == "Custom weapon"
+    for key in (A, A, DOWN, A):
+        smith.press(key)
+    items = saved()["instances"]
+    assert items["1"]["decorations"] == [2638] and items["2"]["decorations"] == [2638]
+    assert g.half(box + 28) == 0 and smith.sounds[-1] == (1, 104)
+    smith.press(A)
+    smith.press(A)
+    assert "decorations" not in saved()["instances"]["1"] and g.half(box + 28) == 1
+    assert smith.sounds[-1] == (1, 105)
+    smith.press(B)
+    smith.press(RIGHT)
+    smith.press(RIGHT)
+    smith.press(A)
+    assert g.half(o + 4) == 0x106 and smith.sounds[-1] == (0, 3)
+    smith.press(RIGHT)
+    smith.press(A)
+    assert g.half(o + 4) == 0x106 and smith.sounds[-1] == (0, 3)  # Lv.1 has no sockets
+    smith.press(B)
+    assert g.run(0x1418E0, bank, 0) == 1000
+
+    shop = Facility(g, False)
+    shop.connect()
+    o = shop.owner
+    g.run(0x553030, o + 236)
+    g.put(o + 4, 2)
+    g.run(0x54EDEC, shop.cursor, 3, 1, 0)
+    g.run(0x557D90, shop.cursor, 2)
+    grid = bind_grid(o, o + 236, 2)
+    shop.press(A)
+    assert g.half(o + 4) == 6 and g.half(o + 260) == 0
+    shop.press(0x200)
+    shop.press(RIGHT)
+    shop.press(A)
+    assert g.half(o + 4) == 6 and shop.sounds[-1] == (0, 3)
+    shop.press(RIGHT)
+    g.run(0x5B91E0, grid)
+    assert masks[-1] == bytes([0, 0, 1, 1]) and quotes[-1] == ("Custom weapon", 637)
+    shop.press(A)
+    assert g.half(o + 4) == 0x906 and g.get(o + 80) == 637
+    shop.press(B)
+    shop.press(B)
+    assert g.get(wallet + 36) == 1400 and "2" in saved()["instances"]
+    shop.press(A)
+    shop.press(A)
+    assert g.get(wallet + 36) == 2037 and "2" not in saved()["instances"]
+    shop.press(RIGHT)
+    g.run(0x5B91E0, grid)
+    assert quotes[-1] == ("Missing Weapon #4353", 0)
+    shop.press(A)
+    shop.press(A)
+    assert g.get(wallet + 36) == 2037 and "3" not in saved()["instances"]
+    shop.press(0x1000)
+    shop.press(A)
+    shop.press(B)
+    bag = saved()
+    assert bag["equipped"] == 1 and set(bag["instances"]) == {"1", "4"}
+    assert "1" not in bag.get("positions", {}) and "4" not in bag.get("positions", {})
+    assert g.get(bank + 32) == 7 | 1 << 16 and g.run(0x1418E0, bank, 0) == 1000
+    print("Smithy sockets and weapon shop sales share pages, sort order and instance identity")
+
+
 if __name__ == "__main__":
     verify()
+    verify_facilities()
     verify_save_and_quit()

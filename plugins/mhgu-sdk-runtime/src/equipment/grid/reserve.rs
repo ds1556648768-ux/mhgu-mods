@@ -254,7 +254,11 @@ pub(super) fn draw_page(owner: u32, sorted: bool, draw: impl FnOnce() -> u32) ->
     if p == 0 {
         return draw();
     }
-    let offset = if super::smith_open(owner) { 8384 } else { 396 };
+    let offset = match super::view_of(owner) {
+        Some(super::View::Smith | super::View::Decorations) => 8384,
+        Some(super::View::Sale) => 260,
+        _ => 396,
+    };
     let page = unsafe { read::<u16>(owner, offset) };
     let start = u32::from(page) * PAGE;
     let (mode, other) = GRID.with(|g| g.as_ref().map_or((1, 0), |g| g.filter));

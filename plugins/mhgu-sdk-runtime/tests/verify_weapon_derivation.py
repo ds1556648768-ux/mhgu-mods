@@ -379,6 +379,8 @@ def verify():
     while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
         smith.press(B)
     smith.open_upgrades()
+    assert g.half(smith.owner + 8380) == 1  # Equipped instance 2, same equipment ID.
+    smith.press(LEFT)
     # Grid slot 0 is Instance 1 (0x1211 Lv.2, now unlocked to derive into Eclipse Blade 0x1213!).
     assert g.get(smith.owner + 11808) == 2
     assert g.half(b0 + 6) == 2 and g.half(b0 + 12) == 0x1213 and g.string(g.get(b0 + 20)) == "Eclipse Blade"

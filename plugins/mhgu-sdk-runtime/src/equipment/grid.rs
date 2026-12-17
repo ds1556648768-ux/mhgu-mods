@@ -1,4 +1,4 @@
-//! Shared hunter equipment grid for equipment management and smithy upgrades.
+//! Shared hunter equipment grid for equipment management, the smithy and weapon shop.
 use super::{
     fallback,
     inventory::{INVENTORY_LIMIT, NATIVE_SLOTS},
@@ -12,7 +12,7 @@ use crate::{
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
 
-// Use GU's weapon category and a missing catalogue row for temporary UI copies.
+// Temporary UI copies use GU's great sword category.
 const WEAPON_RECORD_TAG: u32 = 7;
 
 #[repr(C)]
@@ -38,6 +38,8 @@ struct Grid {
 enum View {
     Management,
     Smith,
+    Decorations,
+    Sale,
     NativeUpgrade,
 }
 
@@ -47,7 +49,7 @@ enum Phase {
     Comparison,
     Input,
     Draw,
-    Smith,
+    Facility,
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +192,15 @@ fn draw_slot(slot: u32) -> u32 {
     }
 }
 
+fn panel_slot(panel: u32) -> Option<u32> {
+    let cursor = unsafe { read::<u32>(panel, 88) };
+    (cursor != 0).then(|| {
+        draw_slot(unsafe {
+            u32::from(read::<u8>(cursor, 20)) + 10 * u32::from(read::<u8>(cursor, 21))
+        })
+    })
+}
+
 fn populate(owner: u32, panel: u32, view: View) {
     let rows: Vec<Row> = inventory::inventory()
         .into_iter()
@@ -197,7 +208,10 @@ fn populate(owner: u32, panel: u32, view: View) {
             let (_, equipment) = inventory::definition(instance.equipment.get())?;
             let mut record = [0; 11];
             // DADF0 copies bytes 4..40 into the native comparison and socket panels.
-            record[1] = WEAPON_RECORD_TAG | (0xffff << 16);
+            // 6F5940 checks for a real catalogue row before opening the
+            // jewel picker. Only its UI copy uses the stock starter sword.
+            let base = if view == View::Decorations { 1 } else { 0xffff };
+            record[1] = WEAPON_RECORD_TAG | (base << 16);
             record[9] = u32::from_le_bytes(*b"FZBX");
             record[7] = u32::from(instance.equipment.get());
             record[8] = u32::from(instance.upgrade);
@@ -219,7 +233,13 @@ fn populate(owner: u32, panel: u32, view: View) {
     let mut missing = BTreeMap::new();
     for &cell in &slots {
         if let Some(info) = missing::Info::inspect(save, cell) {
-            missing.insert(cell, missing::Placeholder::new(info));
+            let mut placeholder = missing::Placeholder::new(info);
+            if view == View::Sale {
+                // 6EAE68 gates the sale prompt on a nonzero ID. Leave
+                // category zero so no catalogue stats are shown.
+                placeholder.record[1] = 1 << 16;
+            }
+            missing.insert(cell, placeholder);
         }
     }
     let grid = Grid {
@@ -229,28 +249,100 @@ fn populate(owner: u32, panel: u32, view: View) {
         slots,
         missing,
         view,
-        filter: (if view == View::Management { 1 } else { 6 }, 0xffff),
+        filter: (
+            match view {
+                View::Management => 1,
+                View::Decorations => 4,
+                View::Sale => 5,
+                View::Smith | View::NativeUpgrade => 6,
+            },
+            0xffff,
+        ),
         preview: None,
     };
     save_grid(&grid);
     GRID.with(|g| *g = Some(grid));
 }
 
+fn equipped_sdk_slot() -> Option<usize> {
+    let equipped = inventory::selection()?;
+    GRID.with(|g| {
+        g.as_ref()?
+            .slots
+            .iter()
+            .position(|&cell| cell == Cell::Sdk(equipped))
+    })
+}
+
 // GU enters the equipment grid from the third stock smithy row (6F1AE8).
 #[forge::hook(offset = 0x6f2b30)]
 unsafe fn open_smith(owner: u32) -> u32 {
-    if !crate::save::character_loaded() || reserve::save() == 0 {
-        return original!(owner);
-    }
-    populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, View::Smith);
-    with_scope(owner, Phase::Smith, || original!(owner))
+    open_facility(owner, View::Smith, || original!(owner))
 }
 
-fn smith_open(owner: u32) -> bool {
-    GRID.with(|g| {
-        g.as_ref()
-            .is_some_and(|g| g.owner == owner && g.view == View::Smith)
+#[forge::hook(offset = 0x6f2fd8)]
+unsafe fn open_decorations(owner: u32) -> u32 {
+    open_facility(owner, View::Decorations, || original!(owner))
+}
+
+#[forge::hook(offset = 0x6e9388)]
+unsafe fn open_sale(owner: u32) -> u32 {
+    open_facility(owner, View::Sale, || original!(owner))
+}
+
+fn open_facility(owner: u32, view: View, open: impl FnOnce() -> u32) -> u32 {
+    if !crate::save::character_loaded() || reserve::save() == 0 {
+        return open();
+    }
+    populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, view);
+    with_scope(owner, Phase::Facility, || {
+        let result = open();
+        // 6FE108 starts at cell zero even if the equipped weapon is on
+        // another page. Refresh the same panels as a smithy cursor move.
+        if view != View::Sale
+            && let Some(slot) = equipped_sdk_slot().map(|i| i as u32)
+            && slot != smith_slot(owner)
+            && row(slot, |_| ()).is_some()
+        {
+            set_smith_slot(owner, slot);
+            unsafe {
+                gu!(0x6ff02c, owner, slot / 100, slot % 100, 1, 0, 0, 0, 0);
+                if view == View::Decorations {
+                    gu!(0x6fe2dc, owner);
+                    gu!(0x6fe43c, owner);
+                } else {
+                    gu!(0x7026b8, owner);
+                    gu!(0x702784, owner);
+                }
+            }
+        }
+        result
     })
+}
+
+fn view_of(owner: u32) -> Option<View> {
+    GRID.with(|g| g.as_ref().filter(|g| g.owner == owner).map(|g| g.view))
+}
+
+fn facility_input(owner: u32, view: View, input: impl FnOnce() -> u32) -> u32 {
+    if view_of(owner) != Some(view) {
+        return input();
+    }
+    let result = with_scope(owner, Phase::Facility, input);
+    if result == 2 {
+        close();
+    }
+    result
+}
+
+#[forge::hook(offset = 0x6f5940)]
+unsafe fn decoration_input(owner: u32) -> u32 {
+    facility_input(owner, View::Decorations, || original!(owner))
+}
+
+#[forge::hook(offset = 0x6eae68)]
+unsafe fn sale_input(owner: u32) -> u32 {
+    facility_input(owner, View::Sale, || original!(owner))
 }
 
 // 6FE108 initializes a 10x10 cursor at owner + 8360.
@@ -272,7 +364,7 @@ fn set_smith_slot(owner: u32, slot: u32) {
 
 #[forge::hook(offset = 0x6f7220)]
 unsafe fn smith_input(owner: u32) -> u32 {
-    let view = GRID.with(|g| g.as_ref().filter(|g| g.owner == owner).map(|g| g.view));
+    let view = view_of(owner);
     let Some(View::Smith | View::NativeUpgrade) = view else {
         return original!(owner);
     };
@@ -294,7 +386,7 @@ unsafe fn smith_input(owner: u32) -> u32 {
     let result = if physical {
         original!(owner)
     } else {
-        with_scope(owner, Phase::Smith, || original!(owner))
+        with_scope(owner, Phase::Facility, || original!(owner))
     };
     let state = unsafe { read::<u8>(owner, 5) };
     if result == 2 {
@@ -315,7 +407,10 @@ unsafe fn smith_input(owner: u32) -> u32 {
 }
 
 pub(crate) fn smith_instance(owner: u32, slot: Option<u32>) -> Option<WeaponInstance> {
-    scope().filter(|s| s.owner == owner && matches!(s.phase, Phase::Smith))?;
+    scope().filter(|s| s.owner == owner && matches!(s.phase, Phase::Facility))?;
+    if view_of(owner) != Some(View::Smith) {
+        return None;
+    }
     let slot = slot.unwrap_or_else(|| smith_slot(owner));
     let id = row(slot, |r| r.instance.id)?;
     inventory::owned_equipment(id).map(|(item, _)| item)
@@ -382,21 +477,15 @@ unsafe fn update_child(owner: u32) -> u32 {
     if result == 0 || unsafe { read::<u32>(owner, 88) } == 1 {
         close();
     } else if opening
-        && kind == 0
-        && let Some(equipped) = inventory::selection()
-        && let Some(slot) = GRID.with(|g| {
-            g.as_ref()?
-                .slots
-                .iter()
-                .position(|&cell| cell == Cell::Sdk(equipped))
-        })
+        && matches!(kind, 0 | 2)
+        && let Some(slot) = equipped_sdk_slot()
     {
         unsafe {
             set(owner, 392, (slot % 10) as u8);
             set(owner, 393, (slot / 10 % 10) as u8);
             set(owner, 396, (slot / 100) as u16);
             set(owner, 824, slot as u32);
-            with_scope(owner, Phase::Input, || gu!(0x72ab38, owner, 0, 0));
+            with_scope(owner, Phase::Input, || gu!(0x72ab38, owner, kind, 0));
         }
     }
     result
@@ -460,7 +549,12 @@ unsafe fn cell(save: u32, kind: u32, page: u32, slot: u32) -> u32 {
         if matches!(scope.phase, Phase::Opening) {
             return 0;
         }
-        if matches!(scope.phase, Phase::Smith) {
+        if matches!(scope.phase, Phase::Facility) {
+            if view_of(scope.owner) == Some(View::Sale)
+                && let Some(ptr) = missing::record(slot)
+            {
+                return ptr;
+            }
             return row_or_empty(slot);
         }
         if missing::at(slot).is_some() {
@@ -480,12 +574,14 @@ unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
         if let Some(i) = native(save, slot) {
             return save + 28 + 44 * i;
         }
-        if smith_open(scope.owner) {
+        let view = view_of(scope.owner);
+        if matches!(view, Some(View::Smith | View::Sale)) {
             return row_or_empty(slot);
         }
         // The Change Equipment controller and its stat comparison can use
         // ordinary GU records. Other controllers still need the stored gems.
-        if unsafe { read::<u32>(scope.owner, 132) } == 0
+        if view == Some(View::Management)
+            && unsafe { read::<u32>(scope.owner, 132) } == 0
             && let Some((_, info)) = missing::at(slot)
         {
             return fallback::record(info.part());
@@ -499,15 +595,7 @@ unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
                 0
             };
         }
-        if let Some(ptr) = GRID.with(|g| {
-            let grid = g.as_ref()?;
-            Some(
-                grid.missing
-                    .get(grid.slots.get(slot as usize)?)?
-                    .record
-                    .as_ptr() as u32,
-            )
-        }) {
+        if let Some(ptr) = missing::record(slot) {
             return ptr;
         }
         return row_or_empty(slot);
@@ -615,7 +703,7 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
         if let Some((cell, _)) = missing::at(slot) {
             return u32::from(missing::worn(save, cell));
         }
-        let equipped = inventory::selected().map(|(item, _)| item.id);
+        let equipped = inventory::selection();
         return u32::from(row(slot, |r| Some(r.instance.id) == equipped) == Some(true));
     }
     // 144594 uses the same literal-load pattern to reach the hunter manager.
@@ -629,7 +717,7 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
         if weapon {
             let ui = matches!(
                 caller.wrapping_sub(forge::mem::text_addr()),
-                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x71f3b4 | 0x720d90 | 0x72abb8
+                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x6f6e94 | 0x71f3b4 | 0x720d90 | 0x72abb8
             );
             return u32::from(!ui || inventory::selection().is_none());
         }
@@ -1080,6 +1168,10 @@ unsafe fn equip_native(save: u32, index: u32, refresh: u32) -> u32 {
 
 pub(super) fn install(base: u32) {
     forge::install_hook!(base, open_smith);
+    forge::install_hook!(base, open_decorations);
+    forge::install_hook!(base, decoration_input);
+    forge::install_hook!(base, open_sale);
+    forge::install_hook!(base, sale_input);
     forge::install_hook!(base, smith_input);
     forge::install_hook!(base, equip_native);
     reserve::install(base);

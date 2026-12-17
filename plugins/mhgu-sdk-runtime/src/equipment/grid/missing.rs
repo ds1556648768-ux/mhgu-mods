@@ -209,6 +209,14 @@ impl Placeholder {
     }
 }
 
+pub(super) fn record(slot: u32) -> Option<u32> {
+    GRID.with(|g| {
+        let grid = g.as_ref()?;
+        let missing = grid.missing.get(grid.slots.get(slot as usize)?)?;
+        Some(missing.record.as_ptr() as u32)
+    })
+}
+
 pub(super) fn at(slot: u32) -> Option<(Cell, Info)> {
     GRID.with(|g| {
         let grid = g.as_ref()?;
@@ -221,13 +229,9 @@ pub(super) fn at(slot: u32) -> Option<(Cell, Info)> {
 pub(super) static ICON: [u32; 11] = [0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 pub(super) fn label(panel: u32) {
-    let cursor = unsafe { read::<u32>(panel, 88) };
-    if cursor == 0 {
+    let Some(slot) = super::panel_slot(panel) else {
         return;
-    }
-    let slot = super::draw_slot(unsafe {
-        u32::from(read::<u8>(cursor, 20)) + 10 * u32::from(read::<u8>(cursor, 21))
-    });
+    };
     let Some((name, info, count)) = GRID.with(|g| {
         let grid = g.as_ref()?;
         let missing = grid.missing.get(grid.slots.get(slot as usize)?)?;

@@ -1356,6 +1356,9 @@ def verify():
     open_box()
     assert g.half(ui + 32) == 1 and labels[widgets, 7, 2] == "Custom weapon"
     assert press(0x4000) == 0
+    open_inventory(2)
+    assert g.half(box + 392) == 1 and g.get(box + 824) == 1
+    assert press_inventory(0x4000) == 0
     open_inventory()
     assert g.half(box + 392) == 1
     g.run(g.hooks[0x144768], stock, 0, 0)

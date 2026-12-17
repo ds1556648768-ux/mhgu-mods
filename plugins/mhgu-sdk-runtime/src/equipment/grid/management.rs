@@ -3,6 +3,7 @@ use super::{
     Cell, missing, native, panel_owner, physical_call, read, reserve, save_grid, scope, source,
 };
 use super::{GRID, box_size, for_save, gu, inventory, projected, row, set};
+use super::{View, panel_slot, smith_slot, view_of};
 use crate::equipment::{fallback, sets};
 use crate::weapon::menu::{comparison_color, stat_color};
 use crate::{
@@ -100,7 +101,7 @@ unsafe fn eligibility(save: u32, kind: u32, slot: u32) -> u32 {
             return info.eligibility(save, cell);
         }
         let Some(item) = item(slot) else { return 3 };
-        if inventory::selected().is_some_and(|(w, _)| w.id == item.id) {
+        if inventory::selection() == Some(item.id) {
             return 1;
         }
         return if trade::sale_price(item).is_some() {
@@ -187,6 +188,46 @@ fn fits(slot: u32, replace: Option<usize>, jewel: u32) -> bool {
         .map(|(_, id)| u16::from(decorations::cost(*id).unwrap_or(3)))
         .sum();
     u16::from(cost) + used <= u16::from(w.level().slots)
+}
+
+// The smithy's jewel editor indexes the physical bank directly here.
+#[forge::hook(offset = 0x144e6c)]
+unsafe fn socket_count(save: u32, slot: u32) -> u32 {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i));
+    }
+    if for_save(save).is_some() {
+        return row(slot, |r| {
+            u32::from(r.equipment.levels[usize::from(r.instance.upgrade)].slots)
+        })
+        .unwrap_or(0);
+    }
+    original!(save, slot)
+}
+
+// Keep GU's own jewel rows and cursor, replacing only the equipment
+// header which 6FE2DC otherwise reads from the temporary carrier.
+#[forge::hook(offset = 0x6fe2dc)]
+unsafe fn smith_sockets(owner: u32) -> u32 {
+    if view_of(owner) != Some(View::Decorations) {
+        return original!(owner);
+    }
+    let slot = smith_slot(owner);
+    let Some((record, entry, level)) = row(slot, |r| {
+        (r.record.as_ptr() as u32, r.equipment, r.instance.upgrade)
+    }) else {
+        return original!(owner);
+    };
+    unsafe {
+        let slots = entry.levels[usize::from(level)].slots;
+        set(owner, 12480, u16::from(entry.equipment.rarity) - 1);
+        set(owner, 12482, u16::from(entry.kind.icon));
+        set(owner, 12484, icon::equipment_color(entry));
+        set(owner, 12488, entry.name.as_ptr() as u32);
+        set(owner, 12477, 0u8);
+        gu!(0xdadf0, owner + 12492, record);
+        gu!(0x6ff5a4, owner, record, u32::from(slots))
+    }
 }
 
 #[forge::hook(offset = 0x144dac)]
@@ -461,8 +502,9 @@ unsafe fn draw_skill_comparison(panel: u32) -> u32 {
 #[forge::hook(offset = 0x5b90a8)]
 unsafe fn sale_label(panel: u32, name: u32, price: u32, color: u32) -> u32 {
     if let Some(owner) = panel_owner(panel)
-        && scope().is_some_and(|s| s.owner == owner && !s.sorted)
-        && let Some((item, def)) = row(unsafe { read(owner, 824) }, |r| (r.instance, r.equipment))
+        && scope().is_some_and(|s| s.owner == owner)
+        && let Some(slot) = panel_slot(panel)
+        && let Some((item, def)) = row(slot, |r| (r.instance, r.equipment))
     {
         return original!(
             panel,
@@ -485,6 +527,8 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, set_index);
     forge::install_hook!(base, swap);
     forge::install_hook!(base, sockets);
+    forge::install_hook!(base, socket_count);
+    forge::install_hook!(base, smith_sockets);
     forge::install_hook!(base, fits_empty);
     forge::install_hook!(base, fits_replacing);
     forge::install_hook!(base, insert);
