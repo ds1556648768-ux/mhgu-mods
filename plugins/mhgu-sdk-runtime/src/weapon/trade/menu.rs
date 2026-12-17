@@ -9,7 +9,6 @@ use forge::log::prelude::info;
 use mhgu_sdk::sync::Shared;
 
 mod native;
-mod smith_home;
 mod upgrade;
 
 const ACCEPT: u32 = 0x2000;
@@ -211,13 +210,9 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
                 return Some(keep_category(current, result));
             }
         }
-        if place == Place::Smith {
-            if read::<u8>(owner + 4) == 1 {
-                return smith_home::update(owner, original);
-            }
-            if read::<u8>(owner + 4) == 7 && upgrade::opened(owner) {
-                return Some(upgrade::tick(owner, original));
-            }
+        if place == Place::Smith && read::<u8>(owner + 4) == 7 {
+            // The equipment controller owns its preview until it closes.
+            return None;
         }
         if !place.category(owner) {
             crate::weapon::model::preview(0);
@@ -364,9 +359,6 @@ unsafe fn category(panel: u32) -> u32 {
             return original!(panel);
         };
         let Some(owner) = cursor.checked_sub(place.cursor()) else { return original!(panel) };
-        if place == Place::Smith && read::<u8>(owner + 4) == 1 {
-            return smith_home::draw(owner, panel, || original!(panel));
-        }
         if !place.category(owner) {
             return original!(panel);
         }

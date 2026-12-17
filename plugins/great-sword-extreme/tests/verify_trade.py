@@ -87,6 +87,9 @@ class Facility:
             g.stub(0x13EFD7C, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))
         if 0x13EFF20 not in g.traps:
             g.stub(0x13EFF20, lambda dst, size, value, *_: g.cpu.mem_write(dst, bytes([value & 255]) * size))
+        if 0x13EFDD0 not in g.traps:
+            # The stock smithy rebuilds the hunter preview on returning home.
+            g.stub(0x13EFDD0, lambda dst, src, n, *_: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))) or dst)
         self.owner = g.alloc(13200)
         self.panel = g.alloc(96)
         self.page = g.alloc(84)
@@ -144,7 +147,14 @@ class Facility:
         g.stub(0x55BC7C, lambda *_: label)
         g.stub(0x55BC4C, lambda *_: label)
         g.stub(0x65CB3C, lambda owner, key, *_: g.get(g.get(owner + 52) + 4 * key))
-        for addr in (0x65D9E8, 0x65F830, 0x56E530, 0x56E6FC,0x65E5BC,0x65CBA0,0x65CBC4,0x65E794,0x162E0C,0x13C208,0x55C4D4):
+        # 6F4DC4 restores the stock preview on leaving the smithy grid.
+        # 26E964 validates the carrier and needs a real default row.
+        swords = g.alloc(80)
+        for i in range(2):
+            g.run(0xF5630, swords + 40 * i)
+            g.put(swords + 40 * i + 4, i)
+        g.stub(0x13C208, lambda _, kind, i, *_args: swords + 40 * i if kind == 7 and i < 2 else 0)
+        for addr in (0x65D9E8, 0x65F830, 0x56E530, 0x56E6FC,0x65E5BC,0x65CBA0,0x65CBC4,0x65E794,0x162E0C,0x55C4D4):
             g.stub(addr, lambda *_: 0)
         g.stub(0x4EEB78, lambda _, sound, *rest: self.sounds.append((0, sound)))
         g.stub(0x4EEC94, lambda _, sound, *rest: self.sounds.append((1, sound)))
@@ -197,6 +207,18 @@ class Facility:
         update = self.g.get(self.g.get(self.panel) + PANEL_UPDATE)
         self.g.run(update, self.panel)
         return {row: text for row, text in self.rows.items() if self.visible.get(row, 1)}
+
+    def open_upgrades(self):
+        g = self.g
+        assert self.smith and g.cpu.mem_read(self.owner + 4, 1) == b"\1"
+        if not g.get(0x1856FE8):
+            g.put(0x1856FE8, g.alloc(0x41000))
+        rows = self.render_category()
+        assert set(rows) == set(range(4)), rows
+        g.run(0x557D90, self.cursor, 2)
+        self.press(A)
+        assert g.cpu.mem_read(self.owner + 4, 2) == bytes((7, 1))
+        assert g.half(self.owner + 8388) >= 1000
 
     def open(self, name="Custom weapon", icon=13):
         g = self.g
@@ -350,14 +372,11 @@ def verify():
     assert g.get(wallet+36)==500
     smith.press(B)
     smith.press(B)
-    smith.render_category()
-    g.run(0x557D90, smith.cursor, 3)
-    # GU's upgrade summary shares its branch buffer across the retail and
-    # extension views. Seed all rows as if a retail weapon had been selected.
+    # Seed all rows as if a retail weapon had been selected.
     branch_rows = smith.owner + 11952
     for index in range(10):
         g.cpu.mem_write(branch_rows + 24 * index + 6, struct.pack("<H", 2))
-    smith.press(A)
+    smith.open_upgrades()
     assert all(g.half(branch_rows + 24 * index + 6) == 0 for index in range(10))
     smith.press(A)
     assert g.half(smith.owner + 10472) == 100
@@ -388,10 +407,8 @@ def verify():
     assert smith.rows == {0: "Custom weapon"}
     smith.press(B)
     smith.press(B)
-    smith.render_category()
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.half(smith.owner + 8388) == 129 and g.half(smith.owner + 8386) == 2
+    smith.open_upgrades()
+    assert g.half(smith.owner + 8388) == 1000 and g.half(smith.owner + 8386) == 10
 
     shop = Facility(g, False)
     shop.connect()

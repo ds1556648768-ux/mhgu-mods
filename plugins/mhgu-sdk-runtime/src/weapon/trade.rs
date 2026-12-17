@@ -267,19 +267,6 @@ pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Of
     })
 }
 
-pub(super) fn has_any_derivations() -> bool {
-    DERIVATIONS.with(|rows| rows.values().any(|list| !list.is_empty()))
-}
-
-pub(super) fn has_unlocked_derivation(equipment: u16, upgrade: u16) -> bool {
-    DERIVATIONS.with(|rows| {
-        rows.get(&equipment).is_some_and(|list| {
-            list.iter()
-                .any(|d| upgrade >= d.min_upgrade && inventory::definition(d.target).is_some())
-        })
-    })
-}
-
 pub(super) fn decoration_overflow_for(
     jewels: super::decorations::Jewels,
     target: u16,

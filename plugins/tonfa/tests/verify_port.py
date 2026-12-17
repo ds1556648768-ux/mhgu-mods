@@ -404,10 +404,7 @@ def verify_smithy(g, api):
     assert g.half(out + 4) == equipment and g.half(out + 6) == 0
     smith.press(B)
     smith.press(B)
-    assert smith.render_category()[3] == "扩展装备强化"
-    g.run(0x557D90, smith.cursor, 2)
-    smith.press(DOWN)
-    smith.press(A)
+    smith.open_upgrades()
     # Upgrade the trial already present in the original save, using only potions.
     g.cpu.mem_write(records + 56 * 9 + 14, bytes([10]))
     g.put(pouch + 26, 9 | 7 << 16)

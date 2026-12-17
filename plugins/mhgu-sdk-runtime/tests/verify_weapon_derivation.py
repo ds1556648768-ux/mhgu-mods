@@ -234,12 +234,8 @@ def verify():
     g.stub(0x56FE88, lambda p, grp, part, val, *_: panel_nums.update({(p, grp, part): val}))
     g.stub(0x56FDE0, lambda p, grp, part, val: panel_nums.update({(p, grp, part): val}))
 
-    # Enter smithy upgrades from smith home row 3.
-    rows = smith.render_category()
-    assert rows[3] == "扩展装备强化", rows
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    g.run(0x54EDEC, smith.cursor, 4, 1, 0)
+    smith.open_upgrades()
 
     # Scenario A: Instance 1 (Proto Blade Lv.1) has locked derivation (requires Lv.3) at branch 0.
     flags = g.get(smith.owner + 11808)
@@ -297,9 +293,7 @@ def verify():
     # Check item_box-full guard when item_box cannot receive overflowed jewel.
     full_box = bytes(struct.pack("<HH", 1, 1) * 1000)
     g.cpu.mem_write(item_box + 26, full_box)
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
     smith.press(A)
     assert g.half(smith.owner + 10452 + 48) == 2  # Blocked::Space!
     sounds_before = len(smith.sounds)
@@ -362,9 +356,7 @@ def verify():
     assert not reloaded.get("decorations")
 
     # Scenario C: Max-level weapon 0x1212 (no level-up recipe, only unlocked derivation -> 0x1211) + unequipped -> equip prompt.
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
     # Move right to grid slot 1 (Instance 2 = 0x1212) and check flags == 2 (no level-up, no 0x400 block).
     smith.press(RIGHT)
     assert g.get(smith.owner + 11808) == 2
@@ -386,9 +378,7 @@ def verify():
     smith.press()  # finish state 12 from Scenario C upgrade/equip
     while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
         smith.press(B)
-    g.run(0x557D90, smith.cursor, 3)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    smith.open_upgrades()
     # Grid slot 0 is Instance 1 (0x1211 Lv.2, now unlocked to derive into Eclipse Blade 0x1213!).
     assert g.get(smith.owner + 11808) == 2
     assert g.half(b0 + 6) == 2 and g.half(b0 + 12) == 0x1213 and g.string(g.get(b0 + 20)) == "Eclipse Blade"

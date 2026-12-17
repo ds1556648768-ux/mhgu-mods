@@ -272,6 +272,7 @@ pub(super) fn draw_page(owner: u32, sorted: bool, draw: impl FnOnce() -> u32) ->
             3 => unsafe { gu!(0x144c04, p, slot) != 0 },
             4 => unsafe { gu!(0x144dac, p, slot) != 0 },
             5 => unsafe { gu!(0x14426c, p, 0, slot) == 0 },
+            6 => super::missing::at(slot).is_none() && unsafe { gu!(0x141944, p, 0, slot) != 6 },
             _ => true,
         });
     }

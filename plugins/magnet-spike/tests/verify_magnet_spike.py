@@ -272,21 +272,11 @@ def verify(sdk_last, preview_only=False):
     smith.press(B)
     smith.press(B)
     assert g.cpu.mem_read(smith.owner + 4, 1) == b"\1"
-    title = "扩展装备强化"
-    def open_upgrades():
-        rows = smith.render_category()
-        assert set(rows) == set(range(5)) and rows[3] == title, rows
-        g.run(0x557D90, smith.cursor, 2)
-        smith.press(DOWN)
-        assert smith.render_category()[3] == title and smith.highlights[3] == 4
-        smith.press(A)
-        assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
-        assert g.half(smith.owner + 8388) == 2
-    open_upgrades()
+    smith.open_upgrades()
     smith.press(B)
     assert g.cpu.mem_read(smith.owner + 4, 1) == bytes([1])
-    assert smith.render_category()[3] == title and smith.highlights[3] == 4
-    open_upgrades()
+    assert len(smith.render_category()) == 4 and smith.highlights[2] == 4
+    smith.open_upgrades()
     g.put(pouch + 26, (1 << 16) | POTION)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
@@ -327,7 +317,7 @@ def verify(sdk_last, preview_only=False):
     assert g.cpu.mem_read(smith.owner + 5, 1) == bytes([1])
     smith.press(B)
     smith.press(DOWN)
-    assert smith.render_category()[3] == title and smith.highlights[4] == 4
+    assert len(smith.render_category()) == 4 and smith.highlights[3] == 4
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 1) == b"\2" and g.cpu.mem_read(smith.owner + 76, 1) == b"\3"
 

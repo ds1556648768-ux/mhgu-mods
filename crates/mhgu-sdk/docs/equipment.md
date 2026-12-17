@@ -43,7 +43,7 @@ GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能
 
 商店购买与工房制造会生成一个未强化实例。强化配方的起始等级与派生的最低要求等级 `min_upgrade` 均从 0 计，对应游戏显示的 Lv.1。
 
-派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明；工房首页的「扩展装备强化」从装备格中读取所选实例，同时投影当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览），确认派生后将当前实例替换为目标装备的 Lv.1 并返还超槽装饰珠；新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
+派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明。工房「装备强化」与「装备管理」共用格位和整理顺序。选中独立扩展武器后，按实例显示当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览）。确认派生后将当前实例替换为目标装备的 Lv.1 并返还超槽装饰珠。新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
 
 ```rust
 use mhgu_sdk::weapon::trade::{self, Material, Recipe};

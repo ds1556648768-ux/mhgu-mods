@@ -152,6 +152,11 @@ pub(super) unsafe fn tick(catalogue: &mut Catalogue, original: impl FnOnce() -> 
             model::preview(0);
             if was_open {
                 put(catalogue.cursor(), catalogue.stock_cursor);
+                if catalogue.place == Place::Smith {
+                    // 6F53E4 also runs when leaving Equipment Upgrade. Its
+                    // retail catalogue cannot read the projected forge rows.
+                    put(owner + 98, 0u16);
+                }
             }
             return result;
         }
@@ -325,7 +330,9 @@ unsafe fn smith_rows(owner: u32) -> u32 {
 
 #[forge::hook(offset = 0x6f9b18)]
 unsafe fn smith_details(owner: u32, mode: u32) -> u32 {
-    if upgrade::active(owner) { return unsafe { upgrade::details(owner) }; }
+    if let Some(item) = upgrade::selection(owner) {
+        return unsafe { upgrade::details(owner, item) };
+    }
     let Some(catalogue) = active(owner, Place::Smith) else {
         return original!(owner, mode);
     };
@@ -338,7 +345,7 @@ unsafe fn smith_details(owner: u32, mode: u32) -> u32 {
 
 #[forge::hook(offset = 0x6fcabc)]
 unsafe fn smith_delivery(owner: u32, kind: u32, item: u32) -> u32 {
-    if upgrade::active(owner) || active(owner, Place::Smith).is_some() {
+    if upgrade::selection(owner).is_some() || active(owner, Place::Smith).is_some() {
         // 70B6EC returns bit 0 for a compatible weapon.
         1
     } else {
@@ -447,8 +454,8 @@ unsafe fn shop_preview(owner: u32, buttons: u32) -> u32 {
 
 #[forge::hook(offset = 0x6fc2c8)]
 unsafe fn smith_preview(owner: u32) -> u32 {
-    if upgrade::active(owner) {
-        return unsafe { upgrade::preview(owner) };
+    if let Some(item) = upgrade::selection(owner) {
+        return unsafe { upgrade::preview(owner, item) };
     }
     if let Some(catalogue) = active(owner, Place::Smith) {
         unsafe { with_preview_pose(catalogue, || original!(owner)) }

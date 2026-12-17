@@ -12,7 +12,7 @@ pub(super) use parts::{forget_actor, refresh_weapon};
 
 static PREVIEW: AtomicU16 = AtomicU16::new(0);
 
-pub(super) fn preview(equipment: u16) {
+pub(crate) fn preview(equipment: u16) {
     PREVIEW.store(equipment, Ordering::Relaxed);
 }
 

@@ -10,6 +10,8 @@ from unicorn.arm_const import UC_ARM_REG_PC
 
 from gu_replay import Game, MANAGER, REGS, SDK_NRO
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "great-sword-extreme/tests"))
+
 UPDATE, FILE = 0x3E6434, "savedata:/mhgu-sdk-0.json"
 ENTRY, LOOKUP, PRESENT = 0x718084, 0x146408, 0x146BA0
 STORE, APPLY, SWAP, DELETE = 0x146CB8, 0x146560, 0x1480B4, 0x147250
@@ -269,9 +271,195 @@ def verify_sort(image):
     print("Verified GU equipment order, sort IDs, upgrades, tie breaks and saved display positions")
 
 
+def verify_smithy(image):
+    from verify_trade import A, B, LEFT, RIGHT, Facility, setup_items
+    from verify_menu import equip_id, register_weapon
+    from verify_style import api_for
+
+    g = EquipmentGame(image)
+    p = g.box
+    g.put(0x188C670, g.alloc(27704))
+    g.put(0x1884C58, g.alloc(1800))
+    g.put(0x1885B58, g.alloc(40032))
+    g.put(0x1897F78, g.alloc(14000))
+    wallet = g.get(0x1897F78)
+    g.put(wallet + 36, 2000)
+    pouch, _, _ = setup_items(g)
+    g.stub(0xB84114, lambda *_: 0)
+    smith = Facility(g, True)
+    smith.connect()
+    owner = smith.owner
+    g.put(g.owner + 52, g.alloc(128))
+    g.put(owner + 4, 1)
+    g.run(0x54EDEC, smith.cursor, 4, 1, 0)
+    g.stub(0x277454, lambda *_: 0)
+    g.stub(0x275A30, lambda *_: 0)
+    # Isolate graphics and catalogue construction. Retain the stock
+    # cursor, input, confirmation and final 70301C -> 1431F8 write.
+    for pc in (0x26E43C, 0x26E600, 0x26FD98, 0x26E354, 0x26E50C, 0x552C8C,
+               0x552988, 0x162B54, 0xDB5C4, 0x13F03C, 0xDEE34,
+               g.trampolines[0x6F9B18], g.trampolines[0x6FC2C8]):
+        g.stub(pc, lambda *_: 0)
+    g.stub(g.trampolines[0x26E964], lambda *_: 0)
+    g.stub(g.trampolines[0x6FCABC], lambda *_: 1)
+    native = []
+
+    def summary(_, record, *_args):
+        native.append(record)
+        g.put(owner + 11808, 9 if g.half(record + 6) else 0x8000)
+
+    def recipes(*_):
+        g.cpu.mem_write(owner + 10452, bytes(48 * 8))
+        g.put(owner + 10454, g.half(owner + 94))
+        g.put(owner + 10464, 1)
+        g.put(owner + 10468, 50)
+        g.put(owner + 100, 1)
+        g.cpu.mem_write(owner + 8049, bytes([0, 1]))
+        g.cpu.mem_write(owner + 8052, struct.pack("<3H", 0, 1, 1))
+
+    g.stub(0x70A5FC, summary)
+    g.stub(g.trampolines[0x6FFD40], recipes)
+
+    def record(i):
+        return p + 28 + 44 * i
+
+    def cursor():
+        x, y = g.cpu.mem_read(owner + 8380, 2)
+        return 100 * g.half(owner + 8384) + 10 * y + x
+
+    def upgrade_native(visible, physical, kind):
+        assert native[-1] == record(physical) and cursor() == visible
+        smith.press(A)
+        assert g.half(owner + 4) == 0x1907 and cursor() == physical
+        smith.press(A)
+        smith.press(A)
+        smith.press()
+        assert g.get(record(physical) + 4) == kind | 1 << 16 | 1 << 5
+        assert g.cpu.mem_read(owner + 6, 1) == b"\x0a"
+        smith.press(A)
+        smith.press()
+        smith.press(B)
+        assert g.half(owner + 4) == 0x107 and cursor() == visible
+        smith.press(B)
+        assert g.cpu.mem_read(owner + 4, 1) == b"\x01"
+
+    # Move a real weapon onto a helmet before any SDK weapon is registered.
+    g.put(record(0) + 4, 1 | 1 << 16)
+    g.put(record(57) + 4, 7 | 1 << 16)
+    assert g.in_grid(0x143A14, 0, 0, 57)
+    smith.open_upgrades()
+    upgrade_native(0, 57, 7)
+    assert g.get(record(0) + 4) == 1 | 1 << 16
+    assert g.get(wallet + 36) == 1950
+
+    # Keep two identical SDK weapons, with the second one past GU's
+    # physical bank. A missing instance remains visible but has no recipe.
+    _, grant, _, instance = register_weapon(g, price=200)
+    upgrade = g.get(api_for(g, b"mhgu::WeaponTradeV3", b"WTR3") + 8)
+    assert g.run(upgrade, equip_id(16), 0, 100 | 1 << 16, 0, 0, 0) == 0
+    first, second = (g.run(grant, equip_id(16)) for _ in range(2))
+    g.save()
+    doc = json.loads(g.files[FILE])
+    bag = doc["data"]["equipment_box"]
+    missing = str(bag["next_id"])
+    bag["next_id"] += 1
+    bag["instances"][missing] = {"equipment": 0x1101, "upgrade": 2}
+    bag["positions"][missing] = 2
+    bag["positions"][str(second)] = 1001
+    g.files[FILE] = json.dumps(doc).encode()
+    g.put(record(4) + 4, 6 | 1 << 16)
+    g.select(0)
+    g.stub(0x65F8C4, lambda *_: 0x200)
+    g.stub(0x65F914, lambda *_: 0x100)
+
+    panel = g.alloc(256)
+    g.put(g.get(owner + 52) + 8 * 4, panel)
+    g.put(panel + 92, g.alloc(160))
+    g.put(panel + 96, g.alloc(160))
+    g.put(panel + 84, 1)
+    g.put(panel + 88, owner + 8360)
+    for pc in (0x545A40, 0x545AC0, 0x56FC58, 0x560D3C, 0x5B87FC,
+               g.trampolines[0x56EA38], g.trampolines[0x5B973C]):
+        g.stub(pc, lambda *_: 0)
+    names, masks = [], []
+    g.stub(0x5B8F38, lambda ui, name, *_: names.append(g.string(name)))
+    g.stub(0x5B8E54, lambda *_: masks.append(bytes(g.cpu.mem_read(p + 236028, 6))))
+    smith.open_upgrades()
+    assert g.half(owner + 8386) == 11 and native[-1] == record(57)
+    smith.press(RIGHT)
+    assert cursor() == 1 and g.get(owner + 11808) == 9
+    smith.press(RIGHT)
+    assert cursor() == 2 and g.get(owner + 11808) == 0x8000
+    g.run(0x5B91E0, panel)
+    assert names[-1] == "Missing Weapon #4353", names
+    assert masks[-1] == bytes([1, 1, 0, 0, 0, 0]), masks
+    smith.press(A)
+    assert g.half(owner + 4) == 0x107 and smith.sounds[-1] == (0, 3)
+    smith.press(RIGHT)
+    smith.press(RIGHT)
+    assert cursor() == 4 and native[-1] == record(4)
+    smith.press(A)
+    assert g.half(owner + 4) == 0x107 and cursor() == 4
+    for _ in range(3):
+        smith.press(LEFT)
+    smith.press(0x200)
+    g.run(0x5B91E0, panel)
+    assert names[-1] == "Custom weapon", names
+    assert masks[-1] == bytes([0, 1, 0, 0, 0, 0]), masks
+    assert cursor() == 1001, cursor()
+    assert g.get(owner + 11808) == 9
+    smith.press(A)
+    assert g.half(owner + 4) == 0x1907 and g.half(owner + 10472) == 100
+    smith.press(A)
+    smith.press(A)
+    smith.press()
+    out = g.alloc(8)
+    assert g.run(instance, first, out) and g.half(out + 6) == 0
+    assert g.run(instance, second, out) and g.half(out + 6) == 1
+    assert g.get(wallet + 36) == 1550 and g.half(pouch + 28) == 1
+    smith.press(A)
+    smith.press()
+    assert g.half(owner + 4) == 0x107 and cursor() == 1001
+    smith.press(0x1000)
+    assert g.half(owner + 4) == 0x1807
+    g.run(0x5B6C78, panel, 0)
+    assert masks[-1] == bytes([1, 1, 1, 1, 0, 0]), masks
+    smith.press(A)
+    assert g.half(owner + 4) == 0x107 and cursor() == 0
+    smith.press(B)
+    saved = g.save()
+    assert saved["instances"][missing] == bag["instances"][missing]
+    g.select(0)
+
+    def selected(i):
+        return g.in_grid(0x143894, 0, i)
+
+    assert selected(0) == record(57)
+    assert g.get(selected(1) + 32) == 1 and g.get(selected(2) + 32) == 0
+    assert selected(3) == record(0) and selected(4) == record(4)
+    assert not g.half(selected(5) + 4) and g.in_grid(0x144190, 0, 5)
+
+    # GU must also write a restored overflow piece to the physical bank.
+    doc = json.loads(g.files[FILE])
+    bag = doc["data"]["equipment_box"]
+    archived = str(bag["next_id"])
+    bag["next_id"] += 1
+    bag["overflow"] = {archived: [3 | 1 << 16] + [0] * 8}
+    bag["positions"][archived] = 1000
+    g.files[FILE] = json.dumps(doc).encode()
+    g.select(0)
+    smith.open_upgrades()
+    smith.press(0x200)
+    upgrade_native(1000, 1, 3)
+    assert g.get(wallet + 36) == 1500
+    g.save()
+    g.select(0)
+    assert selected(1000) == record(1)
+    print("Verified shared smithy grid, native and overflow upgrades, SDK duplicates, placeholders and sorting")
+
+
 def verify_missing_weapons(image):
     # Use the test registry client, without loading any content NRO.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "great-sword-extreme/tests"))
     from verify_menu import register_weapon
 
     g = EquipmentGame(image)
@@ -718,6 +906,7 @@ if __name__ == "__main__":
     verify_migration(image)
     verify(image)
     verify_sort(image)
+    verify_smithy(image)
     verify_missing_weapons(image)
     verify_missing_native(image)
     verify_missing_jewels(image)

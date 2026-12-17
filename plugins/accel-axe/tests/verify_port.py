@@ -271,10 +271,7 @@ def verify_trade(elf, save, smith):
         return
     facility.press(B)
     facility.press(B)
-    assert facility.render_category()[3] == "扩展装备强化"
-    g.run(0x557D90, facility.cursor, 2)
-    facility.press(DOWN)
-    facility.press(A)
+    facility.open_upgrades()
     facility.press(A)
     facility.press(A)
     facility.press(A)

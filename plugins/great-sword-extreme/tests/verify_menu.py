@@ -1309,7 +1309,7 @@ def verify():
     inventory = json.loads(g.files[SAVE])["data"]["equipment_box"]
     assert inventory == {"instances": {"1": {"equipment": 0x1001, "upgrade": 3},
                                        "2": {"equipment": 0x1001}},
-                         "next_id": 3, "equipped": 1, "positions": {"1": 1}}, inventory
+                         "next_id": 3, "equipped": 1}, inventory
     select_character(g, 1)
     assert g.run(instance, first, out) == 0 and g.run(equipped) == 0
     select_character(g, 0)
@@ -1345,7 +1345,8 @@ def verify():
     assert g.run(equipped) == 0 and g.run(instance, first, out) == 1
     g.cpu.mem_write(eq + 1236, b"\x01")
     open_inventory()
-    g.cpu.mem_write(box+392,bytes([0,0]))  # Sorted Lv.1 copy remains first after reload.
+    # The Lv.4 copy sorts first, so the Lv.1 copy stays in the second slot.
+    g.cpu.mem_write(box + 392, bytes([1, 0]))
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 1
     confirm_class(119)
     assert press_inventory(0x2000) == press_inventory(0) == press_inventory(0) == 1
@@ -1356,7 +1357,7 @@ def verify():
     assert g.half(ui + 32) == 1 and labels[widgets, 7, 2] == "Custom weapon"
     assert press(0x4000) == 0
     open_inventory()
-    assert g.half(box + 392) == 0
+    assert g.half(box + 392) == 1
     g.run(g.hooks[0x144768], stock, 0, 0)
     assert g.run(equipped) == 1
 
