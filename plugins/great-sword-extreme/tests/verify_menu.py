@@ -131,11 +131,7 @@ def verify_expansion_controls(g):
     # Even an explicit native opt-in must not reach the fallback weapon.
     g.stub(request, lambda *_: 0xfffffffe)
     register_weapon(g, controller=controller, on_exit=on_exit, request=request, actions=1, art_slots=3)
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
-    }
-    g.files[SAVE] = json.dumps(saved).encode()
+    g.files[SAVE] = character_save({}, equipment=0x1001)
     select_character(g, 0)
     assert quest_arts(scratch) == ((11, 1), 3)
     assert quest_arts(equipment) == ((0, 1), 2)
@@ -311,9 +307,7 @@ def verify_status(g):
 
     # The packet identifies the specific equipment while preserving the native fallback.
     equipped, grant, upgrade, instance = register_weapon(g)
-    data = json.loads(character_save({0: 10}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}, "decorations":{"1":[2638,0,0]}}
-    g.files[SAVE] = json.dumps(data).encode()
+    g.files[SAVE] = character_save({0: 10}, equipment=0x1001, upgrade=2, jewels=[2638])
     select_character(g, 0)
     assert g.cpu.mem_read(local + 1236, 1) == b"\x01"
     assert g.run(equipped) == 0x10010
@@ -352,8 +346,7 @@ def verify_guild(g):
     g.put(0x188AE38, g.alloc(64))
     g.put(view + 80, card)
     g.stub(0x166A30, lambda _, viewed, mine, *_rest: viewed == mine)
-    data = json.loads(character_save({0: 10}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}}
+    data = json.loads(character_save({0: 10}, equipment=0x1001, upgrade=2))
     data["data"]["guild_card"] = {"equipment": None, "usage": {"16": [99, 0, 0]}, "diary": {}}
     g.files[SAVE] = json.dumps(data).encode()
     select_character(g, 0)
@@ -540,11 +533,18 @@ def verify_set_styles(g):
     g.put(0x1856FE8, save)
     my_set = save + 254028
     stock_set = my_set + 136
-    g.cpu.mem_write(my_set + 42, struct.pack("<H", 7))
+    for i in (7, 8, 9):
+        g.put(save + 32 + 44 * i, 7 | (i << 16))
+    g.cpu.mem_write(my_set + 42, struct.pack("<7H", 7, *[65535] * 6))
     g.cpu.mem_write(my_set + 130, b"\x05")
-    g.cpu.mem_write(stock_set + 42, struct.pack("<H", 8))
+    g.cpu.mem_write(stock_set + 42, struct.pack("<7H", 8, *[65535] * 6))
     g.cpu.mem_write(stock_set + 130, b"\x04")
-    _, worn, _ = hunters(g)
+    actor, _, _ = hunters(g)
+    worn = g.get(0x1885B58) + 124
+    g.put(actor + 5060, worn)
+    g.cpu.mem_write(worn + 576, struct.pack("<4H", 5, 6, 0, 1))
+    g.cpu.mem_write(my_set + 131, bytes([11, 0, 6, 4]))
+    g.cpu.mem_write(stock_set + 131, bytes([4, 5, 0, 2]))
     g.stub(0x3F8398, lambda *_: 0)
     g.stub(0xE100C, lambda _, __, *rest: g.half(worn + 4))
     g.stub(g.originals[0x146CB8], lambda _, slot, *rest: int(slot < 40))
@@ -553,6 +553,7 @@ def verify_set_styles(g):
         record = my_set + slot * 136
         g.cpu.mem_write(worn + 4, bytes(g.cpu.mem_read(record + 42, 2)))
         g.cpu.mem_write(worn + 1241, bytes(g.cpu.mem_read(record + 130, 1)))
+        g.cpu.mem_write(worn + 576, struct.pack("<4H", *g.cpu.mem_read(record + 131, 4)))
 
     g.stub(g.originals[0x146560], apply_native)
     assert g.run(g.hooks[0x146CB8], save, 0) == 1
@@ -560,9 +561,13 @@ def verify_set_styles(g):
     g.run(g.hooks[0x146560], save, 1)
     selected = service(g)[1]
     assert g.run(selected, 0) == 0 and g.half(worn + 4) == 8
+    assert struct.unpack("<4H", g.cpu.mem_read(worn + 576, 8)) == (4, 5, 0, 2)
     assert g.run(g.hooks[0x146CB8], save, 1) == 1
     g.run(g.hooks[0x146560], save, 0)
     assert g.run(selected, 0) == 10 and g.half(worn + 4) == 7
+    assert struct.unpack("<4H", g.cpu.mem_read(worn + 576, 8)) == (11, 0, 6, 4)
+    # Keep an unrelated preference under the same style as the extended My Set.
+    g.cpu.mem_write(worn + 576, struct.pack("<4H", 6, 0, 0, 1))
     equipment = preview + 3052
     g.cpu.mem_write(equipment + 1241, b"\x05")
     msg = g.alloc(16)
@@ -579,13 +584,11 @@ def verify_set_styles(g):
     g.stub(0x56FD7C, formatted)
     for addr in (0x550354, g.originals[0x2778AC], 0x4CF2D0, 0x56E530, 0xE79C8):
         g.stub(addr, lambda *_: 0)
-    g.stub(0x146408, lambda _, slot, *rest: my_set + slot * 136)
-    g.stub(0x146BA0, lambda _, __, slot, _unused: slot < 2)
     g.stub(0x65CBE8, lambda _, panel, *rest: {21: detail, 22: summary}.get(panel, 0))
     g.stub(0x65CC0C, lambda *_: 0)
     g.stub(0x72D0F8, lambda *_: 0)
     save_character(g)
-    assert json.loads(g.files[SAVE])["data"]["equipment_sets"]["0"]["id"] == 10
+    assert json.loads(g.files[SAVE])["data"]["equipment_sets"]["0"]["style"]["id"] == 10
     select_character(g, 1)
     assert g.run(selected, 0) == 0
     select_character(g, 0)
@@ -603,6 +606,22 @@ def verify_set_styles(g):
     g.cpu.mem_write(equipment + 1236, b"\x01")
     g.run(0x5D96F8, detail, equipment)
     assert labels[2, 3] == "GU text"
+
+    # Move a registered style across the native/extended boundary, display
+    # it through GU's actual preview, then move it back after a reload.
+    g.run(g.hooks[0x1480B4], save, 0, 0, 40)
+    save_character(g)
+    select_character(g, 0)
+    assert json.loads(g.files[SAVE])["data"]["weapon_styles"]["0"]["arts"]["10"] == [6]
+    g.run(g.hooks[0x146560], save, 40)
+    assert g.run(selected, 0) == 10 and g.half(worn + 4) == 7
+    assert struct.unpack("<4H", g.cpu.mem_read(worn + 576, 8)) == (11, 0, 6, 4)
+    g.cpu.mem_write(equipment + 1236, b"\x00")
+    g.run(0x72D3D8, preview, 40)
+    g.run(0x58A434, summary)
+    assert labels[0, 3] == "极之型大剑"
+    g.run(g.hooks[0x1480B4], save, 0, 0, 40)
+    save_character(g)
 
     # Run the original swap and delete with the game's string copy stubbed.
     def copy_name(dest, src, n, _):
@@ -641,7 +660,7 @@ def verify_set_styles(g):
     g.run(g.hooks[0x3E6434], MANAGER)
     select_character(g, 0)
     assert g.run(selected, 0) == 0
-    assert all(json.loads(data)["data"]["equipment_sets"] == {} for data in g.files.values())
+    assert not json.loads(g.files[SAVE])["data"].get("equipment_sets")
 
     # A failed first sidecar write must never adopt the previous hunter's data
     # from the reused slot when GU saves the new, still unmodified hunter.
@@ -654,12 +673,10 @@ def verify_set_styles(g):
     assert g.run(selected, 0) == 0 and g.files[SAVE] == character_save({0: 10})
     save_character(g)
     select_character(g, 0)
-    assert g.run(selected, 0) == 0 and json.loads(g.files[SAVE])["data"]["weapons"][0] is None
+    assert g.run(selected, 0) == 0 and "weapon_styles" not in json.loads(g.files[SAVE])["data"]
 
     # Custom weapon registration survives My Set independently of the stock style.
-    data = json.loads(character_save({}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 2}}, "equipped": 1, "sets": {}}
-    g.files[SAVE] = json.dumps(data).encode()
+    g.files[SAVE] = character_save({}, equipment=0x1001, upgrade=2)
     select_character(g, 0)
     equipped = g.get(api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9") + 4)
     g.cpu.mem_write(worn + 1236, b"\x01")
@@ -672,6 +689,104 @@ def verify_set_styles(g):
     assert g.run(equipped) == 1
     g.run(g.hooks[0x146560], save, 0)
     assert g.run(equipped) == 0x10010
+
+
+def verify_hunter_art_memory(elf):
+    # The old array is discarded even for an otherwise unchanged V2 character.
+    old = json.dumps({"version": 2, "slot": 0, "data": {
+        "weapons": [10] + [None] * 14,
+        "equipment_box": {"next_id": 5, "instances": {"4": {"equipment": 4097}}},
+    }}).encode()
+    g = boot(elf, old, ("registry",))
+    assert g.files[SAVE] == old
+    save_character(g, success=False)
+    assert g.files[SAVE] == old
+    save_character(g)
+    doc = json.loads(g.files[SAVE])
+    assert doc["version"] == 2 and "weapons" not in doc["data"] and "weapon_styles" not in doc["data"]
+    assert doc["data"]["equipment_box"] == json.loads(old)["data"]["equipment_box"]
+    assert list(g.files) == [SAVE]
+
+    # Real native box confirmation, GU's slot accessors, compatibility
+    # and unlock checks. Only the gear stat and model pipeline is stubbed.
+    actor, _, _ = hunters(g)
+    eq = g.get(0x1885B58) + 124
+    g.put(actor + 5060, eq)
+    g.put(eq + 1292, actor)
+    box = g.alloc(0x40000)
+    g.put(0x1856FE8, box)
+    for slot, kind in enumerate((0, 7)):
+        g.put(box + 32 + 44 * slot, ((slot + 1) << 16) | (7 + kind))
+    g.put(eq + 28, 7 | (1 << 16))
+    for art in (4, 5, 6, 11, 95):
+        word = g.get(0x1897F78) + 3364 + 4 * (art >> 5)
+        g.put(word, g.get(word) | (1 << (art & 31)))
+    for addr in (0x26EC84, 0x26EE54, 0x26E580, 0x26FC24):
+        g.stub(addr, lambda *_: 0)
+
+    def copy(equipment, part, record, slot):
+        assert part == 0 and equipment == eq
+        g.cpu.mem_write(eq + 24, bytes(g.cpu.mem_read(record, 44)))
+        g.cpu.mem_write(eq + 8, struct.pack("<H", slot))
+    g.stub(0x26F024, copy)
+
+    def set_arts(a, b, c, sp):
+        g.cpu.mem_write(eq + 576, struct.pack("<4H", a, b, c, sp))
+
+    def current():
+        return struct.unpack("<4H", g.cpu.mem_read(eq + 576, 8))
+
+    def switch(index):
+        g.run(g.hooks[0x144768], box, index, 0)
+        # 2861F0 would only now update the actor type.
+        kind = (0, 7)[index]
+        assert g.half(eq + 28) & 31 == 7 + kind
+        g.cpu.mem_write(eq + 1236, bytes([kind]))
+        g.run(0x286318, actor)
+
+    set_arts(11, 4, 0, 2)
+    switch(1)
+    assert current() == (0, 4, 0, 2), current()
+    set_arts(95, 5, 0, 1)
+    switch(0)
+    assert current() == (11, 4, 0, 2), current()
+    save_character(g, mode=3)
+    prefs = json.loads(g.files[SAVE])["data"]["weapon_styles"]
+    assert prefs == {"0": {"arts": {"0": [11, 4]}, "sp": {"0": 2}},
+                     "7": {"arts": {"0": [95, 5]}, "sp": {"0": 1}}}, prefs
+    select_character(g, 1)
+    set_arts(0, 6, 0, 0)
+    switch(1)
+    assert current() == (0, 6, 0, 0)
+    select_character(g, 0)
+    set_arts(11, 4, 0, 2)
+    g.put(eq + 28, 7 | (1 << 16))
+    g.cpu.mem_write(eq + 1236, b"\0")
+    switch(1)
+    assert current() == (95, 5, 0, 1), current()
+    set_arts(0, 0, 0, 0)
+    save_character(g)
+    assert json.loads(g.files[SAVE])["data"]["weapon_styles"]["7"] == {"arts": {"0": []}}
+    switch(0)
+    assert current() == (11, 4, 0, 2)
+    switch(1)
+    assert current() == (0, 0, 0, 0)
+
+    # Reject a locked art, a mismatching exclusive art and a third slot
+    # on a two-slot native style, clearing the associated SP bits too.
+    doc["data"]["weapon_styles"] = {
+        "0": {"arts": {"0": [11, 8, 5]}, "sp": {"0": 6}},
+        "7": {"arts": {"0": [11, 6]}, "sp": {"0": 3}},
+    }
+    g.files[SAVE] = json.dumps(doc).encode()
+    select_character(g, 0)
+    switch(0)
+    assert current() == (11, 0, 0, 0), current()
+    set_arts(4, 0, 0, 0)
+    select_character(g, 0)
+    switch(1)
+    assert current() == (0, 6, 0, 2), current()
+    print("Verified V2 array removal, per-weapon native arts, SP, empty slots, save/quit and role isolation")
 
 
 def verify_stock_grid(g, elf):
@@ -738,6 +853,7 @@ def verify_stock_grid(g, elf):
 
 def verify():
     elf = (REPO / "mhgu/main.elf").read_bytes()
+    verify_hunter_art_memory(elf)
     verify_stock_grid(boot(elf, character_save({})), elf)
     config = character_save({11: 11})
     g = boot(elf, config)
@@ -797,7 +913,6 @@ def verify():
         0x638424,
         0x56E538,
         0x56E5A8,
-        0x549FB4,
         0x227BA8,
         g.get(0x1749A88 + 352),
     ):
@@ -834,7 +949,11 @@ def verify():
     g.cpu.mem_write(eq + 576, struct.pack("<3H", 4, 5, 0))
     g.run(0x557D90, ui + 12, 2)
     assert press(0x2000) == 6  # GU opens the third slot's art list
-    g.cpu.mem_write(eq + 576, bytes(6))
+    g.cpu.hook_del(g.traps.pop(0x524040))
+    g.stub(0x524040, lambda _, art, *__: art in (4, 5, 6, 11))
+    custom_arts = struct.pack("<4H", 11, 0, 6, 4)
+    guild_arts = struct.pack("<4H", 4, 5, 0, 1)
+    g.cpu.mem_write(eq + 576, custom_arts)
     open_box()
     assert row() == 6 and marks[panel, 0x4E, 1] == 1 and not marks[panel, 0x46, 1]
     assert (
@@ -846,14 +965,19 @@ def verify():
     assert press(0x2000) == 3 and press(0) == 4
     assert g.run(selected, 0) == 0 and g.cpu.mem_read(eq + 1241, 1) == b"\0"
     assert g.files[SAVE] == config
+    g.cpu.mem_write(eq + 576, guild_arts)
     # GU accepts reselecting its currently equipped native style without opening a dialog.
     open_box()
     press(0x10)  # up from Guild wraps to the custom row
     assert row() == 6 and press(0x2000) == 2 and press(0x2000) == 5
+    assert g.cpu.mem_read(eq + 576, 8) == custom_arts
     g.defer_creates = True
     save_character(g, mode=3)
     saved = json.loads(g.files[SAVE])
-    assert saved["data"]["weapons"][0] == 10
+    assert saved["data"]["weapon_styles"]["0"]["selected"] == 10 and "weapons" not in saved["data"]
+    remembered = saved["data"]["weapon_styles"]["0"]
+    assert remembered["arts"]["0"] == [4, 5] and remembered["arts"]["10"] == [11, 0, 6]
+    assert remembered["sp"] == {"0": 1, "10": 4}
     last_saved = g.files[SAVE]
     reopened = boot(elf, last_saved)
     assert reopened.run(service(reopened)[1], 0) == 10
@@ -868,6 +992,8 @@ def verify():
     assert row() == 0 and press(0x2000) == 5
     assert g.cpu.mem_read(network + 0x1625A, 1) == b"\x01"
     assert g.run(selected, 0) == 0 and g.files[SAVE] == last_saved
+    assert g.cpu.mem_read(eq + 576, 8) == guild_arts
+    g.cpu.mem_write(eq + 576, bytes(8))
     # More than two extra styles: the next native page uses the same eight widgets.
     for id_ in (40, 41):
         assert g.run(register, style_descriptor(g, id_, 0), 0, 0) == 0
@@ -922,14 +1048,13 @@ def verify():
 
     box, home = g.alloc(4500), g.alloc(200)
     g.put(box + 52, g.alloc(112))
-    native_save = g.alloc(0x3A000)
+    native_save = g.alloc(0x40000)
     g.put(0x1856FE8, native_save)
-    g.put(native_save + 32, 7 | (1 << 16))
     g.stub(0x276278, lambda *_: actor)
     g.stub(g.get(g.get(actor) + 136), lambda *_: 1)
     g.stub(0x227BA8, lambda *_: 0)
     g.stub(0x65CC0C, lambda *_: 0)
-    original_save = bytes(g.cpu.mem_read(native_save, 0x3A000))
+    original_save = bytes(g.cpu.mem_read(native_save, 0x40000))
     g.put(box + 64, 1)
     g.put(home + 112, 0x16328F0)
     updates = []
@@ -1009,103 +1134,10 @@ def verify():
 
     busy = [0]
     g.stub(0x65D9E8, lambda *_: busy[0])
-    assert press_home(0x1000) == press_home(0x8000) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 10, 1] == 5  # GU's equipment-management row.
-    assert labels[home, 11, 1] == "扩展装备箱", {k: v for k, v in labels.items() if k[0] == home}
-    assert labels[home, 13, 1] == 7  # Equipment sets keep their native command.
-    # 5C3FAC sets panel +92 to 8 when the unlock leaves eight stock commands.
-    g.put(home + 92, 8)
-    extra_stock_row[0] = 0
-    g.put(box + 64, 0)
-    labels.clear()
-    marks.clear()
-    groups.clear()
-    assert press_home(0) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert g.get(home + 92) == 8
-    assert groups[31] == 1 and marks[home, 31, 1] == 1
-    assert labels[home, 10, 1] == 5 and labels[home, 11, 1] == "扩展装备箱"
-    assert labels[home, 13, 1] == 7 and labels[home, 31, 1] == 6
-    for _ in range(2):
-        assert press_home(0) == 1
-        g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 10, 1] == 5 and labels[home, 11, 1] == "扩展装备箱"
-    assert labels[home, 13, 1] == 7 and labels[home, 31, 1] == 6
-    assert marks[home, 31, 1] == 1 and groups[31] == 1
-    labels.clear()
-    assert press_home(0) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert not labels and marks[home, 31, 1] == 1
-    for _ in range(8):
-        assert press_home(0x40) == 1
-        g.run(g.hooks[0x5C1FA4], home)
-        assert not labels and marks[home, 31, 1] == 1 and groups[31] == 1
-    assert colors[home, 31, 1] == 3
-    for _ in range(2):
-        assert press_home(0x10) == 1
-        g.run(g.hooks[0x5C1FA4], home)
-    assert press_home(0x2000) == 3
-    assert g.get(box+88) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 11, 1] == "扩展装备箱" and labels[home, 13, 1] == 7
-    assert labels[home, 31, 1] == 6 and marks[home, 31, 1] == 1
-    assert press_home(0x40) == 3 and g.get(box + 132) == 1
-    g.stub(0x148880, lambda *_: 1)
-    assert press_home(0x2000) == 3 and g.get(box + 88) == 1
-    g.cpu.hook_del(g.traps.pop(0x148880))
-    assert press_home(0x4000) == 1
-    g.put(home + 92, 9)
-    extra_stock_row[0] = 1
-    g.put(box + 112, 0)
-    g.put(box + 64, 0)
-    assert press_home(0) == 1
-    assert press_home(0x10) == 1  # Wrap to row 10 in a nine-widget window.
-    assert g.get(box + 112) == 8
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 31, 1] == 225 and colors[home, 31, 1] == 3
-    assert press_home(0) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 10, 1] == "扩展装备箱" and labels[home, 31, 1] == 225
-    assert marks[home, 31, 1] == 1
-    assert press_home(0x2000) == 3 and g.get(box + 116) == 8
-    g.put(box + 64, 1)
-    assert press_home(0x40) == 1 and g.get(box + 112) == 0
-    for _ in range(7):
-        press_home(0, repeat=0x40)
-    assert press_home(0x2000) == 3 and g.get(box + 116) == 6
-    g.put(box + 64, 1)
-    assert press_home(0x10) == 1 and g.get(box + 112) == 5
-    g.run(g.hooks[0x5C1FA4], home)
-    assert colors[home, 11, 1] == 3 and colors[home, 10, 1] == 1
-    assert cursor_positions[-1] == 6 * 32 and g.get(box + 112) == 5
-    # GU's Manage Equipment child uses the same panel and renders over its home rows.
-    assert press_home(0x10) == 1
-    assert press_home(0x2000) == 3 and g.get(box + 116) == 5
-    assert g.get(home + 156) == 3
-    g.run(g.hooks[0x5C1FA4], home)
-    assert updates and labels[home, 11, 1] == "扩展装备箱" and labels[home, 0x12, 1] == 17
-    assert press_home(0x40) == 3 and g.get(box + 132) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 11, 1] == "扩展装备箱"
-    assert press_home(0x4000) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert labels[home, 11, 1] == "扩展装备箱"
-    assert press_home(0x40) == 1  # Move from Manage Equipment to the SDK row.
-    g.run(g.hooks[0x5C1FA4], home)
-    labels.clear()
-    for _ in range(3):
-        press_home(0)
-        g.run(g.hooks[0x5C1FA4], home)
-    assert not labels  # Stationary cursor leaves the localized text alone.
-    # A native popup shortcut can take precedence over cursor navigation.
     g.stub(0x65ED60, lambda *_: 0)
-    assert press_home(g.run(0x65F830), repeat=0x40) == 1
-    g.run(g.hooks[0x5C1FA4], home)
-    assert colors[home, 11, 1] == 3
-    busy[0] = 1
-    assert press_home(0x2000) == 1
-    busy[0] = 0
+    assert {0x713DB8, 0x54EE98, 0x5C1FA4}.isdisjoint(g.hooks)
+    g.put(box + 112, 5)
+    g.run(0x557D90, box + 300, 5)
 
     def open_inventory(kind=0):
         assert press_home(0x2000) == 3
@@ -1123,7 +1155,7 @@ def verify():
         return int(g.get(box+64) == 3)
 
     open_inventory()
-    assert g.half(box+400) == 0
+    assert g.half(box+400) == 1000
     prompt_count = len(prompts)
     assert press_inventory(0x20) == press_inventory(0x2000) == 1
     assert g.get(box + 136) == 0 and all(flags != 20 for flags, _, _ in prompts[prompt_count:])
@@ -1136,7 +1168,7 @@ def verify():
     assert g.run(upgrade, 99) == 0
 
     open_inventory()
-    assert g.half(box+400) == 2
+    assert g.half(box+400) == 1000
     assert g.half(box+392) == 0
     jewel_box, pouch = setup_decorations(g)
     assert press_inventory(0x4000) == 0
@@ -1152,7 +1184,7 @@ def verify():
     press_inventory(0)
     assert g.half(jewel_box+28) == 0
     save_character(g)
-    assert json.loads(g.files[SAVE])["data"]["inventory"]["decorations"] == {"1":[2638,0,0]}
+    assert json.loads(g.files[SAVE])["data"]["equipment_box"]["instances"]["1"]["decorations"] == [2638]
     # Replace the first jewel using the second entry from the pouch.
     press_inventory(0x2000)
     press_inventory(0x40)
@@ -1161,7 +1193,7 @@ def verify():
     assert g.get(box+136) == 3
     press_inventory(0)
     save_character(g)
-    assert json.loads(g.files[SAVE])["data"]["inventory"]["decorations"] == {"1":[2639,0,0]}
+    assert json.loads(g.files[SAVE])["data"]["equipment_box"]["instances"]["1"]["decorations"] == [2639]
     assert g.half(jewel_box+28) == 1 and g.half(pouch+28) == 0
     # GU's Y bulk-removal flow returns the jewel to the real item box.
     for _ in range(3):
@@ -1180,7 +1212,7 @@ def verify():
     g.cpu.mem_write(jewel_box+26,struct.pack("<HH",9,99)*2300)
     remove_all()
     save_character(g)
-    assert json.loads(g.files[SAVE])["data"]["inventory"]["decorations"] == {"1":[2639,0,0]}
+    assert json.loads(g.files[SAVE])["data"]["equipment_box"]["instances"]["1"]["decorations"] == [2639]
     g.cpu.mem_write(jewel_box+26,prior_box)
     remove_all()
     assert sorted([g.half(jewel_box+26),g.half(jewel_box+30)]) == [2638,2639]
@@ -1188,9 +1220,19 @@ def verify():
     assert g.get(box+136) == 0
     assert press_inventory(0x4000) == 0
     open_inventory()
+    # The SDK rows start at logical zero. The hunter still has a retail
+    # melee weapon backing the current class, separate from those rows.
+    def confirm_class(message):
+        current = g.get(0x1885B58) + 132
+        previous = g.get(current)
+        g.put(current, (previous & 0xffff0000) | 250)
+        g.put(native_save + 32 + 44 * 250, 7 | (1 << 16))
+        assert press_inventory(0) == 1 and prompts[-1] == (20, message, 0)
+        g.put(native_save + 32 + 44 * 250, 0)
+        g.put(current, previous)
     g.cpu.mem_write(eq + 576, struct.pack("<4H", 11, 4, 23, 7))
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 1
-    assert press_inventory(0) == 1 and prompts[-1] == (20, 119, 0)
+    confirm_class(119)
     assert g.run(equipped) == 0
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 3
     assert press_inventory(0) == 1 and g.get(box + 136) == 4
@@ -1209,7 +1251,7 @@ def verify():
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 6
     assert press_inventory(0) == 1 and g.get(box + 136) == 0
     assert press_inventory(0x4000) == 0
-    assert bytes(g.cpu.mem_read(native_save, 0x3A000)) == original_save
+    assert bytes(g.cpu.mem_read(native_save, 0x40000)) == original_save
     g.put(ui + 136, 1)
     g.cpu.hook_del(g.traps.pop(0x2772C4))
     g.stub(0x2772C4, lambda *_: actor)
@@ -1264,10 +1306,10 @@ def verify():
     assert bytes(g.cpu.mem_read(out, 8)) == struct.pack("<IHH", first, 0x1001, 3)
     assert bytes(g.cpu.mem_read(eq, 1376)) == native
     save_character(g)
-    inventory = json.loads(g.files[SAVE])["data"]["inventory"]
+    inventory = json.loads(g.files[SAVE])["data"]["equipment_box"]
     assert inventory == {"instances": {"1": {"equipment": 0x1001, "upgrade": 3},
-                                       "2": {"equipment": 0x1001, "upgrade": 0}},
-                         "equipped": 1, "sets": {}, "slots": [2, 1]}
+                                       "2": {"equipment": 0x1001}},
+                         "next_id": 3, "equipped": 1, "positions": {"1": 1}}, inventory
     select_character(g, 1)
     assert g.run(instance, first, out) == 0 and g.run(equipped) == 0
     select_character(g, 0)
@@ -1281,23 +1323,34 @@ def verify():
     equipped_indices = g.get(0x1885B58) + 132
     previous_indices = bytes(g.cpu.mem_read(equipped_indices,14))
     g.cpu.mem_write(equipped_indices,struct.pack("<7H",0,1,2,3,4,5,6))
+    g.put(native_save + 32, 7 | (1 << 16))
     def marked(slot):
         return g.run(0x5B932C,native_save,slot,until=0x5B9330)
     assert not marked(0) and marked(1)
     assert g.run(0x14426C,native_save,0,0) == 1
     assert g.run(0x144C04,native_save,0) == 1
+    g.cpu.mem_write(eq + 576, struct.pack("<4H", 6, 0, 4, 1))
     g.run(g.hooks[0x144768], stock, 0, 0)
     assert marked(0) and marked(1)
     assert g.run(0x144C04,native_save,0) == 0
+    g.put(native_save + 32, 0)
     g.cpu.mem_write(equipped_indices,previous_indices)
+    assert g.run(equipped) == 0 and g.run(instance, first, out) == 1
+    save_character(g)
+    assert "equipped" not in json.loads(g.files[SAVE])["data"]["equipment_box"]
+    assert json.loads(g.files[SAVE])["data"]["weapon_styles"]["16"] == {
+        "arts": {"42": [6, 0, 4]}, "sp": {"42": 1},
+    }
+    select_character(g, 0)
     assert g.run(equipped) == 0 and g.run(instance, first, out) == 1
     g.cpu.mem_write(eq + 1236, b"\x01")
     open_inventory()
     g.cpu.mem_write(box+392,bytes([0,0]))  # Sorted Lv.1 copy remains first after reload.
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 1
-    assert press_inventory(0) == 1 and prompts[-1] == (20, 119, 0)
+    confirm_class(119)
     assert press_inventory(0x2000) == press_inventory(0) == press_inventory(0) == 1
     assert g.run(instance, 0, out) == 1 and g.get(out) == second
+    assert struct.unpack("<4H", g.cpu.mem_read(eq + 576, 8)) == (6, 0, 4, 1)
     assert press_inventory(0x4000) == 0
     open_box()
     assert g.half(ui + 32) == 1 and labels[widgets, 7, 2] == "Custom weapon"
@@ -1314,14 +1367,14 @@ def verify():
     open_inventory()
     g.cpu.mem_write(box+392,bytes([2,0]))
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 1
-    assert press_inventory(0) == 1 and prompts[-1] == (20, 138, 0)
+    confirm_class(138)
     assert g.run(equipped) == 1
     assert press_inventory(0x20) == press_inventory(0) == 1
     assert prompts[-1] == (20, 138, 1)
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 0
     assert g.run(equipped) == 1
     assert press_inventory(0x2000) == 1 and g.get(box + 136) == 1
-    assert press_inventory(0) == 1 and prompts[-1] == (20, 138, 0)
+    confirm_class(138)
     assert press_inventory(0x2000) == press_inventory(0) == press_inventory(0) == 1
     assert g.run(equipped) == 0x10011
     g.run(g.hooks[0x144768], stock, 0, 0)
@@ -1332,7 +1385,7 @@ def verify():
     for ident in range(4, 103):
         assert g.run(grant, 0x1001) == ident
     open_inventory()
-    assert g.half(box + 398) == 2
+    assert g.half(box + 398) == 10
     assert press_inventory(g.run(0x65F914)) == 1
     assert g.half(box + 396) == 1
     cells = {}
@@ -1366,7 +1419,7 @@ def verify():
     xy.clear()
     g.run(0x5B68FC, grid)
     assert xy == {"x": 36, "y": 0}
-    assert bytes(g.cpu.mem_read(native_save, 0x3A000)) == original_save
+    assert bytes(g.cpu.mem_read(native_save, 0x40000)) == original_save
 
     # Move the final duplicate into an empty slot on page two, then reload.
     assert press_inventory(0x4000) == 0
@@ -1379,14 +1432,14 @@ def verify():
     assert g.get(box+136) == 2
     press_inventory(0)
     save_character(g)
-    saved = json.loads(g.files[SAVE])["data"]["inventory"]
-    assert saved["slots"][100:103] == [101, 0, 102]
     data = json.loads(g.files[SAVE])
-    saved = data["data"]["inventory"]
-    saved["instances"]["102"]["upgrade"] = 3
-    saved["decorations"] = {"102": [2638, 0, 0]}
-    saved["sets"]["2"] = {"instance": 102, "fingerprint": 17}
-    saved["sets"]["3"] = {"instance": 101, "fingerprint": 18}
+    saved = data["data"]["equipment_box"]
+    assert saved["positions"]["102"] == 102
+    saved["instances"]["102"].update(upgrade=3, decorations=[2638])
+    data["data"]["equipment_sets"] = {
+        "2": {"weapon": 102, "fingerprint": 17},
+        "3": {"weapon": 101, "fingerprint": 18},
+    }
     g.files[SAVE] = json.dumps(data).encode()
     item_rows = g.get(g.get(g.get(0x18583A8) + 28) + 108)
     g.put(item_rows + 56 * 2638 + 28, 37)
@@ -1419,10 +1472,12 @@ def verify():
     save_character(g)
     select_character(g, 0)
     assert not g.run(instance, 102, out) and g.run(instance, 101, out)
-    remaining = json.loads(g.files[SAVE])["data"]["inventory"]
-    assert remaining["sets"] == {"3": {"instance": 101, "fingerprint": 18}}
-    assert not remaining.get("decorations")
-    assert bytes(g.cpu.mem_read(native_save, 0x3A000)) == original_save
+    remaining = json.loads(g.files[SAVE])["data"]["equipment_box"]
+    assert json.loads(g.files[SAVE])["data"]["equipment_sets"] == {"3": {"weapon": 101, "fingerprint": 18}}
+    assert "102" not in remaining["instances"] and remaining["next_id"] == 103
+    assert all("decorations" not in entry for entry in remaining["instances"].values())
+    assert g.run(grant, 0x1001) == 103  # Selling the last ID must never recycle it.
+    assert bytes(g.cpu.mem_read(native_save, 0x40000)) == original_save
 
     # Exercise live Equipment Box details (0x72AB38 -> local_equipment() Handicraft)
     # and comparison (0x72C6CC reading session slot from 0x188CA48, not 0x18843F0).
@@ -1541,7 +1596,7 @@ def verify():
 
     verify_status_sharpness_and_pages(elf)
 
-    old = json.loads(character_save({0: 10}))
+    old = {"version": 1, "slot": 0, "data": {"weapons": [10] + [None] * 14, "equipment_sets": {}}}
     old["data"]["custom_weapons"] = [16]
     g.files[SAVE] = json.dumps(old).encode()
     select_character(g, 0)
@@ -1567,10 +1622,10 @@ def verify_status_sharpness_and_pages(elf):
     m.cpu.mem_write(model, struct.pack("<HH5BxHIBB2x", 0x1201, 18, 1, 0, 0, 0, 0, 0, 0, 0, 0))
     m.cpu.mem_write(levels, struct.pack("<3hBbbBBx", 220, 0, 0, 0, 15, 2, 2, 10))
     assert m.run(m.get(api + 20), model, levels, 1, wname, wname, 0, 0) == 0
-    save["data"]["inventory"] = {
+    save["data"]["equipment_box"] = {
         "instances": {"1": {"equipment": 0x1201, "upgrade": 0}},
         "equipped": 1,
-        "sets": {},
+        "next_id": 2,
     }
     m.files[SAVE] = json.dumps(save).encode()
     select_character(m, 0)
@@ -1629,7 +1684,7 @@ def verify_status_sharpness_and_pages(elf):
     assert not widths and native_sharpness == [peer_eq + 24], (widths, native_sharpness)
 
     # 0xDADF0 propagates identity into temp buffers, clears on native overwrite, and skips save box slots.
-    temp, temp2, native_src, save_buf = m.alloc(44), m.alloc(44), m.alloc(44), m.alloc(0x3A000)
+    temp, temp2, native_src, save_buf = m.alloc(44), m.alloc(44), m.alloc(44), m.alloc(0x40000)
     m.put(native_src + 4, (5 << 16) | 7)
     m.put(0x1856FE8, save_buf)
     m.run(0xDADF0, temp, room_eq + 24)

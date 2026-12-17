@@ -1,13 +1,17 @@
 //! The smithy and shop check (u16)(id - 1) against the retail maximum before
 //! asking sItemData for a row. Keep the real ID for all subsequent GU calls.
-use super::runtime::registered;
+use super::runtime::{placeholder, registered};
 use core::ffi::c_void;
 use mhgu_sdk::item::NATIVE_ITEM_COUNT;
 
 extern "C" fn range_index<const SITE: u32>(index: u32) -> u64 {
     let index = index as u16;
     let id = index.wrapping_add(1);
-    let compared = if id >= NATIVE_ITEM_COUNT && registered(id) {
+    // 6FA3D8 reads the four fixed ingredients at owner + 10472 in both
+    // detail modes. Category choices, scrap and shop rows require real data.
+    let ingredient = matches!(SITE, 0x6fa514 | 0x6fa800);
+    let compared = if id >= NATIVE_ITEM_COUNT && (registered(id) || (ingredient && placeholder(id)))
+    {
         0
     } else {
         index

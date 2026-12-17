@@ -1856,9 +1856,7 @@ def replay():
     args = parser.parse_args()
     arc, effects = verify_assets()
     elf = (REPO / "mhgu/main.elf").read_bytes()
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {"instances": {"1": {"equipment": 4865, "upgrade": 0}}, "equipped": 1, "sets": {}}
-    save = json.dumps(saved).encode()
+    save = character_save({}, equipment=4865)
     g, api, _ = load(elf, (PLUGIN, PROVIDER), save)
     verify_manual(g)
     models = [name.encode() for name, kind in arc if kind == KINDS[".mod"] and name.startswith("effect\\xr_ax\\")]

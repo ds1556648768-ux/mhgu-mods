@@ -32,7 +32,7 @@ STYLE_IDS = {
 ENCODE, DECODE = 0x27C6A0, 0x27C6D4
 MENU_OPEN, MENU_UPDATE = 0x548B7C, 0x5490FC
 STATUS_STYLE, STATUS_STYLE_SMALL = 0x62FB78, 0x633450
-SET_STYLE_HOOKS = {0xDB568, 0xDB594, 0xDB66C, 0xDB7B8, 0x1446B8, 0x550570, 0x5859F4, 0x56E810, 0xDB028, 0x72C6CC, 0x3E1208, 0xE175C, 0xDADF0, 0xE15F4, 0xE14C8, 0xDDD48, 0xDE16C, 0xDE1C0, 0x29CDFC, 0x307F18, 0xDB7E0, 0xDB88C, 0xDB900, 0xDBE74, 0xDB984, 0xDBA5C, 0x54EE98, 0x5B91E0, 0x5C1FA4, 0x14394C, 0x143894, 0x713DB8, 0x144768, 0x630268, 0x72D3D8, 0x58A3DC, 0x58A44C, 0x5D96F8, 0x146CB8, 0x146560, 0x147250, 0x1480B4}
+SET_STYLE_HOOKS = {0xDB568, 0xDB594, 0xDB66C, 0xDB7B8, 0x1446B8, 0x550570, 0x5859F4, 0x56E810, 0xDB028, 0x72C6CC, 0x3E1208, 0xE175C, 0xDADF0, 0xE15F4, 0xE14C8, 0xDDD48, 0xDE16C, 0xDE1C0, 0x29CDFC, 0x307F18, 0xDB7E0, 0xDB88C, 0xDB900, 0xDBE74, 0xDB984, 0xDBA5C, 0x5B91E0, 0x14394C, 0x143894, 0x144768, 0x630268, 0x72D3D8, 0x58A3DC, 0x58A44C, 0x5D96F8, 0x146CB8, 0x146560, 0x147250, 0x1480B4}
 SET_STYLE_HOOKS |= {0x277848, 0x718084, 0x1418E0, 0x144C04, 0x1440C8,
                     0x144190, 0x141944, 0x144590, 0x144880, 0x1449B4, 0x144AD8, 0x144B68, 0x145B58, 0x26EE54,
                     0x58A188, 0x58EF9C, 0x70361C,
@@ -216,14 +216,23 @@ def style_descriptor(g, ident, weapon, encode=0, art_slots=0):
     return descriptor
 
 
-def character_save(weapons, *, slot=0, sets=None):
-    return json.dumps({
-        "version": 1, "slot": slot,
-        "data": {
-            "weapons": [weapons.get(weapon) for weapon in range(15)],
-            "equipment_sets": {} if sets is None else sets,
-        },
-    }).encode()
+def character_save(styles, *, slot=0, sets=None, equipment=None, upgrade=0, jewels=None, equipped=True):
+    data = {}
+    if styles:
+        data["weapon_styles"] = {kind: {"selected": ident} for kind, ident in styles.items()}
+    if sets:
+        data["equipment_sets"] = sets
+    if equipment is not None:
+        item = {"equipment": equipment}
+        if upgrade:
+            item["upgrade"] = upgrade
+        if jewels:
+            item["decorations"] = jewels
+        box = {"next_id": 2, "instances": {"1": item}}
+        if equipped:
+            box["equipped"] = 1
+        data["equipment_box"] = box
+    return json.dumps({"version": 2, "slot": slot, "data": data}).encode()
 
 
 def select_character(g, slot):
@@ -331,6 +340,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             STATUS_STYLE_SMALL,
             *PROFILE_HOOKS,
             *SET_STYLE_HOOKS,
+            *g.item_box_hooks, *g.equipment_hooks,
             GAME_STYLE,
             ART_READY,
             ART_CAPACITY,

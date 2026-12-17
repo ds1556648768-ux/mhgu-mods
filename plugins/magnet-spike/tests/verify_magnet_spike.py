@@ -444,10 +444,7 @@ def verify_room_icons():
         exports = g.load(path, base)
         for cb in ("forge_onLoad", "forge_onInit"):
             g.run(exports[cb], MANAGER)
-    data = json.loads(character_save({}))
-    data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 0}},
-                                 "equipped": 1, "sets": {}}
-    g.files[SAVE] = json.dumps(data).encode()
+    g.files[SAVE] = character_save({}, equipment=0x1001)
     select_character(g, 0)
     panel, layout, groups, group, nodes, sprite = verify_icon(g)
     manager, network, peer = g.alloc(40032), g.alloc(3200), g.alloc(1376)
@@ -653,10 +650,8 @@ def verify_status_panels():
     weapon = equipment + 24
     g.cpu.mem_write(weapon + 4, struct.pack("<3H", 14, 1, 0))
     g.cpu.mem_write(weapon + 48, struct.pack("<3H", 1 | (2 << 10), 5, 8))
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 7}},
-                                   "equipped": 1, "sets": {}}
-    g.files[SAVE] = json.dumps(saved).encode()
+    saved = character_save({}, equipment=0x1001, upgrade=7)
+    g.files[SAVE] = saved
     select_character(g, 0)
 
     list_panel, detail = g.alloc(464), g.alloc(256)
@@ -703,7 +698,7 @@ def verify_status_panels():
 
     # Keep GU's widget positioning calls. Supply only the layout, colour widths,
     # and labels so the test observes the marker's real X coordinate.
-    g.files[SAVE] = json.dumps(saved).encode()
+    g.files[SAVE] = saved
     select_character(g, 0)
     tables, curves, entries = g.alloc(256), g.alloc(112), g.alloc(20 * (FINAL_CURVE + 1))
     g.put(0x1856B18, tables)
@@ -868,10 +863,7 @@ def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
         header = bytearray(636)
         struct.pack_into("<HH", header, 272, 15, 1)
         header[576] = 8
-        data = json.loads(character_save({}))
-        data["data"]["inventory"] = {"instances": {"1": {"equipment": 0x1001, "upgrade": 3}},
-                                     "equipped": 1, "sets": {}}
-        sidecar = json.dumps(data).encode()
+        sidecar = character_save({}, equipment=0x1001, upgrade=3)
     g = boot((REPO / "mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
     def register():
         plugin = g.load(PLUGIN, 0x9200000)
@@ -955,12 +947,7 @@ def verify_equipment(g, api):
     g.stub(0x3F8398, lambda *_: 0)
 
     def equip(id, upgrade=0, jewels=None):
-        saved = json.loads(character_save({}))
-        saved["data"]["inventory"] = {"instances": {"1": {"equipment": id, "upgrade": upgrade}},
-                                      "equipped": 1, "sets": {}}
-        if jewels is not None:
-            saved["data"]["inventory"]["decorations"] = {"1":jewels}
-        g.files[SAVE] = json.dumps(saved).encode()
+        g.files[SAVE] = character_save({}, equipment=id, upgrade=upgrade, jewels=jewels)
         select_character(g, 0)
 
     equip(0x10ff, 1)
@@ -1047,8 +1034,8 @@ def verify_equipment(g, api):
     assert g.run(0xDB028, eq + 24) == 8
     saved_slot = json.loads(g.files[SAVE])
     saved_slot["slot"] = 1
-    saved_slot["data"]["inventory"]["decorations"]["1"] = [2639, 0, 0]
-    saved_slot["data"]["inventory"]["instances"]["1"]["upgrade"] = 3
+    saved_slot["data"]["equipment_box"]["instances"]["1"]["decorations"] = [2639]
+    saved_slot["data"]["equipment_box"]["instances"]["1"]["upgrade"] = 3
     g.files[SAVE.replace("-0.", "-1.")] = json.dumps(saved_slot).encode()
     preview_eq, select_manager, file_data = g.alloc(1376), g.alloc(200), g.alloc(4096)
     g.put(select_manager + 40, file_data)
@@ -1364,10 +1351,10 @@ def verify_decoration_comparison(g):
     equipped = g.get(0x1885B58) + 124
     before, after, stock = (g.alloc(1376) for _ in range(3))
     saved = json.loads(g.files[SAVE])
-    saved["data"]["inventory"]["instances"]["1"]["upgrade"] = 7
+    saved["data"]["equipment_box"]["instances"]["1"]["upgrade"] = 7
     g.cpu.mem_write(equipped + 34, struct.pack("<3H", 2640, 0, 0))
     for preview, jewel in ((before, 2638), (after, 2639)):
-        saved["data"]["inventory"]["decorations"] = {"1": [jewel, 0, 0]}
+        saved["data"]["equipment_box"]["instances"]["1"]["decorations"] = [jewel]
         g.files[SAVE] = json.dumps(saved).encode()
         select_character(g, 0)
         g.put(preview + 64, g.alloc(44))

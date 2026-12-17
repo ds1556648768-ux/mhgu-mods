@@ -1,6 +1,15 @@
-//! Supply SDK inventory records to GU's Change Equipment controller.
-use super::{gu, inventory, ranged, read, set};
-use alloc::vec::Vec;
+//! Shared hunter equipment controller and the independent-weapon upgrade view.
+use super::{
+    fallback,
+    inventory::{INVENTORY_LIMIT, NATIVE_SLOTS},
+    layout::{self, Cell},
+};
+use crate::{
+    gu::{gu, read, set},
+    save::CHARACTER,
+    weapon::{inventory, menu::ranged, style::arts},
+};
+use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
 
 // Use GU's weapon category and a missing catalogue row for temporary UI copies.
@@ -18,7 +27,10 @@ struct Grid {
     owner: u32,
     panel: u32,
     rows: Vec<Row>,
-    slots: Vec<u32>,
+    slots: Vec<Cell>,
+    missing: BTreeMap<Cell, missing::Placeholder>,
+    filter: (u32, u32),
+    preview: Option<Vec<usize>>,
     smith: bool,
 }
 
@@ -38,6 +50,8 @@ struct Scope {
     thread: u32,
     phase: Phase,
     compared_current: bool,
+    draw_start: u32,
+    sorted: bool,
 }
 
 static GRID: Shared<Option<Grid>> = Shared::new(None);
@@ -69,6 +83,8 @@ fn with_scope<T>(owner: u32, phase: Phase, native: impl FnOnce() -> T) -> T {
             thread,
             phase,
             compared_current: false,
+            draw_start: 0,
+            sorted: false,
         })
     });
     let result = native();
@@ -76,7 +92,7 @@ fn with_scope<T>(owner: u32, phase: Phase, native: impl FnOnce() -> T) -> T {
     result
 }
 
-pub(in crate::weapon) fn close() {
+pub(crate) fn close() {
     GRID.with(|grid| *grid = None);
 }
 
@@ -87,15 +103,76 @@ fn owner_is(owner: u32) -> bool {
 fn row<T>(slot: u32, f: impl FnOnce(&Row) -> T) -> Option<T> {
     GRID.with(|grid| {
         let grid = grid.as_ref()?;
-        let id = *grid.slots.get(slot as usize)?;
-        grid.rows.iter().find(|r| r.instance.id == id).map(f)
+        let Cell::Sdk(id) = *grid.slots.get(slot as usize)? else {
+            return None;
+        };
+        let index = grid
+            .rows
+            .binary_search_by_key(&id, |r| r.instance.id)
+            .ok()?;
+        Some(f(&grid.rows[index]))
     })
 }
 
-pub(super) unsafe fn open_submenu(owner: u32) {
-    let panel = unsafe { gu!(0x65cb3c, owner, 2) };
-    populate(owner, panel, false);
-    unsafe { weapon_only_rows(owner); }
+fn save_grid(grid: &Grid) {
+    if !grid.smith {
+        CHARACTER.with(|p| {
+            layout::store(&mut p.equipment_box, &grid.slots, |i| {
+                reserve::item(reserve::save(), i)
+            })
+        });
+    }
+}
+
+// Calls on an already translated index must never translate it a second time.
+pub(crate) fn physical_call<T>(f: impl FnOnce() -> T) -> T {
+    if scope().is_none() {
+        return f();
+    }
+    let previous = SCOPE.with(Option::take);
+    let result = f();
+    SCOPE.with(|s| *s = previous);
+    result
+}
+
+fn source(slot: u32) -> Cell {
+    GRID.with(|g| {
+        g.as_ref()
+            .and_then(|g| g.slots.get(slot as usize))
+            .copied()
+            .unwrap_or_default()
+    })
+}
+
+fn native(save: u32, slot: u32) -> Option<u32> {
+    for_save(save)?;
+    let cell = GRID.with(|g| {
+        let grid = g.as_ref()?;
+        let cell = *grid.slots.get(slot as usize)?;
+        (!grid.missing.contains_key(&cell)).then_some(cell)
+    })?;
+    resident(save, slot, cell)
+}
+
+fn resident(save: u32, slot: u32, cell: Cell) -> Option<u32> {
+    match cell {
+        Cell::Native(index) => Some(u32::from(index)),
+        Cell::Archived(id) => reserve::resident(save, id, slot),
+        _ => None,
+    }
+}
+
+fn draw_slot(slot: u32) -> u32 {
+    let Some(s) = scope() else {
+        return slot;
+    };
+    let logical = s.draw_start + slot;
+    if s.sorted {
+        GRID.with(|g| g.as_ref()?.preview.as_ref()?.get(logical as usize).copied())
+            .map_or(logical, |i| i as u32)
+    } else {
+        logical
+    }
 }
 
 fn populate(owner: u32, panel: u32, smith: bool) {
@@ -120,34 +197,66 @@ fn populate(owner: u32, panel: u32, smith: bool) {
             })
         })
         .collect();
-    let slots = if smith { rows.iter().map(|r| r.instance.id).collect() } else { inventory::box_slots() };
-    GRID.with(|grid| *grid = Some(Grid { owner, panel, rows, slots, smith }));
+    // The smithy only accepts registered instances. The box always lays out
+    // the full inventory so losing a definition never changes its identity.
+    let slots = if smith {
+        rows.iter().map(|r| Cell::Sdk(r.instance.id)).collect()
+    } else {
+        let save = reserve::save();
+        let size = reserve::capacity() as usize;
+        let present = (0..size as u16).filter(|&i| reserve::used(save, i));
+        CHARACTER.with(|p| layout::merge(&p.equipment_box, present, size))
+    };
+    let mut missing = BTreeMap::new();
+    if !smith {
+        let save = reserve::save();
+        for &cell in &slots {
+            if let Some(info) = missing::Info::inspect(save, cell) {
+                missing.insert(cell, missing::Placeholder::new(info));
+            }
+        }
+    }
+    let grid = Grid {
+        owner,
+        panel,
+        rows,
+        slots,
+        missing,
+        smith,
+        filter: (1, 0xffff),
+        preview: None,
+    };
+    save_grid(&grid);
+    GRID.with(|g| *g = Some(grid));
 }
 
-pub(in crate::weapon) unsafe fn open_smith(owner: u32) {
+pub(crate) unsafe fn open_smith(owner: u32) {
     populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, true);
 }
 
-pub(in crate::weapon) fn smith_open(owner: u32) -> bool {
+pub(crate) fn smith_open(owner: u32) -> bool {
     GRID.with(|g| g.as_ref().is_some_and(|g| g.owner == owner && g.smith))
 }
 
-pub(in crate::weapon) fn smith_active(owner: u32) -> bool {
+pub(crate) fn smith_active(owner: u32) -> bool {
     scope().is_some_and(|s| s.owner == owner && matches!(s.phase, Phase::Smith))
 }
 
-pub(in crate::weapon) fn with_smith<T>(owner: u32, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_smith<T>(owner: u32, f: impl FnOnce() -> T) -> T {
     with_scope(owner, Phase::Smith, f)
 }
 
-pub(in crate::weapon) fn smith_instance(slot: u32) -> Option<WeaponInstance> {
+pub(crate) fn smith_instance(slot: u32) -> Option<WeaponInstance> {
     let id = row(slot, |r| r.instance.id)?;
     inventory::owned_equipment(id).map(|(item, _)| item)
 }
 
-pub(in crate::weapon) fn upgraded(item: WeaponInstance) {
+pub(crate) fn upgraded(item: WeaponInstance) {
     GRID.with(|grid| {
-        if let Some(row) = grid.as_mut().and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id)) {
+        if let Some(row) = grid
+            .as_mut()
+            .and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id))
+        {
             row.instance = item;
             if let Some((_, equipment)) = inventory::definition(item.equipment.get()) {
                 row.equipment = equipment;
@@ -162,52 +271,81 @@ pub(in crate::weapon) fn upgraded(item: WeaponInstance) {
 }
 
 mod management;
-
-unsafe fn weapon_only_rows(owner: u32) {
-    let home = unsafe { gu!(0x65cb3c, owner, 0) };
-    if home != 0 { unsafe { set(home, 174, 0u8); set(home, 176, 0u8); } }
-}
+mod missing;
+pub(super) use missing::native_missing;
+pub(crate) mod reserve;
 
 #[forge::hook(offset = 0x718084)]
 unsafe fn update_child(owner: u32) -> u32 {
-    if !owner_is(owner) { return original!(owner); }
-    unsafe {
-        let was_submenu = read::<u32>(owner, 88) == 1;
-        let kind = read::<u32>(owner, 132);
-        let pad = read::<u32>(forge::mem::text_addr(), 0x188c670);
-        let accept = pad != 0 && read::<u32>(pad, 27644) & 0x2000 != 0;
-        if was_submenu && accept && matches!(kind, 1 | 3) {
-            gu!(0x54f260, 0, 3);
-            return 1;
-        }
-        let phase = if was_submenu && accept && kind == 0 { Phase::Opening } else { Phase::Input };
-        let result = with_scope(owner, phase, || original!(owner));
-        if result == 0 {
+    let kind = unsafe { read::<u32>(owner, 132) };
+    // The two charm-only controllers build private filtered lists with GU indices.
+    let state = unsafe { read::<u32>(owner, 88) };
+    if !matches!(kind, 0 | 2 | 4 | 5)
+        || !matches!(state, 1 | 2)
+        || !crate::save::character_loaded()
+        || reserve::save() == 0
+    {
+        if owner_is(owner) {
             close();
-        } else if read::<u32>(owner, 88) == 1 {
-            weapon_only_rows(owner);
-        } else if was_submenu
-            && accept
-            && kind == 0
-            && let Some((equipped, _)) = inventory::selected()
-            && let Some(slot) = GRID.with(|g| g.as_ref()?.slots.iter().position(|&id| id == equipped.id))
-        {
+        }
+        return original!(owner);
+    }
+    let opening = state == 1;
+    if opening || !owner_is(owner) {
+        if opening {
+            let pad = unsafe { read::<u32>(forge::mem::text_addr(), 0x188c670) };
+            if pad == 0 || unsafe { read::<u32>(pad, 27644) } & 0x2000 == 0 {
+                if owner_is(owner) {
+                    close();
+                }
+                return original!(owner);
+            }
+        }
+        populate(owner, unsafe { gu!(0x65cb3c, owner, 2) }, false);
+    }
+    let phase = if opening && kind == 0 {
+        Phase::Opening
+    } else {
+        Phase::Input
+    };
+    let result = with_scope(owner, phase, || original!(owner));
+    if result == 0 || unsafe { read::<u32>(owner, 88) } == 1 {
+        close();
+    } else if opening
+        && kind == 0
+        && let Some(equipped) = inventory::selection()
+        && let Some(slot) = GRID.with(|g| {
+            g.as_ref()?
+                .slots
+                .iter()
+                .position(|&cell| cell == Cell::Sdk(equipped))
+        })
+    {
+        unsafe {
             set(owner, 392, (slot % 10) as u8);
             set(owner, 393, (slot / 10 % 10) as u8);
             set(owner, 396, (slot / 100) as u16);
             set(owner, 824, slot as u32);
             with_scope(owner, Phase::Input, || gu!(0x72ab38, owner, 0, 0));
         }
-        result
     }
+    result
 }
 
-pub(in crate::weapon) unsafe fn projected(record: u32) -> Option<crate::weapon::records::DisplayEquipment> {
-    if record == 0 || scope().is_none() { return None; }
+pub(crate) unsafe fn projected(record: u32) -> Option<crate::weapon::records::DisplayEquipment> {
+    if record == 0 || scope().is_none() {
+        return None;
+    }
     unsafe {
         if read::<u16>(record, 4) & 31 != WEAPON_RECORD_TAG as u16
-            || read::<u32>(record, 36) != u32::from_le_bytes(*b"FZBX") { return None; }
-        let mut w = crate::weapon::records::DisplayEquipment::registered(read(record, 28), read(record, 32))?;
+            || read::<u32>(record, 36) != u32::from_le_bytes(*b"FZBX")
+        {
+            return None;
+        }
+        let mut w = crate::weapon::records::DisplayEquipment::registered(
+            read(record, 28),
+            read(record, 32),
+        )?;
         w.jewels = read(record, 10);
         Some(w)
     }
@@ -215,11 +353,12 @@ pub(in crate::weapon) unsafe fn projected(record: u32) -> Option<crate::weapon::
 
 unsafe extern "C" fn box_size(save: u32, kind: u32) -> u32 {
     if kind == 0 && for_save(save).is_some() {
-        if let Some(s) = scope() && !smith_open(s.owner) && unsafe { read::<u32>(s.owner, 132) } != 0 {
-            return crate::save::INVENTORY_LIMIT as u32;
-        }
-        return GRID.with(|grid| grid.as_ref().map_or(0, |grid| grid.slots.len() as u32));
+        return GRID.with(|g| g.as_ref().map_or(0, |g| g.slots.len() as u32));
     }
+    physical_capacity(kind)
+}
+
+fn physical_capacity(kind: u32) -> u32 {
     // 1418E4 loads the player pointer through a PC-relative literal.
     let (base_slots, slots_per_unlock) = match kind {
         0 => (1000, 200),
@@ -228,8 +367,13 @@ unsafe extern "C" fn box_size(save: u32, kind: u32) -> u32 {
     };
     unsafe {
         let player = read::<u32>(forge::mem::text_addr(), 0x1897f78);
+        if player == 0 {
+            return base_slots;
+        }
         let flags = read::<u32>(player, 2392);
-        base_slots + (flags & (3 << 21)).count_ones() * 200 + gu!(0x525878, player) * slots_per_unlock
+        base_slots
+            + (flags & (3 << 21)).count_ones() * 200
+            + gu!(0x525878, player) * slots_per_unlock
     }
 }
 
@@ -238,27 +382,64 @@ unsafe fn cell(save: u32, kind: u32, page: u32, slot: u32) -> u32 {
     if kind == 0
         && let Some(scope) = for_save(save)
     {
+        let slot = draw_slot(page * 100 + slot);
+        if let Some(i) = native(save, slot) {
+            return save + 28 + 44 * i;
+        }
         // The native initializer's actor comparison is for retail equipment.
         if matches!(scope.phase, Phase::Opening) {
             return 0;
         }
-        return row(page * 100 + slot, |r| r.record.as_ptr() as u32).unwrap_or(0);
+        if missing::at(slot).is_some() {
+            return missing::ICON.as_ptr() as u32;
+        }
+        return row(slot, |r| r.record.as_ptr() as u32).unwrap_or(0);
     }
     original!(save, kind, page, slot)
 }
 
 #[forge::hook(offset = 0x143894)]
 unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
-    if kind == 0 && let Some(scope) = for_save(save) {
+    if kind == 0
+        && let Some(scope) = for_save(save)
+    {
+        let slot = draw_slot(slot);
+        if let Some(i) = native(save, slot) {
+            return save + 28 + 44 * i;
+        }
+        // The Change Equipment controller and its stat comparison can use
+        // ordinary GU records. Other controllers still need the stored gems.
+        if unsafe { read::<u32>(scope.owner, 132) } == 0
+            && let Some((_, info)) = missing::at(slot)
+        {
+            return fallback::record(info.part());
+        }
         if matches!(scope.phase, Phase::Comparison) {
             // Native comparison reads only the retail weapon category here.
             let current = unsafe { inventory::current_equipment() };
-            return if current != 0 && row(slot, |_| ()).is_some() { current + 24 } else { 0 };
+            return if current != 0 && row(slot, |_| ()).is_some() {
+                current + 24
+            } else {
+                0
+            };
         }
         static EMPTY: [u32; 11] = [0; 11];
-        let empty = if !smith_open(scope.owner) && unsafe { read::<u32>(scope.owner, 132) } != 0 && slot < crate::save::INVENTORY_LIMIT as u32 {
+        if let Some(ptr) = GRID.with(|g| {
+            let grid = g.as_ref()?;
+            Some(
+                grid.missing
+                    .get(grid.slots.get(slot as usize)?)?
+                    .record
+                    .as_ptr() as u32,
+            )
+        }) {
+            return ptr;
+        }
+        let empty = if !smith_open(scope.owner) && slot < INVENTORY_LIMIT as u32 {
             EMPTY.as_ptr() as u32
-        } else { 0 };
+        } else {
+            0
+        };
         return row(slot, |r| r.record.as_ptr() as u32).unwrap_or(empty);
     }
     original!(save, kind, slot)
@@ -266,19 +447,32 @@ unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x144c04)]
 unsafe fn can_equip(save: u32, slot: u32) -> u32 {
-    if for_save(save).is_some() {
-        let equipped = inventory::selected().map(|(item, _)| item.id);
+    if let Some(index) = native(save, slot) {
+        return physical_call(|| unsafe { gu!(0x144c04, save, index) });
+    }
+    if let Some(s) = for_save(save) {
+        let equipped = inventory::selection();
+        if let Some((cell, info)) = missing::at(slot) {
+            // Wearing an armor part again removes it. A weapon must be
+            // replaced, including a missing SDK weapon over a native one.
+            return u32::from(
+                unsafe { read::<u32>(s.owner, 132) } == 0
+                    && (info.part() != 0 || !missing::worn(save, cell)),
+            );
+        }
         return u32::from(row(slot, |r| Some(r.instance.id) != equipped) == Some(true));
     }
     // GU 144C04 rejects its current weapon before testing weapon compatibility.
     // A return to that same physical record is a real change from an SDK weapon.
-    if slot < 2000 && save != 0 && inventory::selected().is_some() {
+    if slot < 2000 && save != 0 && inventory::selection().is_some() {
         unsafe {
             let manager = read::<u32>(forge::mem::text_addr(), 0x1885b58);
             let eq = gu!(0x277454, manager);
             if (7..=21).contains(&(read::<u8>(save, 32 + slot * 44) & 31))
-                && eq != 0 && gu!(0xe100c, eq + 4, 0) == slot
-                && gu!(0x276278, manager) != 0 {
+                && eq != 0
+                && gu!(0xe100c, eq + 4, 0) == slot
+                && gu!(0x276278, manager) != 0
+            {
                 return 1;
             }
         }
@@ -288,7 +482,15 @@ unsafe fn can_equip(save: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x1440c8)]
 unsafe fn category(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| original!(save, kind, i));
+    }
     if kind == 0 && for_save(save).is_some() {
+        if let Some((_, info)) = missing::at(slot) {
+            return info.part();
+        }
         return if row(slot, |_| ()).is_some() { 0 } else { 6 };
     }
     original!(save, kind, slot)
@@ -296,15 +498,32 @@ unsafe fn category(save: u32, kind: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x144190)]
 unsafe fn occupied(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| original!(save, kind, i));
+    }
     if kind == 0 && for_save(save).is_some() {
-        return u32::from(row(slot, |_| ()).is_some());
+        return u32::from(source(slot) != Cell::Empty);
     }
     original!(save, kind, slot)
 }
 
 #[forge::hook(offset = 0x141944)]
 unsafe fn equipment_type(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| original!(save, kind, i));
+    }
     if kind == 0 && for_save(save).is_some() {
+        if let Some((_, info)) = missing::at(slot) {
+            return if info.kind == 0 {
+                WEAPON_RECORD_TAG
+            } else {
+                u32::from(info.kind)
+            };
+        }
         return row(slot, |r| r.record[1] & 31).unwrap_or(0);
     }
     original!(save, kind, slot)
@@ -318,7 +537,14 @@ unsafe extern "C" fn equipped(_save: u32, _slot: u32) -> u32 {
 }
 
 unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
+    let slot = draw_slot(slot);
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| unsafe { equipped_at(save, i, caller) });
+    }
     if for_save(save).is_some() {
+        if let Some((cell, _)) = missing::at(slot) {
+            return u32::from(missing::worn(save, cell));
+        }
         let equipped = inventory::selected().map(|(item, _)| item.id);
         return u32::from(row(slot, |r| Some(r.instance.id) == equipped) == Some(true));
     }
@@ -326,12 +552,16 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
     unsafe {
         let manager = read::<u32>(forge::mem::text_addr(), 0x1885b58);
         let equipment = gu!(0x277454, manager);
-        if equipment == 0 { return 0; }
+        if equipment == 0 {
+            return 0;
+        }
         let weapon = gu!(0xe100c, equipment + 4, 0) == slot;
         if weapon {
-            let ui = matches!(caller.wrapping_sub(forge::mem::text_addr()),
-                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x71f3b4 | 0x720d90 | 0x72abb8);
-            return u32::from(!ui || inventory::selected().is_none());
+            let ui = matches!(
+                caller.wrapping_sub(forge::mem::text_addr()),
+                0x5b6db4 | 0x5b6ebc | 0x5b9330 | 0x71f3b4 | 0x720d90 | 0x72abb8
+            );
+            return u32::from(!ui || inventory::selection().is_none());
         }
         u32::from((1..7).any(|part| gu!(0xe100c, equipment + 4, part) == slot))
     }
@@ -339,8 +569,13 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
 
 #[forge::hook(offset = 0x1449b4)]
 unsafe fn compatible(save: u32, slot: u32) -> u32 {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| unsafe {
+            inventory::with_effective_weapon_kind(|| original!(save, i))
+        });
+    }
     if for_save(save).is_some() {
-        return u32::from(row(slot, |_| ()).is_some());
+        return u32::from(missing::at(slot).is_some() || row(slot, |_| ()).is_some());
     }
     unsafe { inventory::with_effective_weapon_kind(|| original!(save, slot)) }
 }
@@ -399,8 +634,16 @@ unsafe fn armor_class_label(panel: u32) -> u32 {
 
 #[forge::hook(offset = 0x144b68)]
 unsafe fn can_remove(save: u32, slot: u32) -> u32 {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| unsafe {
+            inventory::with_effective_weapon_kind(|| original!(save, i))
+        });
+    }
     if for_save(save).is_some() {
-        return 0;
+        return u32::from(
+            missing::at(slot)
+                .is_some_and(|(cell, info)| info.part() != 0 && missing::equipped(save, cell)),
+        );
     }
     original!(save, slot)
 }
@@ -413,11 +656,23 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
     {
         // GU's confirmation compares the equipped weapon, then the target.
         if s.compared_current {
+            if let Some(i) = native(save, slot) {
+                return physical_call(|| original!(save, i));
+            }
+            if missing::at(slot).is_some_and(|(_, info)| info.part() == 0) {
+                return 0;
+            }
             return row(slot, |r| u32::from(r.ranged)).unwrap_or(255);
         }
         SCOPE.with(|scope| scope.as_mut().unwrap().compared_current = true);
         if let Some((_, entry)) = inventory::selected() {
             return u32::from(ranged(entry.style.weapon));
+        }
+        if fallback::selected_missing()
+            || (slot < u32::from(NATIVE_SLOTS)
+                && reserve::item(save, slot as u16).is_some_and(native_missing))
+        {
+            return 0;
         }
     }
     if let Some((_, entry)) = inventory::selected()
@@ -431,19 +686,14 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
     original!(save, slot)
 }
 
-pub(in crate::weapon) fn equip(save: u32, slot: u32) -> Option<u32> {
-    let scope = for_save(save)?;
-    if !matches!(scope.phase, Phase::Input) || unsafe { read::<u32>(scope.owner, 136) } != 3 {
-        return None;
-    }
-    Some(u32::from(
-        row(slot, |r| r.instance.id).is_some_and(|id| inventory::select(Some(id))),
-    ))
-}
-
 // GU prepares and applies its stock sort through these save entry points.
 unsafe extern "C" fn build_sort(save: u32, kind: u32) -> u32 {
     if kind == 0 && for_save(save).is_some() {
+        GRID.with(|g| {
+            if let Some(g) = g {
+                g.preview = Some(reserve::order(save, g));
+            }
+        });
         return 0;
     }
     // 149360 branches relative to the entry. Call each original sort directly.
@@ -461,24 +711,20 @@ unsafe fn apply_sort(save: u32, kind: u32) -> u32 {
     if kind == 0 && for_save(save).is_some() {
         GRID.with(|grid| {
             if let Some(grid) = grid.as_mut() {
-                grid.rows.sort_unstable_by_key(|r| {
-                    (
-                        r.equipment.equipment.weapon.get(),
-                        r.instance.equipment.get(),
-                        r.instance.upgrade,
-                        r.instance.id,
-                    )
-                });
-                let mut sorted = grid.rows.iter().map(|r| r.instance.id);
-                for id in &mut grid.slots {
-                    if *id == 0 || grid.rows.iter().any(|r| r.instance.id == *id) {
-                        *id = sorted.next().unwrap_or(0);
-                    }
-                }
-                if !grid.smith { inventory::save_slots(grid.slots.clone()); }
+                let order = grid
+                    .preview
+                    .take()
+                    .unwrap_or_else(|| reserve::order(save, grid));
+                grid.slots = order.into_iter().map(|i| grid.slots[i]).collect();
+                save_grid(grid);
             }
         });
         return 0;
+    }
+    if kind == 0 && save != 0 && save == reserve::save() && crate::save::character_loaded() {
+        return crate::equipment::sets::retail_sort(save, reserve::capacity(), || {
+            original!(save, kind)
+        });
     }
     original!(save, kind)
 }
@@ -486,6 +732,11 @@ unsafe fn apply_sort(save: u32, kind: u32) -> u32 {
 #[forge::hook(offset = 0x149e6c)]
 unsafe fn stock_box_view(save: u32, kind: u32, mode: u32, slot: u32) -> u32 {
     if kind == 0 && for_save(save).is_some() {
+        GRID.with(|g| {
+            if let Some(g) = g {
+                g.filter = (mode, slot)
+            }
+        });
         return 0;
     }
     original!(save, kind, mode, slot)
@@ -493,14 +744,24 @@ unsafe fn stock_box_view(save: u32, kind: u32, mode: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x72aa48)]
 unsafe fn skill_cursor(owner: u32, slot: u32) -> u32 {
+    if let Some(i) = native(reserve::save(), slot) {
+        return physical_call(|| original!(owner, i));
+    }
     if scope().is_some_and(|s| s.owner == owner) {
         let current = unsafe { inventory::current_equipment() };
-        if row(slot, |_| ()).is_none() || current == 0 || unsafe { read::<u32>(current, 396) } == 0 {
+        let fallback = missing::at(slot).is_some();
+        if (!fallback && row(slot, |_| ()).is_none())
+            || current == 0
+            || unsafe { read::<u32>(current, 396) } == 0
+        {
             unsafe {
                 gu!(0x54edec, owner + 444, 5, 0, 0);
                 gu!(0x54ee34, owner + 444, 0, 6);
             }
             return 0;
+        }
+        if fallback {
+            return original!(owner, slot);
         }
         return with_scope(owner, Phase::Comparison, || original!(owner, slot));
     }
@@ -511,6 +772,11 @@ unsafe fn skill_cursor(owner: u32, slot: u32) -> u32 {
 // The extension candidate has a different inventory and is evaluated on its copy below.
 #[forge::hook(offset = 0x1446b8)]
 unsafe fn refresh_cell(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| original!(save, kind, i));
+    }
     if kind == 0 && for_save(save).is_some() {
         return u32::from(row(slot, |_| ()).is_some());
     }
@@ -524,12 +790,24 @@ unsafe fn compare_weapon(arg: u32, copy: u32, slot: u32) -> u32 {
         if let Some((item, ranged)) = row(slot, |r| (r.instance, r.ranged)) {
             unsafe {
                 inventory::check_armor(copy, ranged, false);
-                crate::weapon::records::remember(copy, crate::weapon::records::DisplayEquipment::owned(item));
+                crate::weapon::records::remember(
+                    copy,
+                    crate::weapon::records::DisplayEquipment::owned(item),
+                );
                 gu!(0x26e580, copy, 1);
                 gu!(0x26fc24, copy);
                 let session: u32 = read(forge::mem::text_addr(), 0x188ca48);
-                let slot = if session != 0 { gu!(0x3f8398, session) } else { 0 };
-                return gu!(0x4d0720, read::<u32>(forge::mem::text_addr(), 0x1896c20), slot, copy);
+                let slot = if session != 0 {
+                    gu!(0x3f8398, session)
+                } else {
+                    0
+                };
+                return gu!(
+                    0x4d0720,
+                    read::<u32>(forge::mem::text_addr(), 0x1896c20),
+                    slot,
+                    copy
+                );
             }
         }
         return 0;
@@ -543,6 +821,16 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         return original!(owner, kind, phase);
     }
     unsafe {
+        if missing::at(read(owner, 824)).is_some() {
+            return original!(owner, kind, phase);
+        }
+        if let Some(i) = native(reserve::save(), read(owner, 824)) {
+            let logical = read::<u32>(owner, 824);
+            set(owner, 824, i);
+            let out = physical_call(|| original!(owner, kind, phase));
+            set(owner, 824, logical);
+            return out;
+        }
         let current = inventory::current_equipment();
         if current != 0 && read::<u32>(current, 396) != 0 {
             return with_scope(owner, Phase::Comparison, || original!(owner, kind, phase));
@@ -576,7 +864,9 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
             if panel == 0 { current_panel } else { panel },
             candidate.map(|(e, _)| e),
             candidate.map_or(0, |(_, item)| u32::from(item.upgrade) + 1),
-            candidate.map_or([0; 3], |(_, item)| crate::weapon::decorations::installed(item.id)),
+            candidate.map_or([0; 3], |(_, item)| {
+                crate::weapon::decorations::installed(item.id)
+            }),
         );
     }
     0
@@ -591,15 +881,27 @@ fn row_display(panel: u32, record: u32) -> Option<(inventory::RegisteredEquipmen
         let begin = grid.rows.as_ptr() as u32;
         let at = record.checked_sub(begin)? as usize / core::mem::size_of::<Row>();
         let row = grid.rows.get(at)?;
-        (row.record.as_ptr() as u32 == record)
-            .then_some((row.equipment, row.instance.upgrade))
+        (row.record.as_ptr() as u32 == record).then_some((row.equipment, row.instance.upgrade))
     })
 }
 
 #[forge::hook(offset = 0x56ea38)]
 unsafe fn icon(panel: u32, group: u32, part: u32, record: u32, style: u32, flag: u32) -> u32 {
+    if record == missing::ICON.as_ptr() as u32 {
+        unsafe {
+            gu!(0x56e6a8, panel, group, part, 0, 12);
+            let palette = read::<u32>(forge::mem::text_addr(), 0x1899458);
+            return gu!(
+                0x56e6fc,
+                panel,
+                group,
+                part,
+                gu!(0x560d3c, palette, 3, flag)
+            );
+        }
+    }
     if let Some((entry, _)) = row_display(panel, record) {
-        return unsafe { super::super::icon::equipment(panel, group, part, entry) };
+        return unsafe { crate::weapon::icon::equipment(panel, group, part, entry) };
     }
     if let Some(w) = unsafe { crate::weapon::records::for_record(record) } {
         return unsafe { crate::weapon::icon::equipment(panel, group, part, w.definition) };
@@ -611,7 +913,17 @@ unsafe fn icon(panel: u32, group: u32, part: u32, record: u32, style: u32, flag:
 unsafe fn name(panel: u32, record: u32, kind: u32) -> u32 {
     if let Some((entry, _)) = row_display(panel, record) {
         let (count, room) = crate::weapon::menu::owned_count(entry.equipment.id.get());
-        return unsafe { gu!(0x5b8f38, panel, entry.name.as_ptr() as u32, 1, count, u32::from(room), 0) };
+        return unsafe {
+            gu!(
+                0x5b8f38,
+                panel,
+                entry.name.as_ptr() as u32,
+                1,
+                count,
+                u32::from(room),
+                0
+            )
+        };
     }
     original!(panel, record, kind)
 }
@@ -629,19 +941,68 @@ unsafe fn draw(panel: u32) -> u32 {
     let Some(owner) = panel_owner(panel) else {
         return original!(panel);
     };
-    with_scope(owner, Phase::Draw, || original!(panel))
+    let sorted = scope().is_some_and(|s| s.owner == owner && s.sorted);
+    with_scope(owner, Phase::Draw, || {
+        reserve::draw_page(owner, sorted, || {
+            let out = original!(panel);
+            missing::label(panel);
+            out
+        })
+    })
 }
 
 #[forge::hook(offset = 0x5b6c78)]
 unsafe fn draw_sort(panel: u32, kind: u32) -> u32 {
-    if panel_owner(panel).is_some() {
-        // The alternate native renderer reads a stock sort buffer directly.
-        return unsafe { gu!(0x5b91e0, panel) };
+    if let Some(owner) = panel_owner(panel) {
+        // 5B6C78 reads a fixed 2,000-cell scratch buffer. Route preview
+        // through the regular renderer with a permutation of logical slots.
+        return with_scope(owner, Phase::Draw, || {
+            SCOPE.with(|scope| scope.as_mut().unwrap().sorted = true);
+            unsafe { gu!(0x5b91e0, panel) }
+        });
     }
     original!(panel, kind)
 }
 
+// The stock equipment-box confirmation (case 3) calls 144768 for equips.
+#[forge::hook(offset = 0x144768)]
+unsafe fn equip_native(save: u32, index: u32, refresh: u32) -> u32 {
+    let index = if let Some(s) = for_save(save) {
+        let cell = source(index);
+        let confirm = matches!(s.phase, Phase::Input) && unsafe { read::<u32>(s.owner, 136) } == 3;
+        if let Some((_, info)) = missing::at(index)
+            && (!confirm
+                || unsafe { read::<u32>(s.owner, 132) } != 0
+                || missing::Info::inspect(save, cell) != Some(info))
+        {
+            return 0;
+        }
+        if let Cell::Sdk(id) = cell {
+            return u32::from(confirm && inventory::select(Some(id)));
+        }
+        let Some(i) = resident(save, index, cell) else {
+            return 0;
+        };
+        i
+    } else {
+        index
+    };
+    if save != 0 && index < u32::from(NATIVE_SLOTS) {
+        let category = unsafe { read::<u8>(save, 44 * index + 32) } & 0x1f;
+        if (7..=21).contains(&category) {
+            let previous = arts::capture();
+            inventory::set_selection(None);
+            let out = physical_call(|| original!(save, index, refresh));
+            arts::switched(previous);
+            return out;
+        }
+    }
+    physical_call(|| original!(save, index, refresh))
+}
+
 pub(super) fn install(base: u32) {
+    forge::install_hook!(base, equip_native);
+    reserve::install(base);
     management::install(base);
     forge::install_hook!(base, update_child);
     for (offset, replacement) in [
@@ -652,7 +1013,9 @@ pub(super) fn install(base: u32) {
     ] {
         unsafe {
             forge::sys::hook::forge_hook_create(
-                (base + offset) as *const _, replacement as *const _, core::ptr::null_mut(),
+                (base + offset) as *const _,
+                replacement as *const _,
+                core::ptr::null_mut(),
             );
         }
     }

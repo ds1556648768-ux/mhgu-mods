@@ -26,12 +26,40 @@ pub(super) const IDENTITY: [usize; BANKS] = {
     map
 };
 
+#[derive(Clone)]
 pub(super) struct Pages {
     pub slots: Vec<Stack>,
     pub map: [usize; BANKS],
 }
 
 impl Pages {
+    /// On a save-only copy, reserve the part of a displayed stack that
+    /// belongs to the pouch. Prefer unplaced quantities over visible slots.
+    pub fn reserve_pouch(&mut self, deferred: &mut [Extra], id: u16, count: u16) -> u16 {
+        let mut left = count;
+        for [_, item, n] in deferred.iter_mut().rev() {
+            if *item == id {
+                let taken = left.min(*n);
+                *n -= taken;
+                left -= taken;
+            }
+        }
+        for slot in self.slots.iter_mut().rev() {
+            if left == 0 {
+                break;
+            }
+            if slot[0] == id {
+                let taken = left.min(slot[1]);
+                slot[1] -= taken;
+                left -= taken;
+                if slot[1] == 0 {
+                    slot[0] = 0;
+                }
+            }
+        }
+        count - left
+    }
+
     pub fn capture(&mut self, native: &[Stack]) {
         for (&page, source) in self.map.iter().zip(native.chunks_exact(PAGE)) {
             self.slots[page * PAGE..][..PAGE].copy_from_slice(source);
@@ -131,6 +159,22 @@ pub(super) fn page_count(slots: &[Stack], unlocked: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pouch_projection_reserves_overflow_before_debiting_box_slots() {
+        let mut pages = Pages {
+            slots: vec![[5000, 9999], [2, 50], [5000, 9999]],
+            map: IDENTITY,
+        };
+        let mut extra = [[0, 5000, 5], [1, 2, 7]];
+        assert_eq!(pages.reserve_pouch(&mut extra, 5000, 12), 12);
+        assert_eq!(extra, [[0, 5000, 0], [1, 2, 7]]);
+        assert_eq!(pages.slots, [[5000, 9999], [2, 50], [5000, 9992]]);
+        pages.slots[0] = [0, 0];
+        pages.slots[2][1] = 4;
+        assert_eq!(pages.reserve_pouch(&mut extra, 5000, 12), 4);
+        assert_eq!(pages.slots[2], [0, 0]);
+    }
 
     #[test]
     fn pending_move_and_native_writes_survive_page_eviction_and_serialization() {

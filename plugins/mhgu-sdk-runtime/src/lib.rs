@@ -46,7 +46,9 @@ mod entry {
     fn start() {
         let base = forge::mem::text_addr();
         shortcuts::install(base);
-        weapon::install(base);
+        if weapon::install(base) {
+            equipment::install_inventory(base);
+        }
         save::install(base);
         world_contact::install(base);
         ground_hold::install(base);

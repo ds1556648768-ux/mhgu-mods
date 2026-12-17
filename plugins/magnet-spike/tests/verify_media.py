@@ -27,13 +27,13 @@ def verify_audio(g, actor, sounds, contact):
     old_sex = bytes(g.cpu.mem_read(equipment + 1240, 1))
     orig_save = g.files[SAVE]
     saved_json = json.loads(orig_save)
-    saved_json["data"]["inventory"] = {
+    saved_json["data"]["equipment_box"] = {
         "instances": {
             "1": {"equipment": 0x1001, "upgrade": 0},
             "2": {"equipment": 0x1002, "upgrade": 0},
         },
         "equipped": 2,
-        "sets": {},
+        "next_id": 3,
     }
     alt_save = json.dumps(saved_json).encode()
     tested, clips = 0, 0

@@ -1,6 +1,6 @@
 //! Native GU 1.4 data table layouts and idempotent table extension helpers.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::BTreeMap;
 use core::mem;
 use mhgu_sdk::{
     amulet::{AmuletSkillEntry, AmuletSlotEntry, AmuletTierRegistration},
@@ -268,7 +268,13 @@ pub(super) fn weapon_table(kind: WeaponKind) -> Option<&'static WeaponTableDesc>
 
 // Tracks `(table_obj, current_data_ptr)` so repeated calls never double-extend
 // the same table buffer while freshly loaded table objects still extend once.
-static EXTENDED_BUFFERS: Shared<BTreeSet<(u32, u32)>> = Shared::new(BTreeSet::new());
+static EXTENDED_BUFFERS: Shared<BTreeMap<(u32, u32), core::ops::Range<usize>>> =
+    Shared::new(BTreeMap::new());
+
+// Rows already present when we extended the table may belong to another mod.
+pub(super) fn added_row(obj: u32, rows: u32, index: usize) -> bool {
+    EXTENDED_BUFFERS.with(|seen| seen.get(&(obj, rows)).is_some_and(|range| range.contains(&index)))
+}
 
 unsafe fn read_at<T: Copy>(base: u32, offset: usize) -> T {
     unsafe { ((base as usize + offset) as *const T).read_unaligned() }
@@ -283,7 +289,7 @@ pub(super) unsafe fn read_u32(addr: u32) -> u32 {
 }
 
 pub(super) unsafe fn is_table_extended(obj: u32) -> bool {
-    obj != 0 && EXTENDED_BUFFERS.with(|seen| seen.contains(&(obj, unsafe { read_u32(obj + 108) })))
+    obj != 0 && EXTENDED_BUFFERS.with(|seen| seen.contains_key(&(obj, unsafe { read_u32(obj + 108) })))
 }
 
 pub(super) unsafe fn extend_table(
@@ -297,12 +303,12 @@ pub(super) unsafe fn extend_table(
     }
     let old_count = unsafe { read_u32(obj + 100) } as usize;
     let old_ptr = unsafe { read_u32(obj + 108) };
-    if EXTENDED_BUFFERS.with(|seen| seen.contains(&(obj, old_ptr))) {
+    if EXTENDED_BUFFERS.with(|seen| seen.contains_key(&(obj, old_ptr))) {
         return Some(old_count);
     }
     if new_count <= old_count {
         EXTENDED_BUFFERS.with(|seen| {
-            seen.insert((obj, old_ptr));
+            seen.insert((obj, old_ptr), old_count..old_count);
         });
         return Some(old_count);
     }
@@ -338,7 +344,7 @@ pub(super) unsafe fn extend_table(
         *((obj + 108) as *mut u32) = new_ptr;
         *((obj + 100) as *mut u32) = new_count as u32;
         EXTENDED_BUFFERS.with(|seen| {
-            seen.insert((obj, new_ptr));
+            seen.insert((obj, new_ptr), old_count..new_count);
         });
     }
     Some(old_count)

@@ -350,11 +350,15 @@ pub(crate) fn register_derivation_parsed(
     derive(equipment, min_upgrade, target, recipe)
 }
 
-pub(super) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
+pub(crate) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
     let (_, def) = inventory::definition(item.equipment.get())?;
-    let mut price = trade::base_sale_price(def.equipment, def.levels.len(), item.upgrade);
+    let price = trade::base_sale_price(def.equipment, def.levels.len(), item.upgrade);
+    with_jewels(price, super::decorations::installed(item.id))
+}
+
+pub(crate) fn with_jewels(mut price: u32, jewels: [u16; 3]) -> Option<u32> {
     // GU 1434E4 includes the item sale price of each installed decoration.
-    for jewel in super::decorations::installed(item.id).into_iter().filter(|&j| j != 0) {
+    for jewel in jewels.into_iter().filter(|&j| j != 0) {
         let record = item_record(jewel);
         if record == 0 {
             return None;
@@ -364,20 +368,15 @@ pub(super) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> 
     Some(price.min(trade::MAX_ZENNY))
 }
 
-pub(super) fn sell(item: mhgu_sdk::weapon::WeaponInstance, quote: u32) -> bool {
+pub(crate) fn sell(item: mhgu_sdk::weapon::WeaponInstance, quote: u32) -> bool {
     let player = wallet();
     if player == 0 || !character_loaded() || inventory::owned_equipment(item.id).map(|r| r.0) != Some(item)
         || sale_price(item) != Some(quote) { return false; }
     let removed = CHARACTER.with(|p| {
-        let bag = &mut p.inventory;
-        if bag.equipped == Some(item.id) || bag.instances.remove(&item.id).is_none() { return false; }
-        bag.decorations.remove(&item.id);
-        bag.sets.retain(|slot, link| {
-            if link.instance != item.id { return true; }
-            p.equipment_sets.remove(slot);
-            false
-        });
-        if let Some(slot) = bag.slots.iter_mut().find(|id| **id == item.id) { *slot = 0; }
+        let bag = &mut p.equipment_box;
+        if bag.equipped == Some(item.id) || bag.weapon(item.id).is_none() { return false; }
+        bag.forget(item.id);
+        p.equipment_sets.retain(|_, set| set.weapon != item.id);
         true
     });
     // The native sale controller credits its wallet exactly once.
@@ -427,9 +426,9 @@ enum Blocked {
 }
 
 impl Offer {
-    fn check(self, bag: &crate::save::Inventory) -> Result<(), Blocked> {
+    fn check(self, bag: &crate::equipment::inventory::Inventory) -> Result<(), Blocked> {
         if let Some(id) = self.instance {
-            let Some(item) = bag.instances.get(&id).copied() else {
+            let Some(item) = bag.weapon(id).copied() else {
                 return Err(Blocked::Changed);
             };
             if item.equipment != self.equipment {
@@ -441,7 +440,7 @@ impl Offer {
                     min_upgrade,
                     target,
                 } if item.upgrade >= min_upgrade && inventory::definition(target).is_some() => {
-                    let jewels = bag.decorations.get(&id).copied().unwrap_or_default();
+                    let jewels = item.decorations;
                     if let Some(overflow) = decoration_overflow_for(jewels, target)
                         && !item_box_can_receive(overflow)
                     {
@@ -470,11 +469,11 @@ impl Offer {
         }
         let mut returned_jewels = None;
         let id = CHARACTER.with(|data| {
-            let bag = &mut data.inventory;
+            let bag = &mut data.equipment_box;
             self.check(bag)?;
             let overflow =
                 if let (Some(id), Kind::Derive { target, .. }) = (self.instance, self.kind) {
-                    let jewels = bag.decorations.get(&id).copied().unwrap_or_default();
+                    let jewels = bag.weapon(id).ok_or(Blocked::Changed)?.decorations;
                     decoration_overflow_for(jewels, target)
                 } else {
                     None
@@ -483,14 +482,14 @@ impl Offer {
                 return Err(Blocked::Deduction);
             }
             if let Some(id) = self.instance {
-                let entry = bag.instances.get_mut(&id).unwrap();
+                let entry = bag.weapon_mut(id).unwrap();
                 match self.kind {
                     Kind::Upgrade(_) => entry.upgrade += 1,
                     Kind::Derive { target, .. } => {
                         entry.equipment = target;
                         entry.upgrade = 0;
                         if overflow.is_some() {
-                            bag.decorations.remove(&id);
+                            entry.decorations = [0; 3];
                             returned_jewels = overflow;
                         }
                     }
@@ -530,10 +529,9 @@ fn spend_checked(zenny: u32, mats: &[Material; 4], spend: impl FnOnce()) -> bool
     // GU's crafting debit doesn't report partial material deductions. Keep
     // the original layout of the pouch and box until every debit is verified.
     let pouch = (global(0x18584b8) + 26) as *mut u8;
-    let item_box = (global(0x1858438) + 26) as *mut u8;
+    let restore_box = crate::item::snapshot_box(global(0x1858438));
     unsafe {
         let pouch_before = core::slice::from_raw_parts(pouch, 50 * 4).to_vec();
-        let box_before = core::slice::from_raw_parts(item_box, 2300 * 4).to_vec();
         let counts = mats.map(|m| {
             if m.item == 0 {
                 0
@@ -551,7 +549,7 @@ fn spend_checked(zenny: u32, mats: &[Material; 4], spend: impl FnOnce()) -> bool
             return true;
         }
         core::ptr::copy_nonoverlapping(pouch_before.as_ptr(), pouch, pouch_before.len());
-        core::ptr::copy_nonoverlapping(box_before.as_ptr(), item_box, box_before.len());
+        restore_box();
         gu!(0x523150, wallet(), money.wrapping_sub(balance()));
         false
     }

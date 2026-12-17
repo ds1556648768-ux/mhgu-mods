@@ -370,16 +370,18 @@ def verify():
     assert g.run(instance, 1, result) and g.half(result + 6) == 1
     assert g.run(instance, 2, result) and g.half(result + 6) == 0
 
-    # A full SDK box still permits upgrades, but crafting and buying cannot spend.
+    # Continue past the former 128-instance limit.
     for ident in range(3, 129):
         assert g.run(grant, equip_id(16)) == ident
     smith.press(B)
+    g.put(wallet + 36, 700)
     shop = Facility(g, False)
     shop.connect()
     shop.open()
     shop.press(A)
     shop.press(A)
-    assert not g.run(instance,129,result) and g.get(wallet+36)==100
+    assert g.run(instance, 129, result) and g.get(wallet + 36) == 100
+    shop.answer_equip(False)
     smith = Facility(g, True)
     smith.connect()
     smith.open()
@@ -389,7 +391,7 @@ def verify():
     smith.render_category()
     g.run(0x557D90, smith.cursor, 3)
     smith.press(A)
-    assert g.half(smith.owner + 8388) == 128 and g.half(smith.owner + 8386) == 2
+    assert g.half(smith.owner + 8388) == 129 and g.half(smith.owner + 8386) == 2
 
     shop = Facility(g, False)
     shop.connect()
@@ -441,7 +443,7 @@ def verify():
     print("GU purchase and forging controllers, native debit, SDK rewards and single-file save passed")
 
 
-def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
+def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=129):
     before = g.files.copy()
     save_character(g, success=False)
     assert g.files == before
@@ -476,7 +478,7 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=128):
     save_character(g)
     assert not g.fs_failures
     assert set(g.files) == set(before) | {SAVE} and temp not in g.files and backup not in g.files
-    data = json.loads(g.files[SAVE])["data"]["inventory"]
+    data = json.loads(g.files[SAVE])["data"]["equipment_box"]
     assert data["instances"]["1"]["upgrade"] == expected_upgrade
     select_character(g, 1)
     assert not g.run(instance, 1, result)
@@ -544,8 +546,8 @@ def verify_save_and_quit():
     assert len(launches) == 5  # Failed start, then system and system_backup twice.
     slot_save = SAVE.replace("-0.json", "-2.json")
     assert set(g.files) == {slot_save}
-    assert json.loads(g.files[slot_save])["data"]["inventory"]["instances"] == {
-        "1": {"equipment": equip_id(16), "upgrade": 0},
+    assert json.loads(g.files[slot_save])["data"]["equipment_box"]["instances"] == {
+        "1": {"equipment": equip_id(16)},
     }
     # Ordinary menu save (20 -> 21), after upgrading an existing instance.
     # GU's 3E0980 stamps +7 in the newly serialized buffer just before I/O.
@@ -587,7 +589,7 @@ def verify_save_and_quit():
     assert g.fs_failures.pop("create", None) == 0x3C02
     assert not g.opened and not g.io_mount
     assert set(g.files) == {slot_save}
-    assert json.loads(g.files[slot_save])["data"]["inventory"]["instances"]["1"]["upgrade"] == 3
+    assert json.loads(g.files[slot_save])["data"]["equipment_box"]["instances"]["1"]["upgrade"] == 3
     # First-time save on a fresh slot creates .json directly (no .tmp); create failure logs cleanly,
     # and MountNameNotFound on CommitSaveData still completes the direct save.
     select_character(g, 1)

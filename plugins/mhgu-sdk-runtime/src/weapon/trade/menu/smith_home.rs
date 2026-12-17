@@ -20,7 +20,7 @@ fn availability() -> Option<bool> {
                         .any(|(_, kind)| matches!(kind, Kind::Upgrade(_)))
                         || super::super::has_any_derivations())
                     .then(|| {
-                        data.inventory.instances.values().any(|i| {
+                        data.equipment_box.weapons().any(|(_, i)| {
                             recipes.contains_key(&(i.equipment, Kind::Upgrade(i.upgrade)))
                                 || super::super::has_unlocked_derivation(i.equipment, i.upgrade)
                         })

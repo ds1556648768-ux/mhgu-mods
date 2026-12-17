@@ -1,5 +1,4 @@
 """Replay GU ledge entry, wall movement and shared knife actions."""
-import json
 import re
 import struct
 import sys
@@ -99,12 +98,8 @@ def create_expanded_hunter(g, manager, slot, actor, source):
 
 def load_hunter(elf, plugin, weapon, vtable):
     equipment_id = {"magnet-spike": 0x1001, "tonfa": 0x1101, "accel-axe": 0x1201}.get(plugin)
-    saved = json.loads(character_save({weapon: STYLE_IDS[plugin]} if plugin and not equipment_id else {}))
-    if equipment_id:
-        saved["data"]["inventory"] = {
-            "instances": {"1": {"equipment": equipment_id, "upgrade": 0}}, "equipped": 1, "sets": {},
-        }
-    g = boot(elf, json.dumps(saved).encode(), ("registry",))
+    styles = {weapon: STYLE_IDS[plugin]} if plugin and not equipment_id else {}
+    g = boot(elf, character_save(styles, equipment=equipment_id), ("registry",))
     descriptor = None
     if plugin:
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")

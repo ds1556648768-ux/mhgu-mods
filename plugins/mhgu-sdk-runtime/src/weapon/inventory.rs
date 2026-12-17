@@ -1,9 +1,10 @@
-//! SDK-owned equipment catalogue and per-character inventory.
+//! Independent weapon catalogue, ownership and current weapon selection.
 use super::{
     gu, local_hunter, profile,
     style::{Entry, register_entry, registered_entries},
 };
-use crate::save::{CHARACTER, INVENTORY_LIMIT, OwnedWeapon};
+use crate::save::{CHARACTER, OwnedWeapon};
+use crate::equipment::{fallback, grid, inventory::{Instance, Inventory, StoredWeapon}};
 use alloc::collections::BTreeMap;
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
@@ -58,7 +59,7 @@ pub(super) fn weapon_type(id: u16) -> Option<(&'static Entry, Weapon)> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct RegisteredEquipment {
+pub(crate) struct RegisteredEquipment {
     pub entry: &'static Entry,
     pub equipment: &'static WeaponEquipment,
     pub kind: Weapon,
@@ -301,7 +302,7 @@ pub(crate) fn is_ranged_equipment(id: u16) -> Option<bool> {
     definition(id).map(|(_, reg)| reg.kind.ranged)
 }
 
-pub(super) fn definition(id: u16) -> Option<(&'static Entry, RegisteredEquipment)> {
+pub(crate) fn definition(id: u16) -> Option<(&'static Entry, RegisteredEquipment)> {
     let model = EQUIPMENT.with(|m| m.get(&id).copied())?;
     Some((model.entry, model))
 }
@@ -310,35 +311,26 @@ extern "C" fn grant(weapon: u16) -> u32 {
     if definition(weapon).is_none() || !crate::save::character_loaded() {
         return 0;
     }
-    CHARACTER.with(|prefs| insert(&mut prefs.inventory, weapon).unwrap_or(0))
+    CHARACTER.with(|prefs| insert(&mut prefs.equipment_box, weapon).unwrap_or(0))
 }
 
-pub(super) fn next_id(inventory: &crate::save::Inventory) -> Option<u32> {
-    if inventory.instances.len() >= INVENTORY_LIMIT {
-        return None;
-    }
-    inventory
-        .instances
-        .last_key_value()
-        .map_or(0, |(&id, _)| id)
-        .checked_add(1)
+pub(super) fn next_id(inventory: &Inventory) -> Option<u32> {
+    (inventory.next_id < u32::MAX && inventory.remaining(grid::reserve::occupied()) != 0)
+        .then_some(inventory.next_id)
 }
 
-pub(super) fn insert(inventory: &mut crate::save::Inventory, weapon: u16) -> Option<u32> {
-    let id = next_id(inventory)?;
-    inventory.instances.insert(
-        id,
-        OwnedWeapon {
-            equipment: weapon,
-            upgrade: 0,
-        },
-    );
-    Some(id)
+pub(super) fn insert(inventory: &mut Inventory, weapon: u16) -> Option<u32> {
+    next_id(inventory)?;
+    inventory.issue(Instance::Weapon(StoredWeapon {
+        equipment: weapon,
+        upgrade: 0,
+        decorations: [0; 3],
+    }))
 }
 
 extern "C" fn upgrade(id: u32) -> bool {
     let upgraded = CHARACTER.with(|prefs| {
-        let Some(item) = prefs.inventory.instances.get_mut(&id) else {
+        let Some(item) = prefs.equipment_box.weapon_mut(id) else {
             return false;
         };
         let Some((_, kind)) = definition(item.equipment) else {
@@ -357,7 +349,7 @@ extern "C" fn upgrade(id: u32) -> bool {
 }
 
 pub(super) fn notify_equipped_upgrade(id: u32, derived: bool) {
-    if CHARACTER.with(|prefs| prefs.inventory.equipped == Some(id)) {
+    if CHARACTER.with(|prefs| prefs.equipment_box.equipped == Some(id)) {
         if derived {
             unsafe {
                 let actor = local_hunter();
@@ -385,58 +377,54 @@ fn owned(id: u32, item: OwnedWeapon) -> Option<(WeaponInstance, &'static Entry)>
     ))
 }
 
-pub(super) fn owned_equipment(id: u32) -> Option<(WeaponInstance, &'static Entry)> {
-    let item = CHARACTER.with(|prefs| prefs.inventory.instances.get(&id).copied())?;
+pub(crate) fn owned_equipment(id: u32) -> Option<(WeaponInstance, &'static Entry)> {
+    let item = CHARACTER.with(|prefs| prefs.equipment_box.weapon(id).copied().map(Into::into))?;
     owned(id, item)
 }
 
-pub(super) fn inventory() -> alloc::vec::Vec<(WeaponInstance, &'static Entry)> {
+pub(crate) fn inventory() -> alloc::vec::Vec<(WeaponInstance, &'static Entry)> {
     CHARACTER.with(|prefs| {
         prefs
-            .inventory
-            .instances
-            .iter()
-            .filter_map(|(&id, &item)| owned(id, item))
+            .equipment_box
+            .weapons()
+            .filter_map(|(id, &item)| owned(id, item.into()))
             .collect()
     })
 }
 
-/// Slots also reserve positions for equipment whose content plugin is currently absent.
-pub(super) fn box_slots() -> alloc::vec::Vec<u32> {
-    CHARACTER.with(|p| {
-        let mut slots = p.inventory.slots.clone();
-        for &id in p.inventory.instances.keys() {
-            if !slots.contains(&id) {
-                if let Some(empty) = slots.iter_mut().find(|slot| **slot == 0) {
-                    *empty = id;
-                } else {
-                    slots.push(id);
-                }
-            }
-        }
-        slots
-    })
-}
-
-pub(super) fn save_slots(mut slots: alloc::vec::Vec<u32>) {
-    while slots.last() == Some(&0) {
-        slots.pop();
-    }
-    CHARACTER.with(|p| p.inventory.slots = slots);
-}
-
-pub(super) fn select(id: Option<u32>) -> bool {
-    let kind = id.and_then(owned_equipment).and_then(|(_, entry)| entry.kind);
-    if id.is_some() && kind.is_none() {
+pub(crate) fn select(id: Option<u32>) -> bool {
+    let previous = super::style::arts::capture();
+    if !set_selection(id) {
         return false;
     }
-    let changed =
-        CHARACTER.with(|prefs| core::mem::replace(&mut prefs.inventory.equipped, id) != id);
-    if changed {
+    super::style::arts::switched(previous);
+    true
+}
+
+// My Sets supply their own arts. Native equip resolves the new weapon type
+// only after GU has installed the record.
+pub(crate) fn set_selection(id: Option<u32>) -> bool {
+    let kind = id.and_then(owned_equipment).and_then(|(_, entry)| entry.kind);
+    let fallback_equipment = if let Some(id) = id && kind.is_none() {
+        let Some(eq) = hunter_equipment().filter(|_| fallback::missing_instance(id)) else {
+            return false;
+        };
+        Some(eq)
+    } else {
+        None
+    };
+    let previous = CHARACTER.with(|prefs| core::mem::replace(&mut prefs.equipment_box.equipped, id));
+    if let Some(equipment) = fallback_equipment {
+        fallback::equip_sdk(equipment);
+        profile::selection_changed();
+    } else if previous != id {
         // 26E964 uses 2861C4 to schedule GU's live equipment-part refresh.
         unsafe {
-            if let Some(kind) = kind && native_hunter() {
-                check_armor(current_equipment(), kind.ranged, true);
+            if let (Some(kind), Some(equipment)) = (kind, hunter_equipment()) {
+                if previous.is_some_and(fallback::missing_instance) {
+                    grid::physical_call(|| fallback::restore_carrier(equipment));
+                }
+                check_armor(equipment, kind.ranged, true);
             }
             let actor = local_hunter();
             let eq = actor_equipment(actor);
@@ -455,7 +443,7 @@ static CHECKING_ARMOR: Shared<bool> = Shared::new(false);
 
 // 26EE54 only reads the incoming weapon category at record +4. GU clears
 // incompatible armor via its usual slot setter and leaves the box rows intact.
-pub(super) unsafe fn check_armor(equipment: u32, ranged: bool, refresh: bool) {
+pub(crate) unsafe fn check_armor(equipment: u32, ranged: bool, refresh: bool) {
     let weapon = [0u32, if ranged { 17 } else { 7 }];
     let prev = CHECKING_ARMOR.with(|active| core::mem::replace(active, true));
     unsafe { gu!(0x26ee54, equipment, weapon.as_ptr() as u32, u32::from(refresh)) };
@@ -491,7 +479,7 @@ fn manager() -> u32 {
     unsafe { read(forge::mem::text_addr() + 0x1885b58) }
 }
 
-pub(super) unsafe fn current_equipment() -> u32 {
+pub(crate) unsafe fn current_equipment() -> u32 {
     unsafe {
         let manager = manager();
         if manager != 0 {
@@ -503,7 +491,7 @@ pub(super) unsafe fn current_equipment() -> u32 {
     }
 }
 
-pub(super) unsafe fn actor_equipment(actor: u32) -> u32 {
+pub(crate) unsafe fn actor_equipment(actor: u32) -> u32 {
     if actor == 0 {
         0
     } else {
@@ -511,7 +499,7 @@ pub(super) unsafe fn actor_equipment(actor: u32) -> u32 {
     }
 }
 
-pub(super) unsafe fn local_equipment() -> u32 {
+pub(crate) unsafe fn local_equipment() -> u32 {
     let equipment = unsafe { actor_equipment(local_hunter()) };
     if equipment != 0 {
         equipment
@@ -520,18 +508,18 @@ pub(super) unsafe fn local_equipment() -> u32 {
     }
 }
 
-fn native_hunter() -> bool {
+pub(crate) fn hunter_equipment() -> Option<u32> {
     let manager = manager();
     // The manager selects separate equipment for Prowlers.
-    manager != 0 && unsafe { read::<u8>(manager + 40028) } == 0
+    (manager != 0 && unsafe { read::<u8>(manager + 40028) } == 0).then_some(manager + 124)
 }
 
 pub(super) unsafe fn is_native_local(equipment: u32) -> bool {
-    native_hunter() && equipment == manager() + 124
+    hunter_equipment() == Some(equipment)
 }
 
 pub(super) unsafe fn is_local_room(equipment: u32) -> bool {
-    if !native_hunter() {
+    if hunter_equipment().is_none() {
         return false;
     }
     let mgr = manager();
@@ -543,17 +531,20 @@ pub(super) unsafe fn is_local_room(equipment: u32) -> bool {
     slot < 4 && equipment == mgr + 7004 + 1376 * slot
 }
 
-pub(super) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
-    if !native_hunter() {
-        return None;
-    }
-    owned_equipment(CHARACTER.with(|prefs| prefs.inventory.equipped)?)
+// The box and My Sets also need the instance when its definition is absent.
+pub(crate) fn selection() -> Option<u32> {
+    CHARACTER.with(|prefs| prefs.equipment_box.equipped)
+}
+
+pub(crate) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
+    hunter_equipment()?;
+    owned_equipment(selection()?)
 }
 
 /// Temporarily project the local hunter's native weapon kind (`cEquip + 1236`)
 /// to match the active custom weapon's blademaster/gunner class for GU queries
 /// that inspect the native field directly.
-pub(super) unsafe fn with_effective_weapon_kind<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) unsafe fn with_effective_weapon_kind<T>(f: impl FnOnce() -> T) -> T {
     let Some((_, entry)) = selected() else {
         return f();
     };
@@ -590,7 +581,7 @@ unsafe extern "C" fn instance(id: u32, out: *mut WeaponInstance) -> bool {
         selected().map(|(item, _)| item)
     } else {
         CHARACTER
-            .with(|prefs| prefs.inventory.instances.get(&id).copied())
+            .with(|prefs| prefs.equipment_box.weapon(id).copied().map(Into::into))
             .and_then(|item| owned(id, item))
             .map(|(item, _)| item)
     };
@@ -600,21 +591,6 @@ unsafe extern "C" fn instance(id: u32, out: *mut WeaponInstance) -> bool {
     } else {
         false
     }
-}
-
-// The stock equipment-box confirmation (case 3) calls 144768 for equips.
-#[forge::hook(offset = 0x144768)]
-unsafe fn equip_native(save: u32, index: u32, refresh: u32) -> u32 {
-    if let Some(result) = crate::weapon::menu::grid::equip(save, index) {
-        return result;
-    }
-    if save != 0 && index < 2000 {
-        let category = unsafe { read::<u8>(save + 44 * index + 32) } & 0x1f;
-        if (7..=21).contains(&category) {
-            select(None);
-        }
-    }
-    original!(save, index, refresh)
 }
 
 pub(super) fn install(base: u32) {
@@ -632,5 +608,4 @@ pub(super) fn install(base: u32) {
     };
     unsafe { registry::publish(&API) };
     forge::install_hook!(base, check_armor_compatibility);
-    forge::install_hook!(base, equip_native);
 }

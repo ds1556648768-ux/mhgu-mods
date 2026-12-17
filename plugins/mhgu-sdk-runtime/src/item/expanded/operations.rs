@@ -12,7 +12,7 @@ impl Session {
     }
 
     fn room(&self, id: u16, allow_empty: bool) -> u32 {
-        if id == 0 || id == u16::MAX {
+        if id == 0 || id == u16::MAX || placeholder(id) {
             return 0;
         }
         let mut n = 0;

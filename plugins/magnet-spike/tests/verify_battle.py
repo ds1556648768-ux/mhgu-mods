@@ -1,7 +1,6 @@
 """Replay the packaged Magnet Spike through GU's normal hunter dispatcher."""
 
 import itertools
-import json
 import math
 import os
 from pathlib import Path
@@ -51,11 +50,8 @@ def particle_allocator(g):
 
 
 def replay(*, inputs_only=False):
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 0x1001, "upgrade": 0}}, "equipped": 1, "sets": {},
-    }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(saved).encode(), ("registry",))
+    saved = character_save({}, equipment=0x1001)
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), saved, ("registry",))
     bind_meter = g.get(api_for(g, b"mhgu::WeaponMeter", b"WMTR"))
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),

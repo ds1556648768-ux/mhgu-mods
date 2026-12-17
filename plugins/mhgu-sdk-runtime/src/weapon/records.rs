@@ -3,7 +3,7 @@ use super::{gu, inventory, profile, read};
 use mhgu_sdk::sync::Shared;
 
 #[derive(Clone, Copy)]
-pub(super) struct DisplayEquipment {
+pub(crate) struct DisplayEquipment {
     pub definition: inventory::RegisteredEquipment,
     pub upgrade: u16,
     pub jewels: super::decorations::Jewels,
@@ -67,11 +67,11 @@ pub(super) fn copied(equipment: u32) -> Option<Identity> {
     COPIES.with(|rows| rows.get(&(equipment + 24)).copied())
 }
 
-pub(super) fn remember(equipment: u32, weapon: Option<DisplayEquipment>) {
+pub(crate) fn remember(equipment: u32, weapon: Option<DisplayEquipment>) {
     assign(equipment + 24, weapon);
 }
 
-pub(super) fn assign(record: u32, weapon: Option<DisplayEquipment>) {
+pub(crate) fn assign(record: u32, weapon: Option<DisplayEquipment>) {
     store(record, weapon.map(Identity::Display));
 }
 
@@ -93,6 +93,11 @@ unsafe fn read_slot(manager: u32, slot: u32, dest: u32) -> u32 {
             .then(|| crate::save::preview_weapon(slot as u8))
             .flatten()
             .map(|(item, jewels)| Identity::Title(item, jewels));
+        if result != 0 && slot < 3 {
+            let missing = matches!(weapon, Some(Identity::Title(w, _))
+                if !inventory::is_equipment_registered(w.equipment));
+            crate::equipment::fallback::load(dest, missing);
+        }
         store(dest + 24, weapon);
     }
     result
@@ -218,8 +223,8 @@ pub(super) unsafe fn with_neutral_pair<T>(
     }
 }
 
-pub(super) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
-    unsafe { super::menu::grid::projected(record).or_else(|| display(record.checked_sub(24)?)) }
+pub(crate) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
+    unsafe { crate::equipment::grid::projected(record).or_else(|| display(record.checked_sub(24)?)) }
 }
 
 pub(crate) unsafe fn extended_equipment_info(
@@ -229,7 +234,7 @@ pub(crate) unsafe fn extended_equipment_info(
     Some((ext.definition.equipment.id, ext.definition.kind.ranged))
 }
 
-pub(super) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {
+pub(crate) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {
     unsafe { identity(equipment) }?.resolve()
 }
 

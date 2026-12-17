@@ -1,6 +1,6 @@
 //! GU 1.4 Change Style and Hunter Arts for registered styles and weapons.
 //! The list has eight row widgets (6376BC) and six native style records.
-use super::{Entry, active, choose_style, entries, native_menu};
+use super::{Entry, active, arts, choose_style, entries, native_menu};
 use crate::weapon::{gu, inventory, local_hunter, read, set};
 use core::ffi::CStr;
 
@@ -166,7 +166,9 @@ impl BoxMenu {
         unsafe {
             match gu!(0x54fd94, self.0 + 120, buttons, 128, 32, 0) {
                 1 => {
+                    let previous = arts::capture();
                     choose_style(self.weapon(), Some(e));
+                    arts::switched(previous);
                     // Continue to the native Arts screen. It must never see a custom row as an art slot.
                     gu!(0x557d90, self.cursor(), 0);
                     gu!(0x549e24, self.0);
@@ -199,7 +201,9 @@ impl BoxMenu {
 
 // 286318 clears incompatible Arts in the equipment record bound to the actor.
 pub(in crate::weapon) fn validate_arts(actor: u32, equipment: u32) {
-    if actor == 0 || !unsafe { inventory::is_native_local(crate::weapon::quest_equipment::source(equipment)) } {
+    if actor == 0
+        || !unsafe { inventory::is_native_local(crate::weapon::quest_equipment::source(equipment)) }
+    {
         return;
     }
     let Some((_, entry)) = inventory::selected() else {
@@ -279,10 +283,8 @@ unsafe fn update(ui: u32) -> u32 {
         }
         return out;
     }
-    if m.entries().next().is_none() {
-        return native_menu(false, || original!(ui));
-    }
-    if matches!(phase, 1 | 2) {
+    let extended = m.entries().next().is_some();
+    if extended && matches!(phase, 1 | 2) {
         unsafe {
             if phase == 2 {
                 if let Some(e) = m.custom() {
@@ -304,20 +306,31 @@ unsafe fn update(ui: u32) -> u32 {
             }
         }
     }
-    let out = native_menu((5..=9).contains(&phase), || original!(ui));
+    // Phase 3 rewrites the style byte and compacts the art slots before it
+    // returns. Reselecting the underlying GU style goes straight to phase 5.
+    let previous = if phase == 3 || (phase == 1 && pressed & ACCEPT != 0) {
+        arts::capture()
+    } else {
+        None
+    };
+    let out = native_menu(extended && (5..=9).contains(&phase), || original!(ui));
     let next = m.phase();
     if (phase == 1 && next == 5) || (phase == 3 && next == 4) {
-        let had_custom_slots = m.equipped().is_some_and(|entry| entry.style.art_slots != 0);
-        choose_style(weapon, None); // Only after GU accepts the native style.
-        if had_custom_slots && phase == 1 {
-            // GU skipped the normal slot migration because its saved style byte
-            // already matched the selected row.
-            unsafe {
-                let style = read::<u32>(m.panel(), 104);
-                gu!(0x549fb4, ui, 0, style);
-                gu!(0x548f94, ui, 5);
-            }
+        let migrate =
+            extended && phase == 1 && m.equipped().is_some_and(|entry| entry.style.art_slots != 0);
+        // An explicit GU selection also retires an unavailable custom style.
+        choose_style(weapon, None);
+        if migrate {
+            let style = unsafe { read::<u32>(m.panel(), 104) };
+            unsafe { gu!(0x549fb4, ui, 0, style) };
         }
+        let restored = arts::switched(previous);
+        if next == 5 && (migrate || restored) {
+            unsafe { gu!(0x548f94, ui, 5) };
+        }
+    }
+    if !extended {
+        return out;
     }
     if phase != 1 && next == 1 {
         m.configure();

@@ -1,6 +1,5 @@
 """Exercise the built Tonfa through the GU registry and hunter dispatcher."""
 
-import json
 import math
 from pathlib import Path
 import struct
@@ -504,16 +503,11 @@ def replay():
                        for i in range(count))
     for i in (0, 2, 4):
         assert archive[rf"player\mot\frontier_tf\{i}", 0x76820D81][:4] == b"LMT\x00"
-    saved = json.loads(character_save({}))
-    saved["data"]["inventory"] = {
-        "instances": {"1": {"equipment": 0x1101, "upgrade": 0}},
-        "equipped": 1,
-        "sets": {},
-    }
+    saved = character_save({}, equipment=0x1101)
     elf = (REPO / "mhgu/main.elf").read_bytes()
     callbacks = {}
     for order in ((PLUGIN, PROVIDER), (PROVIDER, PLUGIN)):
-        g = boot(elf, json.dumps(saved).encode(), order=())
+        g = boot(elf, saved, order=())
         for path in order:
             if path == PLUGIN and order[0] == PROVIDER:
                 stance = g.get(api_for(g, b"mhgu::GuardStanceV1", b"GST1"))

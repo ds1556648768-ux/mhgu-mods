@@ -1,7 +1,7 @@
-//! SDK item box expansion, selected at startup by the packaged RomFS configuration.
+//! SDK item box expansion. Activate each session after loading the character.
 use super::{
     pages::{self, Extra, IDENTITY, PAGE, Pages, RETAIL_SLOTS, SLOTS, STACK, Stack},
-    runtime::{mark_acquired, registered},
+    runtime::{mark_acquired, placeholder, registered, visible_in_box},
     sort,
 };
 use crate::{
@@ -21,7 +21,7 @@ static ACTIVE: Shared<Option<Session>> = Shared::new(None);
 struct Session {
     owner: u32,
     pages: Pages,
-    // Missing custom definitions and overflow that could not be placed.
+    // Overflow that could not be placed, including any missing items.
     deferred: Vec<Extra>,
     preview: Option<Vec<Stack>>,
     ui: ui::Grid,
@@ -97,6 +97,23 @@ pub(super) fn clear() {
     ACTIVE.with(|active| *active = None);
 }
 
+// A recipe debit can reach any logical page, including pages outside the
+// 2,300 slots GU currently sees. Never hold ACTIVE while calling the smithy.
+pub(crate) fn snapshot_box(p: u32) -> impl FnOnce() {
+    let pages = with_box(p, |s| s.pages.clone());
+    let retail = (pages.is_none() && p != 0).then(|| native(p, |slots| slots.to_vec()));
+    move || {
+        if let Some(pages) = pages {
+            with_box(p, |s| {
+                s.pages = pages;
+                s.display();
+            });
+        } else if let Some(slots) = retail {
+            native(p, |base| base.copy_from_slice(&slots));
+        }
+    }
+}
+
 pub(crate) fn start_new() {
     if ENABLED.load(Ordering::Relaxed) {
         restore(owner());
@@ -109,30 +126,36 @@ pub(super) fn restore(p: u32) -> bool {
     }
     let mut slots = vec![[0, 0]; SLOTS];
     native(p, |base| slots[..RETAIL_SLOTS].copy_from_slice(base));
-    // Restore registered custom bases and overflow together. A displaced custom base
+    // Restore custom bases and overflow together. A displaced custom base
     // can spill past slot 2299 even if GU filled every physical slot in our absence.
     let mut deferred = Vec::new();
     let mut extra = Vec::new();
     CHARACTER.with(|data| {
         for e in &data.custom_items {
-            if registered(e.item_id) {
+            if visible_in_box(e.item_id) {
                 extra.push([e.slot, e.item_id, e.count]);
             }
         }
         for &record @ [_, id, _] in &data.item_box_extra {
-            if id < NATIVE_ITEM_COUNT || registered(id) {
+            if id < NATIVE_ITEM_COUNT || visible_in_box(id) {
                 extra.push(record);
             } else {
                 deferred.push(record);
+            }
+        }
+        // Project missing pouch stacks only after reserving all box positions.
+        for e in &data.custom_pouch {
+            if placeholder(e.item_id) {
+                extra.push([u16::MAX, e.item_id, e.count]);
             }
         }
     });
     pages::restore(&mut slots, &mut extra);
     for [preferred, id, count] in extra {
         if count != 0 {
-            deferred.push([preferred, id, count]);
+            deferred.push([preferred.min(SLOTS as u16 - 1), id, count]);
         }
-        if id >= NATIVE_ITEM_COUNT {
+        if id >= NATIVE_ITEM_COUNT && registered(id) {
             mark_acquired(id);
         }
     }
@@ -154,8 +177,24 @@ pub(super) fn restore(p: u32) -> bool {
 pub(super) fn project(p: u32) -> bool {
     with_box(p, |s| {
         let mut extra = s.deferred.clone();
-        native(p, |base| s.pages.split(base, &mut extra));
-        CHARACTER.with(|data| data.item_box_extra = extra);
+        CHARACTER.with(|data| {
+            // Split the remaining total exactly once. Preserve the original
+            // pouch slots first, even if the player merged or moved stacks.
+            let mut scratch = None;
+            data.custom_pouch.retain_mut(|item| {
+                if !placeholder(item.item_id) {
+                    return true;
+                }
+                let pages = scratch.get_or_insert_with(|| s.pages.clone());
+                item.count = pages.reserve_pouch(&mut extra, item.item_id, item.count);
+                item.count != 0
+            });
+            extra.retain(|e| e[2] != 0);
+            native(p, |base| {
+                scratch.as_ref().unwrap_or(&s.pages).split(base, &mut extra)
+            });
+            data.item_box_extra = extra;
+        });
     })
     .is_some()
 }
@@ -194,34 +233,7 @@ unsafe fn commit_sort(p: u32) -> u32 {
     original!(p)
 }
 
-#[derive(serde::Deserialize)]
-struct Config {
-    expand_item_box: bool,
-}
-
 pub(super) fn install(base: u32) {
-    use crate::save::fs;
-    use alloc::{ffi::CString, format};
-    let path = CString::new(format!(
-        "{}:/nativeNX/config/mhgu-sdk.json",
-        fs::romfs_mount()
-    ))
-    .unwrap();
-    let enabled = match fs::read(&path, 4096) {
-        Ok(None) => return,
-        Ok(Some(bytes)) => serde_json::from_slice::<Config>(&bytes)
-            .map(|config| config.expand_item_box)
-            .map_err(|e| format!("invalid config: {e}")),
-        Err(e) => Err(e),
-    };
-    match enabled {
-        Ok(true) => {}
-        Ok(false) => return,
-        Err(e) => {
-            forge::log::prelude::warn!("mhgu-sdk: box expansion disabled: {e}");
-            return;
-        }
-    }
     // GU 1.4. Do not combine a second inventory implementation with this one.
     // Check before installing any of the expansion hooks, including sort/save.
     for (offset, prologue) in [

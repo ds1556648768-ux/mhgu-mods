@@ -1,5 +1,4 @@
 """Replay GU's gunner-to-melee equipment confirmation with stock armor data."""
-import json
 import os
 import struct
 import sys
@@ -57,13 +56,8 @@ def armor_catalog(g, data, tables):
 
 def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
     if sdk:
-        save = json.loads(character_save({}))
-        if extension:
-            save["data"]["inventory"] = {
-                "instances": {"1": {"equipment": extension[1], "upgrade": 0}},
-                "equipped": None, "sets": {},
-            }
-        g = boot(elf, json.dumps(save).encode(), ("registry",))
+        save = character_save({}, equipment=extension[1] if extension else None, equipped=False)
+        g = boot(elf, save, ("registry",))
         if extension:
             name = extension[0]
             path = REPO / f"plugins/{name}/dist/{name}/romfs/nativeNX/plugins/{name.replace('-', '_')}.nro"
@@ -143,28 +137,10 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
     g.stub(0x65E5BC, lambda _, category, block, msg: messages.append((category, block, msg)))
 
     if extension:
-        home, grid = g.alloc(240), g.alloc(240)
-        g.put(home + 84, owner + 300)
+        grid = g.alloc(240)
+        g.stub(0x65CB3C, lambda _, index, *__: grid if index == 2 else 0)
+        g.put(owner + 64, 3)
         g.put(owner + 52, 1)
-        g.put(owner + 64, 1)
-        g.put(owner + 112, 5)
-        g.cpu.mem_write(owner + 314, b"\x09")
-        g.stub(0x65CB3C, lambda _, index, *__: {0: home, 2: grid}.get(index, 0))
-        g.stub(0x557D90, lambda *_: 0)
-        g.stub(0x557D78, lambda *_: 6)
-        g.stub(g.originals[0x54EE98], lambda *_: 1)
-
-        def open_grid(*_):
-            if g.get(pad + 27644) == 0x2000:
-                g.put(owner + 64, 3)
-            return 1
-
-        g.stub(g.originals[0x713DB8], open_grid)
-        g.run(0x713DB8, owner)
-        g.run(0x54EE98, owner + 300, 0)
-        g.put(pad + 27644, 0x2000)
-        g.run(0x713DB8, owner)
-        assert g.get(owner + 64) == 3
 
         # Exercise the 72AB38 → 72C6CC comparison path. At its drawing
         # boundary, supply the candidate copy the controller normally builds.
@@ -179,7 +155,7 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
         def compare(cpu, *_):
             if cpu.reg_read(UC_ARM_REG_R2) == 0:
                 cpu.reg_write(UC_ARM_REG_R1, candidate)
-                cpu.reg_write(UC_ARM_REG_R2, 0)
+                cpu.reg_write(UC_ARM_REG_R2, 12)
                 cpu.reg_write(UC_ARM_REG_PC, 0x72C6CC)
             else:
                 cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
@@ -192,7 +168,7 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
         return g.get(owner + 136)
 
     g.put(owner + 88, 2)
-    slot = 0 if extension else 7
+    slot = 12 if extension else 7
     g.cpu.mem_write(owner + 392, bytes((slot,)))
     g.put(owner + 824, slot)
     g.cpu.mem_write(owner + 394, b"\x0a\x0a")

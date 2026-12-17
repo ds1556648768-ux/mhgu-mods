@@ -64,7 +64,7 @@ unsafe fn rows(catalogue: &Catalogue) {
         }
         for (row, offer) in catalogue.entries.iter().skip(first).take(8).enumerate() {
             let record = native_rows + stride * row as u32;
-            let status = CHARACTER.with(|data| match offer.check(&data.inventory) {
+            let status = CHARACTER.with(|data| match offer.check(&data.equipment_box) {
                 Ok(()) => 0u16,
                 Err(super::super::Blocked::Money) => 2,
                 Err(super::super::Blocked::Material) => 4,

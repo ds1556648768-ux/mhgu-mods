@@ -47,7 +47,12 @@ pub(super) fn sorted(slots: &[[u16; 2]], limit: u16) -> Vec<[u16; 2]> {
     let manager = unsafe { *((base + 0x18583a8) as *const u32) };
     let mut stacks = Vec::new();
     for (id, mut total) in totals {
-        let row = unsafe { lookup(manager, u32::from(id)) };
+        let missing = super::runtime::placeholder(id);
+        let row = if missing {
+            0
+        } else {
+            unsafe { lookup(manager, u32::from(id)) }
+        };
         let key = if row == 0 {
             id
         } else {
@@ -55,13 +60,13 @@ pub(super) fn sorted(slots: &[[u16; 2]], limit: u16) -> Vec<[u16; 2]> {
         };
         while total > 0 {
             let count = total.min(u32::from(limit)) as u16;
-            stacks.push((key, Reverse(count), id));
+            stacks.push((missing, key, Reverse(count), id));
             total -= u32::from(count);
         }
     }
     stacks.sort_unstable();
     stacks
         .into_iter()
-        .map(|(_, Reverse(count), id)| [id, count])
+        .map(|(_, _, Reverse(count), id)| [id, count])
         .collect()
 }

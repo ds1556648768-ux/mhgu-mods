@@ -1,6 +1,5 @@
 """Replay task-time action bank binding and failed private playback for both expanded weapons."""
 
-import json
 import struct
 import sys
 from pathlib import Path
@@ -21,13 +20,9 @@ NO_MOTION = 0xFFFF
 
 
 def verify(name, equipment, namespace, clips, action, carrier=None):
-    save = json.loads(character_save({}))
-    save["data"]["inventory"] = {
-        "instances": {"1": {"equipment": equipment, "upgrade": 7 if carrier else 0}},
-        "equipped": None if carrier else 1, "sets": {},
-        "decorations": {"1": [2638, 0, 0]} if carrier else {},
-    }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(save).encode(), ("registry",))
+    save = character_save({}, equipment=equipment, upgrade=7 if carrier else 0,
+                          jewels=[2638] if carrier else None, equipped=not carrier)
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), save, ("registry",))
     path = REPO / f"plugins/{name}/dist/{name}/romfs/nativeNX/plugins/{name.replace('-', '_')}.nro"
     exports = g.load(path, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
@@ -257,7 +252,7 @@ def equip_from_box(g, actor, equipment, kind):
     g.cpu.mem_write(equipment + 1236, bytes((kind,)))
     assert g.run(0x27C7EC, actor, 1) == 1
 
-    owner, panel, grid, save = (g.alloc(n) for n in (1024, 240, 240, 112))
+    owner, panel, grid, save = (g.alloc(n) for n in (1024, 240, 240, 0x40000))
     g.put(0x1856FE8, save)
     g.put(owner + 52, 1)
     g.put(owner + 64, 1)
@@ -265,16 +260,9 @@ def equip_from_box(g, actor, equipment, kind):
     g.cpu.mem_write(owner + 314, b"\x09")
     g.put(panel + 84, owner + 300)
     g.stub(0x65CB3C, lambda _, index, *__: grid if index == 2 else panel)
-    g.stub(0x557D90, lambda *_: 0)
-    g.stub(0x557D78, lambda *_: 6)
-    g.stub(g.originals[0x54EE98], lambda *_: 1)
-    g.stub(g.originals[0x713DB8], lambda *_: (g.get(g.get(0x188C670) + 27644) == 0x2000 and g.put(owner + 64, 3)) or 1)
     g.stub(g.originals[0x144768], lambda *_: 1)
-    g.run(0x713DB8, owner)
-    g.run(0x54EE98, owner + 300, 0)
-    g.put(g.get(0x188C670) + 27644, 0x2000)
-    g.run(0x713DB8, owner)
-    assert g.get(owner + 64) == 3
+    g.put(owner + 64, 3)
+    g.put(owner + 88, 2)
     g.put(owner + 136, 3)
     g.put(g.get(0x188C670) + 27644, 0)
 

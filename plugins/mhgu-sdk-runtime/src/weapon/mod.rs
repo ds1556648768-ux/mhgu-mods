@@ -1,16 +1,15 @@
-//! Equipment selection, extended weapons, and registered hunting styles.
-mod decorations;
+//! Independent weapons, hunter styles and combat integration.
+pub(crate) mod decorations;
 mod guild;
 mod hud;
 pub(crate) mod icon;
 pub(crate) mod inventory;
-mod menu;
+pub(crate) mod menu;
 pub(crate) mod model;
-mod profile;
+pub(crate) mod profile;
 mod quest_equipment;
 pub(crate) mod records;
 pub(crate) mod resource;
-mod sets;
 mod stats;
 pub(super) mod style;
 pub(crate) mod trade;
@@ -67,25 +66,26 @@ unsafe fn information_input(panel: u32) -> u32 {
     original!(panel)
 }
 
-unsafe fn local_hunter() -> u32 {
+pub(crate) unsafe fn local_hunter() -> u32 {
     unsafe { mhgu_sdk::hunter::local() }.unwrap_or(0)
 }
 
-pub(super) fn install(base: u32) {
-    if style::install(base) {
-        forge::install_hook!(base, information_input);
-        inventory::install(base);
-        decorations::install(base);
-        guild::install(base);
-        hud::install(base);
-        icon::install(base);
-        menu::install(base);
-        model::install(base);
-        stats::install(base);
-        records::install(base);
-        quest_equipment::install(base);
-        profile::install(base);
-        sets::install(base);
-        trade::install(base);
+pub(super) fn install(base: u32) -> bool {
+    if !style::install(base) {
+        return false;
     }
+    forge::install_hook!(base, information_input);
+    inventory::install(base);
+    decorations::install(base);
+    guild::install(base);
+    hud::install(base);
+    icon::install(base);
+    menu::install(base);
+    model::install(base);
+    stats::install(base);
+    records::install(base);
+    quest_equipment::install(base);
+    profile::install(base);
+    trade::install(base);
+    true
 }

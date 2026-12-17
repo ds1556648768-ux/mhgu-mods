@@ -5,10 +5,11 @@ use super::super::{
 };
 use super::{global, inventory, native, put, read};
 use crate::save::CHARACTER;
+use crate::equipment::grid;
 use crate::weapon::{
     decorations::installed,
     icon,
-    menu::{details as display, grid},
+    menu::details as display,
     model,
 };
 use alloc::{format, vec::Vec};
@@ -180,7 +181,7 @@ unsafe fn box_details(
     let mut flags = 0u32;
     if let Some(offer) = item.and_then(upgrade_offer) {
         flags |= 1;
-        if CHARACTER.with(|d| offer.check(&d.inventory).is_ok()) {
+        if CHARACTER.with(|d| offer.check(&d.equipment_box).is_ok()) {
             flags |= 8;
         }
     }
@@ -201,7 +202,7 @@ unsafe fn box_details(
                     continue;
                 };
                 let unlocked = item.upgrade >= d.min_upgrade;
-                let craftable = unlocked && CHARACTER.with(|data| offer.check(&data.inventory).is_ok());
+                let craftable = unlocked && CHARACTER.with(|data| offer.check(&data.equipment_box).is_ok());
                 let branch = owner + 11952 + written as u32 * 24;
                 put(branch, icon::equipment_color(target_entry));
                 put(branch + 4, u16::from(target_entry.kind.icon));
@@ -376,7 +377,7 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                 let rw = row + idx as u32 * 24;
                 match *upgrade_row {
                     UpgradeRow::LevelUp(offer) => {
-                        let status = CHARACTER.with(|d| match offer.check(&d.inventory) {
+                        let status = CHARACTER.with(|d| match offer.check(&d.equipment_box) {
                             Ok(()) => 0u16,
                             Err(Blocked::Money) => 4,
                             Err(Blocked::Material) => 8,
@@ -409,7 +410,7 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         offer,
                         unlocked: true,
                     } => {
-                        let status = CHARACTER.with(|d| match offer.check(&d.inventory) {
+                        let status = CHARACTER.with(|d| match offer.check(&d.equipment_box) {
                             Ok(()) => 0u16,
                             Err(Blocked::Space) => 2,
                             Err(Blocked::Money) => 4,

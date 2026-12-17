@@ -8,7 +8,7 @@
 
 `ItemRowData::material(id, rarity, sell_price, icon_type, icon_color)` 构造的素材默认不出现在战斗道具栏（`show_window = false`），搭配九语言 `ItemText` 通过 `ItemRegistry::register(&ItemDefinition)` 登记。使用 JSON 时见[物品登记与配方](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#物品登记与配方)。
 
-注册后，工房配方和道具商店可直接引用该 ID。运行时按角色保存道具箱和随身袋内的扩展道具；内容插件无需另行读写存档。未注册任何自定义道具时走 GU 原生路径。
+注册后，工房配方和道具商店可直接引用该 ID。运行时按角色保存道具箱和随身袋内的扩展道具，内容插件无需另行读写存档。缺少定义的已存道具显示为[占位](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#道具箱存档和分页)，指定 ID 的配方仍可扣除现有数量。`is_registered` 对占位返回 `false`，后续可以正常登记该 ID。没有注册内容和对应库存时沿用 GU 原有道具表。
 
 ## 武器类型与装备注册
 

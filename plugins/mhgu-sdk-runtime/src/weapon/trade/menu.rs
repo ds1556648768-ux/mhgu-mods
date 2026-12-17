@@ -154,7 +154,7 @@ impl Catalogue {
                 put(row + 4, u16::from(weapon.kind.icon));
                 put(
                     row + 6,
-                    if super::CHARACTER.with(|d| offer.check(&d.inventory)).is_ok() {
+                    if super::CHARACTER.with(|d| offer.check(&d.equipment_box)).is_ok() {
                         1u8
                     } else {
                         2u8

@@ -1,10 +1,13 @@
 //! Inventory operations called by GU's sale, arrange and decoration controllers.
-use super::super::{comparison_color, stat_color};
+use super::{
+    Cell, missing, native, panel_owner, physical_call, read, reserve, save_grid, scope, source,
+};
 use super::{GRID, box_size, for_save, gu, inventory, projected, row, set};
-use super::{panel_owner, read, scope};
+use crate::equipment::{fallback, sets};
+use crate::weapon::menu::{comparison_color, stat_color};
 use crate::{
-    save::{CHARACTER, INVENTORY_LIMIT},
-    weapon::{decorations, icon, records, sets, trade},
+    save::CHARACTER,
+    weapon::{decorations, icon, records, trade},
 };
 use mhgu_sdk::weapon::WeaponInstance;
 
@@ -14,7 +17,15 @@ fn item(slot: u32) -> Option<WeaponInstance> {
 
 #[forge::hook(offset = 0x1437e0)]
 unsafe fn price(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| original!(save, kind, i));
+    }
     if kind == 0 && for_save(save).is_some() {
+        if let Some((_, info)) = missing::at(slot) {
+            return info.price().unwrap_or(u32::MAX);
+        }
         return item(slot).and_then(trade::sale_price).unwrap_or(u32::MAX);
     }
     original!(save, kind, slot)
@@ -25,18 +36,53 @@ unsafe fn sell(save: u32, kind: u32, slot: u32) -> u32 {
     if kind != 0 || for_save(save).is_none() {
         return original!(save, kind, slot);
     }
-    let Some(item) = item(slot) else { return 0 };
-    let Some(price) = trade::sale_price(item) else {
-        return 0;
+    let cell = source(slot);
+    let price = if let Some((_, info)) = missing::at(slot) {
+        // Check the live definition again at confirmation. A late registration
+        // must not turn a stale placeholder quote into a sale of a real item.
+        if info.eligibility(save, cell) != 0 {
+            return 0;
+        }
+        let Some(price) = info.price() else { return 0 };
+        match cell {
+            Cell::Native(i) => physical_call(|| unsafe {
+                // 143390 without the catalogue-based appraisal of the absent row.
+                gu!(0x14360c, save, 0, u32::from(i));
+                gu!(0x1436c0, save, 0, u32::from(i));
+            }),
+            Cell::Archived(id) | Cell::Sdk(id) => CHARACTER.with(|p| {
+                p.equipment_box.overflow.remove(&id);
+                p.equipment_box.forget(id);
+                p.equipment_sets.retain(|_, set| !set.ids().contains(&id));
+            }),
+            Cell::Empty => return 0,
+        }
+        price
+    } else if let Some(i) = native(save, slot) {
+        let result = physical_call(|| original!(save, kind, i));
+        if reserve::used(save, i as u16) {
+            return result;
+        }
+        result
+    } else {
+        let Some(item) = item(slot) else { return 0 };
+        let Some(price) = trade::sale_price(item) else {
+            return 0;
+        };
+        if !trade::sell(item, price) {
+            return 0;
+        }
+        price
     };
-    if !trade::sell(item, price) {
-        return 0;
-    }
     GRID.with(|g| {
         if let Some(grid) = g {
-            grid.slots[slot as usize] = 0;
-            inventory::save_slots(grid.slots.clone());
-            grid.rows.retain(|r| r.instance.id != item.id);
+            grid.preview = None;
+            grid.slots[slot as usize] = Cell::Empty;
+            grid.missing.remove(&cell);
+            if let Cell::Sdk(id) = cell {
+                grid.rows.retain(|r| r.instance.id != id);
+            }
+            save_grid(grid);
         }
     });
     price
@@ -44,7 +90,15 @@ unsafe fn sell(save: u32, kind: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x14426c)]
 unsafe fn eligibility(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| unsafe { gu!(0x14426c, save, kind, i) });
+    }
     if kind == 0 && for_save(save).is_some() {
+        if let Some((cell, info)) = missing::at(slot) {
+            return info.eligibility(save, cell);
+        }
         let Some(item) = item(slot) else { return 3 };
         if inventory::selected().is_some_and(|(w, _)| w.id == item.id) {
             return 1;
@@ -76,18 +130,23 @@ unsafe fn eligibility(save: u32, kind: u32, slot: u32) -> u32 {
 
 #[forge::hook(offset = 0x148340)]
 unsafe fn set_index(save: u32, kind: u32, slot: u32) -> u32 {
+    if kind == 0
+        && let Some(i) = native(save, slot)
+    {
+        return physical_call(|| unsafe { sets::stock_set_index(save, kind, i) });
+    }
     if kind == 0 && for_save(save).is_some() {
-        return item(slot)
-            .and_then(|item| {
-                CHARACTER.with(|p| {
-                    p.inventory
-                        .sets
-                        .iter()
-                        .rev()
-                        .find_map(|(&s, link)| (link.instance == item.id).then_some(u32::from(s)))
-                })
-            })
-            .unwrap_or(255);
+        return match source(slot) {
+            Cell::Native(i) => unsafe { sets::stock_set_index(save, kind, u32::from(i)) },
+            Cell::Sdk(id) => CHARACTER.with(|p| {
+                p.equipment_sets
+                    .iter()
+                    .rev()
+                    .find_map(|(&s, link)| (link.weapon == id).then_some(u32::from(s)))
+                    .unwrap_or(255)
+            }),
+            _ => 255,
+        };
     }
     // The native prologue branches PC-relatively and Recomp needs full entry points.
     unsafe { sets::stock_set_index(save, kind, slot) }
@@ -98,15 +157,14 @@ unsafe fn swap(save: u32, kind: u32, src: u32, dst: u32) -> u32 {
     if kind != 0 || for_save(save).is_none() {
         return original!(save, kind, src, dst);
     }
-    if src.max(dst) as usize >= INVENTORY_LIMIT {
-        return 0;
-    }
     GRID.with(|g| {
         let Some(grid) = g else { return 0 };
-        grid.slots
-            .resize(grid.slots.len().max(src.max(dst) as usize + 1), 0);
+        if src.max(dst) as usize >= grid.slots.len() {
+            return 0;
+        }
+        grid.preview = None;
         grid.slots.swap(src as usize, dst as usize);
-        inventory::save_slots(grid.slots.clone());
+        save_grid(grid);
         1
     })
 }
@@ -133,6 +191,9 @@ fn fits(slot: u32, replace: Option<usize>, jewel: u32) -> bool {
 
 #[forge::hook(offset = 0x144dac)]
 unsafe fn sockets(save: u32, slot: u32) -> bool {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i));
+    }
     if for_save(save).is_some() {
         return item(slot)
             .and_then(records::DisplayEquipment::owned)
@@ -142,6 +203,9 @@ unsafe fn sockets(save: u32, slot: u32) -> bool {
 }
 #[forge::hook(offset = 0x144f94)]
 unsafe fn fits_empty(save: u32, slot: u32, jewel: u32) -> bool {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i, jewel));
+    }
     if for_save(save).is_some() {
         return fits(slot, None, jewel);
     }
@@ -149,6 +213,9 @@ unsafe fn fits_empty(save: u32, slot: u32, jewel: u32) -> bool {
 }
 #[forge::hook(offset = 0x1450f0)]
 unsafe fn fits_replacing(save: u32, slot: u32, index: u32, jewel: u32) -> bool {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i, index, jewel));
+    }
     if for_save(save).is_some() {
         return fits(slot, Some(index as usize), jewel);
     }
@@ -157,10 +224,8 @@ unsafe fn fits_replacing(save: u32, slot: u32, index: u32, jewel: u32) -> bool {
 
 fn write(item: WeaponInstance, jewels: decorations::Jewels) {
     CHARACTER.with(|p| {
-        if jewels == [0; 3] {
-            p.inventory.decorations.remove(&item.id);
-        } else {
-            p.inventory.decorations.insert(item.id, jewels);
+        if let Some(weapon) = p.equipment_box.weapon_mut(item.id) {
+            weapon.decorations = jewels;
         }
     });
     GRID.with(|g| {
@@ -180,6 +245,9 @@ fn write(item: WeaponInstance, jewels: decorations::Jewels) {
 
 #[forge::hook(offset = 0x14526c)]
 unsafe fn insert(save: u32, slot: u32, index: u32, jewel: u32) -> u32 {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i, index, jewel));
+    }
     if for_save(save).is_none() {
         return original!(save, slot, index, jewel);
     }
@@ -196,6 +264,9 @@ unsafe fn insert(save: u32, slot: u32, index: u32, jewel: u32) -> u32 {
 
 #[forge::hook(offset = 0x1454a8)]
 unsafe fn remove(save: u32, slot: u32, index: u32, compact: u32) -> u32 {
+    if let Some(i) = native(save, slot) {
+        return physical_call(|| original!(save, i, index, compact));
+    }
     if for_save(save).is_none() {
         return original!(save, slot, index, compact);
     }
@@ -218,13 +289,37 @@ unsafe fn clear_all(save: u32) -> u32 {
         return original!(save);
     }
     // 19A8D8 already transferred the visible inventory's jewels to the box.
-    for i in 0..INVENTORY_LIMIT as u32 {
-        if let Some(item) = item(i)
-            && decorations::installed(item.id) != [0; 3]
-        {
+    physical_call(|| original!(save));
+    GRID.with(|g| {
+        if let Some(grid) = g {
+            CHARACTER.with(|p| {
+                for (&cell, missing) in &mut grid.missing {
+                    missing.clear_jewels();
+                    if let Cell::Sdk(id) = cell
+                        && let Some(w) = p.equipment_box.weapon_mut(id)
+                    {
+                        w.decorations = [0; 3];
+                    }
+                }
+            });
+        }
+    });
+    let items: alloc::vec::Vec<_> = GRID.with(|g| {
+        g.iter()
+            .flat_map(|g| g.rows.iter().map(|r| r.instance))
+            .collect()
+    });
+    for item in items {
+        if decorations::installed(item.id) != [0; 3] {
             write(item, [0; 3]);
         }
     }
+    CHARACTER.with(|p| {
+        for record in p.equipment_box.overflow.values_mut() {
+            record[1] &= 0xffff;
+            record[2] = 0;
+        }
+    });
     0
 }
 
@@ -270,6 +365,16 @@ unsafe fn preview_part(dest: u32, part: u32, slot: u32, flags: u32) -> u32 {
         records::remember(dest, Some(w));
         return dest;
     }
+    // My Set preview (72D0F8) copied the original jewels into its own
+    // scratch record. Resolve the part before GU validates that copy.
+    if part != 0 && slot == 0xffff && flags == 0 {
+        let data = unsafe { read::<crate::equipment::inventory::Record>(part, 4) };
+        let sdk =
+            (7..=21).contains(&(data[0] & 31)) && crate::weapon::menu::preview_missing_weapon();
+        if let Some(index) = fallback::replacement(data, sdk) {
+            return original!(dest, fallback::record(index), slot, flags);
+        }
+    }
     original!(dest, part, slot, flags)
 }
 
@@ -281,7 +386,9 @@ const COMPARISON_RECORD: u32 = 168;
 unsafe fn prepare_skill_comparison(panel: u32, before: u32, after: u32, part: u32) -> u32 {
     let result = original!(panel, before, after, part);
     if part == 0 && before != 0 && after != 0 {
-        records::assign(panel + COMPARISON_RECORD, unsafe { records::display(before) });
+        records::assign(panel + COMPARISON_RECORD, unsafe {
+            records::display(before)
+        });
     }
     result
 }
@@ -300,7 +407,13 @@ unsafe fn draw_skill_comparison(panel: u32) -> u32 {
         let skills = read(base, 0x1896c20);
         let skill_table = read(skills, 316);
         let skill_names = read(base, 0x1896c28);
-        gu!(0x56ea08, panel, 21, 1, weapon.definition.name.as_ptr() as u32);
+        gu!(
+            0x56ea08,
+            panel,
+            21,
+            1,
+            weapon.definition.name.as_ptr() as u32
+        );
         stat_color(panel, 21, 1, 0);
         gu!(0x56ea08, panel, 21, 5, gu!(0x55bc4c, messages, 1, 72));
         icon::equipment(panel, 21, 3, weapon.definition);
@@ -348,7 +461,7 @@ unsafe fn draw_skill_comparison(panel: u32) -> u32 {
 #[forge::hook(offset = 0x5b90a8)]
 unsafe fn sale_label(panel: u32, name: u32, price: u32, color: u32) -> u32 {
     if let Some(owner) = panel_owner(panel)
-        && scope().is_some_and(|s| s.owner == owner)
+        && scope().is_some_and(|s| s.owner == owner && !s.sorted)
         && let Some((item, def)) = row(unsafe { read(owner, 824) }, |r| (r.instance, r.equipment))
     {
         return original!(

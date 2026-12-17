@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
 pub(crate) mod archive;
+pub(crate) mod arts;
 mod attack;
 mod camera;
 mod commands;
@@ -35,10 +36,10 @@ use mhgu_sdk::{
 };
 pub(crate) use world_contact::expand as expand_world_contact;
 
-pub(super) struct Entry {
+pub(crate) struct Entry {
     manual: mhgu_sdk::sync::Shared<Option<&'static [manual::Page]>>,
-    pub(super) style: &'static Style,
-    pub(super) kind: Option<mhgu_sdk::weapon::Weapon>,
+    pub(crate) style: &'static Style,
+    pub(crate) kind: Option<mhgu_sdk::weapon::Weapon>,
     pub(super) weapon_name: Option<&'static CStr>,
     pub(super) name: CString,
     pub(super) details: CString,
@@ -186,7 +187,7 @@ pub(super) fn registered_entries() -> impl Iterator<Item = &'static Entry> {
     unsafe { entries_from(HEAD.load(Ordering::Acquire)) }
 }
 
-pub(super) fn registered_entry(id: u32) -> Option<&'static Entry> {
+pub(crate) fn registered_entry(id: u32) -> Option<&'static Entry> {
     registered_entries().find(|entry| entry.style.id == id)
 }
 
@@ -243,16 +244,14 @@ pub(super) fn entries(weapon: u32) -> impl Iterator<Item = &'static Entry> {
     registered_entries().filter(move |entry| entry.style.weapon == weapon)
 }
 
-pub(super) fn choose_style(weapon: u32, entry: Option<&Entry>) {
+pub(crate) fn choose_style(weapon: u32, entry: Option<&Entry>) {
     let id = entry
         .filter(|entry| entry.kind.is_none())
         .and_then(|entry| crate::save::custom_id(entry.style.id));
-    let changed = CHARACTER.with(|prefs| {
-        prefs
-            .weapons
-            .get_mut(weapon as usize)
-            .is_some_and(|current| core::mem::replace(current, id) != id)
-    });
+    if weapon as usize >= crate::save::WEAPONS {
+        return;
+    }
+    let changed = CHARACTER.with(|prefs| prefs.select_style(weapon as u16, id));
     if changed {
         profile::selection_changed();
     }
@@ -265,8 +264,11 @@ pub(super) unsafe fn active_equipment(equipment: u32) -> Option<&'static Entry> 
     active(unsafe { profile::equipment_weapon(equipment) })
 }
 
-pub(super) fn active(weapon: u32) -> Option<&'static Entry> {
-    let id = CHARACTER.with(|prefs| prefs.weapons.get(weapon as usize).copied().flatten())?;
+pub(crate) fn active(weapon: u32) -> Option<&'static Entry> {
+    if weapon as usize >= crate::save::WEAPONS {
+        return None;
+    }
+    let id = CHARACTER.with(|prefs| prefs.weapon_styles.get(&(weapon as u16))?.selected)?;
     entries(weapon).find(|entry| entry.kind.is_none() && entry.style.id == u32::from(id))
 }
 

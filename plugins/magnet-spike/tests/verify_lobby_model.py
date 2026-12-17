@@ -1,6 +1,5 @@
 """Replay GU hunter positions and part updates on return to the lobby."""
 
-import json
 import struct
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
@@ -103,13 +102,7 @@ class Lobby:
         g.stub(address, callback)
 
     def select(self, equipment):
-        saved = json.loads(character_save({}))
-        saved["data"]["inventory"] = {
-            "instances": {} if equipment is None else {"1": {"equipment": equipment, "upgrade": 0}},
-            "equipped": None if equipment is None else 1,
-            "sets": {},
-        }
-        self.g.files[SAVE] = json.dumps(saved).encode()
+        self.g.files[SAVE] = character_save({}, equipment=equipment)
         select_character(self.g, 0)
 
     def load(self, manager, kind, name, flags):

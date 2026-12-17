@@ -18,7 +18,6 @@ PLUGINS = REPO / "plugins"
 RELEASE_DIR = REPO / "dist/mods"
 SDK = "mhgu-sdk"
 SDK_FOLDER = "0-mhgu-sdk"
-SDK_CONFIG = Path("config/mhgu-sdk.json")
 WEAPONS_FOLDER = "1-frontier-weapons"
 MONSTERS_FOLDER = "2-frontier-monsters"
 MAPS_FOLDER = "3-frontier-maps"
@@ -70,8 +69,6 @@ def read_overlay(name):
         raise ValueError(f"Build {name} before assembling the release")
     resources = {}
     for file in sorted(root.rglob("*")):
-        if name == SDK and file == root / SDK_CONFIG:
-            continue
         if file.is_file() and file.suffix != ".nro" and file.name != ".DS_Store":
             if file.suffix not in KINDS:
                 raise ValueError(f"Unknown resource type: {file}")
@@ -224,10 +221,6 @@ def package(
             target = release / folder / "romfs/nativeNX/plugins"
             target.mkdir(parents=True)
             shutil.copy2(plugin, target)
-            if name == SDK:
-                config = target.parent / SDK_CONFIG
-                config.parent.mkdir()
-                shutil.copy2(plugin.parents[1] / SDK_CONFIG, config)
         weapons_nx = release / WEAPONS_FOLDER / "romfs/nativeNX"
         (weapons_nx / "plugins").mkdir(parents=True)
         write_arc(weapons_nx / "arc/frontier/common.arc", common)

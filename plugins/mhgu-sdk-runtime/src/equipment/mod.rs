@@ -1,5 +1,20 @@
-//! Convention-directory equipment registration, native table extensions,
-//! localized GMD strings, and model/ARC resolution (`NWP1`, `ARM1`, `AML1`).
+//! Hunter equipment, inventory, My Sets and native table extensions.
+pub(crate) mod inventory;
+pub(crate) mod layout;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod grid;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod fallback;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod sets;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) fn install_inventory(base: u32) {
+    grid::install(base);
+    fallback::install(base);
+    sets::install(base);
+}
 
 #[cfg_attr(not(target_arch = "arm"), allow(dead_code))]
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
@@ -235,6 +250,10 @@ mod runtime {
                     || (item.resolved_index.is_none() && item.parsed.index == series)
             })
         })
+    }
+
+    pub(super) fn has_amulet_tier(index: u32) -> bool {
+        STORE.with(|s| s.amulet_tiers.iter().any(|item| item.parsed.index == index))
     }
 
     fn ensure_native_hooks_installed() {

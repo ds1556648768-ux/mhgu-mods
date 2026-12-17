@@ -1,21 +1,16 @@
 """Replay the GU character status renderer against quest-owned equipment."""
-import json
 
 from verify_climbing import PLUGINS, create_expanded_hunter
 import verify_style as style
 
 
 def verify(elf, plugin, order):
-    save = json.loads(style.character_save({}))
+    equipment = None
     nro = None
     if plugin:
         equipment = {"tonfa": 0x1101, "magnet-spike": 0x1001}[plugin]
-        save["data"]["inventory"] = {
-            "instances": {"1": {"equipment": equipment, "upgrade": 0}},
-            "equipped": 1, "sets": {},
-        }
         nro = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX/plugins" / (plugin.replace("-", "_") + ".nro")
-    g = style.boot(elf, json.dumps(save).encode(), order, content=nro)
+    g = style.boot(elf, style.character_save({}, equipment=equipment), order, content=nro)
     actor, _, _ = style.hunters(g)
     manager = g.get(0x1885B58)
     source = g.run(0x275A30, manager)

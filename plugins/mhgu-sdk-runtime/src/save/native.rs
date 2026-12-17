@@ -1,4 +1,6 @@
-use super::{CHARACTER, CharacterData, Save, VERSION, fs};
+use super::{CHARACTER, CharacterData, Header, Save, VERSION, fs};
+use crate::equipment::{grid, inventory::Bank};
+use alloc::vec::Vec;
 use alloc::{ffi::CString, format};
 use core::ffi::CStr;
 use forge::{fs::savedata, log::prelude::error};
@@ -35,7 +37,9 @@ fn path(slot: u8, suffix: &str) -> CString {
 // .bak or .tmp left by an interrupted replacement or older build.
 fn recover(slot: u8, main: &CStr, temp: &CStr, backup: &CStr) -> fs::Result<bool> {
     let main_exists = match fs::read(main, LIMIT)? {
-        Some(bytes) if Save::decode(&bytes, slot).is_some() => return Ok(true),
+        // Only a missing/truncated file may fall back to an old rotation.
+        // Never roll an unknown version or a different character back to V1.
+        Some(bytes) if serde_json::from_slice::<Header>(&bytes).is_ok() => return Ok(true),
         Some(_) => true,
         None => false,
     };
@@ -70,22 +74,41 @@ fn empty(slot: u8) -> Save {
     }
 }
 
-fn load(slot: u8) -> fs::Result<Save> {
+fn bank() -> Bank {
+    // The save manager is only accessed after GU has selected a character.
+    unsafe { Bank::new(grid::reserve::save() as *const u8) }
+}
+
+fn load(slot: u8) -> fs::Result<Session> {
     let _mount = Mount::open()?;
     let main = path(slot, ".json");
     let temp = path(slot, ".tmp");
     let backup = path(slot, ".bak");
     if recover(slot, &main, &temp, &backup)? {
         let bytes = fs::read(&main, LIMIT)?.ok_or_else(|| format!("missing {main:?}"))?;
-        let save = Save::decode(&bytes, slot).ok_or_else(|| format!("invalid {main:?}"))?;
+        let bank = bank();
+        let mut saved =
+            Save::decode_with(&bytes, slot, &bank).ok_or_else(|| format!("invalid {main:?}"))?;
+        // Persist a successful offline move on GU's next save, even if the
+        // player never opens the equipment box during this session.
+        let changed = saved.version == VERSION && bank.available() && saved.data.reconcile(&bank);
+        let removed_weapons = saved.data.obsolete_weapons.take().is_some();
+        let legacy = (saved.version == 1).then_some(bytes);
         let _ = fs::remove(&temp);
         let _ = fs::remove(&backup);
         let mount = CString::new(savedata::mount_point()).unwrap();
         let _ = fs::commit(&mount);
-        return Ok(save);
+        return Ok(Session {
+            saved,
+            legacy,
+            dirty: changed || removed_weapons,
+        });
     }
-
-    Ok(empty(slot))
+    Ok(Session {
+        saved: empty(slot),
+        legacy: None,
+        dirty: false,
+    })
 }
 
 // The title screen reads all three slots before it selects a character.
@@ -102,17 +125,16 @@ pub(crate) fn preview_weapon(slot: u8) -> Option<(super::OwnedWeapon, [u16; 3])>
         }
     }
     let bytes = bytes?;
-    let inventory = Save::decode(&bytes, slot)?.data.inventory;
-    let id = inventory.equipped?;
-    Some((
-        *inventory.instances.get(&id)?,
-        inventory.decorations.get(&id).copied().unwrap_or_default(),
-    ))
+    let equipment_box = Save::decode(&bytes, slot)?.data.equipment_box;
+    let weapon = *equipment_box.weapon(equipment_box.equipped?)?;
+    Some((weapon.into(), weapon.decorations))
 }
 
 struct Session {
     saved: Save,
-    retry: bool,
+    // Exact V1 bytes are retained until the first verified V2 write.
+    legacy: Option<Vec<u8>>,
+    dirty: bool,
 }
 
 static SESSION: Shared<Option<Session>> = Shared::new(None);
@@ -122,19 +144,37 @@ pub(crate) fn character_loaded() -> bool {
     SESSION.with(|session| session.is_some())
 }
 
-fn use_character(slot: u8, result: fs::Result<Save>, retry: bool) {
+fn use_character(slot: u8, result: fs::Result<Session>) {
     let save = result
         .inspect_err(|reason| {
             error!("mhgu-sdk: character data unavailable slot={slot}: {reason}");
         })
         .ok();
+    grid::close();
     PENDING.with(|pending| *pending = None);
-    CHARACTER.with(|current| *current = save.as_ref().map(|s| s.data.clone()).unwrap_or_default());
-    SESSION.with(|session| *session = save.map(|saved| Session { saved, retry }));
+    CHARACTER.with(|current| {
+        *current = save
+            .as_ref()
+            .map(|s| s.saved.data.clone())
+            .unwrap_or_default()
+    });
+    SESSION.with(|session| *session = save);
+    crate::equipment::fallback::load_character();
     crate::item::finish_character_load();
 }
 
-fn persist(file: &Save) -> fs::Result<()> {
+fn write_checked(path: &CStr, bytes: &[u8]) -> fs::Result<()> {
+    fs::write_in_place(path, bytes)?;
+    if fs::read(path, LIMIT)?.as_deref() != Some(bytes) {
+        return Err(format!("verify {path:?} expected={} bytes", bytes.len()));
+    }
+    Ok(())
+}
+
+fn persist(file: &Save, legacy: Option<&[u8]>) -> fs::Result<()> {
+    if !file.data.valid() {
+        return Err("invalid character data".into());
+    }
     let bytes = serde_json::to_vec(file).map_err(|e| format!("encode: {e}"))?;
     if bytes.len() > LIMIT {
         return Err(format!("encode bytes={} limit={LIMIT}", bytes.len()));
@@ -147,33 +187,60 @@ fn persist(file: &Save) -> fs::Result<()> {
     // Clean up any legacy .tmp/.bak files left by older builds before writing directly.
     let _ = fs::remove(&temp);
     let _ = fs::remove(&backup);
-    fs::write_in_place(&main, &bytes)?;
-    if fs::read(&main, LIMIT)?.as_deref() != Some(&bytes) {
-        return Err(format!("verify {main:?} expected={} bytes", bytes.len()));
+    if let Some(old) = legacy {
+        let path = path(file.slot, ".v1.bak");
+        if fs::read(&path, LIMIT)?.as_deref() != Some(old) {
+            write_checked(&path, old)?;
+        }
+        fs::commit(&mount)?;
     }
-    fs::commit(&mount)
+    let result = write_checked(&main, &bytes).and_then(|_| fs::commit(&mount));
+    if result.is_err()
+        && let Some(old) = legacy
+    {
+        // A redirected filesystem may have changed the main file even
+        // though GU reported a failed write or commit.
+        write_checked(&main, old)?;
+        fs::commit(&mount)?;
+    }
+    result
 }
 
 fn create(slot: u8) {
     let file = empty(slot);
-    let result = persist(&file);
+    let result = persist(&file, None);
     if let Err(reason) = &result {
         error!("mhgu-sdk: failed to save new character data slot={slot}: {reason}");
     }
-    use_character(slot, Ok(file), result.is_err());
+    use_character(
+        slot,
+        Ok(Session {
+            saved: file,
+            legacy: None,
+            dirty: result.is_err(),
+        }),
+    );
     // A new character has no retail box read to seed the expansion.
     crate::item::start_new_box();
 }
 
 fn begin(slot: u8) {
+    // Resolve the equipped weapon before borrowing the session or character.
+    let arts = crate::weapon::style::arts::capture();
     let file = SESSION.with(|session| {
         let previous = session.as_ref().filter(|s| s.saved.slot == slot)?;
         CHARACTER.with(|current| {
-            (previous.retry || current != &previous.saved.data).then(|| Save {
-                version: VERSION,
-                slot,
-                data: current.clone(),
-            })
+            if let Some(arts) = arts {
+                arts.on_save(current);
+            }
+            current.prepare(&bank());
+            (previous.legacy.is_some() || previous.dirty || current != &previous.saved.data).then(
+                || Save {
+                    version: VERSION,
+                    slot,
+                    data: current.clone(),
+                },
+            )
         })
     });
     PENDING.with(|pending| *pending = Some((slot, file)));
@@ -187,24 +254,27 @@ fn finish(success: bool) {
         return;
     }
     if let Some(file) = file {
-        match persist(&file) {
+        let legacy = SESSION.with(|s| s.as_mut().and_then(|s| s.legacy.take()));
+        match persist(&file, legacy.as_deref()) {
             Ok(()) => SESSION.with(|session| {
                 *session = Some(Session {
                     saved: file,
-                    retry: false,
+                    legacy: None,
+                    dirty: false,
                 })
             }),
             Err(reason) => {
                 SESSION.with(|session| {
                     if let Some(session) = session {
-                        session.retry = true;
+                        session.legacy = legacy;
+                        session.dirty = true;
                     }
                 });
                 error!("mhgu-sdk: failed to save character data slot={slot}: {reason}");
             }
         }
     } else if !character_loaded() {
-        use_character(slot, load(slot), false);
+        use_character(slot, load(slot));
     }
 }
 
@@ -237,7 +307,7 @@ unsafe fn update(manager: u32) -> u32 {
             (1 | 4 | 5, 14, 17) => {
                 let slot = read::<u32>(manager, 64);
                 if slot < 3 {
-                    use_character(slot as u8, load(slot as u8), false);
+                    use_character(slot as u8, load(slot as u8));
                 }
             }
             (2 | 6, 18 | 20, 21) | (3, 19, 21) | (8, 36, 37) | (10 | 11, 61, 62) => {

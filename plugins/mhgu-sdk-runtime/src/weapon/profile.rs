@@ -53,11 +53,11 @@ unsafe fn read<T: Copy>(address: u32) -> T {
     unsafe { (address as *const T).read_unaligned() }
 }
 
-pub(super) unsafe fn equipment_weapon(equipment: u32) -> u32 {
+pub(crate) unsafe fn equipment_weapon(equipment: u32) -> u32 {
     u32::from(unsafe { read::<u8>(equipment + 1236) })
 }
 
-pub(super) fn selection_changed() {
+pub(crate) fn selection_changed() {
     unsafe {
         let base = forge::mem::text_addr();
         let network: u32 = read(base + NETWORK);

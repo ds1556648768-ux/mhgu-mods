@@ -199,7 +199,8 @@ def main():
     # 1. Zero-registration passthrough: no lazy item hooks installed yet.
     assert 0x19222C not in g.hooks
     assert 0x19443C not in g.hooks
-    assert {0x19A55C, 0x19E180, 0x19E0AC, 0x199AE4, 0x6FA514, 0x72FA38}.isdisjoint(g.hooks)
+    assert {0x19A55C, 0x199AE4} <= g.hooks.keys()
+    assert {0x19E180, 0x19E0AC, 0x6FA514, 0x72FA38}.isdisjoint(g.hooks)
     assert 0xB84114 not in g.hooks
     assert g.run(fn_is_native, 1) == 1
     assert g.run(fn_is_native, 2990) == 1

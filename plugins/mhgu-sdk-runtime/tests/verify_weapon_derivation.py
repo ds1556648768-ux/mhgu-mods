@@ -144,13 +144,13 @@ def register_derivation_weapons(g):
 
 def verify():
     save = json.loads(character_save({}))
-    save["data"]["inventory"] = {
+    save["data"]["equipment_box"] = {
         "instances": {
             "1": {"equipment": 0x1210, "upgrade": 0},
             "2": {"equipment": 0x1212, "upgrade": 0},
         },
         "equipped": 1,
-        "sets": {},
+        "next_id": 3,
     }
     g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(save).encode(), order=("registry",))
     g.romfs["app:/nativeNX/table/equipment/custom_pack/reverse_child.json"] = json.dumps(
@@ -278,17 +278,27 @@ def verify():
         assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1210, target_upg)
         assert (1, 118) in smith.sounds
 
+    def leave_upgrades():
+        # A character load discards every grid pointer from the prior session.
+        for _ in range(6):
+            if g.cpu.mem_read(smith.owner + 4, 1) == b"\x01":
+                return
+            smith.press(B)
+        raise AssertionError("smithy failed to return to the category list")
+
+    leave_upgrades()
     # Install 2-slot jewel (2638) into Instance 1 (Lv.3 has 3 slots, Furious Edge Lv.1 has 1 slot -> overflow!).
     save_character(g)
     saved = json.loads(g.files[SAVE])
-    saved["data"]["inventory"]["decorations"] = {"1": [2638, 0, 0]}
+    saved["data"]["equipment_box"]["instances"]["1"]["decorations"] = [2638]
     g.files[SAVE] = json.dumps(saved).encode()
     select_character(g, 0)
 
     # Check item_box-full guard when item_box cannot receive overflowed jewel.
     full_box = bytes(struct.pack("<HH", 1, 1) * 1000)
     g.cpu.mem_write(item_box + 26, full_box)
-    smith.press(B)
+    g.run(0x557D90, smith.cursor, 3)
+    smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
     smith.press(A)
     assert g.half(smith.owner + 10452 + 48) == 2  # Blocked::Space!
@@ -344,15 +354,14 @@ def verify():
     smith.press()
     assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1211, 1)
 
+    leave_upgrades()
     save_character(g)
     select_character(g, 0)
     assert g.run(instance_fn, 1, out) and struct.unpack("<HH", g.cpu.mem_read(out + 4, 4)) == (0x1211, 1)
-    reloaded = json.loads(g.files[SAVE])["data"]["inventory"]
+    reloaded = json.loads(g.files[SAVE])["data"]["equipment_box"]["instances"]["1"]
     assert not reloaded.get("decorations")
 
     # Scenario C: Max-level weapon 0x1212 (no level-up recipe, only unlocked derivation -> 0x1211) + unequipped -> equip prompt.
-    while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
-        smith.press(B)
     g.run(0x557D90, smith.cursor, 3)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))

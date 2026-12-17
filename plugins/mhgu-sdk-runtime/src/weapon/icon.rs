@@ -14,7 +14,7 @@ const SIZE: u32 = 64;
 static ICONS: Shared<BTreeMap<u8, &'static CStr>> = Shared::new(BTreeMap::new());
 static DESCRIPTORS: Shared<BTreeMap<&'static CStr, u32>> = Shared::new(BTreeMap::new());
 
-pub(super) unsafe fn equipment(
+pub(crate) unsafe fn equipment(
     panel: u32,
     group: u32,
     part: u32,
@@ -26,7 +26,7 @@ pub(super) unsafe fn equipment(
     }
 }
 
-pub(super) unsafe fn equipment_color(entry: RegisteredEquipment) -> u32 {
+pub(crate) unsafe fn equipment_color(entry: RegisteredEquipment) -> u32 {
     unsafe { gu!(0x560ef0, 0, u32::from(entry.equipment.rarity) - 1, 1) }
 }
 

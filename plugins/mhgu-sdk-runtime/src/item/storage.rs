@@ -1,5 +1,5 @@
 //! Preserve full item IDs alongside GU's 12-bit box and pouch streams.
-use super::runtime::{mark_acquired, registered};
+use super::runtime::{mark_acquired, registered, visible_in_box};
 use crate::save::{CHARACTER, CharacterData, SavedCustomItem};
 use alloc::vec::Vec;
 use core::{
@@ -19,6 +19,13 @@ enum Store {
 }
 
 impl Store {
+    fn visible(self, id: u16) -> bool {
+        match self {
+            Self::Box => visible_in_box(id),
+            Self::Pouch => registered(id),
+        }
+    }
+
     fn len(self) -> usize {
         match self {
             Self::Box => 2300,
@@ -58,7 +65,7 @@ impl Store {
         CHARACTER.with(|data| {
             let saved = self.records(data);
             saved.retain(|e| {
-                !registered(e.item_id)
+                !self.visible(e.item_id)
                     && !stripped
                         .binary_search_by_key(&e.slot, |s| s.slot)
                         .is_ok_and(|i| stripped[i].item_id == e.item_id)
@@ -90,7 +97,11 @@ impl Store {
         }
         let slots = unsafe { slice::from_raw_parts_mut((owner + 26) as *mut [u16; 2], self.len()) };
         CHARACTER.with(|data| {
-            for item in self.records(data).iter().filter(|e| registered(e.item_id)) {
+            for item in self
+                .records(data)
+                .iter()
+                .filter(|e| self.visible(e.item_id))
+            {
                 let index = usize::from(item.slot);
                 let target = match slots.get(index) {
                     Some([0, _]) => index,
@@ -105,7 +116,9 @@ impl Store {
                     },
                 };
                 slots[target] = [item.item_id, item.count];
-                mark_acquired(item.item_id);
+                if registered(item.item_id) {
+                    mark_acquired(item.item_id);
+                }
             }
         });
     }
@@ -135,6 +148,7 @@ pub(crate) fn during_character_load(f: impl FnOnce() -> u32) -> u32 {
 }
 
 pub(crate) fn finish_character_load() {
+    super::runtime::prepare_box();
     for store in [Store::Box, Store::Pouch] {
         let owner = store.pending().swap(0, Relaxed);
         if owner != 0 {
