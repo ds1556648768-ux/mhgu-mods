@@ -244,6 +244,11 @@ pub extern "C" fn contact_stop(base: f32, ratio: f32) -> Response {
     Response { mode, frames }
 }
 
+// 81F9F864 plays common01 at the contact when family 16:6 initializes.
+pub fn guard_impact(hunter: Hunter<'_>, point: [f32; 3]) -> bool {
+    BANKS[1].try_play_hunter_at(hunter, 99, point)
+}
+
 // 81F76944 coalesces type-7 requests with the same cue before playback.
 static PIERCE: mhgu_sdk::sync::Shared<[Option<[f32; 3]>; 2]> =
     mhgu_sdk::sync::Shared::new([None; 2]);

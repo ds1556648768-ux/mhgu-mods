@@ -23,7 +23,7 @@ use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, part_motion, remote, rules},
+    style::{RegisterError, Style, guard, part_motion, remote, rules},
 };
 
 const TYPE: WeaponId = WeaponId::new(17).unwrap();
@@ -69,6 +69,11 @@ static RULES: rules::Rules = rules::Rules {
     guard_half_angle: 20025, // mhfdat +0x65c, row 11: 110 degrees.
     skill_applicable: Some(skill_applicable),
     ..mhfz_sdk::weapon::RULES
+};
+
+static STANCE: guard::Stance = guard::Stance {
+    half_angle: RULES.guard_half_angle,
+    feedback: Some(fx::guard_impact),
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -123,7 +128,7 @@ fn register() -> Result<(), RegisterError> {
         || !mhgu_sdk::combat::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
         || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
-        || !mhgu_sdk::weapon::style::guard::bind_stance(STYLE.id, RULES.guard_half_angle)
+        || !guard::bind_stance(STYLE.id, &STANCE)
         || !remote::bind_position_state(STYLE.id, &battle::POSITION)
     {
         return Err(RegisterError::Invalid);

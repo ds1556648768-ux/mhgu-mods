@@ -78,7 +78,9 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 独立风格可在注册后调用 `guard::own_private_guard_entry(style_id)`。本地猎人执行该风格登记的私有动作时，SDK 从 GU 命令表移除普通防御行，同时拦截控制器以外的防御切招。控制器仍可依招式派生回盾。防御受击槽按原有格挡结算授权。
 
-独立武器通过 `guard::bind_stance(style, half_angle)` 启用 GU 公共举防，并登记防御半角。仅在举防标志已开启、耐力达到原生要求且该次攻击可防时接受格挡。硬直和消耗沿用 GU。设置零半角会关闭扩展武器的公共举防。
+独立武器通过 [`guard::bind_stance(style, &STANCE)`](../src/weapon/style/guard.rs) 登记常驻的 `guard::Stance`。其 `half_angle` 使用 GU 角度单位。仅在举防标志已开启、耐力达到原生要求且该次攻击可防时接受普通格挡。硬直和消耗沿用 GU。半角为零会停用该配置。
+
+`Stance::feedback` 可选。GU 派发普通格挡或防御点的特效时，回调接收猎人、接触点世界坐标和指向来袭方的水平角。返回的 `guard::Feedback` 用 `effect` 和 `sound` 分别声明已替换的部分。未设置回调或字段为 `false` 时，对应部分保留 GU 原生表现。攻击可能禁止显示特效，请用 `GuardResult::on_block` 处理原地格挡的结算。
 
 风格自行播放格挡成功动作时，使用 `guard::take_for_followup` 取已确认的格挡。需要 GU 原生后退来衔接的风格使用 `guard::take`。
 

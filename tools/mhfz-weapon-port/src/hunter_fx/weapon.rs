@@ -186,6 +186,64 @@ pub(super) fn sword_flash(fx: &mut Compiler, kind: u8) -> Result<()> {
     Ok(())
 }
 
+// 816F00C2 / 816F00D4: a guarded hunter contact starts families 2:0 and 16:6.
+pub(super) fn guard_impact(fx: &mut Compiler) -> Result<()> {
+    let first = fx.layer_count();
+    // 81F86288 counts -4, -2, 0, 2..30. From 16 onward the origin
+    // drops four units each tick. 81F867C0 draws each mesh twice, turning
+    // the second copy by pi around local Z after orienting toward the hit.
+    for mesh in 1..=15u16 {
+        for roll in [0., core::f32::consts::PI] {
+            let mut spray = Layer::legacy(mesh, 1);
+            spray.delay = mesh + 1;
+            spray.position[1] = -4. * f32::from(mesh.saturating_sub(7));
+            spray.rotation[0].1[2] = roll;
+            fx.add_layer(spray)?;
+        }
+    }
+    fx.route(first);
+
+    // 827B9932[6] / 81F9FA5A: two ticks of independently selected
+    // flashes over a five-tick glow. Both stay at the world contact.
+    let first = fx.layer_count();
+    let mut glow = Layer::legacy(21, 5);
+    glow.facing = Facing::Camera;
+    glow.draw_flags = CAMERA_DEPTH_ALONG_VIEW;
+    glow.camera_depth = vec![(0, [0., 0., 20.])];
+    glow.scale = vec![
+        (0, [1.; 3]),
+        (1, [1.; 3]),
+        (2, [3., 3., 1.]),
+        (5, [4., 4., 1.]),
+    ];
+    // Vita truncates the fading alpha; GU's linear colour curve rounds tick 4 up.
+    glow.color = vec![
+        (0, [255; 4]),
+        (2, [255; 4]),
+        (3, [255, 255, 255, 187]),
+        (4, [255, 255, 255, 118]),
+        (5, [255, 255, 255, 51]),
+    ];
+    fx.add_layer(glow)?;
+    fx.route(first);
+    for delay in 0..2 {
+        for mesh in 32..=34 {
+            let first = fx.layer_count();
+            let mut flash = Layer::legacy(mesh, 1);
+            flash.delay = delay;
+            flash.facing = Facing::Camera;
+            flash.draw_flags = CAMERA_DEPTH_ALONG_VIEW;
+            flash.camera_depth = vec![(0, [0., 0., 15.])];
+            flash.rotation_range[2] = core::f32::consts::PI;
+            let size = f32::from(delay + 1);
+            flash.scale = vec![(0, [size, size, 1.])];
+            fx.add_layer(flash)?;
+            fx.route(first);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn parry_impact(fx: &mut Compiler) -> Result<()> {
     // 81F86288 starts at -4, advances two units/tick, and draws meshes
     // 1..15 once each after crossing zero (81F867C0, subtype 13).

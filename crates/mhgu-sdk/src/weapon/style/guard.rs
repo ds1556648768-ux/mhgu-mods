@@ -147,26 +147,47 @@ pub use impact::{Impact, impact_position, publish_impact};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod stance {
     use crate::service;
-    const SERVICE: service::Endpoint<Stance> =
-        service::Endpoint::new(c"mhgu::GuardStanceV1", *b"GST1");
-    #[doc(hidden)]
-    #[repr(C)]
-    pub struct Stance(pub extern "C" fn(u32, u16) -> bool);
+    const SERVICE: service::Endpoint<StanceService> =
+        service::Endpoint::new(c"mhgu::GuardStanceV2", *b"GST2");
 
-    /// Enable an extension weapon's ordinary guard using a cone in GU angle units.
-    /// Zero disables the stance. Recoil and costs remain native.
-    pub fn bind_stance(style: u32, half_angle: u16) -> bool {
-        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, half_angle))
+    /// Which parts of the native guard feedback the callback supplied.
+    /// Each false field leaves that part of GU's presentation intact.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct Feedback {
+        pub effect: bool,
+        pub sound: bool,
+    }
+
+    /// Called at GU's guard effect dispatch with the defender, world contact
+    /// point and yaw toward the incoming attack.
+    pub type GuardFeedback = unsafe extern "C" fn(u32, &[f32; 3], u16) -> Feedback;
+
+    #[repr(C)]
+    pub struct Stance {
+        /// Ordinary guard cone in GU angle units. Zero disables the stance.
+        pub half_angle: u16,
+        /// Optional presentation for both ordinary and in-place blocks.
+        pub feedback: Option<GuardFeedback>,
+    }
+
+    #[doc(hidden)]
+    #[repr(transparent)]
+    pub struct StanceService(pub extern "C" fn(u32, &'static Stance) -> bool);
+
+    /// Configure an extension weapon's guard. Ordinary recoil and costs remain native.
+    pub fn bind_stance(style: u32, stance: &'static Stance) -> bool {
+        unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, stance))
     }
     /// # Safety
     /// Publish on the game thread during registry initialization.
     #[doc(hidden)]
-    pub unsafe fn publish_stance(api: &'static Stance) -> bool {
+    pub unsafe fn publish_stance(api: &'static StanceService) -> bool {
         unsafe { SERVICE.publish(api) }
     }
 }
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-pub use stance::{Stance, bind_stance, publish_stance};
+pub use stance::{Feedback, GuardFeedback, Stance, StanceService, bind_stance, publish_stance};
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod private_entry {

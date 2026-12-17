@@ -49,6 +49,8 @@ pub(super) fn timeline(dat: &Path, weapon: usize) -> Result<(Vec<u8>, [BTreeSet<
     if weapon == 11 {
         cues[0].extend([15, 16]); // 816F96BA touch and 816B278E detonation.
         cues[0].extend(19..=27);
+        // 81F9F864, family 16:6. Model request 30 is a release, not a wave.
+        cues[1].insert(99);
     } else if weapon == 4 {
         cues[0].insert(22);
     } else if weapon == 12 {

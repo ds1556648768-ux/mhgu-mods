@@ -263,6 +263,7 @@ fn convert_assets(
                 .flatten()
                 .copied()
                 .collect();
+            playback.with_native_delay(weapon::guard_impact)?;
             // 817BFDC8 / 817BFDE8 emit this ground burst outside the clip timeline.
             playback.delayed_bank(&load_bank(4010)?, 4010, &[39])?;
             weapon::sharpen(&mut playback)?;

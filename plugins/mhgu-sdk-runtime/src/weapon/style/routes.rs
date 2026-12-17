@@ -141,7 +141,7 @@ pub(super) fn allows_filtered_shared_action(
         || (entry.style.weapon == 1 && group == 1 && matches!(slot, 195 | 261))
         || (group == 32
             && (entry.kind.is_none()
-                || entry.stance_angle.load(Relaxed) != 0
+                || entry.stance().is_some()
                 || (matches!(slot, 3..=5 | 8) && super::guard::pending(actor))))
 }
 

@@ -28,7 +28,9 @@ use mhgu_sdk::{
     combat::melee,
     hunter,
     weapon::style::{
-        ActionRequest, PASS, Style, action, input, part_motion, preload,
+        ActionRequest, PASS, Style, action,
+        guard::Stance,
+        input, part_motion, preload,
         registry::{self, ServiceV4},
         remote::Sheathe,
         rules,
@@ -47,7 +49,7 @@ pub(crate) struct Entry {
     multiplayer: multiplayer::Bindings,
     native_command_filter: AtomicPtr<()>,
     private_guard_entry: AtomicBool,
-    stance_angle: AtomicU32,
+    stance: AtomicPtr<Stance>,
     in_place_guard: AtomicPtr<()>,
     sharpness_policy: AtomicPtr<()>,
     physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
@@ -142,7 +144,7 @@ pub(super) unsafe fn register_entry(
             multiplayer: multiplayer::Bindings::new(),
             native_command_filter: AtomicPtr::new(ptr::null_mut()),
             private_guard_entry: AtomicBool::new(false),
-            stance_angle: AtomicU32::new(0),
+            stance: AtomicPtr::new(ptr::null_mut()),
             in_place_guard: AtomicPtr::new(ptr::null_mut()),
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
             physical: AtomicPtr::new(ptr::null_mut()),
@@ -336,6 +338,10 @@ impl Entry {
     fn rules(&self) -> Option<&'static rules::Rules> {
         // Only process-lifetime descriptors are bound during style init.
         unsafe { self.rules.load(Ordering::Acquire).as_ref() }
+    }
+
+    fn stance(&self) -> Option<&'static Stance> {
+        unsafe { self.stance.load(Ordering::Acquire).as_ref() }
     }
 }
 

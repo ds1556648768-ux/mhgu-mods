@@ -30,4 +30,5 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 
 - [磁斩锤的动作、贴图和音库](../../plugins/magnet-spike/docs/implementation.md#模型音库与粒子产物)
 - [穿龙棍的循环与握把](../../plugins/tonfa/docs/implementation.md#动画转换)
+- [穿龙棍的格挡粒子与音库](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)
 - [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)

@@ -90,6 +90,8 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 [`hunter::contact`](../src/hunter.rs)（或 `Hunter::play_contact_sound`）在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 
+使用私有音库替换[格挡声](combat.md#防御与受制)等原生音效时，[`Bank::try_play_hunter_at`](../src/sound.rs) 在音频引擎、音库或请求不可用时返回 `false`。返回 `true` 表示已将带世界坐标的请求交给 GU，实际播出仍受区域和混音队列限制。
+
 ## 联机与装备
 
 [remote](../src/weapon/style/remote.rs) 提供 GU 名册查询和远端状态存储。风格注册成功后，用 `bind_playback` 一次提交常驻的 `Playback` 描述符，包含动作回放 `tick`、可选的逐帧观察 `observe` 和动作包状态 `action_state`。注册器校验当前武器的动作包是否有可用位，校验通过后才登记整份描述符。
