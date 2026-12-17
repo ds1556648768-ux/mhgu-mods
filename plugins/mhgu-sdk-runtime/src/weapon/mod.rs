@@ -16,6 +16,9 @@ pub(crate) mod trade;
 
 pub(super) use crate::gu::{gu, read, set};
 
+// GU 16320E0 (equipment kind minus 7). The notebook and 142268 use the same order.
+pub(crate) const NATIVE_MENU_ORDER: [u32; 14] = [0, 7, 1, 11, 2, 12, 3, 9, 8, 14, 13, 6, 4, 10];
+
 // GU's resident information dialog (slot 8, mode 0, text group 7).
 static INFO_PANEL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 use core::sync::atomic::Ordering::Relaxed;

@@ -33,6 +33,15 @@ pub(super) enum BaseVariant {
     Bowgun,
 }
 
+impl BaseVariant {
+    fn sort_offset(self) -> usize {
+        match self {
+            Self::Bowgun => 22,
+            Self::Standard | Self::ExtraByte => 24,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LevelVariant {
     /// 20B melee (`w00, w01, w02, w03, w07, w13`).
@@ -266,6 +275,42 @@ pub(super) fn weapon_table(kind: WeaponKind) -> Option<&'static WeaponTableDesc>
     WEAPON_TABLES.iter().find(|t| t.kind == kind.gu_id())
 }
 
+// GU 142268 asks the base row's virtual method at +52 for its sort ID.
+// Read the same fields for both resident and archived records, without
+// constructing temporary equipment or requiring live armor wrappers.
+pub(super) fn sort_id(kind: u8, id: u16) -> u16 {
+    let (slot, stride, offset) = match kind {
+        1..=5 => (15, ARMOR_SERIES_FNS.stride, 8),
+        7..=21 => {
+            let Some(d) = weapon_table(WeaponKind::from_gu(kind - 7).unwrap()) else {
+                return id;
+            };
+            (
+                20 + d.s_equip_slot,
+                d.base_fns.stride,
+                d.base_variant.sort_offset(),
+            )
+        }
+        // Charm CDD48 -> CE338 returns the tier index itself.
+        _ => return id,
+    };
+    unsafe {
+        let manager = read_u32(forge::mem::text_addr() + 0x1856b18);
+        if manager == 0 {
+            return id;
+        }
+        let table = read_u32(manager + 4 * slot as u32);
+        if table == 0 || u32::from(id) >= read_u32(table + 100) {
+            return id;
+        }
+        let rows = read_u32(table + 108);
+        if rows == 0 {
+            return id;
+        }
+        read_at(rows + u32::from(id) * stride as u32, offset)
+    }
+}
+
 // Tracks `(table_obj, current_data_ptr)` so repeated calls never double-extend
 // the same table buffer while freshly loaded table objects still extend once.
 static EXTENDED_BUFFERS: Shared<BTreeMap<(u32, u32), core::ops::Range<usize>>> =
@@ -367,12 +412,12 @@ pub(super) unsafe fn write_weapon_base(
         write_at::<u8>(row_ptr, 15, entry.rarity);
         write_at::<u32>(row_ptr, 16, entry.price);
         write_at::<u8>(row_ptr, 20, entry.price_change_lv);
+        write_at::<u16>(row_ptr, variant.sort_offset(), entry.sort_id);
 
         match variant {
             BaseVariant::Standard => {
                 write_at::<u8>(row_ptr, 21, entry.element);
                 write_at::<u8>(row_ptr, 22, entry.color_index);
-                write_at::<u16>(row_ptr, 24, entry.sort_id);
                 write_at::<u8>(row_ptr, 26, entry.named);
                 write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
@@ -382,7 +427,6 @@ pub(super) unsafe fn write_weapon_base(
                 write_at::<u8>(row_ptr, 21, entry.element);
                 write_at::<u8>(row_ptr, 22, entry.element2_or_extra);
                 write_at::<u8>(row_ptr, 23, entry.color_index);
-                write_at::<u16>(row_ptr, 24, entry.sort_id);
                 write_at::<u8>(row_ptr, 26, entry.named);
                 write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
@@ -390,7 +434,6 @@ pub(super) unsafe fn write_weapon_base(
             }
             BaseVariant::Bowgun => {
                 write_at::<u8>(row_ptr, 21, entry.color_index);
-                write_at::<u16>(row_ptr, 22, entry.sort_id);
                 write_at::<u8>(row_ptr, 24, entry.named);
                 write_at::<u8>(row_ptr, 25, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 26, entry.derive_lv);

@@ -211,6 +211,63 @@ def verify(image):
     print("Verified full native bank, nonmutating probes, acquisition, protected indices, overflow, moves and reload")
 
 
+def verify_sort(image):
+    g = EquipmentGame(image)
+    p = g.box
+    manager = g.alloc(600)
+    g.put(0x1856B18, manager)
+
+    def table(slot, stride):
+        obj, rows = g.alloc(128), g.alloc(4 * stride)
+        g.put(manager + slot * 4, obj)
+        g.put(obj + 100, 4)
+        g.put(obj + 108, rows)
+        return rows
+
+    # Each GU class has its own virtual sort-ID getter. Give the two
+    # catalogue rows opposite sort IDs to their indices.
+    weapons = (0xF5630, 0xF8158, 0xFACAC, 0xFD7D4, 0x1002F0, 0x107F00, 0x10FB84,
+               0x1126A8, 0x115368, 0x118064, 0x11BAA8, 0x11E7B4, 0x1213E0, 0x123FF4)
+    for slot, ctor in enumerate(weapons, 20):
+        rows = table(slot, 40)
+        for ident in (1, 2):
+            row = rows + 40 * ident
+            g.run(ctor, row)
+            g.put(row + 4, ident)
+            g.put(row + (22 if slot in (24, 25) else 24), 3 - ident)
+    armor = table(15, 140)
+    for part, ctor in enumerate((0xCF8B4, 0xCFB60, 0xCFD4C, 0xCFF38, 0xD0124), 1):
+        wrappers = g.alloc(32)
+        g.put(manager + (7 + part) * 4, wrappers)
+        for ident in (1, 2):
+            g.put(armor + 140 * ident + 8, 3 - ident)
+            g.run(ctor, wrappers + 8 * ident)
+            g.put(wrappers + 8 * ident + 4, armor + 140 * ident)
+    charms = table(62, 16)
+    for ident in (1, 2):
+        g.run(0xCDF04, charms + 16 * ident)
+        g.put(charms + 16 * ident + 4, ident)
+
+    cases = [(kind, ident, 0) for kind in range(1, 22) if kind != 12 for ident in (1, 2)]
+    cases.extend([(7, 2, 3), (7, 2, 3), (1, 2, 4)])
+    for i, (kind, ident, level) in enumerate(cases):
+        g.put(p + 32 + 44 * i, kind | level << 5 | ident << 16)
+    g.put(p + 36 + 44 * 40, 5)  # Fusion is not the upgrade level.
+    stock = bytes(g.cpu.mem_read(p + 28, 44 * len(cases)))
+    g.run(0x142268, p)
+    expected = [g.get(p + 0x35B80 + i * 8) for i in range(len(cases))]
+    assert expected[:4] == [40, 41, 13, 12], expected
+    g.in_grid(0x14935C, 0)
+    assert g.in_grid(0x143894, 0, 0) == p + 28
+    g.in_grid(0x1424EC, 0)
+    for _ in range(2):
+        actual = [(g.in_grid(0x143894, 0, i) - p - 28) // 44 for i in range(len(cases))]
+        assert actual == expected, (actual, expected)
+        assert stock == g.cpu.mem_read(p + 28, len(stock))
+        g.save()
+        g.select(0)
+    print("Verified GU equipment order, sort IDs, upgrades, tie breaks and saved display positions")
+
 
 def verify_missing_weapons(image):
     # Use the test registry client, without loading any content NRO.
@@ -220,6 +277,7 @@ def verify_missing_weapons(image):
     g = EquipmentGame(image)
     for i in range(123):
         g.put(g.box + 32 + 44 * i, (7 if i < 120 else 8) | ((i + 1) << 16))
+    g.put(g.box + 32 + 44 * 123, 1 | 5 << 16)
     weapons = {
         "1": {"equipment": 0x1001, "upgrade": 3},
         "2": {"equipment": 0x1101},
@@ -234,7 +292,7 @@ def verify_missing_weapons(image):
     }}).encode()
     g.select(0)
     assert g.in_grid(0x1418E0, 0) == 10000
-    assert g.run(0x142A38, g.box, 0) == 10000 - 123 - 4
+    assert g.run(0x142A38, g.box, 0) == 10000 - 124 - 4
     assert g.in_grid(0x144190, 0, 9999) == 1
     assert not g.in_grid(0x144C04, 9999)
     assert not g.in_grid(0x144DAC, 9999)
@@ -251,11 +309,12 @@ def verify_missing_weapons(image):
     g.select(0)
     sort()
     for _ in range(2):
-        assert [g.get(cell(i) + 28) for i in (120, 121)] == [0x1001, 0x1101]
-        assert [cell(i) for i in range(122, 125)] == [g.box + 28 + 44 * i for i in range(120, 123)]
-        assert cell(125) == cell(126) != 0 and not cell(127)
+        assert [cell(i) for i in range(120, 123)] == [g.box + 28 + 44 * i for i in range(120, 123)]
+        assert [g.get(cell(i) + 28) for i in (123, 124)] == [0x1001, 0x1101]
+        assert cell(125) == g.box + 28 + 44 * 123
+        assert cell(126) == cell(127) != 0 and not cell(128)
         assert g.in_grid(0x1418E0, 0) == 1000
-        assert g.in_grid(0x14426C, 0, 125) == 0
+        assert g.in_grid(0x14426C, 0, 127) == 0
         assert g.in_grid(0x14426C, 0, 126) == 1
         assert g.in_grid(0x148340, 0, 126) == 2
         assert not g.in_grid(0x143390, 0, 126)
@@ -266,20 +325,20 @@ def verify_missing_weapons(image):
         g.select(0)
 
     # A stale confirmation cannot delete a definition registered mid-menu.
-    assert cell(125)
+    assert cell(127)
     register_weapon(g, ident=18, style=45, max_slots=3)
-    assert not g.in_grid(0x143390, 0, 125)
+    assert not g.in_grid(0x143390, 0, 127)
     assert "4" in g.save()["instances"]
     g.select(0)
-    assert cell(122) == g.box + 28 + 44 * 120
+    assert cell(125) == g.box + 28 + 44 * 123
     restored = cell(126)
     assert (g.get(restored + 28), g.get(restored + 32), g.half(restored + 10)) == (0x1201, 3, 2638)
-    assert g.get(cell(125) + 28) == 0x1201
+    assert g.get(cell(127) + 28) == 0x1201
     sort()
     g.save()
     g.select(0)
-    assert [g.get(cell(i) + 28) for i in range(120, 124)] == [0x1001, 0x1101, 0x1201, 0x1201]
-    assert g.half(cell(123) + 10) == 2638 and cell(124) == g.box + 28 + 44 * 120
+    assert [g.get(cell(i) + 28) for i in range(123, 127)] == [0x1001, 0x1101, 0x1201, 0x1201]
+    assert g.half(cell(125) + 10) == 2638 and cell(127) == g.box + 28 + 44 * 123
     print("Verified placeholder sort, slot reuse, equipped protection, saved links and restored weapons")
 
 
@@ -332,13 +391,14 @@ def verify_missing_native(image):
     assert g.save()["overflow"]["1"] == overflow
     g.in_grid(0x14935C, 0)
     g.in_grid(0x1424EC, 0)
-    assert [selected(i) for i in range(8)] == [record(i) for i in (3, 8, 7, 5, 6, 4, 10, 9)]
-    assert [g.in_grid(0x141944, 0, i) for i in range(8, 13)] == [7, 1, 3, 6, 7]
+    assert [selected(i) for i in range(8)] == [record(i) for i in (4, 6, 10, 3, 8, 7, 5, 9)]
+    weapon, sdk, head, arms, charm = range(8, 13)
+    assert [g.in_grid(0x141944, 0, i) for i in range(8, 13)] == [7, 7, 1, 3, 6]
     assert not g.in_grid(0x144190, 0, 13)
-    assert g.in_grid(0x148340, 0, 8) == 2
-    assert g.in_grid(0x143A14, 0, 8, 101) == 1
+    assert g.in_grid(0x148340, 0, sdk) == 2
+    assert g.in_grid(0x143A14, 0, sdk, 101) == 1
     assert g.in_grid(0x148340, 0, 101) == 2
-    assert not g.in_grid(0x144768, 9, 1)
+    assert not g.in_grid(0x144768, head, 1)
     assert g.half(record(1) + 6) == 1600
     # Actual GU grid draw, replacing GUI widgets only.
     panel, vtable = g.alloc(256), g.alloc(64)
@@ -358,15 +418,15 @@ def verify_missing_native(image):
     g.save()
     g.select(0)
     assert g.in_grid(0x1418E0, 0)
-    for i in (9, 11, 12, 101):
+    for i in (head, charm, weapon, 101):
         g.cpu.mem_write(cursor + 20, struct.pack("<4BH", i % 10, i // 10 % 10, 10, 10, i // 100))
         g.run(0x5B91E0, panel)
         assert (12, i % 100 + 2) in icons
     assert names == ["Missing Head #1600", "Missing Charm #24", "Missing Weapon #220", "Missing Weapon #4097"], names
-    # The missing head is now in logical cell 9 but still worn from GU slot 1.
+    # The missing head is still worn from GU slot 1 after sorting.
     equipped[1] = 1
-    assert g.in_grid(0x14426C, 0, 9) == 1
-    assert not g.in_grid(0x143390, 0, 9) and g.half(record(1) + 6) == 1600
+    assert g.in_grid(0x14426C, 0, head) == 1
+    assert not g.in_grid(0x143390, 0, head) and g.half(record(1) + 6) == 1600
     equipped.clear()
     # My Set reads the neutral head and never moves its original jewels.
     g.cpu.mem_write(g.sets + 42, struct.pack("<7H", 6, 1, *[65535] * 5))
@@ -386,11 +446,11 @@ def verify_missing_native(image):
     assert g.half(record(1) + 10) == 2638
     g.cpu.mem_write(record(1) + 10, bytes(2))
     # Re-check the table at sale. A previously absent row can now be live.
-    assert selected(12) != record(0)
+    assert selected(weapon) != record(0)
     g.put(weapons + 100, 221)
-    assert g.in_grid(0x14426C, 0, 12) == 2
-    assert not g.in_grid(0x143390, 0, 12) and g.half(record(0) + 6) == 220
-    assert selected(12) == record(0)
+    assert g.in_grid(0x14426C, 0, weapon) == 2
+    assert not g.in_grid(0x143390, 0, weapon) and g.half(record(0) + 6) == 220
+    assert selected(weapon) == record(0)
     # Use GU's actual sale controller for the moved SDK instance. Cancel
     # first, then confirm the same zero-price quote. Only the dialogs are fake.
     owner, pad = g.owner, g.alloc(28000)
@@ -411,23 +471,23 @@ def verify_missing_native(image):
     assert g.in_grid(0x7254AC, first=owner) == 1
     assert not g.in_grid(0x144190, 0, 101)
     # Selling a moved missing armor part must clear only its original slot.
-    assert g.in_grid(0x14426C, 0, 9) == 0
-    assert not g.in_grid(0x143390, 0, 9)
+    assert g.in_grid(0x14426C, 0, head) == 0
+    assert not g.in_grid(0x143390, 0, head)
     assert not g.half(record(1) + 6) and g.half(record(9) + 6) == 201
-    assert g.in_grid(0x14426C, 0, 10) == 2  # No jewel price available yet.
+    assert g.in_grid(0x14426C, 0, arms) == 2  # No jewel price available yet.
     items, data, rows = g.alloc(128), g.alloc(128), g.alloc(2991 * 56)
     g.put(0x18583A8, items)
     g.put(items + 28, data)
     g.put(data + 100, 2991)
     g.put(data + 108, rows)
     g.put(rows + 56 * 2638 + 28, 37)
-    assert g.in_grid(0x1437E0, 0, 10) == 37 and g.in_grid(0x143390, 0, 10) == 37
-    assert not g.in_grid(0x143390, 0, 11)
+    assert g.in_grid(0x1437E0, 0, arms) == 37 and g.in_grid(0x143390, 0, arms) == 37
+    assert not g.in_grid(0x143390, 0, charm)
     bag = g.save()
     assert "overflow" not in bag and "2" not in bag.get("instances", {})
     assert "equipment_sets" not in json.loads(g.files[FILE])["data"]
     g.select(0)
-    assert all(not g.in_grid(0x144190, 0, i) for i in (9, 10, 11, 101))
+    assert all(not g.in_grid(0x144190, 0, i) for i in (head, arms, charm, 101))
     assert g.run(0x142A38, p, 0) == 10000 - 9
     # Distinct armor parts can share one series ID. Check the actual cursor
     # labels for all five, including the three parts not sold above.
@@ -657,6 +717,7 @@ if __name__ == "__main__":
     image = (Path(__file__).resolve().parents[3] / "mhgu/main.elf").read_bytes()
     verify_migration(image)
     verify(image)
+    verify_sort(image)
     verify_missing_weapons(image)
     verify_missing_native(image)
     verify_missing_jewels(image)

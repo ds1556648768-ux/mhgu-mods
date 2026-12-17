@@ -1,6 +1,6 @@
 //! GU 1.4 Hunter's Notes style rows and pause manual reader.
 use super::{Entry, entries, registered_entries, registered_entry};
-use crate::weapon::Information;
+use crate::weapon::{Information, NATIVE_MENU_ORDER};
 use alloc::{boxed::Box, ffi::CString, vec::Vec};
 use core::{
     ffi::CStr,
@@ -96,8 +96,6 @@ fn book(e: &'static Entry) -> Option<Book> {
     e.manual.with(|pages| pages.map(|p| (e, p)))
 }
 
-// 16320E0 contains GU's equipment categories (weapon id + 7) in notebook order.
-const WEAPONS: [u32; 14] = [0, 7, 1, 11, 2, 12, 3, 9, 8, 14, 13, 6, 4, 10];
 const ROWS: [u32; 8] = [9, 10, 11, 12, 13, 16, 15, 14];
 const FIRST_EXTENSION: u8 = 15; // Row 14 is the Palico manual.
 fn extension_books() -> impl Iterator<Item = Book> {
@@ -113,7 +111,7 @@ fn stock_styles(index: u8) -> usize {
     }
 }
 fn books(index: u8) -> impl Iterator<Item = Book> {
-    WEAPONS
+    NATIVE_MENU_ORDER
         .get(usize::from(index))
         .into_iter()
         .flat_map(|&w| entries(w))
@@ -300,7 +298,7 @@ static READER: AtomicU32 = AtomicU32::new(0);
 static HINT: AtomicBool = AtomicBool::new(false);
 const HINT_TEXT: &CStr = c"<ICON PAD_A> 武器操作指南";
 fn all_pages() -> impl Iterator<Item = (&'static Entry, usize, &'static CStr)> {
-    WEAPONS
+    NATIVE_MENU_ORDER
         .into_iter()
         .flat_map(entries)
         .chain(registered_entries().filter(|entry| entry.kind.is_some()))

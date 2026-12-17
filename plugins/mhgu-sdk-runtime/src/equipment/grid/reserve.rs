@@ -2,6 +2,8 @@
 //! physical records, including every equipped piece and every My Set reference.
 use super::{CHARACTER, Cell, GRID, Grid, SCOPE, gu, physical_capacity, read, set};
 use crate::equipment::inventory::{NATIVE_SLOTS, RETAIL_SETS};
+use crate::weapon::NATIVE_MENU_ORDER;
+use core::cmp::Reverse;
 
 // GU 14B1C4 serializes bytes 4..40. The other two words are runtime state.
 use crate::equipment::inventory::Record;
@@ -204,32 +206,41 @@ unsafe extern "C" fn free_count_at(p: u32, kind: u32, caller: u32) -> u32 {
     n as u32
 }
 
+// GU 142268 ranks the 14 weapon classes first, followed by head through legs
+// and charms. Independent weapons (kind 0 here) follow the last GU weapon.
+fn category(kind: u8) -> u8 {
+    match kind {
+        0..=6 => NATIVE_MENU_ORDER.len() as u8 + kind,
+        _ => NATIVE_MENU_ORDER
+            .iter()
+            .position(|&weapon| weapon + 7 == u32::from(kind))
+            .map_or(u8::MAX, |i| i as u8),
+    }
+}
+
 pub(super) fn order(p: u32, g: &Grid) -> alloc::vec::Vec<usize> {
+    // GU 149560 orders equal categories by ascending sort ID, descending
+    // upgrade (bits 5..9) and ascending source slot. Read each row only once.
+    let native = |word: u32, slot: u16| {
+        let kind = (word & 31) as u8;
+        let sort = crate::equipment::tables::sort_id(kind, (word >> 16) as u16);
+        let level = ((word >> 5) & 31) as u16;
+        (0u8, category(kind), sort, Reverse(level), slot)
+    };
     let mut indices: alloc::vec::Vec<_> = (0..g.slots.len()).collect();
     CHARACTER.with(|c| {
         let inv = &c.equipment_box;
-        indices.sort_unstable_by_key(|&i| match &g.slots[i] {
-            Cell::Empty => (u32::MAX, 0, 0, 0),
+        indices.sort_by_cached_key(|&i| match &g.slots[i] {
+            Cell::Empty => (2, 0, 0, Reverse(0), 0),
             cell if let Some(missing) = g.missing.get(cell) => {
                 let info = missing.info;
-                (
-                    u32::MAX - 1,
-                    u32::from(info.kind) << 16 | u32::from(info.id),
-                    u32::from(info.upgrade),
-                    i as u32,
-                )
+                (1, category(info.kind), info.id, Reverse(info.upgrade), i as u16)
             }
-            &Cell::Native(i) => {
-                let data = unsafe { read::<Record>(address(p, i), 4) };
-                (data[0] & 31, data[0] >> 16, data[1] & 0xffff, u32::from(i))
-            }
-            &Cell::Archived(id) => {
-                let data = inv.overflow[&id];
-                (data[0] & 31, data[0] >> 16, data[1] & 0xffff, id)
-            }
+            &Cell::Native(slot) => native(unsafe { read(address(p, slot), 4) }, slot),
+            &Cell::Archived(id) => native(inv.overflow[&id][0], NATIVE_SLOTS + i as u16),
             &Cell::Sdk(id) => {
                 let w = inv.weapon(id).unwrap();
-                (7, 65536 + u32::from(w.equipment), u32::from(w.upgrade), id)
+                (0, category(0), w.equipment, Reverse(w.upgrade), i as u16)
             }
         });
     });
