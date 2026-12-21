@@ -1,5 +1,5 @@
 //! Registered hunting styles and their shared GU action hooks.
-use super::{inventory, local_hunter, profile};
+use super::{inventory, local_hunter, party, profile};
 use crate::save::CHARACTER;
 use alloc::{boxed::Box, ffi::CString, format};
 use core::{
@@ -39,6 +39,7 @@ use mhgu_sdk::{
 pub(crate) use world_contact::expand as expand_world_contact;
 
 pub(crate) struct Entry {
+    pub(super) multi_actor: AtomicBool,
     manual: mhgu_sdk::sync::Shared<Option<&'static [manual::Page]>>,
     pub(crate) style: &'static Style,
     pub(crate) kind: Option<mhgu_sdk::weapon::Weapon>,
@@ -134,6 +135,7 @@ pub(super) unsafe fn register_entry(
             unsafe { CStr::from_ptr(details) }.into()
         };
         let node = Box::into_raw(Box::new(Entry {
+            multi_actor: AtomicBool::new(false),
             manual: mhgu_sdk::sync::Shared::new(None),
             style,
             kind,
@@ -275,7 +277,7 @@ pub(crate) fn active(weapon: u32) -> Option<&'static Entry> {
 }
 
 extern "C" fn selected(weapon: u32) -> u32 {
-    if controller::local_active() {
+    if controller::player_mode_active() {
         return 0;
     }
     inventory::selected()
@@ -285,30 +287,48 @@ extern "C" fn selected(weapon: u32) -> u32 {
         .map_or(0, |entry| entry.style.id)
 }
 
-unsafe fn actor_entry(actor: u32) -> Option<&'static Entry> {
+pub(super) unsafe fn member_entry(key: mhgu_sdk::hunter::party::Member) -> Option<&'static Entry> {
+    unsafe {
+        if key.role.controlled() {
+            controlled_entry(key.actor)
+        } else if !controller::mode_active(key.actor) {
+            multiplayer::advertised_entry(key.actor)
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) unsafe fn actor_entry(actor: u32) -> Option<&'static Entry> {
+    if let Some(entry) = super::party::simulated_entry(actor) {
+        return entry;
+    }
     let equipment = unsafe { inventory::actor_equipment(actor) };
     if let Some(weapon) = unsafe { crate::weapon::records::display(equipment) } {
-        return weapon.definition.entry.or_else(|| active(u32::from(weapon.definition.equipment.weapon.get())));
+        return weapon
+            .definition
+            .entry
+            .or_else(|| active(u32::from(weapon.definition.equipment.weapon.get())));
     }
     unsafe { active_equipment(equipment) }
 }
 
 unsafe fn equipped_entry(actor: u32) -> Option<&'static Entry> {
-    if actor == 0 || unsafe { local_hunter() } != actor || !unsafe { hunter::is_quest(actor) } {
+    if actor == 0 || party::controlled(actor).is_none() || !unsafe { hunter::is_quest(actor) } {
         return None;
     }
     unsafe { actor_entry(actor) }
 }
 
-pub(super) unsafe fn local_entry(actor: u32) -> Option<&'static Entry> {
+pub(super) unsafe fn controlled_entry(actor: u32) -> Option<&'static Entry> {
     if controller::mode_active(actor) {
         return None;
     }
     unsafe { equipped_entry(actor) }
 }
 
-unsafe fn local_style(actor: u32) -> Option<&'static Style> {
-    Some(unsafe { local_entry(actor) }?.style)
+unsafe fn controlled_style(actor: u32) -> Option<&'static Style> {
+    Some(unsafe { controlled_entry(actor) }?.style)
 }
 
 pub(super) unsafe fn shell_effect_filter(
@@ -320,13 +340,7 @@ pub(super) unsafe fn shell_effect_filter(
     if let Some(action) = controller::active_mode(actor) {
         return action.allow_effect;
     }
-    let entry = unsafe {
-        if actor == local_hunter() {
-            actor_entry(actor)
-        } else {
-            multiplayer::advertised_entry(actor).or_else(|| actor_entry(actor))
-        }
-    }?;
+    let entry = unsafe { member_entry(party::find(actor)?) }?;
     entry.style.controls?.allow_effect
 }
 
@@ -351,7 +365,7 @@ impl Entry {
 unsafe fn filter_pad(actor: u32) -> u32 {
     unsafe {
         ground_input::clear(actor);
-        let Some(owner) = controller::local(actor) else {
+        let Some(owner) = controller::input_owner(actor) else {
             return original!(actor);
         };
         let (group, slot) = action::current(actor);
@@ -368,7 +382,11 @@ unsafe fn filter_pad(actor: u32) -> u32 {
             *((actor + 5180) as *mut u32) &= !(1 << (79 - 64));
         }
         if let Some(filter) = owner.filter_input {
+            let key = party::find(actor);
             filter(actor, pad);
+            if party::find(actor) != key {
+                return 0;
+            }
             ground_input::claim(actor, before, pad);
         }
     }
@@ -412,13 +430,13 @@ unsafe fn init_hunter(actor: u32) -> u32 {
         // box first. Apply the same expanded-weapon art compatibility there.
         validate_arts(actor, unsafe { inventory::actor_equipment(actor) });
     }
-    if let Some(entry) = unsafe { local_entry(actor) } {
+    if let Some(entry) = unsafe { controlled_entry(actor) } {
         let callback = entry.prepare.load(Ordering::Acquire);
         if !callback.is_null() {
             if entry.kind.is_some()
-                && let Some((item, _)) = inventory::selected()
-                && let Some(equipment) = inventory::definition(item.equipment.get())
-                && let Some(model) = equipment.model
+                && let Some(display) =
+                    unsafe { crate::weapon::records::display(inventory::actor_equipment(actor)) }
+                && let Some(model) = display.definition.model
             {
                 // Expanded equipment can carry its private motions alongside
                 // the mesh. Queue it asynchronously so quest entry does not stall UI.
@@ -439,7 +457,7 @@ unsafe fn playback_style(actor: u32) -> Option<&'static Style> {
         return None;
     }
     unsafe {
-        local_style(actor).or_else(|| {
+        controlled_style(actor).or_else(|| {
             let entry = multiplayer::peer_entry(actor)?;
             let style = entry.style;
             let current = action::current(actor);
@@ -466,7 +484,7 @@ unsafe fn motion_style(actor: u32) -> Option<&'static Style> {
         // Only an advertised profile identifies ordinary walk, guard and item
         // motions. Private actions and sheathing also support an unambiguous peer.
         if actor != 0
-            && actor != local_hunter()
+            && party::controlled(actor).is_none()
             && let Some(entry) = multiplayer::advertised_entry(actor)
         {
             return entry.multiplayer.playback().map(|_| entry.style);
@@ -486,7 +504,7 @@ unsafe fn peer_sheathe(actor: u32) -> Option<(&'static Style, u32)> {
 }
 
 unsafe fn independent(actor: u32) -> bool {
-    unsafe { local_style(actor) }.is_some_and(|style| style.independent)
+    unsafe { controlled_style(actor) }.is_some_and(|style| style.independent)
 }
 
 #[forge::hook(offset = 0x27c6a0)]
@@ -597,7 +615,7 @@ unsafe fn weapon_dispatch(actor: u32) -> u32 {
     let Some(id) = action::custom_id(group, slot) else {
         return original!(actor);
     };
-    if unsafe { multiplayer::dispatch_peer(actor, id) } {
+    if party::controlled(actor).is_none() && unsafe { multiplayer::dispatch_peer(actor, id) } {
         return 0;
     }
     match unsafe { controller::update_equipment(actor, Some(id)) } {
@@ -631,7 +649,7 @@ unsafe fn change_action(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
         unsafe { controller::after_change(actor) };
         return result;
     }
-    let entry = unsafe { local_entry(actor) };
+    let entry = unsafe { controlled_entry(actor) };
     let slot = if group == u32::from(action::GROUP) {
         match unsafe { resolve_weapon_slot(actor, entry, slot as u16, flags as u16) } {
             Some(slot) => u32::from(slot),
@@ -727,7 +745,8 @@ unsafe fn game_style(actor: u32) -> u32 {
 }
 #[forge::hook(offset = 0x2a26c8)]
 unsafe fn art_ready(actor: u32, slot: u32) -> u32 {
-    if unsafe { local_style(actor) }.is_some_and(|style| style.independent && style.art_slots == 0)
+    if unsafe { controlled_style(actor) }
+        .is_some_and(|style| style.independent && style.art_slots == 0)
     {
         return 0;
     }

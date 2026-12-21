@@ -2,7 +2,7 @@
 use crate::battle;
 use mhfz_sdk::action::Time;
 use mhgu_sdk::{
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{
         action,
         input::{self, Buttons, PadButton},
@@ -69,7 +69,7 @@ struct Controls {
     passthrough: u16,
 }
 
-static CONTROLS: Shared<Controls> = Shared::new(Controls {
+static CONTROLS: HunterStates<Controls> = HunterStates::new(|| Controls {
     owner: 0,
     scope: None,
     pending: None,
@@ -228,7 +228,7 @@ pub(super) unsafe extern "C" fn poll(actor: u32, buttons: &mut Buttons) {
         roll_yaw,
         ..Stroke::default()
     };
-    CONTROLS.with(|state| {
+    CONTROLS.with(actor, |state| {
         if forced || state.owner != actor || state.scope != scope {
             *state = Controls {
                 owner: actor,
@@ -250,7 +250,7 @@ pub(super) unsafe extern "C" fn poll(actor: u32, buttons: &mut Buttons) {
 }
 
 pub(super) fn pending(actor: u32) -> Option<Stroke> {
-    CONTROLS.with(|s| {
+    CONTROLS.with(actor, |s| {
         s.pending
             .as_ref()
             .filter(|_| s.owner == actor)
@@ -259,7 +259,7 @@ pub(super) fn pending(actor: u32) -> Option<Stroke> {
 }
 
 pub(super) fn take(actor: u32) -> Option<Stroke> {
-    CONTROLS.with(|state| {
+    CONTROLS.with(actor, |state| {
         if state.owner != actor || state.scope.is_none() {
             return None;
         }
@@ -281,9 +281,5 @@ pub(super) fn take(actor: u32) -> Option<Stroke> {
 }
 
 pub(super) fn reset(actor: u32) {
-    CONTROLS.with(|s| {
-        if s.owner == actor {
-            *s = Controls::default()
-        }
-    });
+    CONTROLS.remove(actor);
 }

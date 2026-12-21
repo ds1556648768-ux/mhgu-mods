@@ -172,7 +172,7 @@ pub unsafe fn play(actor: u32, step: Step) -> Option<u16> {
     }
 }
 pub unsafe extern "C" fn preload(actor: u32) {
-    if unsafe { mhgu_sdk::hunter::local() } == Some(actor)
+    if mhgu_sdk::hunter::party::member(actor).is_some_and(|m| m.role.controlled())
         && unsafe { mhgu_sdk::hunter::is_quest(actor) }
     {
         crate::battle::begin_hunt(actor);

@@ -54,7 +54,8 @@ def replay(weapon, name, vtable, states, ordinary, weight):
         equip(seregios if innate else 1)
 
     equipment(True, False)
-    g.put(actor + 5078, 100)
+    g.cpu.mem_write(actor + 5078, struct.pack("<3h", 100, 100, 100))
+    g.put(0x2126504, g.alloc(128))  # GU 27F678 uses the neutral view during a turn.
     g.put(actor + 10100, 50)
     g.put(actor + 10104, 100)
 
@@ -124,8 +125,8 @@ def replay(weapon, name, vtable, states, ordinary, weight):
                 assert state in (37, 38, 39), state
         else:
             aim = (0, 0x8000, 0x4000, 0xc000)[i % 4]
+            scene.activate_demon(phase)
             scene.action(1, 0)
-            g.put(scene.field("PHASE"), phase)
             pad(0, 0)
             state = pad(0, 0x80)
             if phase == 1:

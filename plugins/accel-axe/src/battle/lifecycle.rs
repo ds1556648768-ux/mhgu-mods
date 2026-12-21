@@ -1,8 +1,8 @@
 //! One local action owns its event masks, pending branch and primary motion.
 //! GU can take control without ever calling the private weapon dispatcher.
 use super::{
-    BattleState, BufferedInput, INIT, LOCAL, Ordering, RAW_PAD, RawPad, SNAP_LOCAL_ACTOR, action,
-    fx, gauge, hunter, media, motion, sync_local_snap,
+    BATTLES, BattleState, BufferedInput, INIT, RAW_PAD, RawPad, action, fx, gauge, hunter, media,
+    motion, sync_local_snap,
 };
 use mhgu_sdk::character::Character;
 
@@ -78,13 +78,13 @@ impl BattleState {
             ..INIT
         };
         sync_local_snap(self);
-        RAW_PAD.with(|pad| *pad = RawPad::default());
+        RAW_PAD.with(actor, |pad| *pad = RawPad::default());
         motion::ROLL.clear_for(actor);
-        gauge::set_hit_profile(0., 0.);
-        gauge::set_charge_primed_spin(false);
+        gauge::set_hit_profile(actor, 0., 0.);
+        gauge::set_charge_primed_spin(actor, false);
         unsafe {
             media::cancel_contacts(actor);
-            fx::stop_local();
+            fx::stop(actor);
         }
     }
 }
@@ -92,7 +92,7 @@ impl BattleState {
 /// Playback.observe runs before GU 282DA8 checks the priority bit, even when
 /// the input filter and normal equipment update are both bypassed.
 pub(super) unsafe fn observe_local(actor: u32) {
-    if SNAP_LOCAL_ACTOR.load(Ordering::Relaxed) != actor || !unsafe { hunter::is_quest(actor) } {
+    if BATTLES.owner(actor).is_none() {
         return;
     }
     if unsafe {
@@ -101,7 +101,7 @@ pub(super) unsafe fn observe_local(actor: u32) {
             || !hunter::is_alive(actor)
             || hunter::is_restrained(actor)
     } {
-        LOCAL.try_with(|b| {
+        BATTLES.try_with(actor, |b| {
             if b.actor == actor {
                 unsafe { b.interrupt(actor) };
             }

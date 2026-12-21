@@ -1,79 +1,15 @@
 //! Playback of a peer's accepted private weapon action on the game thread.
-use crate::hunter;
 use crate::combat::collision::hurt::{MonsterSpawn, Target};
+use crate::hunter::party::HunterStates;
+pub use crate::hunter::party::{PLAYER_COUNT, Roster};
 use crate::service;
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
-};
 
-pub const PLAYER_COUNT: usize = 4;
-
-/// The live hunter pointers at the time of a game-thread callback.
-pub struct Roster {
-    players: [u32; PLAYER_COUNT],
-    local: u32,
-}
-
-impl Roster {
-    /// # Safety
-    /// Read on GU's game thread. Do not retain the snapshot across callbacks.
-    pub unsafe fn current() -> Option<Self> {
-        unsafe {
-            let manager = hunter::manager()?;
-            let local = hunter::local_in(manager);
-            if local == 0 || !hunter::is_quest(local) {
-                return None;
-            }
-            Some(Self {
-                players: ((manager + 28) as *const [u32; PLAYER_COUNT]).read(),
-                local,
-            })
-        }
-    }
-
-    pub fn local(&self) -> u32 {
-        self.local
-    }
-
-    pub fn peer(&self, index: usize) -> Option<u32> {
-        self.players
-            .get(index)
-            .copied()
-            .filter(|&p| p != 0 && p != self.local)
-    }
-
-    pub fn peer_index(&self, actor: u32) -> Option<usize> {
-        if actor == 0 || actor == self.local {
-            return None;
-        }
-        self.players.iter().position(|&p| p == actor)
-    }
-}
-
-struct Peer<T> {
-    actor: AtomicU32,
-    busy: AtomicBool,
-    playback: UnsafeCell<Option<T>>,
-}
-
-/// Per-player playback, retired before reuse of a GU roster slot.
-pub struct PeerStates<T>([Peer<T>; PLAYER_COUNT]);
-
-// The busy flag makes access to each playback exclusive, including reentrant callbacks.
-unsafe impl<T: Send> Sync for PeerStates<T> {}
+/// Network-only adapter over the same generation-checked hunter slots.
+pub struct PeerStates<T>(HunterStates<Option<T>>);
 
 impl<T> PeerStates<T> {
     pub const fn new() -> Self {
-        Self(
-            [const {
-                Peer {
-                    actor: AtomicU32::new(0),
-                    busy: AtomicBool::new(false),
-                    playback: UnsafeCell::new(None),
-                }
-            }; PLAYER_COUNT],
-        )
+        Self(HunterStates::new(|| None))
     }
 
     /// Check the recorded owner against the roster before reading its equipment.
@@ -81,46 +17,20 @@ impl<T> PeerStates<T> {
     /// # Safety
     /// Called on GU's game thread. The roster must come from this callback.
     pub unsafe fn live(&self, index: usize, roster: &Roster, weapon: u8) -> Option<u32> {
-        let recorded = self.0.get(index)?.actor.load(Ordering::Acquire);
-        let actor = roster.peer(index).filter(|&actor| recorded == actor)?;
-        (unsafe { hunter::is_quest(actor) && hunter::equipped_weapon(actor) == Some(weapon) })
-            .then_some(actor)
+        unsafe { self.0.live_peer(index, roster, weapon) }
     }
 
     /// Retire departed hunters before visiting peers that still wield this weapon.
     /// # Safety
     /// Call once per game frame on the game thread.
-    pub unsafe fn visit_live(&self, weapon: u8, mut visit: impl FnMut(usize, u32, &mut T)) {
-        let roster = unsafe { Roster::current() };
-        for index in 0..PLAYER_COUNT {
-            let actor = roster
-                .as_ref()
-                .and_then(|r| unsafe { self.live(index, r, weapon) })
-                .unwrap_or(0);
-            self.update(index, actor, |saved, _| {
-                if let Some(battle) = saved {
-                    visit(index, actor, battle);
-                }
-            });
-        }
+    pub unsafe fn visit_live(&self, weapon: u8, visit: impl FnMut(usize, u32, &mut T)) {
+        unsafe { self.0.visit_peers(weapon, visit) };
     }
 
     /// `actor` is validated by the caller against the current roster and equipment.
     /// Zero retires the slot. The callback runs only when the slot is exclusively held.
     pub fn update(&self, index: usize, actor: u32, visit: impl FnOnce(&mut Option<T>, bool)) {
-        let Some(peer) = self.0.get(index) else {
-            return;
-        };
-        if peer.busy.swap(true, Ordering::Acquire) {
-            return;
-        }
-        let changed = peer.actor.swap(actor, Ordering::AcqRel) != actor;
-        let playback = unsafe { &mut *peer.playback.get() };
-        if changed {
-            *playback = None;
-        }
-        visit(playback, changed);
-        peer.busy.store(false, Ordering::Release);
+        self.0.update_peer(index, actor, visit);
     }
 }
 

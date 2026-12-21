@@ -175,8 +175,13 @@ class Game:
         return update
 
     def exit_controller(self, update, actor):
-        # A zero actor simulates retirement, a live actor means deselection.
-        self.run(self.controller_exits[update], actor, 6 if actor else 5)
+        # In single-player fixtures zero requests retirement. Like retire_slot,
+        # pass the retiring actor's address as an opaque key even for Retired.
+        reason = 6 if actor else 5
+        if not actor:
+            actor = self.run(0x276278, self.get(0x1885B58))
+            assert actor
+        self.run(self.controller_exits[update], actor, reason)
 
     def alloc(self, n, *_):
         p = self.next

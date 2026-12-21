@@ -6,8 +6,8 @@ use mhfz_sdk::{
 };
 use mhgu_sdk::{
     character::Character,
+    hunter::party::HunterStates,
     motion::MotionFrame,
-    sync::Shared,
     weapon::style::{
         PASS, action,
         part_motion::{Clip, Motions, Pose, Socket},
@@ -33,26 +33,24 @@ pub(super) struct WeaponPose {
     pub boosts: u8,
 }
 
-static LOCAL_POSE: Shared<Option<(u32, WeaponPose)>> = Shared::new(None);
+static POSES: HunterStates<Option<WeaponPose>> = HunterStates::new(|| None);
+
+pub(super) fn remove(actor: u32) {
+    POSES.remove(actor);
+    ROLL.clear_for(actor);
+}
 
 pub fn set_mode(actor: u32, mode: Mode) {
-    LOCAL_POSE.with(|active| {
-        *active = (actor != 0).then_some((
-            actor,
-            WeaponPose {
-                mode,
-                ..WeaponPose::default()
-            },
-        ));
+    POSES.with(actor, |pose| {
+        *pose = Some(WeaponPose {
+            mode,
+            ..WeaponPose::default()
+        })
     });
 }
 
 pub fn local_pose(actor: u32) -> Option<WeaponPose> {
-    LOCAL_POSE.with(|active| {
-        active
-            .filter(|&(owner, _)| owner == actor)
-            .map(|(_, pose)| pose)
-    })
+    POSES.with(actor, |state| *state)
 }
 
 // HUD, charge and hit feedback use the authored motion's form while the
@@ -68,8 +66,8 @@ pub(super) unsafe fn active_mode(actor: u32, form: Mode) -> Mode {
 }
 
 pub fn coast(actor: u32, state: u8) {
-    LOCAL_POSE.with(|active| {
-        if let Some((_, pose)) = active.as_mut().filter(|(owner, _)| *owner == actor) {
+    POSES.with(actor, |active| {
+        if let Some(pose) = active.as_mut() {
             pose.coast = Some(state);
         }
     });
@@ -270,7 +268,7 @@ extern "C" fn part_clip(pose: Pose) -> Clip {
 }
 
 pub unsafe extern "C" fn preload(actor: u32) {
-    ROLL.clear();
+    remove(actor);
     unsafe {
         BANKS.bind_for_hunt(actor, [1002, 1201, 1440]);
         crate::combat::preload();

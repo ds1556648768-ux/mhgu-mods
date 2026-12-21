@@ -1,16 +1,12 @@
 //! Frontier blade-polish stacks and their bonus at GU's melee physical-attack lookup.
-use super::{OWNER, Relaxed};
-use core::sync::atomic::AtomicU32;
+use super::{BATTLES, DEMONS};
 use mhgu_sdk::{
     combat::melee,
     weapon::style::physical::{self, Rule, Scope},
 };
 
-static LEVEL: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
-
 #[derive(Default)]
 pub(super) struct Polish {
-    pub(super) slot: usize,
     stacks: u8,
     remaining: f32,
     held: f32,
@@ -21,18 +17,18 @@ impl Polish {
         self.remaining > 0.
     }
 
-    pub fn add_stack(&mut self) {
+    pub fn add_stack(&mut self, actor: u32) {
         self.stacks = (self.stacks + 1).min(4);
         // Before the first activation the event only prepares a stack.
         if self.active() {
-            LEVEL[self.slot].store(u32::from(self.stacks), Relaxed);
+            DEMONS.with(actor, |d| d.polish = u32::from(self.stacks));
         }
     }
 
-    pub fn activate(&mut self, duration: f32) {
+    pub fn activate(&mut self, actor: u32, duration: f32) {
         self.held = duration;
         self.remaining = duration;
-        LEVEL[self.slot].store(u32::from(self.stacks), Relaxed);
+        DEMONS.with(actor, |d| d.polish = u32::from(self.stacks));
     }
 
     pub fn leave_action(&mut self) {
@@ -58,28 +54,17 @@ impl Polish {
         }
         if self.stacks != 0 && (!drawn || !in_attack_chain) {
             self.stacks = 0;
-            LEVEL[self.slot].store(0, Relaxed);
+            DEMONS.with(actor, |d| d.polish = 0);
         }
     }
 }
 
-pub(super) fn clear_active_level() {
-    LEVEL[0].store(0, Relaxed);
-}
-
-pub(super) fn active_level() -> u32 {
-    LEVEL[0].load(Relaxed)
-}
-
 unsafe extern "C" fn adjust(actor: u32, raw: i32) -> i32 {
-    let slot = if OWNER.load(Relaxed) == actor {
-        Some(0)
-    } else {
-        super::peer::slot_of(actor)
-    };
-    slot.map_or(raw, |slot| {
-        raw * (100 + 5 * LEVEL[slot].load(Relaxed) as i32) / 100
-    })
+    if BATTLES.owner(actor).is_none() {
+        return raw;
+    }
+    let level = DEMONS.with(actor, |d| d.polish);
+    raw * (100 + 5 * level as i32) / 100
 }
 
 pub(super) unsafe fn install() {
@@ -89,11 +74,5 @@ pub(super) unsafe fn install() {
     };
     if !unsafe { physical::bind(crate::STYLE_ID, &POWER) } {
         forge::log::prelude::warn!("Extreme DB: physical power service unavailable");
-    }
-}
-
-impl Drop for Polish {
-    fn drop(&mut self) {
-        LEVEL[self.slot].store(0, Relaxed);
     }
 }

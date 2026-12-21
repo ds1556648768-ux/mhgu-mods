@@ -1,5 +1,5 @@
 //! GU equipment owned by an expanded quest hunter.
-use super::{gu, profile, read, records, resource, set};
+use super::{gu, party, profile, read, records, resource, set};
 use alloc::{boxed::Box, collections::BTreeMap};
 use core::cell::UnsafeCell;
 use mhgu_sdk::sync::Shared;
@@ -60,8 +60,10 @@ fn quest_archive(kind: usize, slot: usize) -> &'static core::ffi::CStr {
 }
 
 struct Creation {
-    actor_slot: u32,
-    equipment: Equipment,
+    manager: u32,
+    slot: u32,
+    plan: Option<party::Plan>,
+    equipment: Option<Equipment>,
 }
 
 // 275A68 synchronously registers the new hunter in the manager before
@@ -105,37 +107,55 @@ unsafe fn copy_equipment(dest: u32, equipment: u32) -> u32 {
 #[forge::hook(offset = 0x27697c)]
 unsafe fn recreate_hunter(manager: u32, actor: u32, equipment: u32) -> u32 {
     // GU destroys the actor before reading the incoming equipment again.
-    original!(manager, actor, source(equipment))
+    let source = source(equipment);
+    party::recreate(manager, actor, source, || original!(manager, actor, source))
 }
 
 #[forge::hook(offset = 0x275a68)]
 unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, source: u32) -> u32 {
     if kind != 0 || slot >= 4 || unsafe { read::<u32>(manager, 28 + slot * 4) } != 0 {
+        if slot < 4 && kind <= 1 {
+            party::discard(slot as usize);
+        }
         return original!(manager, slot, kind, source);
     }
-    let weapon = unsafe {
-        records::display(source).or_else(|| profile::quest_display(manager, slot, source))
+    let plan = party::consume(manager, slot, source);
+    let weapon = match plan {
+        Some(plan) => plan.weapon,
+        None => unsafe {
+            records::display(source).or_else(|| profile::quest_display(manager, slot, source))
+        },
     };
-    let Some(weapon) = weapon.filter(|weapon| weapon.definition.native.is_some() || !weapon.definition.kind.ranged) else {
-        return original!(manager, slot, kind, source);
-    };
-    let class = weapon.definition.native.map_or(0, |n| usize::from(n.kind));
-    let style = if weapon.definition.native.is_some() {
-        usize::from(unsafe { read::<u8>(source, 1241) }).min(5)
-    } else { 0 };
-    for slot in [0, 1, style + 2] {
-        resource::load(0x2124df0, quest_archive(class, slot));
-    }
-    let equipment = unsafe { Equipment::new(source, weapon) };
-    let dest = equipment.address();
+    let equipment = weapon
+        .filter(|w| w.definition.native.is_some() || !w.definition.kind.ranged)
+        .map(|weapon| {
+            let class = weapon.definition.native.map_or(0, |n| usize::from(n.kind));
+            let style = if weapon.definition.native.is_some() {
+                usize::from(unsafe { read::<u8>(source, 1241) }).min(5)
+            } else {
+                0
+            };
+            for bank in [0, 1, style + 2] {
+                resource::load(0x2124df0, quest_archive(class, bank));
+            }
+            unsafe { Equipment::new(source, weapon) }
+        });
+    let dest = equipment.as_ref().map_or(source, Equipment::address);
     let previous = CREATING.with(|pending| {
         pending.replace(Creation {
-            actor_slot: manager + 28 + 4 * slot,
+            manager,
+            slot,
+            plan,
             equipment,
         })
     });
     let actor = original!(manager, slot, kind, dest);
     let unused = CREATING.with(|pending| core::mem::replace(pending, previous));
+    if actor == 0
+        && let Some(plan) = unused.as_ref().and_then(|c| c.plan)
+    {
+        party::failed(manager, slot, plan);
+    }
     drop(unused);
     actor
 }
@@ -143,19 +163,28 @@ unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, source: u32) -> u32 
 #[forge::hook(offset = 0x26fd90)]
 unsafe fn bind_equipment(source: u32, actor: u32) -> u32 {
     let creation = CREATING.with(|pending| {
-        if pending
-            .as_ref()
-            .is_some_and(|c| unsafe { read::<u32>(c.actor_slot, 0) } == actor)
-        {
+        if pending.as_ref().is_some_and(|c| {
+            actor != 0 && unsafe { read::<u32>(c.manager, 28 + 4 * c.slot) } == actor
+        }) {
             pending.take()
         } else {
             None
         }
     });
-    let Some(Creation { equipment, .. }) = creation else {
+    let Some(Creation {
+        manager,
+        slot,
+        plan,
+        equipment,
+    }) = creation
+    else {
         let result = original!(source, actor);
         unsafe { profile::bind_room(source, actor) };
         return result;
+    };
+    party::attach(manager, slot as usize, actor, plan);
+    let Some(equipment) = equipment else {
+        return original!(source, actor);
     };
     let dest = equipment.address();
     OWNED.with(|owned| owned.insert(dest, (source, equipment)));
@@ -165,6 +194,8 @@ unsafe fn bind_equipment(source: u32, actor: u32) -> u32 {
 
 #[forge::hook(offset = 0x27a858)]
 unsafe fn destroy_hunter(actor: u32) -> u32 {
+    unsafe { crate::weapon::style::controller::retire(actor) };
+    party::retire(actor);
     profile::forget_hunter(actor);
     crate::weapon::model::forget_actor(actor);
     let equipment = unsafe { read::<u32>(actor, 5060) };

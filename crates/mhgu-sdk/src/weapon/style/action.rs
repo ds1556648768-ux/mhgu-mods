@@ -295,7 +295,7 @@ pub const NO_MOTION: u32 = 0xffff;
 /// Leave a private weapon state whose motion failed to start.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter in a private weapon state.
+/// The actor must be a live controlled quest hunter in a private weapon state.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn abort_weapon_motion(actor: u32) {
     unsafe {
@@ -400,7 +400,7 @@ impl Actions {
 /// interruption flags and motion bookkeeping before the style starts its clip.
 ///
 /// # Safety
-/// `actor` must be the selected local hunter during its controller callback.
+/// `actor` must be a controlled hunter with this style during its controller callback.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn enter(actor: u32, action: u8) -> bool {
     unsafe { enter_with_flags(actor, action, 0) }
@@ -475,7 +475,7 @@ pub unsafe fn transition_to(actor: u32, group: u16, slot: u16) -> bool {
 /// through the command dispatcher when the style selects the next action.
 ///
 /// # Safety
-/// The actor must be the selected local hunter and the ID must be registered.
+/// The actor must be a controlled hunter with this style and the ID must be registered.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn accept_custom_start(actor: u32, id: u8) -> bool {
     let slot = slot(id);
@@ -488,7 +488,7 @@ pub unsafe fn accept_custom_start(actor: u32, id: u8) -> bool {
 /// Run GU's Hunter Art branch once the controller opens an activation window.
 ///
 /// # Safety
-/// The actor must be the selected local hunter on the game thread.
+/// The actor must be a controlled hunter with this style on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn activate_hunter_art(actor: u32) -> bool {
     unsafe {
@@ -512,7 +512,7 @@ pub unsafe fn activate_hunter_art(actor: u32) -> bool {
 /// supplies movelist-specific eligibility and GU runs the condition and action.
 ///
 /// # Safety
-/// `actor` must be the selected local hunter on the game thread. The entry must
+/// `actor` must be a controlled hunter with this style on the game thread. The entry must
 /// use valid GU command opcodes, or a registered style action.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn transition(actor: u32, rule: Transition) -> bool {

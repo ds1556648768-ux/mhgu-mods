@@ -60,10 +60,53 @@ class Scene:
             g.run(0x11A8BBC, a, 0)  # native w08 quest/equip initializer
         self.tick()
 
-    def field(self, name):
+    def symbol(self, name, kind):
         symbol, = (s for s in self.symbols if f"6battle{len(name)}{name}" in s
-                   and s.split()[1] == "b" and s.split()[2].split(".")[0].endswith(name))
+                   and s.split()[1] == kind and s.split()[2].split(".")[0].endswith(name))
         return 0x9200000 + int(symbol.split()[0], 16)
+
+    def demon_phase(self):
+        g = self.g
+        packet = g.alloc(160)
+        self.stub(g.originals[0x1FED90], lambda *_: 0)
+        g.run(0x1FED90, packet, self.actor, 0)
+        value = (g.get(packet + 16) >> 16) & 15
+        assert value & 8, "dual blade state missing from netPlAction"
+        return value & 3
+
+    def activate_demon(self, phase):
+        # w06 action 65 enters, then upgrades twice while R stays held.
+        # Advance the actual action events without spending scene time.
+        g, a = self.g, self.actor
+        if self.demon_phase() == phase:
+            return
+        elapsed = g.get(a + 28)
+        g.put(a + 28, 0)
+        g.put(self.inputs, 1 << 27)
+        self.stub(0x2A25F0, lambda *_: 0)
+        self.action(16, 0x8000 + (65 if phase else 18))
+        for frame in (0, 32, 63)[:max(phase, 1)]:
+            g.put(a + 1268, 0)
+            g.put(a + 1280, float_bits(frame))
+            self.tick()
+        g.put(a + 28, elapsed)
+        g.put(self.inputs, 0)
+        # Release the activating shoulder and clear its sprint latch.
+        g.run(self.suspend, a)
+        assert self.demon_phase() == phase, (phase, self.demon_phase())
+
+    def flame(self):
+        # GU's widget publishes the release gauge as a fraction of its width.
+        g = self.g
+        widget = g.alloc(200)
+        g.put(widget + 36, g.alloc(700))
+        data = (REPO / "plugins/dual-blades-extreme/target/assets/dual_blades.fdba").read_bytes()
+        maximum, = struct.unpack_from("<H", data, len(data) - 216 + 180)
+        g.put(widget + 124, float_bits(maximum))
+        for addr in (0x6578F8, 0x54E344, 0x54E38C):
+            self.stub(addr, lambda *_: 0)
+        g.run(g.hooks[0x64B830], widget)
+        return struct.unpack("<f", g.cpu.mem_read(widget + 116, 4))[0]
 
     def tick(self):
         self.g.run(self.controller, self.actor, self.inputs)
@@ -76,7 +119,7 @@ class Scene:
 
 def switch_axe():
     s = Scene(8, "switch-axe", 0x174D838)
-    g, a, hud = s.g, s.actor, s.field("HUD")
+    g, a, hud = s.g, s.actor, s.symbol("HUD", "b")
     def meters():
         s.tick()
         packed = g.get(hud)
@@ -390,7 +433,12 @@ def slash_skills(s):
 
 def long_sword():
     s = Scene(7, "long-sword", 0x174CF64)
-    g, a, cut = s.g, s.actor, s.field("CUT")
+    g, a = s.g, s.actor
+    # Observe the per-hunter value through the same accessor as the HUD.
+    read_gauges, snapshot = s.symbol("hud_state", "t"), g.alloc(16)
+    def cut():
+        g.run(read_gauges, snapshot, a)
+        return g.get(snapshot)
     hit = a + 12320
     # Bind GU's color virtual to the built detour, preserving its native
     # one-contact latch in 119F574. Other native moves can also request +1.
@@ -400,15 +448,15 @@ def long_sword():
         g.cpu.mem_write(a + 13116, b"\1\1")
         for flags, kind in ((0, 1), (0x4000, 0), (0x4000, 1), (0x4000, 1)):
             g.put(hit + 48, flags)
-            previous = g.get(cut)
+            previous = cut()
             g.run(0x119F574, a, hit, 1, kind)
-            assert g.get(cut) == (expected if flags and kind else previous)
+            assert cut() == (expected if flags and kind else previous)
             assert g.get(a + 13104) == 0
     g.put(a + 5078, 100)
     g.run(s.suspend, a)
     s.action(1, 0)
     s.tick()
-    assert g.get(cut) == 850, "suspension discarded the Long Sword meter"
+    assert cut() == 850, "suspension discarded the Long Sword meter"
     g.cpu.hook_del(g.traps.pop(0x2A309C))
     for duration, remaining in ((0, 60), (120, 85)):
         g.put(a + 10112, 85)

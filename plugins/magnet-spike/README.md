@@ -96,6 +96,10 @@
 
 联机时，负责模拟怪物的一端确认束缚和终结。双方使用同版 SDK 与插件。详见[联机与控制权](docs/validation.md#联机与控制权)和[原版开发团队操作演示](https://www.youtube.com/watch?v=orMv3sxAzAs)。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定磁斩锤。形态、磁界弹、标记、强化和磁缚输入按猎人保存。同一只怪物共享磁缚耐性。模拟猎人可用 `Sample::aim_at` 指定世界坐标。准星、标记提示、计量槽和磁缚镜头只服务玩家。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时结束移动、磁力弹和磁缚镜头，保留形态与磁力资源。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。

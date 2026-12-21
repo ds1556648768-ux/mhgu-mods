@@ -8,7 +8,10 @@ use mhgu_sdk::{
         damage::{self, DamageSource, HunterDamage},
         melee::{self, PartContact},
     },
-    hunter,
+    hunter::{
+        self,
+        party::{self, Member, Role, Roster},
+    },
     monster::MonsterKind,
     particle::Anchor,
     sync::Shared,
@@ -38,6 +41,7 @@ struct Part {
     bursts: u8,
     joint: u16,
     detonator: u8,
+    caster: Option<Member>,
     received: Option<(u8, u16)>,
     remaining: f32,
     effect: Effect,
@@ -45,6 +49,7 @@ struct Part {
 }
 #[derive(Clone, Copy, Default)]
 struct Fist {
+    owner: Option<Member>,
     hits: u8,
     consumed: bool,
     received: Option<(u8, u16)>,
@@ -69,7 +74,7 @@ struct Target {
     halo_frame: f32,
     armed: u16,
     active: u16,
-    sharpened: bool,
+    sharpened: [Option<Member>; 4],
     stun_tenths: u8,
     delay: f32,
     serial: u16,
@@ -87,7 +92,7 @@ impl Target {
             halo_frame: 0.,
             armed: 0,
             active: 0,
-            sharpened: false,
+            sharpened: [None; 4],
             stun_tenths: 0,
             delay: 0.,
             serial: 0,
@@ -253,7 +258,9 @@ fn report_burst(
     if amount == 0 || !monster.in_displayed_area() {
         return;
     }
-    let local_slot = unsafe { *((local + 4177) as *const u8) };
+    let Some(player) = party::member(local) else {
+        return;
+    };
     damage::report_hunter_damage(&HunterDamage {
         position,
         affinity: 1.,
@@ -261,7 +268,7 @@ fn report_burst(
         kind: MonsterKind(monster.spawn().kind),
         part,
         hunter_slot,
-        local: hunter_slot == local_slot,
+        local: hunter_slot == player.slot,
         hitzone: 0,
         elemental_crit: false,
         status_crit: false,
@@ -277,33 +284,57 @@ fn scaled_preview(monster: &Monster<'_>, part: u8, amount: u16) -> u32 {
 }
 
 fn resonance(monster: &Monster<'_>, mask: u16) {
-    if monster.spawn().kind & 0x1000 == 0
-        && mhgu_sdk::weapon::registry::WeaponRegistry::current().and_then(|r| r.equipped())
-            == Some(mhgu_sdk::weapon::EquippedWeapon::Custom(crate::TYPE))
-    {
-        gauge::resonate(mask.count_ones() as u8);
+    if monster.spawn().kind & 0x1000 != 0 {
+        return;
+    }
+    let Some(roster) = (unsafe { Roster::current() }) else {
+        return;
+    };
+    for key in roster.iter().filter(|m| m.role.controlled()) {
+        if unsafe { hunter::area(key.actor) } == monster.character().area() {
+            gauge::resonate(key.actor, mask.count_ones() as u8);
+        }
+    }
+}
+
+impl Target {
+    fn fist(&mut self, slot: usize, owner: Option<Member>) -> &mut Fist {
+        let fist = &mut self.fists[slot];
+        if fist.owner != owner {
+            *fist = Fist {
+                owner,
+                ..Fist::default()
+            };
+            self.bursting &= !(1 << slot);
+        }
+        fist
     }
 }
 
 pub fn start_dance(actor: u32) {
-    let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
+    let Some(key) = party::member(actor) else {
+        return;
+    };
     TARGETS.with(|targets| {
         for state in targets.iter_mut().flatten() {
-            if let Some(fist) = state.fists.get_mut(player) {
-                fist.hits = 0;
-                fist.consumed = false;
-            }
+            let fist = state.fist(key.index(), Some(key));
+            fist.hits = 0;
+            fist.consumed = false;
         }
     });
 }
 
 pub fn dance_hits(actor: u32) -> u8 {
-    let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
+    let Some(key) = party::member(actor) else {
+        return 0;
+    };
     TARGETS.with(|targets| {
         targets
             .iter()
             .flatten()
-            .filter_map(|state| state.fists.get(player).map(|fist| fist.hits))
+            .map(|state| state.fists[key.index()])
+            .filter(|fist| fist.owner == Some(key))
+            .map(|fist| fist.hits)
             .max()
             .unwrap_or(0)
     })
@@ -311,14 +342,14 @@ pub fn dance_hits(actor: u32) -> u8 {
 
 // 81DE19B4 counts family 100 rows 79..90 separately on each monster.
 // The two finisher contacts (91 and 114) arm a single family-101:8 object.
-fn fist_contact(actor: u32, hit: &PartContact, monster: &Monster<'_>, row: u8) {
+fn fist_contact(key: Member, hit: &PartContact, monster: &Monster<'_>, row: u8) {
     if hit.monster.kind & 0x1000 != 0 {
         return;
     }
-    let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
+    let player = key.index();
     let packet = TARGETS.with(|targets| {
         let state = target(&mut targets[usize::from(monster.local_slot())], monster);
-        let fist = state.fists.get_mut(player)?;
+        let fist = state.fist(player, Some(key));
         if fist.consumed {
             return None;
         }
@@ -336,15 +367,18 @@ fn fist_contact(actor: u32, hit: &PartContact, monster: &Monster<'_>, row: u8) {
                 remaining: 72.,
                 point: None,
             });
+        }
+        let summary = u32::from(fist.hits) | u32::from(fist.consumed) << 8;
+        if fist.consumed {
             state.bursting |= 1 << player;
+        }
+        if key.role == Role::Simulated {
+            return None;
         }
         state.serial = state.serial.wrapping_add(1);
         Some((
             state.serial,
-            [
-                u32::from(fist.hits) | u32::from(fist.consumed) << 8,
-                u32::from(hit.joint) | (u32::from(hit.part) << 16),
-            ],
+            [summary, u32::from(hit.joint) | (u32::from(hit.part) << 16)],
         ))
     });
     if let Some((serial, detail)) = packet
@@ -390,7 +424,10 @@ unsafe fn artillery_multiplier(actor: u32) -> f32 {
 }
 
 pub fn contact(actor: u32, hit: &PartContact) {
-    let Some(scene) = (unsafe { hunter::local().and_then(|a| HurtScene::from_raw(a)) }) else {
+    let Some(key) = party::member(actor) else {
+        return;
+    };
+    let Some(scene) = (unsafe { HurtScene::from_raw(actor) }) else {
         return;
     };
     let Some(monster) = scene.find_spawn(hit.monster) else {
@@ -398,7 +435,7 @@ pub fn contact(actor: u32, hit: &PartContact) {
     };
     let row = hit.tag as u8;
     if hit.owned && matches!(row, 79..=91 | 114) {
-        fist_contact(actor, hit, &monster, row);
+        fist_contact(key, hit, &monster, row);
     }
     let group = usize::from(hit.part);
     if group >= PARTS {
@@ -436,10 +473,11 @@ pub fn contact(actor: u32, hit: &PartContact) {
                 return None;
             }
             let fresh = state.full & !state.armed;
-            let player = unsafe { *((actor + 4177) as *const u8) };
+            let player = key.slot;
             for (i, part) in state.parts.iter_mut().enumerate() {
                 if fresh & (1 << i) != 0 {
                     part.detonator = player;
+                    part.caster = Some(key);
                     monster.emit_joint_particle(&fx::FX, 3, part.joint, |_| {});
                 }
             }
@@ -451,11 +489,7 @@ pub fn contact(actor: u32, hit: &PartContact) {
             }
             state.armed |= fresh;
             resonance(&monster, fresh);
-            let encoded_player = if player < 4 {
-                u32::from(player + 1) << 16
-            } else {
-                0
-            };
+            let encoded_player = u32::from(player + 1) << 16;
             (
                 ARM | u32::from(fresh),
                 [u32::from(hit.joint) | encoded_player, state.delay.to_bits()],
@@ -501,6 +535,9 @@ pub fn contact(actor: u32, hit: &PartContact) {
                 ],
             )
         };
+        if key.role == Role::Simulated {
+            return None;
+        }
         state.serial = state.serial.wrapping_add(1);
         Some((state.serial, value, detail))
     });
@@ -545,7 +582,11 @@ pub extern "C" fn receive(event: &remote::MonsterState) {
             );
         } else if event.value & !3 == FIST {
             let player = (event.value & 3) as usize;
-            let fist = &mut state.fists[player];
+            let owner = unsafe { Roster::current() }.and_then(|r| r.get(player));
+            if owner.is_some_and(|m| m.role == Role::Simulated) {
+                return;
+            }
+            let fist = state.fist(player, owner);
             if !newer(&mut fist.received, event.controller, event.serial) {
                 return;
             }
@@ -572,6 +613,10 @@ pub extern "C" fn receive(event: &remote::MonsterState) {
                 1..=4 => ((event.detail[0] >> 16) as u8) - 1,
                 _ => event.controller,
             };
+            let caster = unsafe { Roster::current() }.and_then(|r| r.get(usize::from(detonator)));
+            if caster.is_some_and(|m| m.role == Role::Simulated) {
+                return;
+            }
             for (i, part) in state.parts.iter_mut().enumerate() {
                 let bit = 1 << i;
                 if mask & bit != 0
@@ -580,6 +625,7 @@ pub extern "C" fn receive(event: &remote::MonsterState) {
                 {
                     fresh |= bit;
                     part.detonator = detonator;
+                    part.caster = caster;
                     if part.charge == 0 {
                         part.joint = event.detail[0] as u16;
                     }
@@ -609,6 +655,11 @@ impl Target {
         while mask != 0 {
             let player = mask.trailing_zeros() as usize;
             mask &= mask - 1;
+            let owner = self.fists[player].owner;
+            if owner.is_some_and(|m| !m.current()) {
+                self.fist(player, None);
+                continue;
+            }
             let slot = &mut self.fists[player].burst;
             let burst = slot.as_mut().unwrap();
             let before = burst.remaining;
@@ -623,13 +674,9 @@ impl Target {
                 } else {
                     usize::from(u16::from(burst.hits) >= crate::program::param(1472))
                 };
-                let caster = if usize::from(unsafe { *((local + 4177) as *const u8) }) == player {
-                    Some(local)
-                } else {
-                    unsafe { remote::Roster::current() }
-                        .and_then(|r| r.peer(player))
-                        .filter(|&peer| unsafe { hunter::area(peer) == hunter::area(local) })
-                };
+                let caster = owner
+                    .map(|m| m.actor)
+                    .filter(|&a| unsafe { hunter::area(a) } == monster.character().area());
                 // 81ED0586 moves the burst one third of the way from the
                 // struck joint toward the hunter, at chest height.
                 burst.point = monster.joint_position(burst.joint).map(|point| {
@@ -686,7 +733,6 @@ impl Target {
     fn tick_effects(
         &mut self,
         monster: Option<&Monster<'_>>,
-        actor: u32,
         frames: f32,
         bleed_phase: f32,
     ) {
@@ -700,22 +746,31 @@ impl Target {
             match (part.effect, monster) {
                 (Effect::Sharpen, Some(monster)) => {
                     let radius = 350.;
-                    let position =
-                        unsafe { Character::from_raw(actor).expect("live hunter").position() };
-                    let in_range = monster
-                        .hurt_joints()
-                        .filter_map(|id| monster.joint_position(id))
-                        .any(|joint| {
-                            (0..3)
-                                .map(|i| (joint[i] - position[i]) * (joint[i] - position[i]))
-                                .sum::<f32>()
-                                < radius * radius
-                        });
-                    if in_range && unsafe { hunter::is_alive(actor) } {
-                        unsafe { hunter::apply_attack_bonus(actor, 25, 1800.) };
-                        if !self.sharpened {
-                            unsafe { hunter::restore_sharpness(actor, 15) };
-                            self.sharpened = true;
+                    let Some(roster) = (unsafe { Roster::current() }) else {
+                        continue;
+                    };
+                    for key in roster.iter().filter(|m| m.role.controlled()) {
+                        let actor = key.actor;
+                        if unsafe { hunter::area(actor) } != monster.character().area() {
+                            continue;
+                        }
+                        let position =
+                            unsafe { Character::from_raw(actor).expect("live hunter").position() };
+                        let in_range = monster
+                            .hurt_joints()
+                            .filter_map(|id| monster.joint_position(id))
+                            .any(|joint| {
+                                (0..3)
+                                    .map(|i| (joint[i] - position[i]) * (joint[i] - position[i]))
+                                    .sum::<f32>()
+                                    < radius * radius
+                            });
+                        if in_range && unsafe { hunter::is_alive(actor) } {
+                            unsafe { hunter::apply_attack_bonus(actor, 25, 1800.) };
+                            if self.sharpened[key.index()] != Some(key) {
+                                unsafe { hunter::restore_sharpness(actor, 15) };
+                                self.sharpened[key.index()] = Some(key);
+                            }
                         }
                     }
                 }
@@ -754,6 +809,10 @@ impl Target {
 }
 
 pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
+    // Monster charge, delayed bursts and the bleed clock advance once per collision pass.
+    if unsafe { hunter::local() } != Some(scene.owner()) {
+        return;
+    }
     let elapsed = scene.frames();
     if elapsed <= 0. {
         return;
@@ -824,7 +883,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 elapsed.min(state.delay)
             };
             if state.active != 0 {
-                state.tick_effects(monster, scene.owner(), before, bleed_phase);
+                state.tick_effects(monster, before, bleed_phase);
             }
             if state.armed == 0 {
                 continue;
@@ -856,29 +915,16 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 });
                 let effect = Effect::for_part(monster, stun, i);
                 state.roles[i] = effect;
+                // A delayed burst belongs to its original detonator. A slot
+                // replacement must never lend its Artillery skill to the hit.
+                let caster = part.caster.filter(|m| m.current()).map_or(0, |m| m.actor);
+                let artillery = unsafe { artillery_multiplier(caster) };
+                let amount = ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
+                    as u16)
+                    .max(1);
                 let accepted = if monster.locally_owned() {
-                    // GU's native damage queue floors positive hits at one after defense.
-                    // Preserve the hit when the percentage itself is below one HP.
-                    let artillery = unsafe { artillery_multiplier(scene.owner()) };
-                    let amount =
-                        ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
-                            as u16)
-                            .max(1);
                     monster.queue_part_hit(i as u8, amount)
                 } else if monster.max_health() > 0 {
-                    let controller = monster
-                        .network_controller()
-                        .and_then(|slot| unsafe {
-                            remote::Roster::current()?
-                                .peer(usize::from(slot))
-                                .filter(|&peer| hunter::area(peer) == hunter::area(scene.owner()))
-                        })
-                        .unwrap_or_else(|| scene.owner());
-                    let artillery = unsafe { artillery_multiplier(controller) };
-                    let amount =
-                        ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
-                            as u16)
-                            .max(1);
                     scaled_preview(monster, i as u8, amount)
                 } else {
                     0
@@ -907,7 +953,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                                 unsafe { fx::FX.emit(46, Anchor::World(point, 0)) };
                             }
                         }
-                        state.sharpened = false;
+                        state.sharpened = [None; 4];
                         (10, 300.)
                     }
                 };
@@ -923,7 +969,6 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
             if state.active != 0 && before < elapsed {
                 state.tick_effects(
                     monster,
-                    scene.owner(),
                     elapsed - before,
                     (bleed_phase + before) % BLEED_INTERVAL,
                 );

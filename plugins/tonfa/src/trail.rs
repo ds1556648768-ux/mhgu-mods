@@ -124,10 +124,10 @@ impl Trails {
 
     pub fn enter(&mut self, actor: u32, bank: u16, ticks: u16) {
         let channel = usize::from(bank - 8);
-        let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
-        if player >= 4 {
+        let Some(member) = mhgu_sdk::hunter::party::member(actor) else {
             return;
-        }
+        };
+        let player = member.index();
         self.player = player;
         self.strips[channel] = Strip {
             remaining: 2. * f32::from(ticks),

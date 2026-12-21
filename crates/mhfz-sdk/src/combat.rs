@@ -1,5 +1,39 @@
 //! Frontier attack, guard and evade timing on GU's motion clock.
 
+/// Guard contacts may arrive during the controller callback. Publish outside
+/// the borrowed battle state, retaining monster priority and the last frame.
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod blocks {
+    use mhgu_sdk::{
+        hunter::party::HunterStates,
+        weapon::style::guard::{self, Contact},
+    };
+    static PENDING: HunterStates<Option<(Contact, f32)>> = HunterStates::new(|| None);
+
+    /// # Safety
+    /// Called only by GU while the incoming hit and motion frame are live.
+    pub unsafe extern "C" fn record(actor: u32) {
+        let monster = unsafe { guard::is_monster_contact(actor) };
+        let frame = unsafe { ((actor + 1280) as *const f32).read() };
+        PENDING.with(actor, |slot| {
+            let contact = if monster || matches!(slot, Some((Contact::Monster, _))) {
+                Contact::Monster
+            } else {
+                Contact::Other
+            };
+            *slot = Some((contact, frame));
+        });
+    }
+
+    pub fn take(actor: u32) -> Option<(Contact, f32)> {
+        PENDING.with(actor, Option::take)
+    }
+
+    pub fn clear(actor: u32) {
+        PENDING.remove(actor);
+    }
+}
+
 /// In 81744DA0, precise guard grants four 30 Hz ticks at contact.
 pub const PRECISE_GUARD_IMPACT: f32 = 8.;
 

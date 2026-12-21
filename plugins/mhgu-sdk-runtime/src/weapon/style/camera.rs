@@ -57,7 +57,8 @@ unsafe fn orbit_collision(camera: u32, flags: u32) -> u32 {
 unsafe fn adjust_lens(camera: u32) {
     unsafe {
         let actor = ((camera + 2140) as *const u32).read();
-        let Some(request) = controller::local(actor).and_then(|owner| owner.camera_lens) else {
+        let Some(request) = controller::camera_owner(actor).and_then(|owner| owner.camera_lens)
+        else {
             return;
         };
         let elapsed = ((camera + 28) as *const f32).read();
@@ -113,7 +114,7 @@ unsafe fn orbit_input(camera: u32, configuration: u32) -> u32 {
             && ((camera + 1082) as *const u8).read() == 0
         {
             let actor = ((camera + 2140) as *const u32).read();
-            if let Some(yaw) = controller::local(actor)
+            if let Some(yaw) = controller::camera_owner(actor)
                 .and_then(|owner| owner.camera_yaw)
                 .and_then(|request| u16::try_from(request(actor)).ok())
             {
@@ -134,7 +135,8 @@ unsafe fn view(camera: u32) -> u32 {
             return original!(camera);
         }
         let actor = ((camera + 2140) as *const u32).read();
-        let Some(offset) = controller::local(actor).and_then(|owner| owner.camera_offset) else {
+        let Some(offset) = controller::camera_owner(actor).and_then(|owner| owner.camera_offset)
+        else {
             return original!(camera);
         };
         let eye = (camera + 64) as *const [f32; 3];

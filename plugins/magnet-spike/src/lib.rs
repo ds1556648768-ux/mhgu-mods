@@ -131,11 +131,11 @@ fn register_weapon() -> Result<(), RegisterError> {
         || !hud::bind_meter(STYLE.id, magnet::meter)
         || !world_contact::bind_attack(STYLE.id, battle::evade_contact)
         || !world_contact::bind_hurt(STYLE.id, magnet::update)
-        || !mhgu_sdk::combat::melee::bind_strike_contact(
-            STYLE.id,
-            magnet::strike_contact,
-        )
+        || !mhgu_sdk::combat::melee::bind_strike_contact(STYLE.id, magnet::strike_contact)
     {
+        return Err(RegisterError::Invalid);
+    }
+    if !unsafe { mhgu_sdk::hunter::party::enable_style(STYLE.id) } {
         return Err(RegisterError::Invalid);
     }
     Ok(())

@@ -1,7 +1,7 @@
 use crate::program::{self, param};
 use mhgu_sdk::{
     combat::melee::PartContact,
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{
         hud::{GaugePlate, METER_SPRITES, Meter, MeterSprite, MeterTrack, Signal},
         movement,
@@ -64,7 +64,11 @@ const EMPTY: Gauges = Gauges {
     ex_enabled: true,
     evaded: [None; 32],
 };
-static LOCAL: Shared<Gauges> = Shared::new(EMPTY);
+static GAUGES: HunterStates<Gauges> = HunterStates::new(|| EMPTY);
+
+pub fn remove(actor: u32) {
+    GAUGES.remove(actor);
+}
 
 impl Gauges {
     fn tier(&self) -> u16 {
@@ -110,13 +114,13 @@ impl Gauges {
 }
 
 pub fn reset(actor: u32) {
-    LOCAL.with(|g| *g = Gauges { actor, ..EMPTY });
+    GAUGES.with(actor, |g| *g = Gauges { actor, ..EMPTY });
 }
-pub fn form(form: u8) {
-    LOCAL.with(|g| g.form = form);
+pub fn form(actor: u32, form: u8) {
+    GAUGES.with(actor, |g| g.form = form);
 }
-pub fn start_dance() {
-    LOCAL.with(|g| {
+pub fn start_dance(actor: u32) {
+    GAUGES.with(actor, |g| {
         g.dance_hits = Some(0);
         g.dance_flash = 0;
     });
@@ -124,6 +128,7 @@ pub fn start_dance() {
 // 81ECA402 gives form changes and dodges a quarter-speed clock. While
 // airborne, the launch clips have a further quarter rate and attacks a half rate.
 pub fn tick(
+    actor: u32,
     elapsed: f32,
     id: Option<u8>,
     clip: u16,
@@ -131,7 +136,7 @@ pub fn tick(
     public_slow: bool,
     dance_hits: Option<u8>,
 ) {
-    let pulse_actor = LOCAL.with(|g| {
+    let pulse_actor = GAUGES.with(actor, |g| {
         g.dance_hits = dance_hits;
         // 81ED20A8, 81ED2022 and 81ED1F1C disable EX gain throughout the fist dance.
         g.ex_enabled = !matches!(id, Some(57 | 58 | 118..=126 | 137 | 138));
@@ -198,7 +203,7 @@ pub fn tick(
 pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::AttackScene<'_>) {
     let actor = scene.owner();
     let invulnerable = unsafe { movement::evade_invulnerability_remaining(actor) } > 0.;
-    let show_bonus = LOCAL.with(|g| {
+    let show_bonus = GAUGES.with(actor, |g| {
         if g.actor != actor {
             return false;
         }
@@ -252,28 +257,36 @@ pub extern "C" fn evade_contact(scene: &mhgu_sdk::combat::collision::attack::Att
         crate::fx::evade_bonus(actor);
     }
 }
-pub fn sample() -> mhgu_sdk::weapon::style::remote::PositionSample {
-    LOCAL.with(|g| mhgu_sdk::weapon::style::remote::PositionSample {
-        action: g.tier() as u8,
-        weapon: g.form | u8::from(g.evade_bonus > 0.),
-    })
+pub fn sample(actor: u32) -> mhgu_sdk::weapon::style::remote::PositionSample {
+    GAUGES
+        .try_with(actor, |g| mhgu_sdk::weapon::style::remote::PositionSample {
+            action: g.tier() as u8,
+            weapon: g.form | u8::from(g.evade_bonus > 0.),
+        })
+        .unwrap_or(mhgu_sdk::weapon::style::remote::PositionSample {
+            action: u8::MAX,
+            weapon: u8::MAX,
+        })
 }
-pub fn has_ex() -> bool {
-    LOCAL.with(|g| g.ex != 0)
+pub fn has_ex(actor: u32) -> bool {
+    GAUGES.with(actor, |g| g.ex != 0)
 }
-pub fn ready() -> bool {
-    LOCAL.with(|g| g.ex >= UNIT)
+pub fn ready(actor: u32) -> bool {
+    GAUGES.with(actor, |g| g.ex >= UNIT)
 }
-pub fn spend(amount: u16) {
-    LOCAL.with(|g| {
+pub fn spend(actor: u32, amount: u16) {
+    GAUGES.with(actor, |g| {
         if g.resonance <= 0. {
             g.ex = g.ex.saturating_sub(amount)
         }
     });
 }
-pub fn resonate(parts: u8) {
+pub fn resonate(actor: u32, parts: u8) {
     let ticks = param(1546 + 2 * usize::from((parts - 1).min(2)));
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
+        if g.actor != actor {
+            return;
+        }
         if g.resonance <= 0. {
             g.resonance_peak = 0.;
         }
@@ -281,8 +294,8 @@ pub fn resonate(parts: u8) {
         g.resonance_peak = g.resonance_peak.max(g.resonance);
     });
 }
-pub fn take_hit() -> bool {
-    LOCAL.with(|g| core::mem::take(&mut g.landed_hit))
+pub fn take_hit(actor: u32) -> bool {
+    GAUGES.with(actor, |g| core::mem::take(&mut g.landed_hit))
 }
 pub extern "C" fn impact(actor: u32, hit: &PartContact) {
     if hit.owned || hit.local && crate::dragon::detonator(hit.tag) {
@@ -291,7 +304,7 @@ pub extern "C" fn impact(actor: u32, hit: &PartContact) {
     if !hit.local || crate::dragon::detonator(hit.tag) {
         return;
     }
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.actor != actor {
             return;
         }
@@ -394,8 +407,11 @@ fn artwork(g: &Gauges) -> [MeterSprite; METER_SPRITES] {
     sprites
 }
 
-pub extern "C" fn meter(_: u32) -> Meter {
-    LOCAL.with(|g| Meter {
+pub extern "C" fn meter(actor: u32) -> Meter {
+    if unsafe { mhgu_sdk::hunter::local() } != Some(actor) {
+        return Meter::default();
+    }
+    GAUGES.with(actor, |g| Meter {
         charge: g.ex,
         units_per_segment: UNIT,
         segments: SEGMENTS as u8,

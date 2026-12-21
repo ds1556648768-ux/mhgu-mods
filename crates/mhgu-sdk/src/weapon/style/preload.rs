@@ -1,4 +1,4 @@
-//! Resource preparation for the local hunter's selected style.
+//! Resource preparation for each controlled hunter's selected style.
 use crate::service;
 
 const SERVICE: service::Endpoint<Service> =
@@ -19,7 +19,7 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 
 /// Register a callback to prepare resources after native hunt setup. Queue
 /// presentation resources so this callback only waits for gameplay data.
-/// GU may initialize the local hunter again during the same process.
+/// GU may initialize several hunters with the same style and may reinitialize one.
 /// # Safety
 /// Call during style registration. The callback must remain loaded.
 pub unsafe fn bind(id: u32, prepare: Prepare) -> bool {

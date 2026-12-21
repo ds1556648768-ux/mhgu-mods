@@ -8,6 +8,15 @@ use mhgu_sdk::weapon::{
 /// Same identity and priority in every independently loaded weapon NRO.
 pub static GROUP: ControllerGroup = ControllerGroup::new(u32::from_le_bytes(*b"MHFZ"), 0);
 
+/// Converted assets reserve bank 0 for the player's full-detail effects
+/// and bank 1..=4 for the corresponding GU slot of every other hunter.
+pub fn effect_bank(actor: u32) -> usize {
+    use mhgu_sdk::hunter::party::{self, Role};
+    party::member(actor)
+        .filter(|m| m.role != Role::Player)
+        .map_or(0, |m| m.index() + 1)
+}
+
 /// Shared Frontier defaults. Members opt in to the motions their tables replace.
 pub const RULES: rules::Rules = rules::Rules {
     deflection: Some(crate::combat::deflection),
@@ -48,6 +57,13 @@ pub struct Components {
 }
 
 impl Components {
+    /// Bind a style with per-hunter state for player, replay and simulation.
+    /// # Safety
+    /// Same contract as bind. Callbacks must also support concurrent hunters.
+    pub unsafe fn bind_multi(self, style: &'static Style) -> bool {
+        unsafe { self.bind(style) && mhgu_sdk::hunter::party::enable_style(style.id) }
+    }
+
     /// Bind once, immediately after registering the style or expanded weapon.
     /// # Safety
     /// All callbacks and resources must remain resident for the hunt.

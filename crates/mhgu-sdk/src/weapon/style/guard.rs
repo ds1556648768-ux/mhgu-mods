@@ -68,7 +68,7 @@ pub enum Contact {
 /// Whether GU's current incoming hit names a monster (2F643C).
 ///
 /// # Safety
-/// Call on the game thread while GU still holds the local hunter's incoming hit record.
+/// Call on the game thread while GU still holds the controlled hunter's incoming hit record.
 pub unsafe fn is_monster_contact(actor: u32) -> bool {
     unsafe { ((actor + 12826) as *const u16).read() != 0xffff }
 }
@@ -76,7 +76,7 @@ pub unsafe fn is_monster_contact(actor: u32) -> bool {
 /// Consume the precise block confirmed by GU's recoil transition.
 ///
 /// # Safety
-/// The actor must be the live local hunter during the style controller callback.
+/// The actor must be the live controlled hunter during the style controller callback.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn take(actor: u32) -> Option<Contact> {
     contact(unsafe { super::registry::take_guard(actor) })
@@ -99,7 +99,7 @@ pub unsafe fn publish_followup(api: &'static FollowupService) -> bool {
 
 /// Consume a confirmed block before playing a style-owned follow-up pose.
 /// # Safety
-/// Call for the live local hunter during its style controller update.
+/// Call for the live controlled hunter during its style controller update.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub unsafe fn take_for_followup(actor: u32) -> Option<Contact> {
     unsafe {

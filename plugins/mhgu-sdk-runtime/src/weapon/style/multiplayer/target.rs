@@ -1,5 +1,5 @@
 //! Monster contacts and controller snapshots carried by GU's netEmUniqueData.
-use super::{Entry, local_entry, local_hunter, peer_entry, registered_entry};
+use super::{Entry, controlled_entry, local_hunter, peer_entry, registered_entry};
 use crate::monster::network::{self, local_member, send_context};
 use crate::weapon::{gu, read};
 use core::sync::atomic::Ordering;
@@ -157,7 +157,7 @@ extern "C" fn bind_exchange(style: u32, receive: remote::ReceiveMonsterExchange)
 extern "C" fn send(style: u32, actor: u32, serial: u8, target: &Target) -> bool {
     if !on_game_thread()
         || unsafe { local_hunter() } != actor
-        || unsafe { local_entry(actor) }
+        || unsafe { controlled_entry(actor) }
             .filter(|entry| entry.style.id == style)
             .and_then(receiver)
             .is_none()
@@ -243,7 +243,7 @@ unsafe fn transmit_exchange(style: u32, exchange: &MonsterExchange) -> Option<()
         if monster.locally_owned() || monster.network_controller() != Some(exchange.member) {
             return None;
         }
-        unsafe { local_entry(roster.local()) }.filter(|entry| entry.style.id == style)?;
+        unsafe { controlled_entry(roster.local()) }.filter(|entry| entry.style.id == style)?;
     }
     let mut data = StateData::new(style, member, &monster, scene.area(), exchange.serial);
     data.magic = EXCHANGE_MAGIC;
@@ -311,7 +311,7 @@ unsafe fn receive_state(packet: u32, source: u32) -> Option<()> {
         return None;
     }
     if command == MonsterCommand::Confirm {
-        unsafe { local_entry(roster.local()) }.filter(|entry| entry.style.id == data.style)?;
+        unsafe { controlled_entry(roster.local()) }.filter(|entry| entry.style.id == data.style)?;
     } else {
         if monster.network_controller() != Some(member) {
             return None;

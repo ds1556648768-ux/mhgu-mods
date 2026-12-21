@@ -107,7 +107,7 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&STYLE) } {
+        if !unsafe { components.bind_multi(&STYLE) } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 STYLE.id

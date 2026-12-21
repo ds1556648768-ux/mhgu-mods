@@ -22,14 +22,14 @@ impl Transition {
                     .all(|layer| layer.member.packet_group == 0);
             (removed, visible)
         })?;
-        unsafe { removed.stop(self.actor, reason, leave) };
+        unsafe { removed.stop(self.owner.actor, reason, leave) };
         if visible {
             unsafe { self.announce() };
         }
         if !removed.mode() && self.live() {
-            let (group, slot) = unsafe { action::current(self.actor) };
+            let (group, slot) = unsafe { action::current(self.owner.actor) };
             if action::custom(group, slot) {
-                unsafe { action::finish_weapon_state(self.actor) };
+                unsafe { action::finish_weapon_state(self.owner.actor) };
             }
         }
         Some(removed)
@@ -37,20 +37,20 @@ impl Transition {
 
     unsafe fn suspend(&self, current: Layer) {
         if !self.peer() {
-            clear_transient(self.actor);
+            clear_transient(self.owner.actor);
         }
         if let Some(suspend) = current.member.suspend {
-            unsafe { suspend(self.actor) };
+            unsafe { suspend(self.owner.actor) };
         }
         if self.live() {
-            unsafe { current.notify(self.actor, GroupEvent::Suspend) };
+            unsafe { current.notify(self.owner.actor, GroupEvent::Suspend) };
         }
     }
 
     // All fallible work happens before the old controller is suspended. No
     // observer sees a half-started member and a failed entry sends no packet.
     pub(super) unsafe fn enter(&self, mut next: Layer, request: impl FnOnce()) -> bool {
-        let actor = self.actor;
+        let actor = self.owner.actor;
         let old = self.top();
         let same = old.is_some_and(|l| l.member.group.id == next.member.group.id);
         if self.with(|s| s.pending = Some(next)).is_none() {
@@ -130,8 +130,8 @@ impl Transition {
         {
             return false;
         }
-        let next = unsafe { Layer::new(self.actor, member, value) };
-        unsafe { self.enter(next, || change(self.actor, next.key(), false)) }
+        let next = unsafe { Layer::new(self.owner.actor, member, value) };
+        unsafe { self.enter(next, || change(self.owner.actor, next.key(), false)) }
     }
 
     // A paused group can expire before the current owner does. Removing it
@@ -148,18 +148,19 @@ impl Transition {
                 return;
             };
             if !layer.mode() {
-                let equipped = unsafe { equipped_entry(self.actor) }.and_then(|e| e.style.controls);
+                let equipped =
+                    unsafe { equipped_entry(self.owner.actor) }.and_then(|e| e.style.controls);
                 if !equipped.is_some_and(|m| ptr::eq(m, layer.member)) {
                     unsafe { self.remove(i, ExitReason::Replaced, true) };
                 }
-            } else if !unsafe { layer.matches(self.actor, self.peer()) } {
+            } else if !unsafe { layer.matches(self.owner.actor, self.peer()) } {
                 unsafe { self.remove(i, ExitReason::Ineligible, true) };
             }
         }
     }
 
     pub(super) unsafe fn resume(&self, layer: Layer, restore_slot: bool) -> bool {
-        let actor = self.actor;
+        let actor = self.owner.actor;
         if layer.mode() && restore_slot {
             unsafe { change(actor, layer.key(), false) };
             if !self.live() || unsafe { action::current(actor) } != layer.key() {
@@ -179,7 +180,7 @@ impl Transition {
         if !self.live() {
             return false;
         }
-        let actor = self.actor;
+        let actor = self.owner.actor;
         if let Some(resume) = layer.member.resume
             && !unsafe { resume(actor, self.peer(), layer.value) }
         {
@@ -195,7 +196,7 @@ impl Transition {
     }
 
     pub(super) unsafe fn finish(&self, reason: ExitReason) {
-        let actor = self.actor;
+        let actor = self.owner.actor;
         let Some(current) = self.top() else {
             return;
         };
@@ -211,7 +212,7 @@ impl Transition {
             let Some(removed) = (unsafe { self.remove(last, cause, true) }) else {
                 return;
             };
-            broadcast |= !self.peer() && removed.member.packet_group != 0;
+            broadcast |= self.owner.role == super::Role::Player && removed.member.packet_group != 0;
             if !self.live() {
                 return;
             }

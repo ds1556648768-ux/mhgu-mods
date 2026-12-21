@@ -161,6 +161,7 @@ def ground_draws():
 def dual_blade_openings():
     scene = DrawScene(11, "dual-blades", 0x174F2B4)
     g, actor = scene.g, scene.actor
+    g.cpu.mem_write(actor + 5078, struct.pack("<3h", 100, 100, 100))
     rows = []
     def start(_, layer, request, flags):
         blend = g.cpu.reg_read(arm.UC_ARM_REG_S0)
@@ -179,14 +180,20 @@ def dual_blade_openings():
         (2, 0, 0, 1401, 4), (2, 1, 8, 1411, 6),
         (3, 0, 0, 1401, 4), (3, 1, 72, 1444, 4),
     ):
+        g.put(scene.inputs + 16, 0)
+        if mode == 3 and button:
+            scene.activate_demon(0)
+        scene.activate_demon(mode)
         scene.idle(True)
-        g.put(scene.inputs + 16, 1 << button)
-        g.put(scene.field("PHASE"), mode)
         if mode == 3:
-            flame = scene.field("FLAME")
-            g.put(flame, 40)
+            # Earn exactly 40 flame points before testing suspension.
+            g.put(actor + 28, float_bits(80))
+            scene.tick()
+            before = scene.flame()
+            assert before == 40, before
             g.run(scene.suspend, actor)
-            assert g.get(scene.field("PHASE")) == mode and g.get(flame) == 40
+            assert scene.demon_phase() == mode and scene.flame() == before
+        g.put(scene.inputs + 16, 1 << button)
         g.put(actor + 28, float_bits(2))
         rows.clear()
         scene.tick()

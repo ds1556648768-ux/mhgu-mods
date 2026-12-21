@@ -1,6 +1,6 @@
 use mhfz_sdk::action::Time;
 use mhgu_sdk::{
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{
         action,
         input::{self, Buttons, PadButton},
@@ -44,7 +44,7 @@ const EMPTY: Stroke = Stroke {
     evade_yaw: None,
     item_selector: false,
 };
-static QUEUE: Shared<Queue> = Shared::new(Queue {
+static QUEUE: HunterStates<Queue> = HunterStates::new(|| Queue {
     actor: 0,
     action: (0, 0),
     drawn: false,
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
     let time = private
         .filter(|_| pad.pressed != 0)
         .and_then(|id| crate::battle::press_time(actor, id));
-    QUEUE.with(|q| {
+    QUEUE.with(actor, |q| {
         let ground = |state| {
             movement::ground_idle(state)
                 || (!drawn && movement::sheathed_movement(state))
@@ -181,7 +181,7 @@ pub unsafe extern "C" fn poll(actor: u32, pad: &mut Buttons) {
     });
 }
 pub fn take(actor: u32) -> Option<Stroke> {
-    QUEUE.with(|q| {
+    QUEUE.with(actor, |q| {
         (q.actor == actor).then(|| {
             let mut stroke = core::mem::take(&mut q.ready);
             stroke.item_selector = q.item_selector;
@@ -194,13 +194,10 @@ pub fn take(actor: u32) -> Option<Stroke> {
     })
 }
 pub fn pending(actor: u32) -> Option<Stroke> {
-    QUEUE.with(|q| (q.actor == actor && q.pending.keys != 0).then_some(q.pending))
-}
-pub fn reset() {
-    QUEUE.with(|q| {
-        q.actor = 0;
-        q.ready = EMPTY;
-        q.pending = EMPTY;
-        q.pass = 0;
+    QUEUE.with(actor, |q| {
+        (q.actor == actor && q.pending.keys != 0).then_some(q.pending)
     })
+}
+pub fn reset(actor: u32) {
+    QUEUE.remove(actor);
 }

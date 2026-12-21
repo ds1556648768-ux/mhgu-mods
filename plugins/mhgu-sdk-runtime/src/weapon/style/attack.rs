@@ -12,12 +12,9 @@ use mhgu_sdk::{
             StrikePower, StrikeTarget, TargetContact, WorldStrikePower,
         },
     },
+    hunter::party::HunterStates,
     service,
-    sync::Shared,
-    weapon::style::{
-        action::{self, Attack},
-        remote::{PLAYER_COUNT, PeerStates, Roster},
-    },
+    weapon::style::action::{self, Attack},
 };
 
 mod reaction;
@@ -53,16 +50,14 @@ struct MeleeRow {
     tag: u16,
 }
 
-static LOCAL_STRIKES: Shared<[Option<RegisteredStrike>; 2]> = Shared::new([None; 2]);
-static PEER_STRIKES: PeerStates<[Option<RegisteredStrike>; 2]> = PeerStates::new();
+static STRIKES: HunterStates<[Option<RegisteredStrike>; 2]> = HunterStates::new(|| [None; 2]);
 
 pub(super) struct PeerContacts([Option<(u16, u16)>; BLADE_CONTACT_OFFSETS.len()]);
 
 impl PeerContacts {
-    pub(super) unsafe fn active(actor: u32, index: usize, slot: u16) -> Self {
+    pub(super) unsafe fn active(actor: u32, slot: u16) -> Self {
         let mut contacts = Self([None; BLADE_CONTACT_OFFSETS.len()]);
-        PEER_STRIKES.update(index, actor, |strikes, _| {
-            let Some(strikes) = strikes else { return };
+        STRIKES.with(actor, |strikes| {
             for (hand, (&offset, strike)) in BLADE_CONTACT_OFFSETS.iter().zip(strikes).enumerate() {
                 let Some(strike) = strike.filter(|strike| strike.targeted && strike.slot == slot)
                 else {
@@ -99,10 +94,7 @@ impl PeerContacts {
 pub(super) fn begin_hunt() {
     stop::reset();
     stun::reset();
-    LOCAL_STRIKES.with(|strikes| *strikes = [None; 2]);
-    for index in 0..PLAYER_COUNT {
-        PEER_STRIKES.update(index, 0, |_, _| {});
-    }
+    STRIKES.clear();
     for entry in super::registered_entries() {
         if let Some(observer) = unsafe { entry.monster_strikes.load(Ordering::Acquire).as_ref() } {
             (observer.begin_hunt)();
@@ -113,11 +105,7 @@ pub(super) fn begin_hunt() {
 pub(super) fn clear(actor: u32) {
     stop::clear(actor);
     reaction::clear(actor);
-    LOCAL_STRIKES.with(|strikes| {
-        for strike in strikes {
-            strike.take_if(|contact| contact.actor == actor);
-        }
-    });
+    STRIKES.remove(actor);
 }
 
 extern "C" fn bind_contact(id: u32, callback: StrikeContact) -> bool {
@@ -160,21 +148,8 @@ extern "C" fn bind_world(id: u32, callback: WorldStrikePower) -> bool {
     true
 }
 
-unsafe fn recorded_strike(
-    actor: u32,
-    hit: u32,
-    hand: usize,
-    local: bool,
-) -> Option<RegisteredStrike> {
-    let mut found = None;
-    if local {
-        found = LOCAL_STRIKES.with(|strikes| strikes[hand]);
-    } else if let Some(index) = unsafe { Roster::current() }.and_then(|r| r.peer_index(actor)) {
-        PEER_STRIKES.update(index, actor, |strikes, _| {
-            found = strikes.as_ref().and_then(|strikes| strikes[hand]);
-        });
-    }
-    found.filter(|s| {
+unsafe fn recorded_strike(actor: u32, hit: u32, hand: usize) -> Option<RegisteredStrike> {
+    STRIKES.with(actor, |strikes| strikes[hand]).filter(|s| {
         s.actor == actor && s.serial == unsafe { super::deflection::contact_serial(hit) }
     })
 }
@@ -184,8 +159,8 @@ unsafe fn targeted_owner(hit: u32) -> Option<(u32, bool, u32)> {
     let hand = BLADE_CONTACT_OFFSETS
         .iter()
         .position(|&n| hit.wrapping_sub(actor) == n)?;
-    let local = unsafe { super::local_hunter() } == actor;
-    let strike = unsafe { recorded_strike(actor, hit, hand, local) }?;
+    let local = crate::weapon::party::controlled(actor).is_some();
+    let strike = unsafe { recorded_strike(actor, hit, hand) }?;
     strike.targeted.then_some((actor, local, strike.style))
 }
 
@@ -210,7 +185,7 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
     };
     unsafe {
         let entry = if local {
-            crate::weapon::style::local_entry(actor)
+            crate::weapon::style::controlled_entry(actor)
         } else {
             crate::weapon::style::multiplayer::peer_entry(actor)
         };
@@ -254,10 +229,10 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
     if target == 0 {
         return;
     }
-    let local = unsafe { super::local_hunter() } == actor;
+    let local = crate::weapon::party::controlled(actor).is_some();
     let entry = unsafe {
         if local {
-            super::local_entry(actor)
+            super::controlled_entry(actor)
         } else {
             super::multiplayer::peer_entry(actor)
         }
@@ -275,8 +250,8 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
         .iter()
         .position(|&offset| offset == hit.wrapping_sub(actor))
     {
-        let Some(strike) = (unsafe { recorded_strike(actor, hit, hand, local) })
-            .filter(|s| s.style == entry.style.id)
+        let Some(strike) =
+            (unsafe { recorded_strike(actor, hit, hand) }).filter(|s| s.style == entry.style.id)
         else {
             return;
         };
@@ -620,15 +595,11 @@ unsafe fn submit_row(
         });
         // Recoil decisions belong to the sender. Peer receipts are only for
         // the console currently simulating the hit monster.
-        if super::local_hunter() == actor {
-            LOCAL_STRIKES.with(|strikes| strikes[hand] = recorded);
+        STRIKES.with(actor, |strikes| strikes[hand] = recorded);
+        if crate::weapon::party::controlled(actor).is_some() {
             let serial = (attack.flags & Attack::DEFLECTABLE != 0)
                 .then(|| super::deflection::contact_serial(hit));
             super::deflection::submitted(actor, slot, hand, serial);
-        } else if let Some(index) = Roster::current().and_then(|r| r.peer_index(actor)) {
-            PEER_STRIKES.update(index, actor, |strikes, _| {
-                strikes.get_or_insert([None; 2])[hand] = recorded;
-            });
         }
         1
     }

@@ -71,7 +71,7 @@ impl ControllerGroup {
 /// Start after GU accepts the slot. False rejects the entry without suspending
 /// the existing owner. Resume receives the last synchronized value.
 pub type Enter = unsafe extern "C" fn(actor: u32, peer: bool, value: u16) -> bool;
-/// Local input is borrowed for a single update. Peers of independent modes
+/// Player and simulated inputs are borrowed for one update. Peers of independent modes
 /// receive neutral input. Equipment uses its own registered peer playback.
 /// Return style::PASS for native dispatch, zero to consume, or a mode command.
 pub type Update = unsafe extern "C" fn(actor: u32, input: &Input) -> u32;
@@ -119,7 +119,7 @@ pub struct HunterController {
     /// Nonzero and unique within the group. For equipment use the style ID.
     pub id: u32,
     pub slot: u16,
-    /// Zero for local only, otherwise a unique packet group >= 0x8000.
+    /// Zero for local only, otherwise a unique packet group >= 0x8000. Only the player sends.
     pub packet_group: u16,
     pub enter: Option<Enter>,
     pub suspend: Option<Suspend>,
@@ -173,7 +173,7 @@ impl HunterController {
     }
 
     /// # Safety
-    /// Request a mode for a live local quest hunter outside a controller callback.
+    /// Request a mode for a live controlled quest hunter outside a controller callback.
     pub unsafe fn start(&'static self, actor: u32, value: u16) -> bool {
         unsafe {
             SERVICE
@@ -192,7 +192,7 @@ impl HunterController {
     }
 
     /// # Safety
-    /// Send a changed value for the local hunter's active networked mode.
+    /// Send a value for the player's networked mode. Simulations and peers cannot send.
     /// A receive callback must be present on both sides.
     pub unsafe fn sync(&'static self, actor: u32, value: u16) -> bool {
         unsafe {

@@ -1,5 +1,5 @@
 use mhgu_sdk::{
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::part_motion::{Clip, Layer, Pose},
 };
 
@@ -56,10 +56,7 @@ impl Pistons {
         self.state[side] = next;
     }
     pub fn publish(self, actor: u32) {
-        let slot = unsafe { *((actor + 4177) as *const u8) };
-        if let Some(state) = POSES.get(usize::from(slot)) {
-            state.with(|v| *v = (actor, self));
-        }
+        POSES.with(actor, |pose| *pose = self);
     }
 }
 const REST: Pistons = Pistons {
@@ -67,7 +64,11 @@ const REST: Pistons = Pistons {
     clip: [1; 2],
     frame: [0.; 2],
 };
-static POSES: [Shared<(u32, Pistons)>; 4] = [const { Shared::new((0, REST)) }; 4];
+static POSES: HunterStates<Pistons> = HunterStates::new(|| REST);
+
+pub fn remove(actor: u32) {
+    POSES.remove(actor);
+}
 
 pub extern "C" fn layer(pose: Pose, offhand: bool) -> Layer {
     if pose.motion == crate::motion::WHETSTONE {
@@ -89,10 +90,7 @@ pub extern "C" fn layer(pose: Pose, offhand: bool) -> Layer {
             frame: frame - start,
         };
     }
-    let slot = unsafe { *((pose.actor + 4177) as *const u8) };
-    let state = POSES.get(usize::from(slot)).map_or(REST, |entry| {
-        entry.with(|p| if p.0 == pose.actor { p.1 } else { REST })
-    });
+    let state = POSES.with(pose.actor, |p| *p);
     let side = usize::from(offhand);
     // 81ECF5CA retracts each piston via transition clips when a hand returns to
     // the back. GU can retain the drawn flag throughout a roar reaction.

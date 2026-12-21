@@ -1,7 +1,7 @@
 //! GU action packets and dispatch for remote weapon styles.
 use super::{
-    Entry, Subscribers, attack::PeerContacts, controller, entries, equipped_entry, local_entry,
-    local_hunter, registered_entry,
+    Entry, Subscribers, attack::PeerContacts, controlled_entry, controller, entries,
+    equipped_entry, local_hunter, registered_entry,
 };
 use core::{
     ptr,
@@ -159,7 +159,10 @@ pub(super) unsafe fn sheathe_request(actor: u32, entry: &Entry) -> Option<u32> {
 #[forge::hook(offset = 0x1fed90)]
 unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
     let result = original!(packet, actor, flags);
-    if packet == 0 || unsafe { controller::pack(packet, actor) } {
+    if packet == 0
+        || actor == 0
+        || unsafe { local_hunter() != actor || controller::pack(packet, actor) }
+    {
         return result;
     }
     unsafe {
@@ -190,6 +193,9 @@ unsafe fn pack_action(packet: u32, actor: u32, flags: u32) -> u32 {
 
 #[forge::hook(offset = 0x1ff308)]
 unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
+    if crate::weapon::party::simulated(actor) {
+        return 0;
+    }
     let mut repeat = None;
     if packet != 0
         && actor != 0
@@ -205,7 +211,7 @@ unsafe fn unpack_action(packet: u32, actor: u32) -> u32 {
             && unsafe { action::current(actor) } == requested
         {
             repeat = Some((requested, unsafe {
-                PeerContacts::active(actor, index, requested.1)
+                PeerContacts::active(actor, requested.1)
             }));
         }
         let flags = unsafe { *((packet + 16) as *const u32) };
@@ -294,11 +300,14 @@ unsafe fn peer_binding<T>(actor: u32, binding: impl Fn(&'static Entry) -> Option
 
 pub(super) unsafe fn observe_peers(actor: u32) {
     if actor != 0 && actor == unsafe { local_hunter() } {
-        unsafe { controller::observe_local(actor) };
         let roster = unsafe { remote::Roster::current() };
         for index in 0..remote::PLAYER_COUNT {
             let peer = roster.as_ref().and_then(|r| r.peer(index)).unwrap_or(0);
-            unsafe { controller::observe(index, peer) };
+            let live = roster
+                .as_ref()
+                .and_then(|r| r.get(index))
+                .map_or(0, |m| m.actor);
+            unsafe { controller::observe(index, live) };
             unsafe { position::observe(index, peer) };
             PEER_SHEATHE.update(index, peer, |saved, _| {
                 if saved.is_some()

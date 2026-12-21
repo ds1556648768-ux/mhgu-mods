@@ -9,6 +9,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | 文档 | 适用场景 |
 | --- | --- |
 | [场景与怪物查询](../../crates/mhgu-sdk/docs/scene.md) | `mhgu::SceneV1` 为独立 Mod 提供游戏线程只读快照，见[示例](examples/plugins/scene.rs)和[回放](tests/verify_scene.py) |
+| [任务猎人与多实例](docs/hunter-party.md) | `mhgu::HunterPartyV1` 提供四槽名册、出生前装备与风格绑定、模拟输入和逐人状态管理 |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
 | [战斗与格挡](docs/combat.md) | 碰撞、受制、伤害与接触时序 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
@@ -57,6 +58,8 @@ V1 角色存档会在首次成功保存时自动备份并升级。旧存档中�
 在 Forge 中只加载一份 `mhgu-sdk.nro`。内容可以先于运行时加载，通过 `when_ready` 在服务就绪后注册。模型、任务和装备清单示例见 [examples](examples/README.md)。
 
 ## 离线验证
+
+- [四槽猎人回放](tests/verify_hunter_party.py)用独立 Rust 插件检查创建、输入、换人、命令表和发包隔离，覆盖 14 类原生武器和 9 个武器插件。
 
 按[改动范围选择回放](../../docs/validation.md#选择检查)。先验证 SDK 单独加载，再启用匹配的内容与依赖，分别验证两种加载顺序。回放通常使用内存文件、渲染和传输替身。
 

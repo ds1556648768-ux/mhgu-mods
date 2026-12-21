@@ -1,5 +1,5 @@
 //! GU weapon-specific entry points used by registered styles.
-use super::{Entry, local_entry, local_hunter, local_style, resolve_request};
+use super::{Entry, controlled_entry, controlled_style, resolve_request};
 use core::sync::atomic::Ordering::Relaxed;
 use mhgu_sdk::weapon::style::{ActionRequest, Style, action, rules::GroundMotion};
 
@@ -115,21 +115,30 @@ pub(super) fn filtered_shared_slot(group: u16, slot: u16) -> bool {
 }
 
 pub(super) fn allows_filtered_shared_action(
-    entry: &Entry, actor: u32, group: u16, slot: u16, from_controller: bool,
+    entry: &Entry,
+    actor: u32,
+    group: u16,
+    slot: u16,
+    from_controller: bool,
 ) -> bool {
     let recoil = matches!(slot, 3..=5 | 8);
-    if group == 32 && !recoil && !from_controller && entry.private_guard_entry.load(Relaxed)
-        && actor == unsafe { local_hunter() }
+    if group == 32
+        && !recoil
+        && !from_controller
+        && entry.private_guard_entry.load(Relaxed)
+        && crate::weapon::party::controlled(actor).is_some()
     {
         let (current_group, current_slot) = unsafe { action::current(actor) };
-        if action::custom_id(current_group, current_slot).is_some_and(|id| entry.style.actions.contains(id)) {
+        if action::custom_id(current_group, current_slot)
+            .is_some_and(|id| entry.style.actions.contains(id))
+        {
             return false;
         }
     }
     if group == 32
         && recoil
         && owns_weapon_moves(entry)
-        && actor == unsafe { local_hunter() }
+        && crate::weapon::party::controlled(actor).is_some()
     {
         let (current_group, current_slot) = unsafe { action::current(actor) };
         if action::custom(current_group, current_slot) {
@@ -152,8 +161,8 @@ unsafe fn keeps_native_slot(actor: u32, style: &Style, slot: u16, flags: u16) ->
 #[forge::hook(offset = 0x1160650)]
 unsafe fn great_sword_change(actor: u32, group: u32, slot: u32, flags: u32) -> u32 {
     unsafe {
-        if let Some(style) =
-            local_style(actor).filter(|s| s.weapon == 0 && s.independent && s.controls.is_some())
+        if let Some(style) = controlled_style(actor)
+            .filter(|s| s.weapon == 0 && s.independent && s.controls.is_some())
         {
             let (group_id, slot_id, flag_bits) = (group as u16, slot as u16, flags as u16);
             let entering_native = group_id == action::GROUP
@@ -195,7 +204,7 @@ static DRAW_ACTIONS: [[u16; 3]; 256] = {
 unsafe fn draw_route(actor: u32, native: u32, weapon: u32) -> u32 {
     unsafe {
         if let Some(style) =
-            local_style(actor).filter(|s| s.weapon == weapon && s.controls.is_some())
+            controlled_style(actor).filter(|s| s.weapon == weapon && s.controls.is_some())
             && let Some(&[group, slot, flags]) = (native as *const [u16; 3]).as_ref()
             && let Some(resolved) = resolve_request(
                 actor,
@@ -223,7 +232,7 @@ unsafe fn great_sword_draw_route(actor: u32, kind: u32) -> u32 {
     if kind == 2
         && let Some(&[32, slot, _]) = unsafe { (native as *const [u16; 3]).as_ref() }
         && filtered_shared_slot(32, slot)
-        && let Some(entry) = unsafe { local_entry(actor) }
+        && let Some(entry) = unsafe { controlled_entry(actor) }
         && !allows_filtered_shared_action(entry, actor, 32, slot, false)
     {
         return 0;

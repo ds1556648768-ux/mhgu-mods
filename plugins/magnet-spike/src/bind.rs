@@ -10,7 +10,10 @@ use mhgu_sdk::{
         },
     },
     geometry::Bearing,
-    hunter,
+    hunter::{
+        self,
+        party::{self, Member, Role},
+    },
     motion::MotionFrame,
     sync::Shared,
     weapon::style::{
@@ -45,8 +48,7 @@ pub(super) unsafe extern "C" fn camera_yaw(actor: u32) -> i32 {
     let area = unsafe { hunter::area(actor) };
     let target = METERS.with(|meters| {
         meters
-            .binding
-            .as_ref()
+            .binding(actor)
             .filter(|binding| binding.area == area)?
             .target
             .position()
@@ -85,8 +87,8 @@ extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetCont
     };
     let member = roster.peer_index(actor);
     let bound = METERS.with(|meters| {
-        if actor == roster.local() {
-            meters.binding.as_ref().is_some_and(|b| {
+        if roster.find(actor).is_some_and(|m| m.role.controlled()) {
+            meters.binding(actor).is_some_and(|b| {
                 b.target.spawn() == *spawn
                     && b.contest.phase == Phase::Finishing
                     && b.target.active()
@@ -115,7 +117,7 @@ extern "C" fn begin_hunt() {
     crate::peer::reset();
     crate::native_media::reset(None);
     crate::shock::reset_hunt();
-    reset_camera();
+    reset_camera(0);
 }
 
 extern "C" fn contact(actor: u32, spawn: &MonsterSpawn, power: StrikePower, affinity: f32) {
@@ -150,8 +152,14 @@ extern "C" fn observe(scene: &HurtScene<'_>, active: bool) {
     if frames == 0. {
         return;
     }
+    let Some(key) = party::member(scene.owner()).filter(|m| m.role.controlled()) else {
+        return;
+    };
     let (outgoing, exchanges) = METERS.with(|meters| {
-        let snapshots = meters.update(scene, frames, active);
+        let snapshots = meters.update(key, scene, frames, active);
+        if key.role != Role::Player {
+            return (snapshots, Vec::new());
+        }
         (snapshots, meters.network.take_outgoing())
     });
     for snapshot in outgoing {
@@ -433,10 +441,17 @@ impl Contest {
     }
 }
 
-pub(super) struct Meters {
-    meters: Vec<Meter>,
+// The monster owns resistance. Each caster owns its contact window and contest.
+#[derive(Default)]
+struct Caster {
+    owner: Option<Member>,
     landing: Option<Landing>,
     binding: Option<Binding>,
+}
+
+pub(super) struct Meters {
+    meters: Vec<Meter>,
+    casters: [Caster; PLAYER_COUNT],
     network: Network,
     effects: Vec<BoundMonster>,
     serial: u16,
@@ -447,8 +462,13 @@ impl Meters {
     pub const fn new() -> Self {
         Self {
             meters: Vec::new(),
-            landing: None,
-            binding: None,
+            casters: [const {
+                Caster {
+                    owner: None,
+                    landing: None,
+                    binding: None,
+                }
+            }; PLAYER_COUNT],
             network: Network::new(),
             effects: Vec::new(),
             serial: 0,
@@ -456,20 +476,55 @@ impl Meters {
         }
     }
 
-    pub fn end_local(&mut self) {
-        if let Some(binding) = &self.binding
+    fn select(&mut self, key: Member) -> usize {
+        let i = key.index();
+        if self.casters[i].owner != Some(key) {
+            self.end(i);
+            self.casters[i].owner = Some(key);
+        }
+        i
+    }
+
+    fn caster_index(&self, actor: u32) -> Option<usize> {
+        let key = party::member(actor)?;
+        (self.casters[key.index()].owner == Some(key)).then_some(key.index())
+    }
+
+    fn binding(&self, actor: u32) -> Option<&Binding> {
+        self.casters[self.caster_index(actor)?].binding.as_ref()
+    }
+
+    pub fn end_local(&mut self, actor: u32) {
+        if let Some(index) = self
+            .casters
+            .iter()
+            .position(|c| c.owner.is_some_and(|m| m.actor == actor))
+        {
+            self.end(index);
+        }
+    }
+
+    fn end(&mut self, index: usize) {
+        if let Some(binding) = &self.casters[index].binding
             && binding.target.locally_owned()
         {
             self.effects
                 .retain(|effect| effect.spawn != binding.target.spawn());
         }
-        self.release();
-        self.network.cancel_pending();
-        self.landing = None;
+        self.release(index);
+        if self.casters[index]
+            .owner
+            .is_some_and(|m| m.role == Role::Player)
+        {
+            self.network.cancel_pending();
+        }
+        self.casters[index] = Caster::default();
     }
 
     fn clear(&mut self) {
-        self.end_local();
+        for i in 0..PLAYER_COUNT {
+            self.end(i);
+        }
         self.meters.clear();
         self.effects.clear();
         self.network.clear();
@@ -477,20 +532,34 @@ impl Meters {
         self.scene_time = 0.;
     }
 
-    pub fn begin_landing(&mut self, area: u8, center: [f32; 3], late: f32) {
-        self.network.cancel_pending();
-        self.landing = Some(Landing {
+    pub fn begin_landing(&mut self, actor: u32, area: u8, center: [f32; 3], late: f32) {
+        let Some(key) = party::member(actor).filter(|m| m.role.controlled()) else {
+            return;
+        };
+        let i = self.select(key);
+        if key.role == Role::Player {
+            self.network.cancel_pending();
+        }
+        self.casters[i].landing = Some(Landing {
             area,
             center,
             remaining: program::BIND_CONTACT.0 - late,
         });
     }
 
-    pub fn input(&mut self, input: &Input, pad: &Pad, frames: f32) -> Option<BindInput> {
-        if self.network.pending() {
+    pub fn input(
+        &mut self,
+        actor: u32,
+        input: &Input,
+        pad: &Pad,
+        frames: f32,
+    ) -> Option<BindInput> {
+        let i = self.caster_index(actor)?;
+        if self.casters[i].owner?.role == Role::Player && self.network.pending() {
             return Some(BindInput::Pending);
         }
-        self.binding
+        self.casters[i]
+            .binding
             .as_mut()
             .filter(|binding| binding.target.active())
             .map(|binding| {
@@ -502,34 +571,33 @@ impl Meters {
             })
     }
 
-    pub fn begin_finisher(&mut self) {
-        if let Some(binding) = &mut self.binding {
+    pub fn begin_finisher(&mut self, actor: u32) {
+        if let Some(i) = self.caster_index(actor)
+            && let Some(binding) = &mut self.casters[i].binding
+        {
             binding.contest.begin_finisher();
         }
     }
 
-    pub fn indicator(&self) -> Option<(i32, u16)> {
-        self.binding.as_ref()?.contest.indicator()
+    pub fn indicator(&self, actor: u32) -> Option<(i32, u16)> {
+        self.binding(actor)?.contest.indicator()
     }
 
-    pub fn panel(&self) -> MeterPanel {
-        self.binding
-            .as_ref()
+    pub fn panel(&self, actor: u32) -> MeterPanel {
+        self.binding(actor)
             .map_or_else(MeterPanel::default, |binding| binding.contest.panel())
     }
 
-    pub fn finisher_target(&self) -> Option<[f32; 3]> {
+    pub fn finisher_target(&self, actor: u32) -> Option<[f32; 3]> {
         let binding = self
-            .binding
-            .as_ref()
+            .binding(actor)
             .filter(|binding| binding.contest.phase == Phase::Finishing)?;
         binding.target.position()
     }
 
-    pub fn finisher_owner(&self, area: u8) -> Option<bool> {
+    pub fn finisher_owner(&self, actor: u32, area: u8) -> Option<bool> {
         let binding = self
-            .binding
-            .as_ref()
+            .binding(actor)
             .filter(|binding| binding.area == area && binding.contest.phase == Phase::Finishing)?;
         binding
             .target
@@ -537,25 +605,29 @@ impl Meters {
             .then(|| binding.target.locally_owned())
     }
 
-    fn release(&mut self) {
-        let Some(binding) = self.binding.take() else {
+    fn release(&mut self, index: usize) {
+        let Some(binding) = self.casters[index].binding.take() else {
             return;
         };
         let spawn = binding.target.spawn();
+        let player = self.casters[index]
+            .owner
+            .is_some_and(|m| m.role == Role::Player);
         if binding.target.locally_owned() {
             if let Some(meter) = self.meters.iter_mut().find(|meter| meter.spawn == spawn) {
-                let transferred = meter.hold.is_some_and(|hold| {
-                    hold.serial == binding.serial
-                        && Some(hold.caster) == binding.target.network_controller()
-                        && hold.elapsed > 60.
-                });
+                let transferred = player
+                    && meter.hold.is_some_and(|hold| {
+                        hold.serial == binding.serial
+                            && Some(hold.caster) == binding.target.network_controller()
+                            && hold.elapsed > 60.
+                    });
                 // FZ 811425BC consumes readiness after more than 30 FZ updates.
                 if binding.elapsed > 60. || transferred {
                     meter.consume();
                 }
             }
             binding.target.release();
-        } else if let Some(member) = binding.target.network_controller() {
+        } else if player && let Some(member) = binding.target.network_controller() {
             self.network
                 .end_binding(spawn, binding.serial, member, binding.area);
         }
@@ -590,9 +662,10 @@ impl Meters {
     fn hit(&mut self, spawn: MonsterSpawn, power: u16) {
         if self.network.hold(spawn).is_some()
             || self
-                .binding
-                .as_ref()
-                .is_some_and(|binding| binding.target.spawn() == spawn)
+                .casters
+                .iter()
+                .filter_map(|c| c.binding.as_ref())
+                .any(|binding| binding.target.spawn() == spawn)
         {
             return;
         }
@@ -627,27 +700,39 @@ impl Meters {
         meter.sent = None;
     }
 
-    fn update(&mut self, scene: &HurtScene<'_>, frames: f32, active: bool) -> Vec<Snapshot> {
+    fn update(
+        &mut self,
+        key: Member,
+        scene: &HurtScene<'_>,
+        frames: f32,
+        active: bool,
+    ) -> Vec<Snapshot> {
+        let i = self.select(key);
+        let player = key.role == Role::Player;
+        let pending = player && self.network.pending();
         // 81142966 and 81142A7C use the global 16-bit FZ scene tick.
         // At GU's simulation rate each source tick covers two frames.
         const SCENE_WRAP: f32 = 2. * 65_536.;
-        let next = self.scene_time + frames;
+        let next = self.scene_time + if player { frames } else { 0. };
         let crossed = |period| {
             next >= SCENE_WRAP || (self.scene_time / period) as u32 != (next / period) as u32
         };
         let (pulse, aura) = (crossed(32.), crossed(60.));
         self.scene_time = next % SCENE_WRAP;
         let area = scene.area();
-        if !active && (self.landing.is_some() || self.binding.is_some() || self.network.pending()) {
-            self.end_local();
+        if !active
+            && (self.casters[i].landing.is_some() || self.casters[i].binding.is_some() || pending)
+        {
+            self.end(i);
         }
-        let state = if self.landing.is_some() || self.binding.is_some() || self.network.pending() {
-            let (group, slot) = unsafe { action::current(scene.owner()) };
-            action::custom_id(group, slot)
-        } else {
-            None
-        };
-        if let Some(binding) = &mut self.binding {
+        let state =
+            if self.casters[i].landing.is_some() || self.casters[i].binding.is_some() || pending {
+                let (group, slot) = unsafe { action::current(scene.owner()) };
+                action::custom_id(group, slot)
+            } else {
+                None
+            };
+        if let Some(binding) = &mut self.casters[i].binding {
             let current = binding.area == area && matches!(state, Some(98 | 99 | 105 | 157));
             if current
                 && let Some(monster) = binding.target.resolve(scene)
@@ -689,30 +774,35 @@ impl Meters {
                         }
                     };
                 }
-                self.release();
+                self.release(i);
             }
         }
-        let mut landing = self.landing.take().filter(|landing| {
+        let mut landing = self.casters[i].landing.take().filter(|landing| {
             matches!(state, Some(98 | 99)) && landing.area == area && landing.remaining > 0.
         });
         let center = landing.as_ref().map(|window| window.center);
         if let Some(window) = &mut landing {
             window.remaining -= frames;
         }
-        self.landing = landing.filter(|landing| landing.remaining > 0.);
+        self.casters[i].landing = landing.filter(|landing| landing.remaining > 0.);
         let mut outgoing = Vec::new();
         let in_quest = mhgu_sdk::scene::Scene::has_quest_data();
-        self.update_holds(scene, frames, in_quest);
-        self.network
-            .update_controller(scene, frames, in_quest, &mut self.meters);
-        if let Some((target, ticket)) =
+        if !player && center.is_none() {
+            return outgoing;
+        }
+        if player {
+            self.update_holds(scene, frames, in_quest);
             self.network
-                .confirm(scene, frames, matches!(state, Some(98 | 99)))
-        {
-            if in_quest {
-                self.binding = Some(Binding::new(target, scene, ticket.serial()));
-            } else {
-                self.network.end(ticket);
+                .update_controller(scene, frames, in_quest, &mut self.meters);
+            if let Some((target, ticket)) =
+                self.network
+                    .confirm(scene, frames, matches!(state, Some(98 | 99)))
+            {
+                if in_quest {
+                    self.casters[i].binding = Some(Binding::new(target, scene, ticket.serial()));
+                } else {
+                    self.network.end(ticket);
+                }
             }
         }
         let monsters = scene.snapshot_monsters();
@@ -733,31 +823,39 @@ impl Meters {
                 // FZ 816FAA64 tests the contact before assigning a single target.
                 // 81142BE0 sets the separate monster-side cap.
                 if let Some(center) = center
-                    && self.binding.is_none()
-                    && !self.network.pending()
+                    && self.casters[i].binding.is_none()
+                    && (!player || !self.network.pending())
                     && monster.overlaps(center, program::BIND_CONTACT.1)
                 {
                     if local {
                         if let Some(target) = monster
                             .try_ground_hold_replacing_ailment(Contest::monster_cap(BIND_DURATION))
                         {
-                            self.landing = None;
-                            self.binding =
-                                Some(Binding::new(target, scene, self.network.next_serial()));
+                            self.casters[i].landing = None;
+                            let serial = if player {
+                                self.network.next_serial()
+                            } else {
+                                0
+                            };
+                            self.casters[i].binding = Some(Binding::new(target, scene, serial));
                         }
-                    } else if let Some(member) = monster.network_controller()
+                    } else if player
+                        && let Some(member) = monster.network_controller()
                         && monster.can_ground_hold_replacing_ailment()
                     {
                         self.network.request(monster.spawn(), member, area, center);
-                        self.landing = None;
+                        self.casters[i].landing = None;
                     }
                 }
-                if !monster.ground_held() {
+                if player && !monster.ground_held() {
                     meter.flashes.update(monster, frames);
                 }
             }
+            if !player {
+                continue;
+            }
             if local && let Some(member) = monster.network_controller() {
-                let binding = self
+                let binding = self.casters[i]
                     .binding
                     .as_ref()
                     .filter(|binding| binding.target.spawn() == meter.spawn);
@@ -796,7 +894,9 @@ impl Meters {
                 meter.sent = None;
             }
         }
-        self.update_effects(scene, &monsters, pulse, aura);
+        if player {
+            self.update_effects(scene, &monsters, pulse, aura);
+        }
         outgoing
     }
 

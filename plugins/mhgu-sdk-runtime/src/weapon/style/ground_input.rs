@@ -1,5 +1,6 @@
 //! Prevent an already buffered ground command from spending a style-owned button.
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use mhgu_sdk::hunter::party::{HunterStates, PLAYER_COUNT};
 use mhgu_sdk::weapon::style::{
     action::{
         self,
@@ -12,34 +13,34 @@ const X: u16 = PadButton::X as u16;
 const B: u16 = PadButton::B as u16;
 const Y: u16 = PadButton::Y as u16;
 const SHOULDERS: u16 = PadButton::R as u16 | PadButton::Zl as u16 | PadButton::Zr as u16;
-static OWNER: AtomicU32 = AtomicU32::new(0);
-static BLOCKED: AtomicU32 = AtomicU32::new(0);
-static CONTROLLER: AtomicU32 = AtomicU32::new(0);
+static BLOCKED: HunterStates<u32> = HunterStates::new(|| 0);
+static CONTROLLERS: [AtomicU32; PLAYER_COUNT] = [const { AtomicU32::new(0) }; PLAYER_COUNT];
 
 pub(super) fn clear(actor: u32) {
-    if OWNER.load(Relaxed) == actor {
-        OWNER.store(0, Relaxed);
-    }
+    BLOCKED.remove(actor);
 }
 
 pub(super) fn in_controller(actor: u32) -> bool {
-    actor != 0 && CONTROLLER.load(Relaxed) == actor
+    actor != 0 && CONTROLLERS.iter().any(|c| c.load(Relaxed) == actor)
 }
 
 pub(super) fn during_controller<T>(actor: u32, f: impl FnOnce() -> T) -> T {
-    let previous = CONTROLLER.swap(actor, Relaxed);
+    let Some(key) = crate::weapon::party::find(actor) else {
+        return f();
+    };
+    let current = &CONTROLLERS[key.index()];
+    let previous = current.swap(actor, Relaxed);
     let result = f();
-    CONTROLLER.store(previous, Relaxed);
+    current.store(previous, Relaxed);
     result
 }
 
 pub(super) unsafe fn blocked(actor: u32, group: u16, slot: u16) -> bool {
     group & 0x7fff == 1
         && slot < 32
-        && OWNER.load(Relaxed) == actor
         && actor != 0
-        && BLOCKED.load(Relaxed) & (1 << slot) != 0
-        && CONTROLLER.load(Relaxed) != actor
+        && BLOCKED.with(actor, |mask| *mask & (1 << slot) != 0)
+        && !in_controller(actor)
         && unsafe { *((actor + 9493) as *const u8) & 4 == 0 }
 }
 
@@ -65,8 +66,7 @@ pub(super) unsafe fn claim(actor: u32, before: u16, after: &Buttons) {
         clear(actor);
         return;
     }
-    BLOCKED.store(slots, Relaxed);
-    OWNER.store(actor, Relaxed);
+    BLOCKED.with(actor, |mask| *mask = slots);
     unsafe {
         let Some(rows) = table(actor).read().as_ref() else {
             return;

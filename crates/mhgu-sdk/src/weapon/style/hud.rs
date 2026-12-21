@@ -13,8 +13,9 @@ const METER_SERVICE: service::Endpoint<MeterService> =
 pub const MAX_METER_SEGMENTS: usize = 8;
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub enum Signal {
+    #[default]
     None,
     Near,
     Far,
@@ -77,7 +78,7 @@ pub const METER_SPRITES: usize = 12;
 /// Snapshot of the active hunter's weapon meter. The HUD clamps charge to
 /// the capacity implied by the number and size of the segments.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Meter {
     pub charge: u16,
     pub units_per_segment: u16,

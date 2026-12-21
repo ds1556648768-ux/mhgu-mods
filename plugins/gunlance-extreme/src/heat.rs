@@ -1,6 +1,9 @@
 //! Replace stock heat buildup with ignition, retaining Dragon Breath's red tier.
 use crate::{battle, native, program, read, write};
-use mhgu_sdk::{hunter, sync::Shared};
+use mhgu_sdk::{
+    hunter::{self, party::HunterStates},
+    sync::Shared,
+};
 
 const HEAT: u32 = 13152;
 const HEAT_MAX: u32 = 13156;
@@ -12,16 +15,20 @@ const BREATH_DURATION_SCALE: f32 = 0.5;
 const COLOR_BLUE: u32 = 0x00f3_a84c;
 const COLOR_ORANGE: u32 = 0x000a_6ef5;
 static HUD: Shared<Option<Overlay>> = Shared::new(None);
-static IGNITION_EDGE: Shared<Option<(u32, u32, i32)>> = Shared::new(None);
+static IGNITION_EDGE: HunterStates<Option<(u32, i32)>> = HunterStates::new(|| None);
+
+pub(super) fn retire(actor: u32) {
+    IGNITION_EDGE.remove(actor);
+}
 
 pub(super) unsafe fn lock(actor: u32) {
     unsafe {
         let current = read::<i32>(actor, 10100);
         let max = read::<i32>(actor, 10104);
         let equipment = read(actor, 5060);
-        IGNITION_EDGE.with(|saved| {
-            if !saved.is_some_and(|(owner, gear, _)| (owner, gear) == (actor, equipment)) {
-                *saved = Some((actor, equipment, current));
+        IGNITION_EDGE.with(actor, |saved| {
+            if !saved.is_some_and(|(gear, _)| gear == equipment) {
+                *saved = Some((equipment, current));
             }
         });
         if max > current {
@@ -31,9 +38,8 @@ pub(super) unsafe fn lock(actor: u32) {
 }
 
 pub(super) unsafe fn unlock(actor: u32, expired: bool) {
-    let saved = IGNITION_EDGE.with(Option::take);
-    if let Some((owner, equipment, sharpness)) = saved
-        && owner == actor
+    let saved = IGNITION_EDGE.with(actor, Option::take);
+    if let Some((equipment, sharpness)) = saved
         && actor != 0
         && unsafe { hunter::equipped_weapon(actor) == Some(crate::WEAPON) && equipment == read(actor, 5060) }
     {
@@ -51,10 +57,8 @@ pub(super) unsafe fn unlock(actor: u32, expired: bool) {
 }
 
 unsafe extern "C" fn sharpness_locked(actor: u32) -> bool {
-    IGNITION_EDGE.with(|saved| {
-        saved.is_some_and(|(owner, equipment, _)| {
-            owner == actor && equipment == unsafe { read(actor, 5060) }
-        })
+    IGNITION_EDGE.with(actor, |saved| {
+        saved.is_some_and(|(equipment, _)| equipment == unsafe { read(actor, 5060) })
     })
 }
 

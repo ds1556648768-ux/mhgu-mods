@@ -409,7 +409,7 @@ impl Target {
     /// Resolve this contact while the owner's action is being updated.
     ///
     /// # Safety
-    /// The owner must be a live local quest hunter on the game thread.
+    /// The owner must be a live controlled quest hunter on the game thread.
     pub unsafe fn position_for(&self, owner: u32) -> Option<[f32; 3]> {
         HurtScene(unsafe { Object::at(owner) }?).position(self)
     }
@@ -617,7 +617,7 @@ fn live_status(monster: Object<'_>, area: u8) -> Option<Object<'_>> {
 
 impl<'a> HurtScene<'a> {
     /// # Safety
-    /// The registry must supply the live local quest hunter on the game
+    /// The registry must supply the live controlled quest hunter on the game
     /// thread. The scene may be used only during the current GU callback.
     #[doc(hidden)]
     pub unsafe fn from_raw(owner: u32) -> Option<Self> {
@@ -628,7 +628,7 @@ impl<'a> HurtScene<'a> {
         self.0.addr()
     }
 
-    /// Borrow the local quest hunter owning this collision scene.
+    /// Borrow the quest hunter owning this collision scene.
     pub fn hunter(&self) -> Hunter<'_> {
         Hunter::from_object(self.0)
     }

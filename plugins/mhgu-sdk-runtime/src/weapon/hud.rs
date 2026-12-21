@@ -595,7 +595,7 @@ unsafe fn update_status(widget: u32) -> u32 {
         }
         let sample = if read::<u32>(root, 84) & 3 == 3 {
             let actor = local_hunter();
-            style::local_entry(actor).and_then(|entry| {
+            style::controlled_entry(actor).and_then(|entry| {
                 let callback = entry.meter.load(Ordering::Acquire);
                 // The same context gate GU uses for its quest status widgets.
                 if callback.is_null() || gu!(0x666380, 0) == 0 {
@@ -617,8 +617,8 @@ unsafe fn update(layout: u32) -> u32 {
     let out = original!(layout);
     if unsafe { layout_role(layout) } == LayoutRole::Weapon {
         // The render callback only needs the selection, never a hunter pointer.
-        let extended =
-            unsafe { style::local_entry(local_hunter()) }.is_some_and(|entry| entry.kind.is_some());
+        let extended = unsafe { style::controlled_entry(local_hunter()) }
+            .is_some_and(|entry| entry.kind.is_some());
         EXTENDED_WEAPON.store(extended, Ordering::Release);
     }
     out

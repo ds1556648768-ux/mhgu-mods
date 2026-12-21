@@ -1,9 +1,13 @@
 //! Bind style handlers for contacts with non-bone-relative shapes.
 use super::Subscribers;
+use crate::weapon::party;
 use core::sync::atomic::{AtomicBool, Ordering};
 use mhgu_sdk::{
     combat::collision::{attack::AttackScene, hurt::HurtScene},
-    hunter,
+    hunter::{
+        self,
+        party::{Member, Role, Roster},
+    },
     weapon::style::world_contact::{self, AttackPass, CutPriority, Expand, HurtObserver, HurtPass},
 };
 
@@ -27,7 +31,7 @@ unsafe fn contact_style(owner: u32) -> Option<&'static super::Entry> {
         return None;
     }
     unsafe {
-        if super::local_hunter() == owner {
+        if party::controlled(owner).is_some() {
             super::actor_entry(owner)
         } else {
             super::multiplayer::peer_entry(owner)
@@ -120,29 +124,46 @@ extern "C" fn observe_resolved_hurt(id: u32, observe: HurtObserver) -> bool {
 fn notify(
     scene: &HurtScene<'_>,
     active: Option<&super::Entry>,
+    key: Member,
     subscribers: &Subscribers,
     callback: impl Fn(&super::Entry) -> *mut (),
 ) {
     for entry in subscribers.entries() {
+        let selected = active.is_some_and(|active| core::ptr::eq(active, entry));
+        if key.role == Role::Simulated && !selected {
+            continue;
+        }
         let callback = callback(entry);
         if !callback.is_null() {
             let observe: HurtObserver = unsafe { core::mem::transmute(callback) };
-            observe(
-                scene,
-                active.is_some_and(|active| core::ptr::eq(active, entry)),
-            );
+            observe(scene, selected);
+            if party::find(key.actor) != Some(key) {
+                return;
+            }
         }
     }
 }
 
-unsafe fn local_hurt_scene() -> Option<(u32, Option<&'static super::Entry>, HurtScene<'static>)> {
-    let owner = unsafe { crate::weapon::local_hunter() };
-    if owner == 0 || !unsafe { hunter::is_quest(owner) } {
-        return None;
+// Scene-wide observers run once for the player. A simulated member only
+// receives its own explicitly enabled style's per-hunter callbacks.
+unsafe fn visit_controlled(
+    mut visit: impl FnMut(&HurtScene<'_>, Option<&'static super::Entry>, Member),
+) {
+    let Some(roster) = (unsafe { Roster::current() }) else {
+        return;
+    };
+    for key in roster.iter().filter(|m| m.role.controlled()) {
+        if party::find(key.actor) != Some(key) || !unsafe { hunter::is_quest(key.actor) } {
+            continue;
+        }
+        let active = unsafe { crate::weapon::style::controlled_entry(key.actor) };
+        if key.role == Role::Simulated && active.is_none() {
+            continue;
+        }
+        if let Some(scene) = unsafe { HurtScene::from_raw(key.actor) } {
+            visit(&scene, active, key);
+        }
     }
-    let active = unsafe { crate::weapon::style::local_entry(owner) };
-    let hurt_scene = unsafe { HurtScene::from_raw(owner) }?;
-    Some((owner, active, hurt_scene))
 }
 
 #[forge::hook(offset = 0x16abac)]
@@ -160,26 +181,34 @@ unsafe fn collision_pass(manager: u32) -> u32 {
     if !LOCAL_QUERIES.load(Ordering::Acquire) && HURT_OBSERVERS.is_empty() {
         return result;
     }
-    let Some((owner, active, hurt_scene)) = (unsafe { local_hurt_scene() }) else {
-        return result;
+    unsafe {
+        visit_controlled(|hurt_scene, active, key| {
+            let owner = hurt_scene.owner();
+            if let Some(entry) = active {
+                let callback = entry.attack_pass.load(Ordering::Acquire);
+                if !callback.is_null()
+                    && let Some(scene) = AttackScene::from_raw(manager, owner)
+                {
+                    let pass: AttackPass = core::mem::transmute(callback);
+                    pass(&scene);
+                    if party::find(owner) != Some(key) {
+                        return;
+                    }
+                }
+                let callback = entry.hurt_pass.load(Ordering::Acquire);
+                if !callback.is_null() {
+                    let pass: HurtPass = core::mem::transmute(callback);
+                    pass(hurt_scene);
+                    if party::find(owner) != Some(key) {
+                        return;
+                    }
+                }
+            }
+            notify(hurt_scene, active, key, &HURT_OBSERVERS, |entry| {
+                entry.hurt_observer.load(Ordering::Acquire)
+            });
+        })
     };
-    if let Some(entry) = active {
-        let callback = entry.attack_pass.load(Ordering::Acquire);
-        if !callback.is_null()
-            && let Some(scene) = unsafe { AttackScene::from_raw(manager, owner) }
-        {
-            let pass: AttackPass = unsafe { core::mem::transmute(callback) };
-            pass(&scene);
-        }
-        let callback = entry.hurt_pass.load(Ordering::Acquire);
-        if !callback.is_null() {
-            let pass: HurtPass = unsafe { core::mem::transmute(callback) };
-            pass(&hurt_scene);
-        }
-    }
-    notify(&hurt_scene, active, &HURT_OBSERVERS, |entry| {
-        entry.hurt_observer.load(Ordering::Acquire)
-    });
     result
 }
 
@@ -194,12 +223,13 @@ unsafe fn resolved_collision_pass(manager: u32) -> u32 {
     if RESOLVED_HURT.is_empty() {
         return result;
     }
-    let Some((_, active, hurt_scene)) = (unsafe { local_hurt_scene() }) else {
-        return result;
+    unsafe {
+        visit_controlled(|hurt_scene, active, key| {
+            notify(hurt_scene, active, key, &RESOLVED_HURT, |entry| {
+                entry.resolved_hurt_observer.load(Ordering::Acquire)
+            });
+        })
     };
-    notify(&hurt_scene, active, &RESOLVED_HURT, |entry| {
-        entry.resolved_hurt_observer.load(Ordering::Acquire)
-    });
     result
 }
 

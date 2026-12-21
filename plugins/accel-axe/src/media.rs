@@ -8,10 +8,10 @@ use mhgu_sdk::{
         melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
     },
     geometry::Angle,
+    hunter::party::HunterStates,
     hunter::{self, Hunter},
     motion::MotionFrame,
     sound::Bank,
-    sync::Shared,
     weapon::style::{action, movement},
 };
 
@@ -89,16 +89,16 @@ struct ActiveStrike {
     center: Option<[f32; 3]>,
 }
 
-static ACTIVE: Shared<[Option<ActiveStrike>; 2]> = Shared::new([None; 2]);
+static ACTIVE: HunterStates<[Option<ActiveStrike>; 2]> = HunterStates::new(|| [None; 2]);
 
-pub fn clear_contacts() {
-    ACTIVE.with(|slots| *slots = [None; 2]);
+pub fn clear_contacts(actor: u32) {
+    ACTIVE.remove(actor);
 }
 
 /// Only touch the live hunter's contacts while GU still owns the same serial.
 /// A replacement action may already have reused one of the two blade slots.
 pub unsafe fn cancel_contacts(actor: u32) {
-    let strikes = ACTIVE.with(|slots| core::mem::take(slots));
+    let strikes = ACTIVE.with(actor, |slots| core::mem::take(slots));
     for (offset, strike) in BLADE_CONTACT_OFFSETS.into_iter().zip(strikes) {
         let hit = actor + offset;
         if let Some(strike) = strike
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     let Some(contact) = (unsafe { Contact::from_raw(hit) }) else {
         return 0;
     };
-    let Some(mut strike) = ACTIVE.with(|slots| slots[index]) else {
+    let Some(mut strike) = ACTIVE.with(actor, |slots| slots[index]) else {
         return 0;
     };
     if strike.actor != actor || strike.serial != unsafe { serial(hit) } {
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
         if strike.center.is_none() {
             strike.center = unsafe { blast_center(actor, strike.shape) }
                 .filter(|point| point.iter().all(|v| v.is_finite()));
-            ACTIVE.with(|slots| slots[index] = Some(strike));
+            ACTIVE.with(actor, |slots| slots[index] = Some(strike));
         }
         return u32::from(
             strike
@@ -240,7 +240,7 @@ pub unsafe fn submit_strike(
                 radius,
                 center: None,
             };
-            ACTIVE.with(|slots| slots[i] = Some(active));
+            ACTIVE.with(actor, |slots| slots[i] = Some(active));
             break;
         }
     }

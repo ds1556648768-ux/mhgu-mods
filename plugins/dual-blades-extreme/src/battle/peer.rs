@@ -1,60 +1,24 @@
 //! Received actions replay the w06 program on an independent hunter clock.
 use super::*;
-use mhgu_sdk::weapon::style::remote::{self, PeerStates, Roster};
+use mhgu_sdk::weapon::style::remote::{self, Roster};
 
-static PEERS: PeerStates<Battle> = PeerStates::new();
-static DEMON: [AtomicU32; remote::PLAYER_COUNT] =
-    [const { AtomicU32::new(0) }; remote::PLAYER_COUNT];
-
-pub(super) fn slot_of(actor: u32) -> Option<usize> {
-    unsafe {
-        let roster = Roster::current()?;
-        let index = roster.peer_index(actor)?;
-        (PEERS.live(index, &roster, crate::WEAPON) == Some(actor)).then_some(index + 1)
-    }
-}
-pub(super) fn bits(slot: usize) -> u8 {
-    DEMON[slot - 1].load(Relaxed) as u8
-}
-pub(super) fn set_phase(slot: usize, actor: u32, phase: u8) {
-    let full = if phase >= 2 { bits(slot) & 4 } else { 0 };
-    DEMON[slot - 1].store(u32::from(phase | full), Relaxed);
-    unsafe {
-        let flags = read::<u8>(actor, 13168) & !3;
-        write(
-            actor,
-            13168,
-            flags | u8::from(phase != 0) | (u8::from(phase >= 2) << 1),
-        );
-    }
-}
 unsafe fn with_peer(actor: u32, visit: impl FnOnce(&mut Battle)) {
     unsafe {
         let Some(index) = Roster::current().and_then(|r| r.peer_index(actor)) else {
             return;
         };
         let equipment = read(actor, 5060);
-        PEERS.update(index, actor, |saved, _| {
+        BATTLES.update_peer(index, actor, |saved, _| {
             if saved.as_ref().is_none_or(|b| b.equipment != equipment) {
-                *saved = None;
-                DEMON[index].store(0, Relaxed);
-                let mut b = Battle {
-                    owner: actor,
-                    equipment,
-                    peer_slot: index + 1,
-                    ..Battle::default()
-                };
-                b.polish.slot = index + 1;
-                b.effects.set_slot(index + 1);
-                *saved = Some(b);
+                *saved = Some(Battle::fresh(actor, equipment, true));
             }
             visit(saved.as_mut().unwrap());
         });
     }
 }
 unsafe extern "C" fn encode(actor: u32) -> u8 {
-    if actor == OWNER.load(Relaxed) {
-        phase(actor) | (u8::from(flame_full()) << 2)
+    if controlled(actor) {
+        bits(actor)
     } else {
         u8::MAX
     }
@@ -63,14 +27,20 @@ unsafe extern "C" fn decode(actor: u32, value: u8) {
     if value <= 7 {
         unsafe {
             with_peer(actor, |b| {
-                DEMON[b.peer_slot - 1].store(u32::from(value), Relaxed);
-                set_phase(b.peer_slot, actor, value & 3);
+                DEMONS.with(actor, |d| {
+                    d.flame = if value & 4 != 0 {
+                        program::FLAME_MAX
+                    } else {
+                        0
+                    }
+                });
+                b.set_phase(actor, value & 3);
             })
         }
-    } else if let Some(slot) = slot_of(actor) {
+    } else if BATTLES.owner(actor).is_some_and(|m| !m.role.controlled()) {
         // A stock or legacy sender no longer declares an active custom mode.
-        PEERS.update(slot - 1, actor, |b, _| *b = None);
-        DEMON[slot - 1].store(0, Relaxed);
+        BATTLES.remove(actor);
+        DEMONS.remove(actor);
     }
 }
 unsafe extern "C" fn tick(actor: u32, state: u8) {
@@ -113,7 +83,7 @@ impl Battle {
 }
 unsafe extern "C" fn observe(local: u32) {
     unsafe {
-        PEERS.visit_live(crate::WEAPON, |_, actor, b| {
+        BATTLES.visit_peers(crate::WEAPON, |_, actor, b| {
             let current = action::current(actor);
             let custom = action::custom_id(current.0, current.1);
             let drawn = native!(0x2a2444, actor) != 0;
@@ -134,7 +104,7 @@ unsafe extern "C" fn observe(local: u32) {
                 visible && b.polish.active(),
                 if melee::hitstop_active(actor) { 0. } else { dt },
             );
-            let mode = if visible { bits(b.peer_slot) } else { 0 };
+            let mode = if visible { bits(actor) } else { 0 };
             b.effects.demon(actor, mode & 3, mode & 4 != 0, dt);
         })
     }

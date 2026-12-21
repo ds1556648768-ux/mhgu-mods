@@ -91,7 +91,7 @@ pub(super) unsafe fn native_status_entry(equipment: u32) -> Option<&'static Entr
         {
             return active_equipment(equipment);
         }
-        room(equipment).and_then(resolved)
+        crate::weapon::party::record_style(equipment).or_else(|| room(equipment).and_then(resolved))
     }
 }
 
@@ -172,7 +172,7 @@ pub(super) unsafe fn quest_display(manager: u32, slot: u32, equipment: u32) -> O
 pub(super) unsafe fn peer_model(actor: u32, equipment: u32) -> Option<DisplayEquipment> {
     unsafe {
         let manager: u32 = read(forge::mem::text_addr() + MANAGER);
-        if manager == 0 || actor == 0 || actor == local_hunter() {
+        if manager == 0 || actor == 0 || crate::weapon::party::controlled(actor).is_some() {
             return None;
         }
         // The four native room/quest actors occupy manager +28 through +40.
@@ -245,18 +245,31 @@ unsafe fn send_equipment(
 
 #[forge::hook(offset = 0x202640)]
 unsafe fn broadcast(process: u32, equipment: u32, flags: u32) -> u32 {
+    if crate::weapon::party::simulated_equipment(equipment) {
+        return 0;
+    }
     let flags = unsafe { advertised(equipment, flags) };
-    let result = unsafe { send_equipment(equipment, flags, None, |eq| original!(process, eq, flags)) };
+    let result =
+        unsafe { send_equipment(equipment, flags, None, |eq| original!(process, eq, flags)) };
     if native::enabled() && (flags & !STOCK_FLAGS == 0 || flags & TAG_MASK == TAG) {
-        if equipment == 0 || !unsafe { records::display(equipment) }.is_some_and(|w| w.definition.native.is_some())
-            || unsafe { read::<[u8; 32]>(equipment + 1332) } != [0; 32] {
+        if equipment == 0
+            || !unsafe { records::display(equipment) }
+                .is_some_and(|w| w.definition.native.is_some())
+            || unsafe { read::<[u8; 32]>(equipment + 1332) } != [0; 32]
+        {
             return result;
         }
         let session: u32 = unsafe { read(forge::mem::text_addr() + 0x188ca48) };
-        let local = if session == 0 { u32::MAX } else { unsafe { gu!(0x3f8398, session) } };
+        let local = if session == 0 {
+            u32::MAX
+        } else {
+            unsafe { gu!(0x3f8398, session) }
+        };
         let network: u32 = unsafe { read(forge::mem::text_addr() + NETWORK) };
         for (slot, ready) in native::targets().into_iter().enumerate() {
-            if ready && slot as u32 != local && network != 0
+            if ready
+                && slot as u32 != local
+                && network != 0
                 && unsafe { gu!(0x22d8b4, network, slot as u32) } == 1
             {
                 unsafe { gu!(0x202764, process, equipment, 0, slot as u32) };
@@ -268,8 +281,15 @@ unsafe fn broadcast(process: u32, equipment: u32, flags: u32) -> u32 {
 
 #[forge::hook(offset = 0x202764)]
 unsafe fn unicast(process: u32, equipment: u32, flags: u32, target: u32) -> u32 {
+    if crate::weapon::party::simulated_equipment(equipment) {
+        return 0;
+    }
     let flags = unsafe { advertised(equipment, flags) };
-    unsafe { send_equipment(equipment, flags, Some(target), |eq| original!(process, eq, flags, target)) }
+    unsafe {
+        send_equipment(equipment, flags, Some(target), |eq| {
+            original!(process, eq, flags, target)
+        })
+    }
 }
 
 #[forge::hook(offset = 0x202894)]
@@ -277,6 +297,10 @@ unsafe fn receive(process: u32, packet: u32, sender: u32) {
     if sender as usize >= PLAYERS {
         return original!(process, packet, sender);
     }
+    if crate::weapon::party::simulated_slot(sender as usize) {
+        return;
+    }
+    crate::weapon::party::discard(sender as usize);
     unsafe {
         let prior = ROOM
             .with(|room| room[sender as usize].profile)
@@ -327,6 +351,7 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
     if slot >= 4 {
         return original!(manager, slot, equipment);
     }
+    crate::weapon::party::discard(slot as usize);
     let next = RECEIVING.with(|pending| {
         pending.filter(|&(sender, address, style)| {
             sender == slot && address == equipment && style.manager == manager
@@ -363,6 +388,7 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
 unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
     native::leave(slot as usize);
     unsafe { controller::remove_player(manager, slot as usize) };
+    crate::weapon::party::clear(Some(slot as usize));
     ROOM.with(|room| {
         if let Some(member) = room.get_mut(slot as usize) {
             *member = RoomSlot::default();
@@ -375,6 +401,7 @@ unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
 unsafe fn reset_manager(manager: u32) -> u32 {
     native::clear(None);
     unsafe { controller::reset() };
+    crate::weapon::party::clear(None);
     ROOM.with(|room| room.fill(RoomSlot::default()));
     original!(manager)
 }

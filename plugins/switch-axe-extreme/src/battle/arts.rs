@@ -1,8 +1,8 @@
 //! GU owns the w08 slash gauge. Frontier owns the light gauge used by Demon Riot.
-use super::{BATTLE, Battle, OWNER};
-use crate::{STYLE_ID, WEAPON_ID, motion, native, program, read, write};
-use core::sync::atomic::Ordering::Relaxed;
-use mhgu_sdk::weapon::style::{self, action, movement};
+use super::{BATTLES, Battle, controlled};
+use crate::{STYLE_ID, motion, native, program, read, write};
+use mhgu_sdk::hunter::party;
+use mhgu_sdk::weapon::style::{action, input, movement};
 
 const SLASH_GAUGE: u32 = 13100;
 const SLASH_RECOVERY_TIMER: u32 = 13104;
@@ -65,12 +65,12 @@ pub(super) unsafe fn riot_active(actor: u32) -> bool {
 }
 
 fn selected(actor: u32) -> bool {
-    actor != 0 && actor == OWNER.load(Relaxed) && style::selected(WEAPON_ID) == Some(STYLE_ID)
+    controlled(actor) && party::controls_style(actor, STYLE_ID)
 }
 
 unsafe fn with_equipped_battle<T>(actor: u32, visit: impl FnOnce(&mut Battle) -> T) -> Option<T> {
-    BATTLE
-        .try_with(|slot| {
+    BATTLES
+        .try_with(actor, |slot| {
             slot.as_mut()
                 .filter(|battle| battle.equipment == unsafe { read(actor, 5060) })
                 .map(visit)
@@ -120,7 +120,7 @@ unsafe fn demon_riot(actor: u32, tier: u32) -> u32 {
                 battle.gauges.sword = true;
                 battle.model_motion = program::SWORD_IDLE_MOTION;
                 write(actor, motion::SWORD_POSE, 1u32);
-                battle.publish_gauges();
+                battle.publish_gauges(actor);
             });
         }
         result
@@ -151,7 +151,7 @@ unsafe fn weapon_upkeep(actor: u32) -> u32 {
                 && movement::ground_idle(action::current(actor))
                 && read::<i16>(actor, 5078) > 0
                 && native!(0x2a2444, actor) == 1
-                && native!(0x27bcd0, actor) == 1
+                && input::commands_enabled(actor)
                 && tick_timer(actor, SLASH_RECOVERY_TIMER) != 0
             {
                 native!(RESET_SLASH_RECOVERY, actor);
@@ -159,7 +159,7 @@ unsafe fn weapon_upkeep(actor: u32) -> u32 {
             }
             return original!(actor);
         }
-        let ready = native!(0x27bcd0, actor);
+        let ready = u32::from(input::commands_enabled(actor));
         if ready != 1 {
             return ready;
         }
@@ -183,7 +183,7 @@ unsafe fn weapon_upkeep(actor: u32) -> u32 {
                 // Preserve the held form for the shared empty-light morph at neutral.
                 battle.gauges.unlocked = false;
             }
-            battle.publish_gauges();
+            battle.publish_gauges(actor);
         });
         tick_timer(actor, ENERGY_CHARGE_TIMER);
         tick_timer(actor, TEMPEST_AXE_TIMER)

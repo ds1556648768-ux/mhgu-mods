@@ -1,6 +1,7 @@
 //! Frontier type 38 contacts and damage parameters.
 use crate::{WEAPON, native, program, read, shell};
 use alloc::vec::Vec;
+use mhgu_sdk::hunter::party::{self, Member};
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
@@ -66,10 +67,9 @@ struct Profile {
 }
 
 struct ShotContact {
-    owner: u32,
+    owner: Option<Member>,
     motion: u16,
     area: u8,
-    peer: Option<usize>,
     pose: [f32; 16],
     shape: usize,
     expands: bool,
@@ -362,10 +362,8 @@ pub(super) unsafe fn fire(
             _ => &[0],
         };
         let area = hunter::area(actor);
-        let peer = if local {
-            None
-        } else {
-            Roster::current().and_then(|roster| roster.peer_index(actor))
+        let Some(key) = party::member(actor) else {
+            return;
         };
         CONTACTS.with(|contacts| {
             for &direction in directions {
@@ -399,13 +397,13 @@ pub(super) unsafe fn fire(
                 }
                 let index = contacts
                     .iter()
-                    .position(|hit| hit.owner == 0)
+                    .position(|hit| hit.owner.is_none())
                     .unwrap_or_else(|| {
                         contacts.push(ShotContact {
-                            owner: 0,
+                            owner: None,
                             motion: 0,
                             area,
-                            peer,
+
                             pose,
                             shape: 0,
                             expands: false,
@@ -419,10 +417,10 @@ pub(super) unsafe fn fire(
                         contacts.len() - 1
                     });
                 let hit = &mut contacts[index];
-                hit.owner = actor;
+                hit.owner = Some(key);
                 hit.motion = read(actor, 1204);
                 hit.area = area;
-                hit.peer = peer;
+
                 hit.pose = pose;
                 hit.shape = p.shape;
                 hit.impact = p.stun != 0;
@@ -465,30 +463,25 @@ unsafe extern "C" fn pass(manager: u32) {
     let area = local.map(|actor| unsafe { hunter::area(actor) });
     unsafe { crate::sound::advance(frames, roster.as_ref(), area) };
     CONTACTS.with(|contacts| {
-        let mut local_active = None;
-        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
-            let contact = hit.contact.iter().next().unwrap();
-            let live = if let Some(peer) = hit.peer {
-                roster
-                    .as_ref()
-                    .and_then(|roster| roster.peer_index(hit.owner))
-                    == Some(peer) && unsafe {
-                        hunter::area(hit.owner) == hit.area && hunter::equipped_weapon(hit.owner) == Some(WEAPON)
-                    }
-            } else {
-                local == Some(hit.owner) && *local_active.get_or_insert_with(|| unsafe {
-                    hunter::equipped_weapon(hit.owner) == Some(WEAPON)
-                        && mhgu_sdk::weapon::style::selected(WEAPON) == Some(crate::STYLE_ID)
-                })
+        for hit in contacts.iter_mut() {
+            let Some(key) = hit.owner else {
+                continue;
             };
+            let contact = hit.contact.iter().next().unwrap();
+            let live = roster.as_ref().and_then(|r| r.get(key.index())) == Some(key)
+                && unsafe {
+                    hunter::area(key.actor) == hit.area
+                        && hunter::equipped_weapon(key.actor) == Some(WEAPON)
+                }
+                && (!key.role.controlled() || key.style() == Some(crate::STYLE_ID));
             if !live
                 || area != Some(hit.area)
-                || unsafe { read::<u16>(hit.owner, 1204) } != hit.motion
+                || unsafe { read::<u16>(key.actor, 1204) } != hit.motion
                 || hit.age >= hit.duration
                 || !contact.enabled()
             {
                 contact.disable();
-                hit.owner = 0;
+                hit.owner = None;
                 continue;
             }
             if hit.expands && hit.age >= 8. {
@@ -500,7 +493,7 @@ unsafe extern "C" fn pass(manager: u32) {
             if hit.repeat != 0 && contact.struck_monster() {
                 if hit.repeat & 15 == 0 {
                     contact.disable();
-                    hit.owner = 0;
+                    hit.owner = None;
                     continue;
                 }
                 if hit.age < hit.next_hit {
@@ -520,7 +513,9 @@ unsafe extern "C" fn pass(manager: u32) {
 unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
     CONTACTS.with(|contacts| {
         let Some(hit) = contacts.iter().find(|hit| {
-            hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
+            hit.owner
+                .is_some_and(|key| key.actor == owner && key.current())
+                && hit.contact.iter().next().unwrap().as_raw() == address
         }) else {
             return 0;
         };
@@ -546,9 +541,9 @@ extern "C" fn begin_hunt() {
     crate::battle::reset_peers();
     crate::sound::clear_blasts();
     CONTACTS.with(|contacts| {
-        for hit in contacts.iter_mut().filter(|hit| hit.owner != 0) {
+        for hit in contacts.iter_mut().filter(|hit| hit.owner.is_some()) {
             hit.contact.iter().next().unwrap().disable();
-            hit.owner = 0;
+            hit.owner = None;
         }
     });
 }
@@ -571,9 +566,15 @@ pub(super) fn bind() -> bool {
 }
 
 unsafe extern "C" fn impact(owner: u32, address: u32, position: &[f32; 3]) {
-    let matched = CONTACTS.with(|contacts| contacts.iter().any(|hit| {
-        hit.impact && hit.owner == owner && hit.contact.iter().next().unwrap().as_raw() == address
-    }));
+    let matched = CONTACTS.with(|contacts| {
+        contacts.iter().any(|hit| {
+            hit.impact
+                && hit
+                    .owner
+                    .is_some_and(|key| key.actor == owner && key.current())
+                && hit.contact.iter().next().unwrap().as_raw() == address
+        })
+    });
     if matched {
         unsafe { crate::fx::impact(*position) };
     }

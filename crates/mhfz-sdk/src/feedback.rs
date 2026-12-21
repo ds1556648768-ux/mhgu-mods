@@ -4,6 +4,9 @@ use mhgu_sdk::weapon::style::feedback;
 /// # Safety
 /// Call on the game thread with a live quest hunter.
 pub unsafe fn camera(actor: u32, preset: u16) {
+    if unsafe { mhgu_sdk::hunter::local() } != Some(actor) {
+        return;
+    }
     // FZ 8166E270 applies a vertical displacement within 1000 units.
     // 81677C8E reads durations from 8254C934 in 30 Hz ticks.
     let (peak, frames) = match preset {

@@ -12,11 +12,13 @@
 
 ## 猎人控制器组
 
+[任务猎人接口](../../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)用 `party::member(actor)` 和 `HunterStates<T>` 管理四个 GU 位置。玩家与模拟猎人都能进入独立组，`enter` 和 `resume` 的 `peer` 仅对远端为真。`camera_*`、计量槽与 `sync` 只服务实际玩家。不要用槽号判断玩家身份。
+
 [`weapon::controller`](../src/weapon/controller.rs) 通过 `mhgu::ControllerManagerV1`（`HCM1`）管理每名猎人的控制权。一个 `ControllerGroup` 可以包含多个 `HunterController`，每次只运行一个成员。共享逻辑在成员内部组合。HUD、粒子释放、接触观察等订阅仍按各自的登记规则调用。
 
 | 类型 | 注册方式 | 选择方式 |
 | --- | --- | --- |
-| 装备组 | 优先级、`slot`、`packet_group` 都为 0。`Style.controls` 指向常驻成员，成员 ID 与风格 ID 相同。随风格或扩展武器注册一次 | 根据本地装备与已选风格确定成员。`controls: None` 允许只替换资源的风格。队友使用已登记的远端回放 |
+| 装备组 | 优先级、`slot`、`packet_group` 都为 0。`Style.controls` 指向常驻成员，成员 ID 与风格 ID 相同。随风格或扩展武器注册一次 | 玩家按装备与菜单选择确定成员。模拟猎人按出生前预约确定成员。`controls: None` 允许只替换资源的风格。队友使用已登记的远端回放 |
 | 独立组 | 优先级大于 0。在 Forge 入口使用 `controller::when_ready`，在就绪回调里调用成员的 `register()`。每个成员占用 GU 组 16 中唯一的 `0x8100..=0xffff` 槽 | 由游戏线程事件请求 `start(actor, value)`，或由 `select(actor, &mut value)` 返回组内成员 ID。选择器返回 0 时不发起新请求 |
 
 组 ID 和成员 ID 均非零，成员 ID 在组内唯一。不同 NRO 可用同一组 ID，优先级与组回调必须一致。高优先级先选，同优先级按组 ID 从小到大选择。组的 `matches(actor)` 判断本地环境，暂停期间仍检查，失效即退组。显式请求不能抢占更高排名的组。未命中注册项时保留 GU 行为。
@@ -30,7 +32,7 @@
 | `exit(actor, reason)` | 必填。清理该猎人所属状态。`Rejected` 可能早于起播。`Retired` 只允许用地址定位旧记录，禁止解引用猎人 |
 | `ControllerGroup.notify` | 可选。组收到 `Enter`、`Suspend`、`Resume`、`Exit`。同组换成员和从保留的原生动作返回都不重复通知组。退出通知中猎人可能已失效 |
 
-`filter_input` 在 GU 屏蔽菜单输入后、解析狩技与公共指令之前修改本地 `Buttons`。独立组可用 `keep_native(actor, group, slot)` 保留指定的原生动作，并在 `update` 返回 `PASS` 让 GU 执行。原生强制动作、受制状态、力尽和换区优先处理。攀爬期间保留 GU 独占派发。事件中可用 `release(actor)` 释放活动或暂停的独立成员，更新回调内用返回值退出。
+`filter_input` 在 GU 屏蔽菜单输入后、解析狩技与公共指令之前修改当前受控猎人的 `Buttons`。独立组可用 `keep_native(actor, group, slot)` 保留指定的原生动作，并在 `update` 返回 `PASS` 让 GU 执行。原生强制动作、受制状态、力尽和换区优先处理。攀爬期间保留 GU 独占派发。事件中可用 `release(actor)` 释放活动或暂停的独立成员，更新回调内用返回值退出。
 
 可选回调包括 `camera_yaw`、`camera_lens`、`camera_offset`、`physical_factor`、`attack_row`、`allow_hitstop` 和 `allow_effect`。物理倍率接受非负有限值（含零），其他值沿用 GU。`packet_group` 默认 0，仅本地生效。为非零报文组提供 `receive` 后，可用 `sync(actor, value)` 发送变化的 16 位状态。详见[联机约定](../../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)和[独立示例](../../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)。
 
@@ -46,7 +48,7 @@
 
 GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提供 GU 已解析的公共和武器指令，`request` 处理 GU 已接受的拔刀和武器切招请求。公共动作可返回 `PASS` 交给 GU。控制器始终接收有效的借用输入，退出由独立的 `exit` 回调处理。
 
-[action::play_motion](../src/weapon/style/action.rs) 通过 `53A06C` 启动主动作层，同步记录本次基础插值时长供后续 `53A0F8` 按播放速率换算，并在本地猎人切动作成功时对齐 GU `281998`/`281A70`/`281B4C` 调用 `19998` 重置任务镜头动作覆盖（FOV/目标偏移/固定镜头）。
+[action::play_motion](../src/weapon/style/action.rs) 通过 `53A06C` 启动主动作层，同步记录本次基础插值时长供后续 `53A0F8` 按播放速率换算，并在实际玩家切动作成功时对齐 GU `281998`/`281A70`/`281B4C` 调用 `19998` 重置任务镜头动作覆盖（FOV/目标偏移/固定镜头）。
 
 [input](../src/weapon/style/input.rs) 读取 GU 的组合键状态、过滤后的 X／A 按下沿和当前附加肩键。通过 [movement](../src/weapon/style/movement.rs) 查询摇杆方向、应用朝向和使用原生耐力入口。方向派生用 `command_stick_yaw`，攻击执行时转向用 `attack_turn_yaw`，两者均读取猎人的 GU 指定方向类型。回避准入复用 `has_evade_stamina` 检查体术、料理和免耗效果。需要消耗强走时间的招式用 `spend_stamina` 先结算 GU 的单次耐力消耗，再以 60 Hz 帧数缩短强走药和强走旋律。读取任务专用字段前，用 [hunter::is_quest](../src/hunter.rs)（或 `Hunter::is_quest`）核对角色类型。
 
@@ -76,7 +78,7 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 扩展武器风格可用 [`hud::bind_meter`](../src/weapon/style/hud.rs) 登记任务内分段槽。回调提供余量、每格容量、格数、可选距离提示及最多两条附加进度。SDK 在原生斩味指示旁绘制一至八格。提供 `MeterSprite` 时按武器图集绘制，可相对斩味指示或屏幕中心定位。1024 像素高的 `GaugePlate` 图集用 `with_cells` 指定可见裁片。行距取 32 像素与裁片高度中的较大值。可选的 `MeterOverlay` 可给槽首和各个已充满的格子提供贴图帧，用于消耗与回充提示。可选的 `MeterPanel` 用于显示武器临时状态，回调提供静态 UTF-8 标题和最多两条进度。武器插件管理动画时钟，SDK 通过 GU HUD 绘制帧。回调参数用于匹配当前状态的猎人，怪物位置及动作数据应在所属场景回调中采样。
 
-风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的本地猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
+风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的受控猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
 
 [rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和状态栏技能适用性回调。[particle](../src/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`hunter::weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
 

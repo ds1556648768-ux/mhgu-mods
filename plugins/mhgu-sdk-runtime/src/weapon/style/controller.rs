@@ -1,13 +1,17 @@
 //! One control owner per hunter. Only the manager mutates the group stack.
 //! GU calls and content callbacks always run outside the manager lock.
 use super::{attack, deflection, ground_input, guard, hunter, local_hunter};
-use crate::gu::{gu, read};
+use crate::{
+    gu::{gu, read},
+    weapon::party,
+};
 use alloc::vec::Vec;
 use core::{
     cmp::Reverse,
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
+use mhgu_sdk::hunter::party::{Member as HunterKey, Role};
 use mhgu_sdk::{
     sync::Shared,
     weapon::{
@@ -27,7 +31,6 @@ pub(super) use network::{pack, sheathe_history, unpack};
 type Member = &'static HunterController;
 type Group = &'static ControllerGroup;
 type Action = (u16, u16);
-const LOCAL: usize = PLAYER_COUNT;
 const IDLE: Action = (1, 0);
 // GU 2AB670 skips its synchronous netPlAction send when bit 1 is set.
 const NO_SEND: u32 = 2;
@@ -54,12 +57,12 @@ impl RegisteredGroup {
 
 struct ControllerManager {
     groups: Vec<RegisteredGroup>,
-    hunters: [Session; PLAYER_COUNT + 1],
+    hunters: [Session; PLAYER_COUNT],
 }
 
 static MANAGER: Shared<ControllerManager> = Shared::new(ControllerManager {
     groups: Vec::new(),
-    hunters: [const { Session::new() }; PLAYER_COUNT + 1],
+    hunters: [const { Session::new() }; PLAYER_COUNT],
 });
 // On installations with equipment only, no mode lookups on the hot GU paths.
 static MODES: AtomicBool = AtomicBool::new(false);
@@ -189,7 +192,7 @@ impl Layer {
 }
 
 struct Session {
-    actor: u32,
+    owner: Option<HunterKey>,
     generation: u32,
     busy: bool,
     // Strictly increasing priority. A group occurs at most once.
@@ -201,7 +204,7 @@ struct Session {
 impl Session {
     const fn new() -> Self {
         Self {
-            actor: 0,
+            owner: None,
             generation: 0,
             busy: false,
             layers: Vec::new(),
@@ -219,19 +222,25 @@ fn locate(actor: u32) -> Option<usize> {
     if actor == 0 {
         return None;
     }
-    MANAGER.with(|m| m.hunters.iter().position(|h| h.actor == actor))
+    MANAGER.with(|m| {
+        m.hunters
+            .iter()
+            .position(|h| h.owner.is_some_and(|m| m.actor == actor))
+    })
 }
 
 fn mode(actor: u32) -> Option<Layer> {
     if actor == 0 || !MODES.load(Ordering::Acquire) {
         return None;
     }
+    current_layer(actor).filter(|layer| layer.mode())
+}
+
+fn current_layer(actor: u32) -> Option<Layer> {
+    let key = party::find(actor)?;
     MANAGER.with(|m| {
-        m.hunters
-            .iter()
-            .find(|s| s.actor == actor)?
-            .top()
-            .filter(|l| l.mode())
+        let s = &m.hunters[key.index()];
+        (s.owner == Some(key)).then(|| s.top()).flatten()
     })
 }
 
@@ -245,55 +254,53 @@ pub(super) fn mode_active(actor: u32) -> bool {
 
 // Combat hooks also receive non-hunter owners. Only inspect known sessions.
 pub(super) fn active(actor: u32) -> Option<Member> {
-    if actor == 0 {
-        return None;
-    }
-    MANAGER.with(|m| {
-        m.hunters
-            .iter()
-            .find(|s| s.actor == actor)?
-            .top()
-            .map(|l| l.member)
-    })
+    current_layer(actor).map(|l| l.member)
 }
 
 // The first pad sample or camera tick can precede dispatch and session entry.
-pub(super) unsafe fn local(actor: u32) -> Option<Member> {
-    if actor == 0 || actor != unsafe { local_hunter() } {
-        return None;
-    }
+pub(super) unsafe fn input_owner(actor: u32) -> Option<Member> {
+    party::controlled(actor)?;
     active_mode(actor).or_else(|| unsafe { super::equipped_entry(actor) }?.style.controls)
 }
 
-pub(super) fn local_active() -> bool {
-    MODES.load(Ordering::Acquire)
-        && MANAGER.with(|m| m.hunters[LOCAL].top().is_some_and(Layer::mode))
+pub(super) unsafe fn camera_owner(actor: u32) -> Option<Member> {
+    if actor == 0 || actor != unsafe { local_hunter() } {
+        return None;
+    }
+    unsafe { input_owner(actor) }
+}
+
+pub(super) fn player_mode_active() -> bool {
+    MODES.load(Ordering::Acquire) && mode_active(unsafe { local_hunter() })
 }
 
 pub(super) fn owns(actor: u32, group: u16, slot: u16) -> bool {
-    actor != 0
-        && MANAGER.with(|m| {
-            m.hunters.iter().any(|s| {
-                s.actor == actor
-                    && [s.pending, s.top()]
-                        .into_iter()
-                        .flatten()
-                        .any(|l| l.key() == (group, slot))
-            })
-        })
+    let Some(key) = party::find(actor) else {
+        return false;
+    };
+    MANAGER.with(|m| {
+        let s = &m.hunters[key.index()];
+        s.owner == Some(key)
+            && [s.pending, s.top()]
+                .into_iter()
+                .flatten()
+                .any(|l| l.key() == (group, slot))
+    })
 }
 
 pub(super) unsafe fn owns_motion(actor: u32) -> bool {
-    if actor == 0 || !MODES.load(Ordering::Acquire) {
+    if !MODES.load(Ordering::Acquire) {
         return false;
     }
+    let Some(key) = party::find(actor) else {
+        return false;
+    };
     MANAGER.with(|m| {
-        m.hunters.iter().any(|s| {
-            s.actor == actor
-                && (s.top().is_some_and(Layer::mode)
-                    || s.pending
-                        .is_some_and(|p| p.key() == unsafe { action::current(actor) }))
-        })
+        let s = &m.hunters[key.index()];
+        s.owner == Some(key)
+            && (s.top().is_some_and(Layer::mode)
+                || s.pending
+                    .is_some_and(|p| p.key() == unsafe { action::current(actor) }))
     })
 }
 
@@ -320,8 +327,7 @@ unsafe fn eligible(actor: u32) -> bool {
 // Reentrant GU hooks can retire an actor or recycle its address. A transition
 // may only commit into the exact generation in which it began.
 struct Transition {
-    index: usize,
-    actor: u32,
+    owner: HunterKey,
     generation: u32,
 }
 
@@ -333,42 +339,42 @@ impl Drop for Transition {
 
 impl Transition {
     fn begin(index: usize, actor: u32) -> Option<Self> {
-        if actor == 0 {
-            return None;
-        }
+        let owner = party::find(actor).filter(|m| m.index() == index)?;
         unsafe { observe(index, actor) };
         // Roster compaction can move an address before the next local poll.
         if let Some(previous) = locate(actor).filter(|&old| old != index) {
             unsafe { retire_slot(previous) };
+        }
+        if party::find(actor) != Some(owner) {
+            return None;
         }
         MANAGER.with(|m| {
             let s = &mut m.hunters[index];
             if s.busy {
                 return None;
             }
-            s.actor = actor;
+            s.owner = Some(owner);
             s.busy = true;
             Some(Self {
-                index,
-                actor,
+                owner,
                 generation: s.generation,
             })
         })
     }
 
     fn peer(&self) -> bool {
-        self.index != LOCAL
+        self.owner.role == Role::Remote
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Session) -> T) -> Option<T> {
         MANAGER.with(|m| {
-            let s = &mut m.hunters[self.index];
-            (s.actor == self.actor && s.generation == self.generation).then(|| f(s))
+            let s = &mut m.hunters[self.owner.index()];
+            (s.owner == Some(self.owner) && s.generation == self.generation).then(|| f(s))
         })
     }
 
     fn live(&self) -> bool {
-        self.with(|_| ()).is_some()
+        self.with(|_| ()).is_some() && party::find(self.owner.actor) == Some(self.owner)
     }
 
     fn top(&self) -> Option<Layer> {
@@ -409,8 +415,10 @@ unsafe fn reserved_current(actor: u32) -> bool {
 }
 
 unsafe extern "C" fn start(member: Member, actor: u32, value: u16) -> bool {
-    if actor != unsafe { local_hunter() }
-        || !unsafe { eligible(actor) }
+    let Some(owner) = party::controlled(actor) else {
+        return false;
+    };
+    if !unsafe { eligible(actor) }
         || ground_input::in_controller(actor)
         || member.slot == 0
         || !MANAGER.with(|m| m.members().any(|c| ptr::eq(c, member)))
@@ -421,7 +429,7 @@ unsafe extern "C" fn start(member: Member, actor: u32, value: u16) -> bool {
     if super::routes::climbing(group, slot) {
         return false;
     }
-    let Some(tx) = Transition::begin(LOCAL, actor) else {
+    let Some(tx) = Transition::begin(owner.index(), actor) else {
         return false;
     };
     if member
@@ -471,9 +479,12 @@ unsafe extern "C" fn sync(member: Member, actor: u32, value: u16) -> bool {
     {
         return false;
     }
+    let Some(owner) = party::find(actor).filter(|m| m.role == Role::Player) else {
+        return false;
+    };
     let changed = MANAGER.with(|m| {
-        let s = &mut m.hunters[LOCAL];
-        if s.actor != actor || s.busy {
+        let s = &mut m.hunters[owner.index()];
+        if s.owner != Some(owner) || s.busy {
             return false;
         }
         let Some(top) = s.layers.last_mut() else {
@@ -492,44 +503,30 @@ unsafe extern "C" fn sync(member: Member, actor: u32, value: u16) -> bool {
     changed
 }
 
-pub(super) unsafe fn observe_local(actor: u32) {
-    unsafe { observe(LOCAL, actor) };
-}
-
 pub(super) unsafe fn observe(index: usize, actor: u32) {
-    if index != LOCAL && !MODES.load(Ordering::Acquire) {
-        return;
-    }
-    if MANAGER.with(|m| {
-        let previous = m.hunters[index].actor;
-        previous != 0 && previous != actor
-    }) {
+    let old = MANAGER.with(|m| m.hunters[index].owner);
+    if old.is_some_and(|key| key.actor != actor || party::find(actor) != Some(key)) {
         unsafe { retire_slot(index) };
     }
 }
 
-pub(super) unsafe fn retire(actor: u32) {
+pub(in crate::weapon) unsafe fn retire(actor: u32) {
     if let Some(index) = locate(actor) {
         unsafe { retire_slot(index) };
+    } else if actor != 0 {
+        clear_transient(actor);
     }
 }
 
 pub(in crate::weapon) unsafe fn reset() {
-    for index in 0..=LOCAL {
+    for index in 0..PLAYER_COUNT {
         unsafe { retire_slot(index) };
     }
 }
 
-pub(in crate::weapon) unsafe fn remove_player(manager: u32, index: usize) {
-    if index >= PLAYER_COUNT {
-        return;
-    }
-    unsafe { retire_slot(index) };
-    if manager != 0
-        && unsafe { read::<u32>(manager, 28 + index as u32 * 4) }
-            == MANAGER.with(|m| m.hunters[LOCAL].actor)
-    {
-        unsafe { retire_slot(LOCAL) };
+pub(in crate::weapon) unsafe fn remove_player(_manager: u32, index: usize) {
+    if index < PLAYER_COUNT {
+        unsafe { retire_slot(index) };
     }
 }
 
@@ -542,23 +539,22 @@ unsafe fn retire_slot(index: usize) {
         };
         core::mem::replace(old, next)
     });
-    if session.actor == 0 {
+    let Some(owner) = session.owner else {
         return;
-    }
-    if index == LOCAL {
-        clear_transient(session.actor);
-    }
+    };
+    clear_transient(owner.actor);
     if let Some(pending) = session.pending {
-        unsafe { pending.stop(session.actor, ExitReason::Retired, false) };
+        unsafe { pending.stop(owner.actor, ExitReason::Retired, false) };
     }
     for layer in session.layers.iter().rev() {
-        unsafe { layer.stop(session.actor, ExitReason::Retired, true) };
+        unsafe { layer.stop(owner.actor, ExitReason::Retired, true) };
     }
 }
 
 #[forge::hook(offset = 0x2b2928)]
 unsafe fn destroy_hunter(actor: u32) -> u32 {
     unsafe { retire(actor) };
+    party::retire(actor);
     original!(actor)
 }
 

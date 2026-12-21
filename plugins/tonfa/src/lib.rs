@@ -133,6 +133,9 @@ fn register() -> Result<(), RegisterError> {
     {
         return Err(RegisterError::Invalid);
     }
+    if !unsafe { mhgu_sdk::hunter::party::enable_style(STYLE.id) } {
+        return Err(RegisterError::Invalid);
+    }
     trail::install();
     Ok(())
 }

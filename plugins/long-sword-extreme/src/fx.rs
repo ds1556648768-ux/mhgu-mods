@@ -467,7 +467,7 @@ unsafe fn motion_event(
             return;
         }
         if kind == 0 {
-            trail.swing(slot, actor, 2. * (f32::from(selector) + 2.));
+            trail.swing(actor, 2. * (f32::from(selector) + 2.));
             return;
         }
         let Some(character) = Character::from_raw(actor) else {
@@ -577,29 +577,23 @@ pub(super) unsafe fn trail(actor: u32, channel: usize) {
     }
 }
 
-static IMPACT: mhfz_sdk::sync::Shared<Option<(u32, [f32; 3])>> = mhfz_sdk::sync::Shared::new(None);
+static IMPACT: mhgu_sdk::hunter::party::HunterStates<Option<[f32; 3]>> =
+    mhgu_sdk::hunter::party::HunterStates::new(|| None);
 
-pub(super) fn clear_impact() {
-    IMPACT.with(|impact| *impact = None);
+pub(super) fn clear_impact(actor: u32) {
+    IMPACT.remove(actor);
 }
 
 pub(super) unsafe fn remember_impact(actor: u32) {
     if let Some(pos) = unsafe { mhgu_sdk::weapon::style::guard::impact_position(actor) } {
-        IMPACT.with(|impact| *impact = Some((actor, pos)));
+        IMPACT.with(actor, |impact| *impact = Some(pos));
     }
 }
 
 pub(super) unsafe fn parry(actor: u32) {
     unsafe {
         let pos = IMPACT
-            .with(|impact| {
-                if impact.is_some_and(|(owner, _)| owner == actor) {
-                    impact.take()
-                } else {
-                    None
-                }
-            })
-            .map(|(_, point)| point)
+            .with(actor, Option::take)
             .or_else(|| bone(actor, 0).map(|m| [m[12], m[13], m[14]]))
             .unwrap_or_else(|| read(actor, 64));
         world(actor, pos, 52);

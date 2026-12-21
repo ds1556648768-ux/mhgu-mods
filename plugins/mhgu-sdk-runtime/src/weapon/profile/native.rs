@@ -31,15 +31,7 @@ fn signature(w: DisplayEquipment, flags: u32) -> Option<u32> {
     Some(hash)
 }
 
-fn fits(w: DisplayEquipment, jewels: [u16; 3]) -> bool {
-    let slots = jewels
-        .into_iter()
-        .filter(|&j| j != 0)
-        .try_fold(0u8, |sum, j| {
-            sum.checked_add(crate::weapon::decorations::cost(j)?)
-        });
-    slots.is_some_and(|used| used <= w.level().slots)
-}
+use crate::weapon::decorations::fits;
 
 const OWNER: u32 = 1332;
 const TEMP_OWNER: u32 = 1436;

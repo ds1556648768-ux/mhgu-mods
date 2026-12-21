@@ -402,6 +402,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
         expected.update((EQUIPMENT_GRIP, ROLL_START, 0x30A8B0, MODEL_DEPTH, SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
     if "registry" in order and "content" in order:
         expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
+        if content.name == "tonfa.nro":
+            expected.update((0x179E5C, 0x17FC78))  # GuardStanceV2 impact effect and sound.
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],

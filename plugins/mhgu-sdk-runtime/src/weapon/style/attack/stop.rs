@@ -4,13 +4,15 @@ use core::sync::atomic::{
 };
 use mhgu_sdk::{
     combat::hitstop::{self, Mode, Response, Rule},
-    hunter,
+    hunter::{
+        self,
+        party::{HunterStates, Member, PLAYER_COUNT},
+    },
     sync::Shared,
-    weapon::style::remote::PLAYER_COUNT,
 };
 
 use crate::weapon::{
-    read, set,
+    party, read, set,
     style::{controller, deflection::contact_serial},
 };
 
@@ -21,55 +23,48 @@ const SLOW: u32 = 10160;
 #[derive(Clone, Copy)]
 struct Resolved {
     hit: u32,
-    actor: u32,
     serial: u16,
     response: Response,
 }
 
-static RESOLVED: Shared<[Option<Resolved>; PLAYER_COUNT]> = Shared::new([None; PLAYER_COUNT]);
-
-static PENDING: Shared<[(u32, f32); PLAYER_COUNT]> = Shared::new([(0, 0.); PLAYER_COUNT]);
+// Keep the same four in-flight contacts per hunter. A flurry of world hits
+// from one weapon must not exhaust another hunter's hitstop records.
+static RESOLVED: HunterStates<[Option<Resolved>; 4]> = HunterStates::new(|| [None; 4]);
+static PENDING: Shared<[Option<(Member, f32)>; PLAYER_COUNT]> = Shared::new([None; PLAYER_COUNT]);
 static HAS_PENDING: AtomicBool = AtomicBool::new(false);
 
-fn pending(actor: u32, frames: f32) -> f32 {
-    if frames == 0. && !HAS_PENDING.load(Acquire) {
-        return 0.;
-    }
+fn pending(key: Member, frames: f32) -> f32 {
     PENDING.with(|slots| {
-        let mut previous = 0.;
-        if let Some(slot) = slots.iter_mut().find(|slot| slot.0 == actor) {
-            previous = slot.1;
-            *slot = (0, 0.);
-        }
-        if frames > 0.
-            && let Some(slot) = slots.iter_mut().find(|slot| slot.0 == 0)
-        {
-            *slot = (actor, frames);
-        }
-        HAS_PENDING.store(slots.iter().any(|slot| slot.0 != 0), Release);
-        previous
+        let old = core::mem::replace(
+            &mut slots[key.index()],
+            (frames > 0.).then_some((key, frames)),
+        );
+        HAS_PENDING.store(slots.iter().any(Option::is_some), Release);
+        old.filter(|(owner, _)| *owner == key)
+            .map_or(0., |(_, frames)| frames)
     })
 }
 
 pub(super) fn reset() {
-    RESOLVED.with(|slots| *slots = [None; PLAYER_COUNT]);
+    RESOLVED.clear();
     PENDING.with(|slots| {
-        *slots = [(0, 0.); PLAYER_COUNT];
+        *slots = [None; PLAYER_COUNT];
         HAS_PENDING.store(false, Release);
     });
 }
 
 pub(super) fn clear(actor: u32) {
-    pending(actor, 0.);
-    RESOLVED.with(|slots| {
-        for slot in slots {
-            slot.take_if(|entry| entry.actor == actor);
+    RESOLVED.remove(actor);
+    PENDING.with(|slots| {
+        for slot in slots.iter_mut() {
+            slot.take_if(|(key, _)| key.actor == actor);
         }
+        HAS_PENDING.store(slots.iter().any(Option::is_some), Release);
     });
 }
 
-fn take(hit: u32) -> Option<Resolved> {
-    RESOLVED.with(|slots| {
+fn take(actor: u32, hit: u32) -> Option<Resolved> {
+    RESOLVED.with(actor, |slots| {
         slots
             .iter_mut()
             .find_map(|slot| slot.take_if(|entry| entry.hit == hit))
@@ -78,7 +73,7 @@ fn take(hit: u32) -> Option<Resolved> {
 
 pub(super) unsafe fn finish_contact(hit: u32) {
     if hitstop::is_profiled(unsafe { read::<u8>(hit, STOP) }) {
-        take(hit);
+        take(unsafe { read(hit, 112) }, hit);
     }
 }
 
@@ -105,8 +100,11 @@ pub(in crate::weapon::style) unsafe fn record(
         if read::<u32>(hit, 112) != actor {
             return;
         }
-        let entry = if super::super::local_hunter() == actor {
-            super::super::local_entry(actor)
+        let Some(key) = party::find(actor) else {
+            return;
+        };
+        let entry = if key.role.controlled() {
+            super::super::controlled_entry(actor)
         } else {
             super::super::multiplayer::peer_entry(actor)
         };
@@ -123,11 +121,11 @@ pub(in crate::weapon::style) unsafe fn record(
             0.
         };
         let response = rule(hitstop::frames(value).unwrap_or(0.), ratio);
-        if !response.frames.is_finite() || response.frames < 0. {
+        if !response.frames.is_finite() || response.frames < 0. || party::find(actor) != Some(key) {
             return;
         }
         let serial = contact_serial(hit);
-        RESOLVED.with(|slots| {
+        RESOLVED.with(actor, |slots| {
             if let Some(index) = slots
                 .iter()
                 .position(|slot| slot.is_some_and(|e| e.hit == hit))
@@ -135,7 +133,6 @@ pub(in crate::weapon::style) unsafe fn record(
             {
                 slots[index] = Some(Resolved {
                     hit,
-                    actor,
                     serial,
                     response,
                 });
@@ -163,16 +160,15 @@ unsafe fn resolve(manager: u32, hit: u32) -> u32 {
             && hunter::is_quest(actor);
         let profiled = hitstop::is_profiled(encoded);
         let response = if profiled {
-            take(hit)
-                .filter(|entry| {
-                    eligible && entry.actor == actor && entry.serial == contact_serial(hit)
-                })
-                .map(|entry| {
-                    (
+            take(actor, hit)
+                .filter(|entry| eligible && entry.serial == contact_serial(hit))
+                .and_then(|entry| {
+                    Some((
+                        party::find(actor)?,
                         entry.response,
                         read::<f32>(actor, FULL),
                         read::<f32>(actor, SLOW),
-                    )
+                    ))
                 })
         } else {
             None
@@ -180,7 +176,10 @@ unsafe fn resolve(manager: u32, hit: u32) -> u32 {
         set(hit, STOP, hitstop::native_factor(encoded));
         let result = original!(manager, hit);
         set(hit, STOP, encoded);
-        if let Some((response, full, slow)) = response {
+        if let Some((key, response, full, slow)) = response {
+            if party::find(actor) != Some(key) {
+                return result;
+            }
             // GU counts both timers down together. Include the full phase in
             // the slow timer so it becomes visible after the full timer expires.
             set(actor, FULL, full);
@@ -193,7 +192,7 @@ unsafe fn resolve(manager: u32, hit: u32) -> u32 {
                 },
             );
             pending(
-                actor,
+                key,
                 match response.mode {
                     Mode::AddFull => response.frames,
                     _ => 0.,
@@ -212,7 +211,13 @@ unsafe fn resolve(manager: u32, hit: u32) -> u32 {
 
 #[forge::hook(offset = 0x29cec4)]
 unsafe fn tick(actor: u32) -> u32 {
-    let frames = pending(actor, 0.);
+    if !HAS_PENDING.load(Acquire) {
+        return original!(actor);
+    }
+    let Some(key) = party::find(actor) else {
+        return original!(actor);
+    };
+    let frames = pending(key, 0.);
     if frames == 0. {
         return original!(actor);
     }
@@ -221,6 +226,9 @@ unsafe fn tick(actor: u32) -> u32 {
         let full = read::<f32>(actor, FULL);
         let slow = read::<f32>(actor, SLOW);
         let result = original!(actor);
+        if party::find(actor) != Some(key) {
+            return result;
+        }
         set(actor, FULL, full + frames);
         if slow > full {
             set(actor, SLOW, slow + frames);

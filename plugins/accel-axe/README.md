@@ -90,6 +90,10 @@
 
 连续回旋斩中段和下落回旋落地对可防御攻击减伤 50%。大爆破解放斩与霸玉大回旋在攻击期间对可防御攻击减伤 80%。强霸体不消耗耐力或锋利度，无法格挡的攻击仍可打断动作。详见[保护窗口](docs/moves.md#四保护窗口)。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定爆速斧。燃料槽、爆速槽、Full Accel、翻滚方向与持续喷射效果按猎人保存，HUD 只显示玩家的双槽。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
 按[本地环境](../../docs/build.md)准备 Forge、Unicorn、GU 1.4 RomFS 和本地 MHXR 资源。转换器内置 Android FWSE 解码。更新判定或特效时请同时替换 `plugins/accel_axe.nro` 和 `arc/xr/accel_axe.arc`。打包优先使用位置参数，然后读取已导出的环境变量，最后读取仓库根目录的 `.env`。文件内的相对路径以仓库为基准。

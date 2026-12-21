@@ -1,6 +1,6 @@
 //! Only private netPlAction packets use the high twelve bits of mPlAttr.
 //! GU retains bits 0..19. Ordinary packets keep the existing style encoding.
-use super::{ExitReason, LOCAL, Layer, MANAGER, MODES, Transition, eligible, observe, rank};
+use super::{ExitReason, Layer, MANAGER, MODES, Role, Transition, eligible, observe, party, rank};
 use crate::gu::{gu, read, set};
 use crate::weapon::style::multiplayer::packet_action;
 use core::{
@@ -42,10 +42,13 @@ pub(in crate::weapon::style) unsafe fn pack(packet: u32, actor: u32) -> bool {
     if !MODES.load(Ordering::Acquire) || actor == 0 {
         return false;
     }
+    let Some(member) = party::find(actor).filter(|m| m.role == Role::Player) else {
+        return false;
+    };
     let current = unsafe { packet_action(packet) };
     let visible = MANAGER.with(|m| {
-        let s = &m.hunters[LOCAL];
-        if s.actor != actor
+        let s = &m.hunters[member.index()];
+        if s.owner != Some(member)
             || !s
                 .pending
                 .or(s.top())
@@ -95,7 +98,7 @@ impl Transition {
     // A local-only member is invisible to peers. Refresh the sequence of the
     // highest visible member only when playback on the wire actually changes.
     pub(super) unsafe fn announce(&self) {
-        if self.peer() {
+        if self.owner.role != Role::Player {
             return;
         }
         let live = self.with(|session| {
@@ -109,7 +112,7 @@ impl Transition {
             }
         });
         if live.is_some() {
-            unsafe { send(self.actor) };
+            unsafe { send(self.owner.actor) };
         }
     }
 

@@ -2,6 +2,8 @@
 
 极之型武器在 MHGU 1.4 中共用的 Frontier 动作与表现逻辑。武器插件提供各自的动作表、招式、阈值和资源路径。调用 GU 原生动作、地形、粒子、碰撞和声音时使用 [mhgu-sdk](../mhgu-sdk/README.md) 的引擎接口。
 
+六种极之型风格通过 `Components::bind_multi` 登记组件并声明支持[多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。独立扩展武器完成自身登记后调用 `party::enable_style`。翻滚朝向、精防命中与动作效果按当前猎人隔离，镜头震动只交给实际玩家。
+
 | 模块 | 职责 |
 | --- | --- |
 | [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind` 在登记成功后绑定规则、预读、收刀、手册、联机回放与模型粒子。`ground_facing` 供自由态起手读取 GU 行走方向，摇杆回中时保留当前朝向。 |

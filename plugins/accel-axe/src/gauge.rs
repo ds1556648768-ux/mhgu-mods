@@ -1,9 +1,11 @@
 //! Fuel Gauge (燃料槽: 0..100) + Accel Gauge (爆速槽: 0..100) + Plan D MHXR HUD.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use mhgu_sdk::{
     combat::{collision::hurt::MonsterSpawn, melee::StrikePower},
-    sync::Shared,
+    hunter::{
+        self,
+        party::{self, HunterStates, Role},
+    },
     weapon::style::hud::{
         GaugePlate, METER_SPRITES, Meter, MeterOverlay, MeterPanel, MeterSprite, MeterTrack, Signal,
     },
@@ -70,25 +72,20 @@ const EMPTY: GaugeState = GaugeState {
     anim_ticks: 0.0,
 };
 
-static LOCAL: Shared<GaugeState> = Shared::new(EMPTY);
-static SNAP_LOCAL_ACTOR: AtomicU32 = AtomicU32::new(0);
-static SNAP_LOCAL_FULL_ACCEL: AtomicBool = AtomicBool::new(false);
+static GAUGES: HunterStates<GaugeState> = HunterStates::new(|| EMPTY);
 
-#[inline]
-fn sync_snap(g: &GaugeState) {
-    SNAP_LOCAL_ACTOR.store(g.actor, Ordering::Relaxed);
-    SNAP_LOCAL_FULL_ACCEL.store(g.full_accel, Ordering::Relaxed);
+pub fn remove(actor: u32) {
+    GAUGES.remove(actor);
 }
 
 pub fn reset(actor: u32) {
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         *g = GaugeState { actor, ..EMPTY };
-        sync_snap(g);
     });
 }
 
-pub fn set_hit_profile(fuel_per_hit: f32, accel_per_hit: f32) {
-    LOCAL.with(|g| {
+pub fn set_hit_profile(actor: u32, fuel_per_hit: f32, accel_per_hit: f32) {
+    GAUGES.with(actor, |g| {
         g.hit_profile = HitProfile {
             fuel_per_hit,
             accel_per_hit,
@@ -96,16 +93,16 @@ pub fn set_hit_profile(fuel_per_hit: f32, accel_per_hit: f32) {
     });
 }
 
-pub fn set_charge_primed_spin(primed: bool) {
-    LOCAL.with(|g| g.charge_primed_spin = primed);
+pub fn set_charge_primed_spin(actor: u32, primed: bool) {
+    GAUGES.with(actor, |g| g.charge_primed_spin = primed);
 }
 
 /// Spend ATTACK fuel cost (never waived by Full Accel).
-pub fn spend_attack_fuel(cost: f32) -> bool {
+pub fn spend_attack_fuel(actor: u32, cost: f32) -> bool {
     if TEST_INFINITE_ENERGY || cost <= 0.0 {
         return true;
     }
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.fuel + 0.001 >= cost {
             g.fuel = (g.fuel - cost).max(0.0);
             true
@@ -117,11 +114,11 @@ pub fn spend_attack_fuel(cost: f32) -> bool {
 
 /// Spend MOBILITY fuel cost (Jet Dash start, Back Avoid, Jet Jump).
 /// During Full Accel, ALL mobility actions consume ZERO fuel!
-pub fn spend_mobility_fuel(cost: f32) -> bool {
+pub fn spend_mobility_fuel(actor: u32, cost: f32) -> bool {
     if TEST_INFINITE_ENERGY || cost <= 0.0 {
         return true;
     }
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.full_accel {
             return true;
         }
@@ -134,77 +131,65 @@ pub fn spend_mobility_fuel(cost: f32) -> bool {
     })
 }
 
-pub fn can_activate_full_accel() -> bool {
+pub fn can_activate_full_accel(actor: u32) -> bool {
     if TEST_INFINITE_ENERGY {
         return true;
     }
-    LOCAL.with(|g| !g.full_accel && g.accel >= 99.5)
+    GAUGES.with(actor, |g| !g.full_accel && g.accel >= 99.5)
 }
 
-pub fn activate_full_accel() -> bool {
-    LOCAL.with(|g| {
-        let ok = if TEST_INFINITE_ENERGY {
-            g.full_accel = true;
-            g.accel = ACCEL_MAX;
+pub fn activate_full_accel(actor: u32) -> bool {
+    GAUGES.with(actor, |g| {
+        if TEST_INFINITE_ENERGY {
             g.fuel = FUEL_MAX;
-            g.accel_decay_hold = 0.0;
-            g.full_grace_frames = ACCEL_FULL_GRACE_FRAMES;
-            true
-        } else if !g.full_accel && g.accel >= 99.5 {
-            g.full_accel = true;
-            g.accel = ACCEL_MAX;
-            g.accel_decay_hold = 0.0;
-            // Grant 6s Longsword-style full-bar pause before Full Accel countdown starts draining!
-            g.full_grace_frames = ACCEL_FULL_GRACE_FRAMES;
-            true
-        } else {
-            false
-        };
-        sync_snap(g);
-        ok
+        } else if g.full_accel || g.accel < 99.5 {
+            return false;
+        }
+        g.full_accel = true;
+        g.accel = ACCEL_MAX;
+        g.accel_decay_hold = 0.0;
+        g.full_grace_frames = ACCEL_FULL_GRACE_FRAMES;
+        true
     })
 }
 
-pub fn consume_full_accel_for_spinning_burst() -> bool {
-    LOCAL.with(|g| {
-        let ok = if g.full_accel {
-            if !TEST_INFINITE_ENERGY {
-                g.full_accel = false;
-                g.accel = 0.0;
-                g.accel_decay_hold = 0.0;
-                g.full_grace_frames = 0.0;
-            }
-            true
-        } else {
-            false
-        };
-        sync_snap(g);
-        ok
+pub fn consume_full_accel_for_spinning_burst(actor: u32) -> bool {
+    GAUGES.with(actor, |g| {
+        if !g.full_accel {
+            return false;
+        }
+        if !TEST_INFINITE_ENERGY {
+            g.full_accel = false;
+            g.accel = 0.0;
+            g.accel_decay_hold = 0.0;
+            g.full_grace_frames = 0.0;
+        }
+        true
     })
 }
 
 pub fn is_full_accel(actor: u32) -> bool {
-    let local_actor = SNAP_LOCAL_ACTOR.load(Ordering::Relaxed);
-    if local_actor != 0 && local_actor == actor {
-        return SNAP_LOCAL_FULL_ACCEL.load(Ordering::Relaxed);
+    match party::member(actor).map(|m| m.role) {
+        Some(Role::Remote) => crate::battle::peer_is_full_accel(actor),
+        Some(_) => GAUGES.with(actor, |g| g.full_accel),
+        None => false,
     }
-    crate::battle::peer_is_full_accel(actor)
 }
 
 /// Full Accel physical attack bonus: +15%.
-pub fn attack_bonus_pct() -> u8 {
-    LOCAL.with(|g| if g.full_accel { 15 } else { 0 })
+pub fn attack_bonus_pct(actor: u32) -> u8 {
+    GAUGES.with(actor, |g| if g.full_accel { 15 } else { 0 })
 }
 
 /// Full Accel global action speed multiplier: 1.10x.
-pub fn speed_rate() -> f32 {
-    LOCAL.with(|g| if g.full_accel { 1.10 } else { 1.0 })
+pub fn speed_rate(actor: u32) -> f32 {
+    if is_full_accel(actor) { 1.10 } else { 1.0 }
 }
 
 /// Per-frame gauge tick (60 Hz `raw_dt`).
 /// - `pause_fuel_regen`: `true` during the Jet Dash loop.
 pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.actor != actor {
             *g = GaugeState { actor, ..EMPTY };
         }
@@ -212,7 +197,6 @@ pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
         if TEST_INFINITE_ENERGY {
             g.fuel = FUEL_MAX;
             g.accel = ACCEL_MAX;
-            sync_snap(g);
             return;
         }
 
@@ -246,7 +230,6 @@ pub fn tick(actor: u32, raw_dt: f32, pause_fuel_regen: bool) {
                 g.accel = (g.accel - raw_dt * ACCEL_DECAY_NORMAL_PER_FRAME).max(0.0);
             }
         }
-        sync_snap(g);
     });
 }
 
@@ -257,7 +240,7 @@ pub extern "C" fn on_hit(
     _affinity: f32,
     _target: Option<&MonsterSpawn>,
 ) {
-    LOCAL.with(|g| {
+    GAUGES.with(actor, |g| {
         if g.actor == 0 || g.actor != actor {
             return;
         }
@@ -360,7 +343,10 @@ fn artwork(g: &GaugeState, active: bool) -> [MeterSprite; METER_SPRITES] {
 
 /// Native HUD meter (Plan D MHXR artwork sprites + numeric fallback metadata).
 pub extern "C" fn meter(actor: u32) -> Meter {
-    LOCAL.with(|g| {
+    if unsafe { hunter::local() } != Some(actor) {
+        return Meter::default();
+    }
+    GAUGES.with(actor, |g| {
         let active = g.actor != 0 && g.actor == actor;
         let charge = if active {
             (g.fuel + 0.5).clamp(0.0, FUEL_MAX) as u16

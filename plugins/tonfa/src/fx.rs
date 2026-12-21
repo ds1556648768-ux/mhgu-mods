@@ -73,7 +73,7 @@ pub unsafe fn sample(track: &mut Timeline, actor: u32, clip: u16, sample: Motion
     );
     if matches!(clip, 1022 | 1023)
         && window.contains(&8.)
-        && unsafe { hunter::local() } == Some(actor)
+        && hunter::party::member(actor).is_some_and(|m| m.role.controlled())
     {
         // 817BFD78 projects each wrist independently, then emits with zero rotation.
         for node in [14, 18] {
@@ -634,10 +634,10 @@ impl Charge {
                 self.sound_in = 0.;
             }
             self.clear();
-            let player = usize::from(unsafe { *((actor + 4177) as *const u8) });
-            if player >= 4 {
+            let Some(member) = mhgu_sdk::hunter::party::member(actor) else {
                 return;
-            }
+            };
+            let player = member.index();
             self.slot = Some(player * CHARGE_SLOTS);
             self.stage = stage;
             self.aura_pending = u32::MAX;

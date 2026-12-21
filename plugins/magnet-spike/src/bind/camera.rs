@@ -25,13 +25,17 @@ struct Lens {
 
 static LENS: Shared<Option<Lens>> = Shared::new(None);
 
-pub(crate) fn reset_camera() {
-    LENS.with(|state| *state = None);
+pub(crate) fn reset_camera(actor: u32) {
+    LENS.with(|state| {
+        if actor == 0 || state.as_ref().is_some_and(|lens| lens.actor == actor) {
+            *state = None;
+        }
+    });
 }
 
 pub(crate) unsafe extern "C" fn camera_lens(actor: u32, elapsed: f32, lens: &mut CameraLens) {
     if !unsafe { hunter::is_alive(actor) } {
-        reset_camera();
+        reset_camera(actor);
         return;
     }
     let area = unsafe { hunter::area(actor) };
@@ -39,7 +43,7 @@ pub(crate) unsafe extern "C" fn camera_lens(actor: u32, elapsed: f32, lens: &mut
     let phase = match action::custom_id(group, slot) {
         Some(99)
             if METERS.with(|meters| {
-                meters.binding.as_ref().is_some_and(|binding| {
+                meters.binding(actor).is_some_and(|binding| {
                     binding.area == area && binding.target.position().is_some()
                 })
             }) =>

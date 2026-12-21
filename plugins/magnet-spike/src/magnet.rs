@@ -1,6 +1,6 @@
 //! Magnetic shot and attached mark, updated on the GU scene clock.
 use crate::{
-    bind::{BindInput, METERS, Meters},
+    bind::{BindInput, METERS},
     fx::{BoostEffects, Effect, EvadeFlash, RepelEffect, Route},
     motion,
     program::{self, Mode},
@@ -17,8 +17,8 @@ use mhgu_sdk::{
     },
     geometry::{Angle, Bearing},
     hunter,
+    hunter::party::{self, HunterStates, Role},
     scene::camera,
-    sync::Shared,
     weapon::style::{
         Input, action,
         hud::{
@@ -272,7 +272,6 @@ impl Boost {
 }
 
 struct Magnet {
-    owner: u32,
     shots: Vec<Projectile>,
     shot_aim: Option<ShotAim>,
     mark: Option<Mark>,
@@ -287,7 +286,6 @@ struct Magnet {
 impl Magnet {
     const fn new() -> Self {
         Self {
-            owner: 0,
             shots: Vec::new(),
             shot_aim: None,
             mark: None,
@@ -300,22 +298,6 @@ impl Magnet {
         }
     }
 
-    fn select_owner(&mut self, owner: u32) {
-        if self.owner != owner || owner == 0 {
-            self.shots.clear();
-            self.shot_aim = None;
-            self.mark = None;
-            self.repel = None;
-            self.evade_flash = None;
-            self.gauge = Gauge::new();
-            self.range = None;
-            self.boosts = [Boost::Charging(0); 2];
-            self.boost_effects = BoostEffects::new();
-            METERS.with(Meters::end_local);
-            self.owner = owner;
-        }
-    }
-
     fn active_boosts(&self) -> u8 {
         let [slash, impact] = self
             .boosts
@@ -324,27 +306,32 @@ impl Magnet {
     }
 }
 
-static LOCAL: Shared<Magnet> = Shared::new(Magnet::new());
+static MAGNETS: HunterStates<Magnet> = HunterStates::new(Magnet::new);
 
-pub(super) fn scene_tick() -> u16 {
-    LOCAL.with(|state| state.gauge.scene_tick)
+pub(super) fn scene_tick(actor: u32) -> u16 {
+    MAGNETS.with(actor, |state| state.gauge.scene_tick)
 }
 
 // A higher-priority group owns movement and contacts. Preserve the mark,
 // boost charge and gauge, but stop travel, shots and the active bind.
-pub(super) fn suspend() {
-    LOCAL.with(|state| {
+pub(super) fn suspend(actor: u32) {
+    MAGNETS.with(actor, |state| {
         state.shots.clear();
         state.shot_aim = None;
         state.repel = None;
         state.evade_flash = None;
         state.range = None;
     });
-    METERS.with(Meters::end_local);
+    METERS.with(|m| m.end_local(actor));
 }
 
 pub fn reset() {
-    LOCAL.with(|state| state.select_owner(0));
+    MAGNETS.clear();
+}
+
+pub fn remove(actor: u32) {
+    MAGNETS.remove(actor);
+    METERS.with(|m| m.end_local(actor));
 }
 
 pub(super) unsafe fn begin_bind(actor: u32, late: f32) {
@@ -352,21 +339,14 @@ pub(super) unsafe fn begin_bind(actor: u32, late: f32) {
     // FZ 81164FDE records the world origin. 811663F2 rotates an 80-unit
     // forward offset by the hunter's yaw when it initializes selector 3.
     let (center, _) = unsafe { hunter::world_offset(actor, [0., 0., 80.]) };
-    LOCAL.with(|state| state.select_owner(actor));
-    METERS.with(|meters| meters.begin_landing(area, center, late));
+    METERS.with(|meters| meters.begin_landing(actor, area, center, late));
 }
 
 pub(super) fn marked_target(actor: u32, peer: Option<usize>) -> Option<Target> {
     if let Some(member) = peer {
         network::marked_target(actor, member)
     } else {
-        LOCAL.with(|state| {
-            state
-                .mark
-                .as_ref()
-                .filter(|_| state.owner == actor)
-                .map(|mark| mark.target)
-        })
+        MAGNETS.with(actor, |state| state.mark.as_ref().map(|mark| mark.target))
     }
 }
 
@@ -377,39 +357,24 @@ pub(super) fn marked_row(actor: u32, peer: Option<usize>, spawn: MonsterSpawn) -
 }
 
 pub(super) fn bind_input(actor: u32, input: &Input, pad: &Pad) -> Option<BindInput> {
-    if LOCAL.with(|state| state.owner == actor) {
-        METERS.with(|meters| meters.input(input, pad, scene_frames()))
-    } else {
-        None
-    }
+    METERS.with(|meters| meters.input(actor, input, pad, scene_frames()))
 }
 
 pub(super) fn begin_bind_finisher(actor: u32) {
-    if LOCAL.with(|state| state.owner == actor) {
-        METERS.with(Meters::begin_finisher);
-    }
+    METERS.with(|m| m.begin_finisher(actor));
 }
 
 pub(super) fn bind_finisher_target(actor: u32) -> Option<[f32; 3]> {
-    if LOCAL.with(|state| state.owner == actor) {
-        METERS.with(|meters| meters.finisher_target())
-    } else {
-        None
-    }
+    METERS.with(|meters| meters.finisher_target(actor))
 }
 
 pub(super) fn bind_finisher_owner(actor: u32) -> Option<bool> {
-    if LOCAL.with(|state| state.owner == actor) {
-        METERS.with(|meters| meters.finisher_owner(unsafe { hunter::area(actor) }))
-    } else {
-        None
-    }
+    METERS.with(|meters| meters.finisher_owner(actor, unsafe { hunter::area(actor) }))
 }
 
 pub(super) unsafe fn begin_repel(actor: u32, mode: Mode) {
     let area = unsafe { hunter::area(actor) };
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    MAGNETS.with(actor, |state| {
         state.repel = Some(RepelEffect::new(area, mode));
     });
 }
@@ -417,20 +382,21 @@ pub(super) unsafe fn begin_repel(actor: u32, mode: Mode) {
 pub(super) unsafe fn flash_evade(actor: u32) {
     let area = unsafe { hunter::area(actor) };
     let flash = unsafe { EvadeFlash::emit(actor, area) };
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    MAGNETS.with(actor, |state| {
         state.evade_flash = flash;
     });
-    network::evade(actor, area);
+    if unsafe { hunter::local() } == Some(actor) {
+        network::evade(actor, area);
+    }
 }
 
 pub fn boost_ready(actor: u32, mode: Mode) -> bool {
-    LOCAL.with(|state| state.owner == actor && state.boosts[mode as usize].ready())
+    MAGNETS.with(actor, |state| state.boosts[mode as usize].ready())
 }
 
 pub fn activate_boost(actor: u32, mode: Mode) -> bool {
-    LOCAL.with(|state| {
-        if state.owner != actor || !state.boosts[mode as usize].ready() {
+    MAGNETS.with(actor, |state| {
+        if !state.boosts[mode as usize].ready() {
             return false;
         }
         state.boosts[mode as usize] = Boost::Active(BOOST_DURATION);
@@ -439,15 +405,10 @@ pub fn activate_boost(actor: u32, mode: Mode) -> bool {
 }
 
 pub fn boosts(actor: u32) -> u8 {
-    LOCAL.with(|state| {
-        if state.owner != actor {
-            return 0;
-        }
-        state.active_boosts()
-    })
+    MAGNETS.with(actor, |state| state.active_boosts())
 }
 
-fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPRITES] {
+fn artwork(actor: u32, state: &Magnet) -> [MeterSprite; METER_SPRITES] {
     let mut sprites = [MeterSprite::default(); METER_SPRITES];
     let sprite = |atlas, frame, offset| MeterSprite {
         atlas: Some(atlas),
@@ -456,8 +417,8 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
         offset,
         scale: [1.; 2],
     };
-    let gauge = if current { &state.gauge } else { &Gauge::new() };
-    let signal = match state.range.filter(|_| current) {
+    let gauge = &state.gauge;
+    let signal = match state.range {
         None => 0,
         Some(MarkRange::Repel) => 1,
         Some(MarkRange::Attract) => 2,
@@ -474,11 +435,7 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
     let drawn = unsafe { action::weapon_drawn(actor) };
     let mode = unsafe { motion::active_mode(actor, motion::local_pose(actor).unwrap_or_default().mode) };
     for i in 0..2 {
-        let boost = if current {
-            state.boosts[i]
-        } else {
-            Boost::Charging(0)
-        };
+        let boost = state.boosts[i];
         let frame = boost.icon(i, drawn && mode as usize == i, u32::from(gauge.scene_tick));
         sprites[1 + i] = sprite(&PANEL_ATLAS, frame, [x + 17.6 + 28.8 * i as f32, y + 26.4]);
     }
@@ -511,8 +468,7 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
         let locked_target = state
             .shot_aim
             .filter(|aim| {
-                current
-                    && matches!(action::custom_id(group, slot), Some(82 | 84))
+                matches!(action::custom_id(group, slot), Some(82 | 84))
                     && aim.area == unsafe { hunter::area(actor) }
             })
             .and_then(|aim| aim.target);
@@ -530,7 +486,7 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
             };
         }
     }
-    if current && let Some((travel, frame)) = METERS.with(|m| m.indicator()) {
+    if let Some((travel, frame)) = METERS.with(|m| m.indicator(actor)) {
         // 81143BDE centers the 174×13 plate, then places the cursor one
         // source pixel below it. The converter samples both at 0.8 scale.
         let scale = [1.25; 2];
@@ -553,38 +509,24 @@ fn artwork(actor: u32, state: &Magnet, current: bool) -> [MeterSprite; METER_SPR
 }
 
 pub extern "C" fn meter(actor: u32) -> Meter {
-    LOCAL.with(|state| {
-        let current = state.owner == actor;
-        let [slash, impact] = if current {
-            state.boosts
-        } else {
-            [Boost::Charging(0); 2]
-        };
+    if unsafe { hunter::local() } != Some(actor) {
+        return Meter::default();
+    }
+    MAGNETS.with(actor, |state| {
+        let [slash, impact] = state.boosts;
         Meter {
-            charge: if current {
-                state.gauge.units
-            } else {
-                program::parameter(18)
-            },
+            charge: state.gauge.units,
             units_per_segment: SEGMENT_UNITS,
             segments: SEGMENTS,
-            signal: match state.range.filter(|_| current) {
+            signal: match state.range {
                 Some(MarkRange::Repel) => Signal::Near,
                 Some(MarkRange::Attract) => Signal::Far,
                 None => Signal::None,
             },
             tracks: [slash.track(0xfff26752), impact.track(0xff71b6ef)],
-            overlay: if current {
-                state.gauge.overlay()
-            } else {
-                MeterOverlay::default()
-            },
-            sprites: artwork(actor, state, current),
-            panel: if current {
-                METERS.with(|meters| meters.panel())
-            } else {
-                Default::default()
-            },
+            overlay: state.gauge.overlay(),
+            sprites: artwork(actor, state),
+            panel: METERS.with(|meters| meters.panel(actor)),
         }
     })
 }
@@ -605,10 +547,7 @@ pub(super) struct AimedMark {
 
 impl MarkRange {
     pub unsafe fn aim(self, actor: u32) -> Option<AimedMark> {
-        let target = LOCAL.with(|state| {
-            state.select_owner(actor);
-            state.mark.as_ref().map(|mark| mark.target)
-        })?;
+        let target = MAGNETS.with(actor, |state| state.mark.as_ref().map(|mark| mark.target))?;
         let origin = unsafe { Character::from_raw(actor).expect("live hunter").position() };
         let point = unsafe { target.position_for(actor) }?;
         if Self::between(origin, point) != Some(self) {
@@ -643,15 +582,11 @@ fn cost(segments: u8) -> u16 {
 }
 
 pub fn can_spend(actor: u32, segments: u8) -> bool {
-    LOCAL.with(|state| {
-        state.select_owner(actor);
-        state.gauge.units >= cost(segments)
-    })
+    MAGNETS.with(actor, |state| state.gauge.units >= cost(segments))
 }
 
 pub fn spend(actor: u32, segments: u8) -> bool {
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    MAGNETS.with(actor, |state| {
         let Some(remaining) = state.gauge.units.checked_sub(cost(segments)) else {
             return false;
         };
@@ -683,8 +618,7 @@ pub extern "C" fn strike_contact(
         action::ChargeSkill::Normal => 100,
     };
     let gain = u32::from(power) * u32::from(program::parameter(37)) / 100;
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    MAGNETS.with(actor, |state| {
         state.gauge.add(gain * u32::from(skill) / 100);
         state.boosts[mode as usize].hit(power);
     });
@@ -694,7 +628,15 @@ pub(super) unsafe fn lock_shot_aim(actor: u32) {
     let Some(character) = (unsafe { Character::from_raw(actor) }) else {
         return;
     };
-    let ray = unsafe { camera::center_ray() };
+    let ray = match party::member(actor) {
+        Some(key) if key.role == Role::Simulated => key.aim().and_then(|point| {
+            let origin = unsafe { shot_origin(actor) }.unwrap_or_else(|| character.position());
+            let delta: [f32; 3] = core::array::from_fn(|i| point[i] - origin[i]);
+            let length = libm::sqrtf(delta.into_iter().map(|v| v * v).sum());
+            (length.is_finite() && length > 0.).then(|| (origin, delta.map(|v| v / length)))
+        }),
+        _ => unsafe { camera::center_ray() },
+    };
     let forward = ray.map_or_else(
         || {
             let yaw = character.model_yaw();
@@ -735,8 +677,7 @@ pub(super) unsafe fn lock_shot_aim(actor: u32) {
         ))
     });
     let area = unsafe { hunter::area(actor) };
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    MAGNETS.with(actor, |state| {
         state.shot_aim = Some(ShotAim {
             area,
             forward,
@@ -762,11 +703,8 @@ pub unsafe fn launch(actor: u32) {
         return;
     };
     let area = unsafe { hunter::area(actor) };
-    let aim = LOCAL.with(|state| {
-        state
-            .shot_aim
-            .take()
-            .filter(|aim| state.owner == actor && aim.area == area)
+    let aim = MAGNETS.with(actor, |state| {
+        state.shot_aim.take().filter(|aim| aim.area == area)
     });
     let Some(aim) = aim else {
         return;
@@ -780,20 +718,23 @@ pub unsafe fn launch(actor: u32) {
             (length.is_finite() && forward > 0.).then(|| delta.map(|x| x / length))
         })
         .unwrap_or(aim.forward);
-    let serial = network::next_serial();
-    LOCAL.with(|state| {
-        state.select_owner(actor);
+    let player = unsafe { hunter::local() } == Some(actor);
+    let serial = if player { network::next_serial() } else { 0 };
+    MAGNETS.with(actor, |state| {
         state
             .shots
             .push(Projectile::new(serial, area, position, direction));
     });
-    network::launch(actor, serial, direction);
+    if player {
+        network::launch(actor, serial, direction);
+    }
 }
 
 pub extern "C" fn update(scene: &HurtScene<'_>) {
+    let actor = scene.owner();
+    let player = unsafe { hunter::local() } == Some(actor);
     let mut ended = Vec::new();
-    LOCAL.with(|state| {
-        state.select_owner(scene.owner());
+    MAGNETS.with(actor, |state| {
         let frames = scene.frames();
         if let Some(flash) = &state.evade_flash
             && !unsafe { flash.advance(scene.owner(), scene.area()) }
@@ -808,7 +749,7 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
         unsafe {
             state
                 .boost_effects
-                .advance(scene.owner(), scene.area(), frames, mode, active, true)
+                .advance(scene.owner(), scene.area(), frames, mode, active, player)
         };
         if frames == 0. {
             return;
@@ -880,10 +821,12 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
         let point = match mark.as_mut() {
             Some(current) => match scene.refresh_mark(&mut current.target) {
                 Ok(Some(point)) => {
-                    current
-                        .effect
-                        .get_or_insert_with(|| Effect::new(Route::Mark))
-                        .move_to(point);
+                    if player {
+                        current
+                            .effect
+                            .get_or_insert_with(|| Effect::new(Route::Mark))
+                            .move_to(point);
+                    }
                     Some(point)
                 }
                 Ok(None) => {
@@ -906,6 +849,9 @@ pub extern "C" fn update(scene: &HurtScene<'_>) {
             state.repel = None;
         }
     });
+    if !player {
+        return;
+    }
     for (serial, target) in ended {
         network::stop(scene.owner(), serial);
         if let Some(target) = target {

@@ -1,8 +1,7 @@
 //! Explore player motion banks and drawn rolls. Clip numbers are the port's
 //! logical IDs, independent of the slots GU reserves for each hunter model.
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-use mhgu_sdk::weapon::style::action;
+use mhgu_sdk::{hunter::party::HunterStates, weapon::style::action};
 
 pub const PRIVATE: u32 = 0x10000;
 const BASES: [u16; 3] = [1000, 1200, 1400];
@@ -49,34 +48,37 @@ impl MotionBanks {
 /// Keep the selected roll across GU's synchronous request for motion 28.
 pub struct DrawnRoll {
     clips: [u16; 3],
-    saved: AtomicU32,
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
+    saved: HunterStates<Option<u16>>,
 }
 
 impl DrawnRoll {
     pub const fn new(forward: u16, left: u16, right: u16) -> Self {
         Self {
             clips: [forward, left, right],
-            saved: AtomicU32::new(0),
+            #[cfg(all(target_arch = "arm", target_endian = "little"))]
+            saved: HunterStates::new(|| None),
         }
     }
 
-    #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
-    fn remember(&self, actor: u32, relative_yaw: u16) {
+    /// Clip selected by the signed angle from the current facing.
+    pub fn clip_for_yaw(&self, relative_yaw: u16) -> u16 {
         let angle = i32::from(relative_yaw as i16) * 360 / 65536;
         let side = match angle {
             45..=135 | -180..=-136 => 2,
             -135..=-45 | 136..=179 => 1,
             _ => 0,
         };
-        // GU hunter addresses are word aligned.
-        self.saved.store(actor | side, Relaxed);
+        self.clips[side]
     }
 
     #[cfg(all(target_arch = "arm", target_endian = "little"))]
     /// # Safety
-    /// Use the live local hunter in an eligible ground action.
+    /// Use a live controlled hunter in an eligible ground action.
     pub unsafe fn enter(&self, actor: u32, relative_yaw: u16) -> bool {
-        self.remember(actor, relative_yaw);
+        self.saved.with(actor, |saved| {
+            *saved = Some(self.clip_for_yaw(relative_yaw))
+        });
         let accepted = unsafe { action::transition_to(actor, 1, 6) };
         if !accepted {
             self.clear_for(actor);
@@ -84,17 +86,16 @@ impl DrawnRoll {
         accepted
     }
 
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
     pub fn clip(&self, actor: u32) -> u16 {
-        let saved = self.saved.load(Relaxed);
-        let side = if saved & !3 == actor { saved & 3 } else { 0 };
-        self.clips[side as usize]
+        self.saved
+            .with(actor, |saved| *saved)
+            .unwrap_or(self.clips[0])
     }
 
+    #[cfg(all(target_arch = "arm", target_endian = "little"))]
     pub fn clear_for(&self, actor: u32) {
-        let saved = self.saved.load(Relaxed);
-        if saved & !3 == actor {
-            let _ = self.saved.compare_exchange(saved, 0, Relaxed, Relaxed);
-        }
+        self.saved.remove(actor);
     }
 }
 
@@ -111,15 +112,10 @@ mod tests {
     }
 
     #[test]
-    fn roll_is_scoped_to_one_hunter() {
+    fn roll_clip_follows_relative_yaw() {
         let roll = DrawnRoll::new(1011, 1012, 1013);
         for (yaw, clip) in [(0, 1011), (0x4000, 1013), (0xc000, 1012), (0x8000, 1013)] {
-            roll.remember(4, yaw);
-            roll.clear_for(8);
-            assert_eq!(roll.clip(4), clip);
-            assert_eq!(roll.clip(8), 1011);
-            roll.clear_for(4);
-            assert_eq!(roll.clip(4), 1011);
+            assert_eq!(roll.clip_for_yaw(yaw), clip);
         }
     }
 }

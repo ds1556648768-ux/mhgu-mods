@@ -328,7 +328,7 @@ pub unsafe fn bind_peer_banks(actor: u32) {
 }
 
 pub unsafe extern "C" fn preload(actor: u32) {
-    if unsafe { hunter::local() } == Some(actor) && unsafe { hunter::is_quest(actor) } {
+    if hunter::party::member(actor).is_some_and(|m| m.role.controlled()) {
         ROLL.clear_for(actor);
         crate::battle::begin_hunt(actor);
         crate::gauge::reset(actor);

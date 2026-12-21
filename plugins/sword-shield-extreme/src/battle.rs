@@ -17,14 +17,14 @@ use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee,
     hunter,
+    hunter::party::{self, HunterStates, Member, Role},
     motion::MotionFrame,
-    sync::Shared,
     weapon::style::{
         self, ActionRequest, Input, NATIVE_ACTION, PASS,
         action::{self, command::CommandSet},
         input::{DeferredAttack, PadButton},
         movement,
-        remote::{self, PeerStates, Roster},
+        remote::{self, Roster},
     },
 };
 
@@ -32,7 +32,7 @@ use mhgu_sdk::{
 struct Battle {
     actor: u32,
     equipment: u32,
-    index: usize,
+    remote: bool,
     cursor: Option<Cursor>,
     packed: u16,
     sound: Clock,
@@ -49,8 +49,7 @@ struct Battle {
     peer_round_force: bool,
     pending_strikes: [Option<u16>; 2],
 }
-static PEERS: PeerStates<Battle> = PeerStates::new();
-static LOCAL: Shared<Option<Battle>> = Shared::new(None);
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 static TERRAIN: CommandSet = CommandSet::new(&[]).retaining_native(1, movement::CLIMBS);
 
 pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const CommandSet {
@@ -112,7 +111,7 @@ impl Battle {
             } else {
                 native!(0x2a2560, a, 1);
             }
-            if id == SPRINT && self.index == 0 {
+            if id == SPRINT && !self.remote {
                 self.sprint_input = 0.;
                 native!(0x283238, a, 0, 0x1180, 0);
                 native!(0x2e9b7c, a, 2000, 0);
@@ -120,7 +119,7 @@ impl Battle {
             }
         }
         self.play_step();
-        if id == BACKSTEP && self.index == 0 && self.cursor.is_some() {
+        if id == BACKSTEP && !self.remote && self.cursor.is_some() {
             unsafe {
                 movement::stamina(a, -150., false);
                 movement::record_drawn_evade(a, movement::DrawnEvade::Step);
@@ -132,7 +131,7 @@ impl Battle {
         self.trail.clear();
         self.cursor = None;
         self.pending_strikes = [None; 2];
-        if self.index == 0 {
+        if !self.remote {
             unsafe {
                 native!(0x2b6e5c, self.actor);
             }
@@ -148,7 +147,7 @@ impl Battle {
             return;
         };
         if s.op == 2 {
-            if self.index == 0 && s.clip == 54 {
+            if !self.remote && s.clip == 54 {
                 unsafe {
                     action::transition_to(self.actor, 32, 0);
                 }
@@ -191,7 +190,7 @@ impl Battle {
         while let Some(c) = self.cursor.as_mut()
             && let Some((kind, param, late)) = c.next_event()
         {
-            let local = self.index == 0;
+            let local = !self.remote;
             let frames = (2. * f32::from(param) - late).max(0.);
             unsafe {
                 match kind {
@@ -241,10 +240,12 @@ impl Battle {
                         }
                     }
                     13 if matches!(c.state, SPIN | VACUUM) => {
-                        collision::launch(a, self.index, program::WAVE_POWER);
+                        collision::launch(a, program::WAVE_POWER);
                     }
                     14 if local => mhfz_sdk::feedback::camera(a, param),
-                    15 => self.trail.start(self.index, a, frames),
+                    15 => self
+                        .trail
+                        .start(mhfz_sdk::weapon::effect_bank(a), a, frames),
                     16 => self.deflectable = true,
                     _ => {}
                 }
@@ -620,8 +621,8 @@ impl Battle {
 }
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    LOCAL
-        .try_with(|saved| unsafe {
+    BATTLES
+        .try_with(actor, |saved| unsafe {
             let eq = read(actor, 5060);
             if saved
                 .as_ref()
@@ -630,7 +631,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
                 if let Some(previous) = saved.as_ref() {
                     motion::clear_roll(previous.actor);
                 }
-                collision::reset(0);
+                collision::reset(actor);
                 *saved = Some(Battle {
                     actor,
                     equipment: eq,
@@ -646,9 +647,9 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    LOCAL.try_with(|slot| *slot = None);
+    BATTLES.remove(actor);
     motion::clear_roll(actor);
-    collision::reset(0);
+    collision::reset(actor);
 }
 
 pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
@@ -689,13 +690,13 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
         {
             return;
         }
-        PEERS.update(slot, actor, |b, changed| {
+        BATTLES.update_peer(slot, actor, |b, changed| {
             if changed {
-                collision::reset(slot + 1);
+                collision::reset(actor);
             }
             let b = b.get_or_insert_with(|| Battle {
                 actor,
-                index: slot + 1,
+                remote: true,
                 ..Battle::default()
             });
             b.peer_round_force = false;
@@ -726,14 +727,14 @@ unsafe extern "C" fn decode_art(actor: u32, bits: u8) {
             return;
         };
         let marked = bits == 1 && encode_art(actor) == 1;
-        PEERS.update(slot, actor, |saved, changed| {
+        BATTLES.update_peer(slot, actor, |saved, changed| {
             if changed {
-                collision::reset(slot + 1);
+                collision::reset(actor);
             }
             if marked || saved.is_some() {
                 let b = saved.get_or_insert_with(|| Battle {
                     actor,
-                    index: slot + 1,
+                    remote: true,
                     ..Battle::default()
                 });
                 b.peer_round_force = marked;
@@ -750,18 +751,14 @@ unsafe fn round_force(actor: u32, tier: u32) -> u32 {
         let first = read::<u8>(actor, 5) == 1 && read::<u32>(actor, 12716) == 0;
         let result = original!(actor, tier);
         if first && read::<u32>(actor, 12716) != 0 {
-            if hunter::local() == Some(actor) {
-                if live(0, actor) {
-                    collision::launch_art(actor, 0, tier, program::WAVE_POWER);
-                }
-            } else if let Some(slot) = Roster::current().and_then(|r| r.peer_index(actor))
-                && live(slot + 1, actor)
+            if let Some(key) = party::member(actor)
+                && live(key)
+                && (key.role.controlled()
+                    || BATTLES.with(actor, |saved| {
+                        saved.as_ref().is_some_and(|b| b.peer_round_force)
+                    }))
             {
-                PEERS.update(slot, actor, |saved, _| {
-                    if saved.as_ref().is_some_and(|b| b.peer_round_force) {
-                        collision::launch_art(actor, slot + 1, tier, program::WAVE_POWER);
-                    }
-                });
+                collision::launch_art(actor, tier, program::WAVE_POWER);
             }
         }
         result
@@ -783,7 +780,7 @@ pub fn install_round_force() {
 
 unsafe extern "C" fn observe(local: u32) {
     unsafe {
-        PEERS.visit_live(crate::WEAPON, |_, actor, b| {
+        BATTLES.visit_peers(crate::WEAPON, |_, actor, b| {
             let (group, slot) = action::current(actor);
             if action::custom_id(group, slot).is_none()
                 || !hunter::visible_to(actor, local)
@@ -795,18 +792,17 @@ unsafe extern "C" fn observe(local: u32) {
     }
 }
 
-pub unsafe fn live(index: usize, actor: u32) -> bool {
-    unsafe {
-        if index == 0 {
-            style::selected(crate::WEAPON) == Some(crate::STYLE_ID)
-                && hunter::local() == Some(actor)
-                && hunter::is_quest(actor)
+pub unsafe fn live(key: Member) -> bool {
+    let actor = key.actor;
+    if !key.current() {
+        return false;
+    }
+    match key.role {
+        Role::Remote => unsafe {
+            BATTLES.owner(actor) == Some(key)
                 && hunter::equipped_weapon(actor) == Some(crate::WEAPON)
-        } else {
-            Roster::current().and_then(|roster| PEERS.live(index - 1, &roster, crate::WEAPON))
-                == Some(actor)
-                && hunter::local()
-                    .is_some_and(|local| hunter::area(actor) == hunter::area(local))
-        }
+                && hunter::local().is_some_and(|player| hunter::area(actor) == hunter::area(player))
+        },
+        _ => key.style() == Some(crate::STYLE_ID),
     }
 }

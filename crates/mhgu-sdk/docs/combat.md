@@ -40,6 +40,8 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 ## 接触与停顿
 
+[任务猎人接口](../../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)中玩家和模拟猎人的 `PartContact.local` 都为真。`owned` 单独描述怪物归属。`HunterDamage.local` 仍用于判断玩家本人。格挡、弹刀、左右手命中与停顿按猎人隔离。世界碰撞回调 `bind_pass` 每轮运行一次，风格的 `bind_hurt` 和 `bind_attack` 分别接收各受控猎人的场景。
+
 普通 `Strike::submit` 始终按实际几何执行 GU 碰撞，`MonsterReaction::Topple` 只决定命中后的反应。定向球形攻击可单独绑定目标回调并通过 `Strike::submit_targeted` 提交。[近战接口](../src/combat/melee.rs)
 
 [physical](../src/weapon/style/physical.rs) 提供统一的物理攻击力回调登记。回调可限定在 GU 的左右刀身碰撞槽，也可覆盖同一猎人的独立武器碰撞。风格插件负责数值与生效条件。
@@ -50,7 +52,7 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 格挡停顿可在 `GuardResult::on_block` 中用 `guard::is_monster_contact` 识别来袭来源，并用 `combat::melee::extend_full_hitstop` 延长格挡者的停顿时钟。该函数返回剩余的 GU 场景帧。
 
-独立武器可用 [combat::melee::bind_strike_contact](../src/combat/melee.rs) 监听本地命中。运行时在 GU 结算会心后按猎人、碰撞槽和原生命中编号匹配近战。场景命中可登记 `bind_world_strike_power`，在自己的接触池中核对当前有效的接触对象并返回其动作值。两者通过同一回调提供原始动作值、生成时的加成及该次命中的实际会心倍率。独立近战的 `Strike::reaction` 可声明 `MonsterReaction::Topple`，用于在 GU 结算伤害后请求可倒地的地面怪物进入 GU 地面倒地动作。控制端用 `MonsterStrikes::restrained_contact` 指定出招者当前束缚的目标部位，其他怪物沿用原生几何判定。
+独立武器可用 [combat::melee::bind_strike_contact](../src/combat/melee.rs) 监听受控猎人的命中。运行时在 GU 结算会心后按猎人、碰撞槽和原生命中编号匹配近战。场景命中可登记 `bind_world_strike_power`，在自己的接触池中核对当前有效的接触对象并返回其动作值。两者通过同一回调提供原始动作值、生成时的加成及该次命中的实际会心倍率。独立近战的 `Strike::reaction` 可声明 `MonsterReaction::Topple`，用于在 GU 结算伤害后请求可倒地的地面怪物进入 GU 地面倒地动作。控制端用 `MonsterStrikes::restrained_contact` 指定出招者当前束缚的目标部位，其他怪物沿用原生几何判定。
 
 `Strike::submit_group` 将选定的碰撞组传给 GU `2B72D4`。`PartContact::position` 提供 GU 解算后的接触点，可用于世界空间的命中特效。
 

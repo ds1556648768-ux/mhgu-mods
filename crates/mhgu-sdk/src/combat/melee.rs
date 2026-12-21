@@ -101,7 +101,7 @@ impl Strike {
 const STRIKE_SERVICE: service::Endpoint<StrikeService> =
     service::Endpoint::new(c"mhgu::IndependentMelee", *b"IMEL");
 
-/// Called for a local registered strike during native monster damage calculation.
+/// Called for a player or simulated hunter's registered strike during native monster damage calculation.
 /// `power` contains the authored motion power and its per-strike bonus.
 /// `affinity` is GU's resolved damage multiplier (1.0 for a noncritical hit).
 /// `target` identifies a living monster in this hunter's area when available.
@@ -189,7 +189,7 @@ pub unsafe fn hitstop_active(actor: u32) -> bool {
 /// Add GU scene frames to the full-stop clock and return its remaining time.
 ///
 /// # Safety
-/// The actor must be the live local hunter on the game thread.
+/// The actor must be the live controlled hunter on the game thread.
 pub unsafe fn extend_full_hitstop(actor: u32, frames: f32) -> f32 {
     let timer = (actor + FULL_HITSTOP) as *mut f32;
     unsafe {
@@ -202,7 +202,7 @@ pub unsafe fn extend_full_hitstop(actor: u32, frames: f32) -> f32 {
 /// Reset GU's full-stop and slow-hit timers on an accepted recoil transition.
 ///
 /// # Safety
-/// The actor must be the live local hunter on the game thread.
+/// The actor must be the live controlled hunter on the game thread.
 pub unsafe fn clear_hitstop(actor: u32) {
     unsafe {
         ((actor + FULL_HITSTOP) as *mut f32).write(0.);
@@ -226,7 +226,7 @@ pub unsafe fn publish_deflection(api: &'static DeflectionService) -> bool {
 /// Consume the first hard contact of an opted-in style strike.
 ///
 /// # Safety
-/// The actor must be the live local hunter during its style controller tick.
+/// The actor must be the live controlled hunter during its style controller tick.
 pub unsafe fn take_deflection(actor: u32) -> bool {
     use core::sync::atomic::{AtomicPtr, Ordering};
     // Published service descriptors remain live until process exit.
@@ -301,7 +301,7 @@ pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
 }
 
 /// # Safety
-/// Call immediately after submitting the local hunter's attack on hand 0 or 1. The
+/// Call immediately after submitting the controlled hunter's attack on hand 0 or 1. The
 /// callback must remain resident and must not retain the actor.
 pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
     use core::sync::atomic::{AtomicPtr, Ordering};
@@ -334,7 +334,9 @@ pub struct PartContact {
     pub power: StrikePower,
     pub affinity: f32,
     pub joint: u16,
+    /// The attacker is controlled here (player or simulation).
     pub local: bool,
+    /// GU granted this instance authority over the monster.
     pub owned: bool,
     /// World position selected by GU's hit resolver.
     pub position: [f32; 3],

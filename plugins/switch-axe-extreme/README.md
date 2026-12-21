@@ -71,6 +71,10 @@
 
 斧、剑形态成功吸收怪物攻击时，手柄轻震一次。斧形态首次命中按有效肉质分两档镜头震动。放出终结在动作第 26、70 和 144 帧分别触发镜头，末次为强震。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定本风格。形态、剑槽、光剑槽、爆炸和接触判定按猎人保存，HUD 只读取玩家的双槽。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除追击和临时效果，保留形态及槽值。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。

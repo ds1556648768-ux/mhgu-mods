@@ -15,6 +15,8 @@
 
 ## 控制器组接入
 
+同一风格可同时出现在玩家、模拟猎人和远端队友身上。用 `party::member(actor)` 判断角色，用 `HunterStates<T>` 保存按人变化的状态。完成隔离后，极之型风格用 `Components::bind_multi`，自行登记组件的武器用 `party::enable_style`。未声明多实例的风格保持原有用途。参见[任务猎人与多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。
+
 边境极之型和边境扩展武器都使用 [`mhfz_sdk::weapon::GROUP`](../../crates/mhfz-sdk/src/weapon.rs)。在 `src/lib.rs` 里通过 `mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)` 创建常驻 `HunterController`，赋给 `Style.controls`。需要过滤原始按键或调整镜头时，直接在描述符上填可选回调。就绪后随风格或扩展武器登记一次，成功后再用 `weapon::Components` 绑定规则、预读、远端回放、收刀和手册。
 
 共用的动作时钟、冲刺和弹刀规则由 [mhfz-sdk](../../crates/mhfz-sdk/README.md) 提供。各武器只运行自己的 `update`，按需组合这些能力和本武器派生。`suspend` 清除输入缓存、判定、持续效果和动作游标，保留该武器的形态与资源。`exit` 负责彻底释放。处理 `Retired` 时只用地址识别原记录。
@@ -86,6 +88,8 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 具体接口与 GU 入口见[交接和命中](../reference/weapon-runtime.md#注册与动作交接)、[联机与资源](../../plugins/mhgu-sdk-runtime/docs/network.md)。在本插件 `src/manual.txt` 只写玩家要用的操作与提示，[分页和按键格式](../../plugins/mhgu-sdk-runtime/docs/styles.md#武器风格)由运行时统一解析。
 
 ## 5. 按功能验收
+
+修改猎人身份、输入或多实例状态时，运行[四槽回放](../../plugins/mhgu-sdk-runtime/tests/verify_hunter_party.py)。新增支持多实例的武器还要检查同武器交错输入、同址换人、镜头与 HUD 归属及发包隔离。
 
 用**新武器自己的 NRO 和资源**执行下表。旧插件的回放只证明对应共用入口仍正常。
 

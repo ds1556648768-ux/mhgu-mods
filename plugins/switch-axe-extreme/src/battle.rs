@@ -8,7 +8,8 @@ use crate::{
     program::{self, AXE_BRAKE, AXE_SPRINT, Gauges, SWORD_BRAKE, SWORD_SPRINT, SprintForm},
     read, sound, write,
 };
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::*};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use mhfz_sdk::combat::blocks;
 use mhfz_sdk::{
     action::Cursor,
     combat::{
@@ -19,6 +20,7 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::{
@@ -64,66 +66,25 @@ const SPRINT_COMMAND_TABLE: u32 = 2000;
 const SPRINT_STEER_DELAY: f32 = 52.;
 const SPRINT_TURN_THRESHOLD: u16 = 910;
 
-static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
-static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
-
-unsafe extern "C" fn record_guard(actor: u32) {
-    let contact = if unsafe { guard::is_monster_contact(actor) } {
-        2
-    } else {
-        1
-    };
-    if GUARD_BLOCK_ACTOR.swap(actor, AcqRel) == actor {
-        GUARD_BLOCK_CONTACT.fetch_max(contact, AcqRel);
-    } else {
-        GUARD_BLOCK_CONTACT.store(contact, Release);
-    }
-}
-
-fn take_guard_block(actor: u32) -> Option<guard::Contact> {
-    let contact = GUARD_BLOCK_CONTACT.swap(0, AcqRel);
-    let owner = GUARD_BLOCK_ACTOR.swap(0, AcqRel);
-    if owner != actor {
-        return None;
-    }
-    match contact {
-        1 => Some(guard::Contact::Other),
-        2 => Some(guard::Contact::Monster),
-        _ => None,
-    }
-}
-
-fn clear_guard_block() {
-    GUARD_BLOCK_CONTACT.store(0, Release);
-    GUARD_BLOCK_ACTOR.store(0, Release);
-}
-
 fn is_light_unlock_opener(state: u8) -> bool {
     matches!(state, 93 | 94 | 146)
 }
 
 #[derive(Clone, Copy)]
 struct Burst {
-    actor: u32,
     shape: u32,
     center: [f32; 3],
     radius: f32,
 }
-static EXPLOSIONS: mhfz_sdk::sync::Shared<[Option<Burst>; 5]> =
-    mhfz_sdk::sync::Shared::new([None; 5]);
+static EXPLOSIONS: HunterStates<Option<Burst>> = HunterStates::new(|| None);
 unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     unsafe {
         if hit != actor + melee::BLADE_CONTACT_OFFSETS[1] {
             return 0;
         }
         let shape = read::<u32>(hit, 132);
-        if let Some(burst) = EXPLOSIONS.with(|slots| {
-            slots
-                .iter()
-                .flatten()
-                .find(|e| e.actor == actor && e.shape == shape)
-                .copied()
-        }) && let Some(contact) = Contact::from_raw(hit)
+        if let Some(burst) = EXPLOSIONS.with(actor, |slot| slot.filter(|e| e.shape == shape))
+            && let Some(contact) = Contact::from_raw(hit)
         {
             return u32::from(contact.submit_world_sphere(burst.center, burst.radius));
         }
@@ -159,14 +120,12 @@ unsafe fn strike(
             return;
         };
         if burst && let Some((offset, radius)) = program::burst_geometry(id) {
-            let index = peer::index_of(actor).map_or(0, |i| i + 1);
             let (center, _) = hunter::world_offset(actor, offset);
             if in_area && matches!(id, 1 | 2) {
                 fx::phial_burst(actor, id, center);
             }
-            EXPLOSIONS.with(|slots| {
-                slots[index] = Some(Burst {
-                    actor,
+            EXPLOSIONS.with(actor, |slot| {
+                *slot = Some(Burst {
                     shape: shape.as_raw(),
                     center,
                     radius,
@@ -195,19 +154,12 @@ unsafe fn strike(
             actor,
             mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
         );
-        if submitted
-            && !program::ignores_deflection(state)
-            && OWNER.load(Relaxed) == actor
-        {
+        if submitted && !program::ignores_deflection(state) && controlled(actor) {
             melee::first_impact(actor, usize::from(burst), axe_impact);
         }
         if submitted && !burst {
             let kind = u32::from(!sword_pose) | (u32::from(program::counts_for_discharge(id)) << 1);
-            if OWNER.load(Relaxed) == actor {
-                BLADE_KIND.store(kind, Relaxed);
-            } else if let Some(index) = peer::index_of(actor) {
-                peer::BLADE_KIND[index].store(kind, Relaxed);
-            }
+            CONTACTS.with(actor, |c| c.kind = kind);
         }
     }
 }
@@ -235,12 +187,24 @@ unsafe fn take_recoil(actor: u32, state: u8) -> Option<u8> {
     }
 }
 
-static OWNER: AtomicU32 = AtomicU32::new(0);
-// Bit 0 credits the axe gauges. Bit 1 identifies the 106 rows counted by 81164044.
-static BLADE_KIND: AtomicU32 = AtomicU32::new(0);
-static DISCHARGE_HITS: AtomicU32 = AtomicU32::new(0);
-static HITS: AtomicU32 = AtomicU32::new(0);
+#[derive(Default)]
+struct Contacts {
+    // Bit 0 credits the axe gauges. Bit 1 identifies the rows counted by 81164044.
+    kind: u32,
+    hits: u16,
+    discharge_hits: u16,
+    phial: u8,
+}
+
+// The render callback only needs the player's packed light-gauge snapshot.
+// Game logic always reads its own Battle::gauges.
 static HUD: AtomicU32 = AtomicU32::new(0);
+static CONTACTS: HunterStates<Contacts> = HunterStates::new(Contacts::default);
+
+fn controlled(actor: u32) -> bool {
+    BATTLES.owner(actor).is_some_and(|m| m.role.controlled())
+}
+
 struct Battle {
     equipment: u32,
     peer: bool,
@@ -270,7 +234,7 @@ struct Battle {
     slot: u8,
 }
 impl Battle {
-    fn new(equipment: u32) -> Self {
+    fn new(equipment: u32, slot: u8) -> Self {
         Self {
             equipment,
             peer: false,
@@ -300,7 +264,7 @@ impl Battle {
             audio: Clock::default(),
             particles: MotionClock::default(),
             visual: fx::WeaponFx::default(),
-            slot: 0,
+            slot,
         }
     }
 
@@ -314,11 +278,7 @@ impl Battle {
     }
 
     unsafe fn in_visual_area(&self, actor: u32) -> bool {
-        !self.peer
-            || unsafe {
-                hunter::local()
-                    .is_some_and(|local| hunter::visible_to(actor, local))
-            }
+        unsafe { hunter::local().is_some_and(|local| hunter::visible_to(actor, local)) }
     }
 
     unsafe fn clear_visuals(&mut self) {
@@ -326,12 +286,14 @@ impl Battle {
         self.visual = fx::WeaponFx::default();
     }
 
-    fn publish_gauges(&self) {
-        self.publish_phial();
-        HUD.store(
-            u32::from(self.gauges.light) | (u32::from(self.gauges.unlocked) << 16),
-            Relaxed,
-        );
+    fn publish_gauges(&self, actor: u32) {
+        self.publish_phial(actor);
+        if unsafe { hunter::local() } == Some(actor) {
+            HUD.store(
+                u32::from(self.gauges.light) | (u32::from(self.gauges.unlocked) << 16),
+                Relaxed,
+            );
+        }
     }
 
     unsafe fn begin(&mut self, actor: u32, id: u8) -> bool {
@@ -395,15 +357,11 @@ impl Battle {
             } else {
                 self.evades = self.evades.saturating_add(1);
             }
-            if self.peer {
-                peer::BLADE_KIND[self.slot as usize - 1].store(0, Relaxed);
-            } else {
-                BLADE_KIND.store(0, Relaxed);
-            }
+            CONTACTS.with(actor, |c| c.kind = 0);
             if matches!(id, 70 | 77 | 98) {
                 self.gauges.discharge_hits = 0;
                 if !self.peer {
-                    DISCHARGE_HITS.store(0, Relaxed);
+                    CONTACTS.with(actor, |c| c.discharge_hits = 0);
                 }
             }
             if matches!(id, 116 | 122 | 155 | 157) {
@@ -525,9 +483,9 @@ impl Battle {
             }
             self.events(actor, in_area);
             if unlock && !self.peer {
-                self.publish_gauges();
+                self.publish_gauges(actor);
             } else {
-                self.publish_phial();
+                self.publish_phial(actor);
             }
         }
     }
@@ -733,7 +691,7 @@ impl Battle {
             }
             // Apply a wrap's authored phase toggle before its restarted head.
             self.events(actor, in_area);
-            self.publish_phial();
+            self.publish_phial(actor);
             if !in_area {
                 self.clear_visuals();
                 return (sample, wrapped);
@@ -1100,8 +1058,8 @@ impl Battle {
                 (u32::from(left) << 17) | (u32::from(right) << 18) | (u32::from(back) << 19);
             let slash_commands = if chord { directional_slash } else { 0 };
             if !matches!(old, Some(89 | 91)) {
-                clear_guard_block();
-            } else if let Some(contact) = take_guard_block(actor) {
+                blocks::clear(actor);
+            } else if let Some((contact, _)) = blocks::take(actor) {
                 let monster = matches!(contact, guard::Contact::Monster);
                 if monster {
                     crate::sound::PAD.play(actor, 0);
@@ -1119,22 +1077,24 @@ impl Battle {
                 }
                 return false;
             }
-            let hits = HITS.swap(0, Relaxed).min(u32::from(u16::MAX)) as u16;
+            let (hits, discharge) = CONTACTS.with(actor, |c| {
+                (
+                    core::mem::take(&mut c.hits),
+                    core::mem::take(&mut c.discharge_hits),
+                )
+            });
             if hits > 0 {
                 self.gauges
                     .gain_light(scaled_gain(actor, 30).saturating_mul(hits));
             }
-            self.gauges.discharge_hits = self
-                .gauges
-                .discharge_hits
-                .saturating_add(DISCHARGE_HITS.swap(0, Relaxed).min(u32::from(u16::MAX)) as u16);
+            self.gauges.discharge_hits = self.gauges.discharge_hits.saturating_add(discharge);
             if !drawn {
                 self.gauges.sword = false;
             }
             if self.gauges.light == 0 {
                 self.gauges.unlocked = false;
             }
-            self.publish_gauges();
+            self.publish_gauges(actor);
             let x = !chord && input.weapon_command(WEAPON_X);
             let a = !chord && input.weapon_command(WEAPON_A);
             let move_stick = direction.is_some();
@@ -1386,22 +1346,20 @@ unsafe fn scaled_gain(actor: u32, index: usize) -> u16 {
     (u32::from(program::param(index)) * u32::from(factor) / 1000) as u16
 }
 
-static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    let handled = BATTLE
-        .try_with(|state| unsafe {
+    let Some(key) = party::member(actor) else {
+        return style::PASS;
+    };
+    let handled = BATTLES
+        .try_with(actor, |state| unsafe {
             let equipment = read(actor, 5060);
-            if actor != OWNER.load(Relaxed)
-                || state.as_ref().is_none_or(|s| s.equipment != equipment)
-            {
-                EXPLOSIONS.with(|slots| slots[0] = None);
-                fx::clear(0);
-                *state = Some(Battle::new(equipment));
-                OWNER.store(actor, Relaxed);
-                HITS.store(0, Relaxed);
-                DISCHARGE_HITS.store(0, Relaxed);
-                BLADE_KIND.store(0, Relaxed);
+            if state.as_ref().is_none_or(|s| s.equipment != equipment) {
+                EXPLOSIONS.remove(actor);
+                fx::clear(key.slot);
+                *state = Some(Battle::new(equipment, key.slot));
+                CONTACTS.remove(actor);
             }
             let handled = state.as_mut().unwrap().tick(actor, input);
             // Axe wild swings check stamina; light-sword flurries check light.
@@ -1416,30 +1374,32 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
     if handled { 0 } else { style::PASS }
 }
 
-pub(super) unsafe extern "C" fn suspend(_actor: u32) {
-    BATTLE.try_with(|slot| {
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot {
             unsafe { b.clear_visuals() };
             *b = Battle {
                 gauges: b.gauges,
-                ..Battle::new(b.equipment)
+                ..Battle::new(b.equipment, b.slot)
             };
         }
     });
-    clear_guard_block();
-    EXPLOSIONS.with(|slots| slots[0] = None);
-    HITS.store(0, Relaxed);
-    DISCHARGE_HITS.store(0, Relaxed);
+    blocks::clear(actor);
+    EXPLOSIONS.remove(actor);
+    CONTACTS.with(actor, |c| {
+        c.kind = 0;
+        c.hits = 0;
+        c.discharge_hits = 0;
+    });
 }
 
-pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
-    BATTLE.try_with(|slot| *slot = None);
-    clear_guard_block();
-    EXPLOSIONS.with(|slots| slots[0] = None);
-    unsafe { fx::clear(0) };
-    OWNER.store(0, Relaxed);
-    HITS.store(0, Relaxed);
-    DISCHARGE_HITS.store(0, Relaxed);
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    if let Some(Some(b)) = BATTLES.take(actor) {
+        unsafe { fx::clear(b.slot) };
+    }
+    blocks::clear(actor);
+    EXPLOSIONS.remove(actor);
+    CONTACTS.remove(actor);
 }
 
 pub unsafe extern "C" fn commands(actor: u32, table: u32) -> *const action::command::CommandSet {
@@ -1539,7 +1499,7 @@ pub unsafe extern "C" fn guard_policy(
             // 81744DA0 grants four FZ ticks at impact. The success action
             // supplies its own seven-tick event on the following source tick.
             invulnerability: PRECISE_GUARD_IMPACT,
-            on_block: Some(record_guard),
+            on_block: Some(blocks::record),
             ..guard::GuardResult::default()
         });
     }
@@ -1547,17 +1507,19 @@ pub unsafe extern "C" fn guard_policy(
 }
 
 unsafe extern "C" fn hit(actor: u32) {
-    if OWNER.load(Relaxed) == actor {
+    if controlled(actor) {
         let (g, s) = unsafe { action::current(actor) };
         if action::custom(g, s) {
-            let kind = BLADE_KIND.load(Relaxed);
+            let kind = CONTACTS.with(actor, |c| c.kind);
             if kind & 1 != 0 {
                 // GU applies the equipped skill and rounds each contact independently.
                 unsafe { arts::change_slash(actor, i32::from(program::param(29))) };
-                HITS.fetch_add(1, Relaxed);
+                CONTACTS.with(actor, |c| c.hits = c.hits.saturating_add(1));
             }
             if kind & 2 != 0 {
-                DISCHARGE_HITS.fetch_add(1, Relaxed);
+                CONTACTS.with(actor, |c| {
+                    c.discharge_hits = c.discharge_hits.saturating_add(1)
+                });
             }
         }
     } else {
@@ -1566,10 +1528,8 @@ unsafe extern "C" fn hit(actor: u32) {
 }
 
 pub(super) unsafe fn hud_gauges() -> Option<(u16, u16, bool)> {
-    let actor = OWNER.load(Relaxed);
-    if actor == 0 || unsafe { hunter::local() } != Some(actor) {
-        return None;
-    }
+    let actor = unsafe { hunter::local() }?;
+    BATTLES.owner(actor)?;
     let value = HUD.load(Relaxed);
     Some((
         unsafe { arts::slash(actor) },

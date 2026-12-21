@@ -1,7 +1,6 @@
 //! Timed w07 blade trails (81F89FAC, types 5 and 6).
 use crate::{
     fx,
-    peer::{COUNT, Slot},
     read,
 };
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -12,6 +11,9 @@ use mhfz_sdk::{
 use mhgu_sdk::combat::melee;
 
 const SPAN: f32 = f32::from_le_bytes(*include_bytes!("../target/assets/effects/trail_span.bin"));
+// The existing five model banks address the player and four slot-specific
+// copies. Each bank contains two overlapping release trails.
+const COUNT: usize = 1 + crate::peer::COUNT;
 static VERSION: AtomicU32 = AtomicU32::new(0);
 static POSES: [Shared<Option<(u32, Sample)>>; COUNT * 2] = [const { Shared::new(None) }; COUNT * 2];
 
@@ -44,17 +46,26 @@ pub struct History {
     strips: [Strip; 2],
 }
 impl History {
-    pub unsafe fn start(&mut self, slot: Slot, actor: u32, frames: f32, strong: bool) {
-        unsafe { self.strips[0].start(slot.0, actor, frames, strong) };
+    pub unsafe fn start(&mut self, actor: u32, frames: f32, strong: bool) {
+        unsafe {
+            self.strips[0].start(mhfz_sdk::weapon::effect_bank(actor), actor, frames, strong)
+        };
     }
 
-    pub unsafe fn swing(&mut self, slot: Slot, actor: u32, frames: f32) {
+    pub unsafe fn swing(&mut self, actor: u32, frames: f32) {
         // 81F89FAC allocates a separate strip for each window. The first
         // and second windows of a full release coexist for five FZ ticks.
         let main = &self.strips[0];
         let lane =
             usize::from(main.remaining > 0. && main.motion == unsafe { read::<u16>(actor, 1204) });
-        unsafe { self.strips[lane].start(slot.0 + lane * COUNT, actor, frames, false) };
+        unsafe {
+            self.strips[lane].start(
+                mhfz_sdk::weapon::effect_bank(actor) + lane * COUNT,
+                actor,
+                frames,
+                false,
+            )
+        };
     }
 
     pub unsafe fn tick(&mut self, actor: u32, dt: f32) {

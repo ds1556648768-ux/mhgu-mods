@@ -1,6 +1,6 @@
 use crate::{program::JUMP_SLASH, read, write};
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use mhfz_sdk::motion::{DrawnRoll, MotionBanks, sprint_sheathe};
+use mhgu_sdk::hunter::party::HunterStates;
 use mhgu_sdk::weapon::style::{PASS, action};
 
 static BANKS: MotionBanks = MotionBanks::new([
@@ -71,13 +71,13 @@ pub(super) fn install() {
 // FZ 817E386C selects w04's lateral clips for common actions 50 and 49.
 pub(super) static ROLL: DrawnRoll = DrawnRoll::new(1420, 1421);
 
-static FRONT_STEP: AtomicU32 = AtomicU32::new(0);
+static FRONT_STEP: HunterStates<bool> = HunterStates::new(|| false);
 
 pub unsafe fn evade(actor: u32, yaw: Option<u16>) -> bool {
     // 811EAD82 resolves ordinary B before GU enters the roll. Keep w04's
     // exact four-sector boundaries when saving the lateral clip.
     let sector = yaw.map(|angle| angle.wrapping_add(0x2000) >> 14);
-    FRONT_STEP.store(if sector == Some(0) { actor } else { 0 }, Relaxed);
+    FRONT_STEP.with(actor, |front| *front = sector == Some(0));
     let roll_angle = match sector {
         Some(1) => 0x4000,
         Some(3) => 0xc000,
@@ -92,7 +92,7 @@ pub unsafe fn evade(actor: u32, yaw: Option<u16>) -> bool {
 
 pub fn clear_roll(actor: u32) {
     ROLL.clear_for(actor);
-    let _ = FRONT_STEP.compare_exchange(actor, 0, Relaxed, Relaxed);
+    FRONT_STEP.remove(actor);
 }
 
 const LOCOMOTION: &[(u32, u16)] = &[
@@ -110,7 +110,7 @@ pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     } else if unsafe { sprint_sheathe(actor, request, &SHEATHE_MOTIONS) } {
         SPRINT_SHEATHE
     } else if request == 28 {
-        if FRONT_STEP.load(Relaxed) == actor && unsafe { action::current(actor) } == (1, 6) {
+        if FRONT_STEP.with(actor, |front| *front) && unsafe { action::current(actor) } == (1, 6) {
             return unsafe { BANKS.encode(actor, 1419) }.map_or(PASS, u32::from);
         }
         let Some(clip) = (unsafe { ROLL.clip(actor, || None) }) else {

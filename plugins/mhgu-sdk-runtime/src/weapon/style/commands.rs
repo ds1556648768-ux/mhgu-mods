@@ -1,6 +1,8 @@
-//! Extend the local hunter's command table at GU's binding point.
-use super::{Entry as StyleEntry, local_entry, routes};
+//! Extend each controlled hunter’s command table at GU's binding point.
+use super::{Entry as StyleEntry, controlled_entry, routes};
+use crate::weapon::party;
 use core::{cell::UnsafeCell, ptr, sync::atomic::Ordering};
+use mhgu_sdk::hunter::party::{Member, PLAYER_COUNT};
 use mhgu_sdk::{
     character::Character,
     weapon::style::{
@@ -25,32 +27,39 @@ struct Binding {
     entries: [*const Entry; CAPACITY],
     resources: [Resource; CAPACITY],
     commands: [Entry; CAPACITY],
-    owner: u32,
+    owner: Option<Member>,
     first: usize,
 }
 
-struct LocalBinding(UnsafeCell<Binding>);
-// GU binds and evaluates the local hunter's table on the game thread.
-unsafe impl Sync for LocalBinding {}
+struct SlotBinding(UnsafeCell<Binding>);
+// GU retains these table pointers while evaluating commands on the game thread.
+// One fixed address per GU slot keeps other hunters' active tables stable.
+unsafe impl Sync for SlotBinding {}
 
-static BINDING: LocalBinding = LocalBinding(UnsafeCell::new(Binding {
-    table: Table::EMPTY,
-    entries: [ptr::null(); CAPACITY],
-    resources: [const { Resource::EMPTY }; CAPACITY],
-    commands: [const { Entry::EMPTY }; CAPACITY],
-    owner: 0,
-    first: 0,
-}));
+static BINDINGS: [SlotBinding; PLAYER_COUNT] = [const {
+    SlotBinding(UnsafeCell::new(Binding {
+        table: Table::EMPTY,
+        entries: [ptr::null(); CAPACITY],
+        resources: [const { Resource::EMPTY }; CAPACITY],
+        commands: [const { Entry::EMPTY }; CAPACITY],
+        owner: None,
+        first: 0,
+    }))
+}; PLAYER_COUNT];
 
 impl Binding {
     unsafe fn bind(
-        &mut self,
-        actor: u32,
+        key: Member,
+        pointer: *const Table,
         stock: Table,
         style: &StyleEntry,
         set: Option<&CommandSet>,
         keep_native: Option<KeepNative>,
     ) {
+        let actor = key.actor;
+        // Filters can call GU and bind again. Do not borrow or mutate the
+        // persistent command table while calling out to a style.
+        let mut kept = [ptr::null(); CAPACITY];
         let mut first = 0;
         for i in 0..stock.count as usize {
             let entry = unsafe { stock.entries.add(i).read() };
@@ -65,10 +74,14 @@ impl Binding {
             if set.is_some_and(|set| !set.keeps_native(command.map(|c| (c.group, c.slot)))) {
                 continue;
             }
-            if let (Some(keep), Some(command)) = (keep_native, command)
-                && !keep(command.group & 0x7fff, command.slot)
-            {
-                continue;
+            if let (Some(keep), Some(command)) = (keep_native, command) {
+                let include = keep(command.group & 0x7fff, command.slot);
+                if party::find(actor) != Some(key) || unsafe { table(actor).read() } != pointer {
+                    return;
+                }
+                if !include {
+                    continue;
+                }
             }
             // GU may consume a buffered row before the state-change hook can
             // decline it. Remove fallback weapon branches at binding time.
@@ -80,7 +93,7 @@ impl Binding {
             {
                 continue;
             }
-            self.entries[first] = entry;
+            kept[first] = entry;
             first += 1;
         }
         if first == stock.count as usize && set.is_none() && style.kind.is_none() {
@@ -91,11 +104,13 @@ impl Binding {
         if count > CAPACITY {
             return;
         }
+        let binding = unsafe { &mut *BINDINGS[key.index()].0.get() };
+        binding.entries[..first].copy_from_slice(&kept[..first]);
         for (i, row) in rows.iter().enumerate() {
             let (opcode, input) = row.input.opcode_and_id();
             let pre_time = row.execute_from - row.accept_from;
             let open = if pre_time == 0 { row.execute_from } else { 0 };
-            self.resources[i].command = Command {
+            binding.resources[i].command = Command {
                 group: row.group,
                 slot: row.slot,
                 flags: 0,
@@ -107,23 +122,23 @@ impl Binding {
                     open as u32,
                 ],
             };
-            self.commands[i] = Entry::new(
-                &self.resources[i],
+            binding.commands[i] = Entry::new(
+                &binding.resources[i],
                 pre_time,
                 row.execute_from,
                 MAX_COMMAND_FRAME,
             );
-            self.entries[first + i] = &self.commands[i];
+            binding.entries[first + i] = &binding.commands[i];
         }
-        self.owner = actor;
-        self.first = first;
-        self.table = Table {
+        binding.owner = Some(key);
+        binding.first = first;
+        binding.table = Table {
             count: count as u32,
             capacity: count as u32,
-            entries: self.entries.as_ptr(),
+            entries: binding.entries.as_ptr(),
             ..stock
         };
-        unsafe { table(actor).write(&self.table) };
+        unsafe { table(actor).write(&binding.table) };
     }
 }
 
@@ -134,15 +149,22 @@ unsafe fn bind(actor: u32, id: u32, origin: u32) {
         return;
     }
     unsafe {
-        let Some(entry) = local_entry(actor) else {
+        let Some(entry) = controlled_entry(actor) else {
             return;
         };
         // 2E9B7C only resets the native buffer for an enabled hunter.
-        if ((actor + 5068) as *const u32).read() & 1 == 0 {
+        let Some(key) = party::controlled(actor) else {
+            return;
+        };
+        if !input::commands_enabled(actor) {
             return;
         }
         let style = entry.style;
+        let pointer = table(actor).read();
         let set = style.commands.and_then(|bind| bind(actor, id).as_ref());
+        if party::find(actor) != Some(key) || table(actor).read() != pointer {
+            return;
+        }
         let filter = entry.native_command_filter.load(Ordering::Acquire);
         if set.is_none()
             && entry.kind.is_none()
@@ -151,11 +173,7 @@ unsafe fn bind(actor: u32, id: u32, origin: u32) {
         {
             return;
         }
-        let stock = table(actor)
-            .read()
-            .as_ref()
-            .copied()
-            .unwrap_or(Table::EMPTY);
+        let stock = pointer.as_ref().copied().unwrap_or(Table::EMPTY);
         let rows = set.map_or(&[][..], CommandSet::rows);
         if rows.len() > CAPACITY
             || stock.count as usize > CAPACITY
@@ -175,9 +193,9 @@ unsafe fn bind(actor: u32, id: u32, origin: u32) {
         {
             return;
         }
-        let keep_native = (!filter.is_null())
-            .then(|| core::mem::transmute::<*mut (), KeepNative>(filter));
-        (*BINDING.0.get()).bind(actor, stock, entry, set, keep_native);
+        let keep_native =
+            (!filter.is_null()).then(|| core::mem::transmute::<*mut (), KeepNative>(filter));
+        Binding::bind(key, pointer, stock, entry, set, keep_native);
     }
 }
 
@@ -191,8 +209,11 @@ unsafe fn condition(actor: u32, command: *const Command) -> u32 {
         return original!(actor, ptr::from_ref(command));
     }
     unsafe {
-        let binding = &*BINDING.0.get();
-        if binding.owner != actor || !ptr::eq(table(actor).read(), &binding.table) {
+        let Some(key) = party::controlled(actor) else {
+            return 0;
+        };
+        let binding = &*BINDINGS[key.index()].0.get();
+        if binding.owner != Some(key) || !ptr::eq(table(actor).read(), &binding.table) {
             return 0;
         }
         let latched = &*buffer(actor);

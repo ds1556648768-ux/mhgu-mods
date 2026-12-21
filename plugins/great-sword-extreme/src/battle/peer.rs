@@ -1,11 +1,8 @@
 //! Play the action accepted from netPlAction. The sender selects all branches.
 use super::*;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use mhgu_sdk::weapon::style::remote::{self, PeerStates, Roster};
+use mhgu_sdk::weapon::style::remote::{self, Roster};
 
-static PEERS: PeerStates<Battle> = PeerStates::new();
-static LEVEL: AtomicU32 = AtomicU32::new(0);
-static OWNER: AtomicU32 = AtomicU32::new(0);
+static LEVELS: HunterStates<u8> = HunterStates::new(|| 0);
 
 pub(crate) unsafe fn peer_action(actor: u32) -> bool {
     unsafe {
@@ -15,8 +12,11 @@ pub(crate) unsafe fn peer_action(actor: u32) -> bool {
     }
 }
 pub(super) fn publish(actor: u32, level: u8) {
-    LEVEL.store(u32::from(level), Relaxed);
-    OWNER.store(actor, Relaxed);
+    LEVELS.with(actor, |value| *value = level);
+}
+
+pub(super) fn clear(actor: u32) {
+    LEVELS.remove(actor);
 }
 
 impl Battle {
@@ -37,30 +37,16 @@ pub(crate) unsafe fn model_charge(actor: u32) -> Option<u8> {
     if unsafe { read::<u8>(actor, 5) } == 0 {
         return None;
     }
-    if OWNER.load(Relaxed) == actor {
-        return BATTLE
-            .try_with(|slot| {
-                slot.as_ref()
-                    .and_then(|battle| unsafe { battle.model_level(actor, state) })
-            })
-            .flatten();
-    }
-    let roster = unsafe { Roster::current() }?;
-    let index = roster.peer_index(actor)?;
-    if unsafe { PEERS.live(index, &roster, 0) } != Some(actor) {
-        return None;
-    }
-    let mut level = None;
-    PEERS.update(index, actor, |saved, _| {
-        level = saved
-            .as_ref()
-            .and_then(|battle| unsafe { battle.model_level(actor, state) });
-    });
-    level
+    BATTLES.owner(actor)?;
+    BATTLES.with(actor, |slot| {
+        slot.as_ref()
+            .and_then(|battle| unsafe { battle.model_level(actor, state) })
+    })
 }
+
 unsafe extern "C" fn encode(actor: u32) -> u8 {
-    if OWNER.load(Relaxed) == actor {
-        LEVEL.load(Relaxed) as u8
+    if LEVELS.owner(actor).is_some() {
+        LEVELS.with(actor, |value| *value)
     } else {
         u8::MAX
     }
@@ -71,10 +57,10 @@ unsafe fn with_peer(actor: u32, visit: impl FnOnce(&mut Battle)) {
             return;
         };
         let equip = read(actor, 5060);
-        PEERS.update(index, actor, |saved, _| {
+        BATTLES.update_peer(index, actor, |saved, _| {
             if saved.as_ref().is_none_or(|b| b.equip != equip) {
                 let mut b = Battle::fresh(actor, equip);
-                b.peer_slot = index + 1;
+                b.controlled = false;
                 *saved = Some(b);
             }
             visit(saved.as_mut().unwrap());
@@ -125,7 +111,7 @@ impl Battle {
                 let level = self.charge_level(was_charging, delta, elapsed, charge_cap(state), wrapped);
                 self.level = self.level.max(level);
                 self.charge_effect
-                    .get_or_insert_with(|| ChargeEffect::start(p, self.peer_slot))
+                    .get_or_insert_with(|| ChargeEffect::start(p, mhfz_sdk::weapon::effect_bank(p)))
                     .update(p, self.charge, self.level);
             }
             let end = MotionFrame {
@@ -141,26 +127,9 @@ impl Battle {
         }
     }
 }
-pub(super) unsafe fn radiance_origin(actor: u32, shape: u32) -> Option<[f32; 3]> {
-    let roster = unsafe { Roster::current()? };
-    let index = roster.peer_index(actor)?;
-    if unsafe { PEERS.live(index, &roster, 0) } != Some(actor) {
-        return None;
-    }
-    let mut origin = None;
-    PEERS.update(index, actor, |saved, _| {
-        origin = saved
-            .as_ref()
-            .and_then(|b| b.radiance_contact)
-            .filter(|&(_, s)| s == shape)
-            .map(|(p, _)| p);
-    });
-    origin
-}
-
 unsafe extern "C" fn observe(local: u32) {
     unsafe {
-        PEERS.visit_live(0, |_, actor, b| {
+        BATTLES.visit_peers(0, |_, actor, b| {
             let (group, slot) = action::current(actor);
             if !action::custom(group, slot) || !mhgu_sdk::hunter::visible_to(actor, local) {
                 b.cancel();

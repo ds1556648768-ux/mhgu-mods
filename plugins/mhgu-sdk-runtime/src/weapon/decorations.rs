@@ -5,7 +5,19 @@ use crate::save::CHARACTER;
 pub(crate) type Jewels = [u16; 3];
 
 pub(crate) fn installed(id: u32) -> Jewels {
-    CHARACTER.with(|p| p.equipment_box.weapon(id).map_or([0; 3], |item| item.decorations))
+    CHARACTER.with(|p| {
+        p.equipment_box
+            .weapon(id)
+            .map_or([0; 3], |item| item.decorations)
+    })
+}
+
+pub(super) fn fits(w: super::records::DisplayEquipment, jewels: [u16; 3]) -> bool {
+    let slots = jewels
+        .into_iter()
+        .filter(|&j| j != 0)
+        .try_fold(0u8, |sum, j| sum.checked_add(cost(j)?));
+    slots.is_some_and(|used| used <= w.level().slots)
 }
 
 fn global(offset: u32) -> u32 {

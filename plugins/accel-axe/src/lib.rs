@@ -94,6 +94,7 @@ fn register() -> Result<(), RegisterError> {
         || !guard::bind_in_place(STYLE_ID, battle::in_place_guard)
         || !remote::bind_position_state(STYLE_ID, &battle::POSITION)
         || !fx::bind(STYLE_ID)
+        || !unsafe { mhgu_sdk::hunter::party::enable_style(STYLE_ID) }
     {
         return Err(RegisterError::Invalid);
     }

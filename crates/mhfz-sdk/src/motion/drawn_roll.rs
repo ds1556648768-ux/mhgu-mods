@@ -1,17 +1,17 @@
 //! Direction of a Frontier attack cancel, retained across GU's drawn roll transition.
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use mhgu_sdk::hunter::party::HunterStates;
 use mhgu_sdk::weapon::style::action;
 
 pub struct DrawnRoll {
     clips: [u16; 2],
-    saved: AtomicU32,
+    saved: HunterStates<Option<u32>>,
 }
 
 impl DrawnRoll {
     pub const fn new(positive_x: u16, negative_x: u16) -> Self {
         Self {
             clips: [positive_x, negative_x],
-            saved: AtomicU32::new(0),
+            saved: HunterStates::new(|| None),
         }
     }
 
@@ -22,27 +22,25 @@ impl DrawnRoll {
             32769..=56434 => 1,
             _ => 0,
         };
-        // Live hunter pointers are word-aligned.
-        self.saved.store(actor | side, Relaxed);
+        self.saved.with(actor, |saved| *saved = Some(side));
         side
     }
 
     /// Keep the direction already captured for this hunter when GU enters the roll.
     pub fn remember_if_missing(&self, actor: u32, yaw: impl FnOnce() -> Option<u16>) {
-        if self.saved.load(Relaxed) & !3 != actor && let Some(yaw) = yaw() {
+        if self.saved.with(actor, |s| s.is_none())
+            && let Some(yaw) = yaw()
+        {
             self.remember(actor, yaw);
         }
     }
 
     pub fn clear(&self) {
-        self.saved.store(0, Relaxed);
+        self.saved.clear();
     }
 
     pub fn clear_for(&self, actor: u32) {
-        let saved = self.saved.load(Relaxed);
-        if saved & !3 == actor {
-            let _ = self.saved.compare_exchange(saved, 0, Relaxed, Relaxed);
-        }
+        self.saved.remove(actor);
     }
 
     /// # Safety
@@ -51,7 +49,7 @@ impl DrawnRoll {
         self.remember(actor, relative_yaw);
         let accepted = unsafe { action::transition_to(actor, 1, 6) };
         if !accepted {
-            self.clear();
+            self.clear_for(actor);
         }
         accepted
     }
@@ -64,9 +62,8 @@ impl DrawnRoll {
         if unsafe { action::current(actor) } != (1, 6) {
             return None;
         }
-        let saved = self.saved.load(Relaxed);
-        let side = if saved & !3 == actor {
-            saved & 3
+        let side = if let Some(saved) = self.saved.with(actor, |s| *s) {
+            saved
         } else {
             self.remember(actor, native_yaw()?)
         };

@@ -49,13 +49,7 @@ unsafe fn write<T: Copy>(actor: u32, offset: u32, value: T) {
 
 #[cfg(target_arch = "arm")]
 unsafe fn active(actor: u32) -> bool {
-    use mhgu_sdk::{hunter, weapon::style::selected};
-    unsafe {
-        hunter::local() == Some(actor)
-            && hunter::is_quest(actor)
-            && hunter::equipped_weapon(actor) == Some(WEAPON)
-            && selected(WEAPON) == Some(STYLE_ID)
-    }
+    mhgu_sdk::hunter::party::controls_style(actor, STYLE_ID)
 }
 
 #[cfg(target_arch = "arm")]
@@ -123,7 +117,7 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&STYLE) } {
+        if !unsafe { components.bind_multi(&STYLE) } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 STYLE.id

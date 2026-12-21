@@ -40,7 +40,7 @@ unsafe fn item_selection_mask() -> u16 {
 
 /// Whether GU is opening its item selector or already accepts item cycling.
 /// # Safety
-/// Call from the local style input filter after 27E970 and 27ECCC.
+/// Call from the current controlled hunter's style input filter.
 pub unsafe fn item_selector_owns_buttons(actor: u32, buttons: &Buttons) -> bool {
     unsafe {
         // 27E970 requests opening in bank 5172. 2F7F38 commits that
@@ -51,7 +51,7 @@ pub unsafe fn item_selector_owns_buttons(actor: u32, buttons: &Buttons) -> bool 
 
 /// Whether the item selector was requested or is already open.
 /// # Safety
-/// Call on the game thread with a live local quest hunter.
+/// Call on the game thread with a live controlled quest hunter.
 pub unsafe fn item_selector_active(actor: u32) -> bool {
     unsafe {
         ((actor + 5172) as *const u32).read() & (1 << 6) != 0
@@ -61,16 +61,18 @@ pub unsafe fn item_selector_active(actor: u32) -> bool {
 
 /// Whether GU has enabled gameplay commands for this hunter.
 /// # Safety
-/// Call on the game thread with a live local quest hunter.
+/// Call on the game thread with a live controlled quest hunter.
 pub unsafe fn commands_enabled(actor: u32) -> bool {
-    unsafe { ((actor + 5068) as *const u32).read() & 1 != 0 }
+    (unsafe { ((actor + 5068) as *const u32).read() & 1 != 0 })
+        || crate::hunter::party::member(actor)
+            .is_some_and(|m| m.role == crate::hunter::party::Role::Simulated)
 }
 
 /// Remove early GU shoulder gestures whose physical key belongs to a drawn style.
 /// Return true when the native item selector owns the face buttons.
 ///
 /// # Safety
-/// Call from the local style input filter after 27E970 and 27ECCC.
+/// Call from the current controlled hunter's style input filter.
 pub unsafe fn reserve_shoulder_gestures(actor: u32, shoulders: u16, physical: u16) -> bool {
     unsafe {
         let item_key = item_selection_mask();
@@ -92,7 +94,7 @@ pub unsafe fn reserve_shoulder_gestures(actor: u32, shoulders: u16, physical: u1
 /// Whether the resolved auxiliary shoulder is held in GU's filtered state.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn auxiliary_shoulder_held(actor: u32) -> bool {
     let held = unsafe { ((actor + FILTERED_HELD) as *const u16).read() };
     u32::from(held) & unsafe { auxiliary_shoulder_mask() } != 0
@@ -101,7 +103,7 @@ pub unsafe fn auxiliary_shoulder_held(actor: u32) -> bool {
 /// Whether GU is waiting for the rest of a combination involving X or A.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn attack_combo_pending(actor: u32) -> bool {
     let combo = unsafe { ((actor + COMBO_STATE) as *const u32).read() };
     combo & COMBO_PENDING != 0 && (combo >> COMBO_BUTTON_SHIFT) & u32::from(ATTACK_BUTTONS) != 0
@@ -110,7 +112,7 @@ pub unsafe fn attack_combo_pending(actor: u32) -> bool {
 /// Fresh X and A edges from GU's filtered pad state.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn attack_buttons_pressed(actor: u32) -> u16 {
     unsafe { ((actor + FILTERED_PRESSED) as *const u16).read() & ATTACK_BUTTONS }
 }
@@ -125,7 +127,7 @@ impl<T> DeferredAttack<T> {
     /// Pass the physical mask of the confirmed single attack, or zero while
     /// waiting or taking a different command. The sample belongs to one action.
     /// # Safety
-    /// Call once during the live local hunter's input dispatch on the game thread.
+    /// Call once during the live controlled hunter's input dispatch on the game thread.
     pub unsafe fn sample(&mut self, actor: u32, resolved: u16, live: T) -> T
     where
         T: Copy,
@@ -179,7 +181,7 @@ pub struct Pad {
 
 impl Pad {
     /// # Safety
-    /// The actor must be a live local quest hunter on the game thread.
+    /// The actor must be a live controlled quest hunter on the game thread.
     pub unsafe fn sample(actor: u32) -> Self {
         unsafe {
             Self {
@@ -202,7 +204,7 @@ impl Pad {
 /// The native ground dispatcher still processes walking and ordinary sheathing.
 ///
 /// # Safety
-/// The actor must be the live local quest hunter in its controller callback.
+/// The actor must be the live controlled quest hunter in its controller callback.
 pub unsafe fn reserve_dash_shoulder(actor: u32) {
     let clear: unsafe extern "C" fn(u32, u32) = unsafe { core::mem::transmute(entry(0x285e08)) };
     unsafe {
@@ -214,7 +216,7 @@ pub unsafe fn reserve_dash_shoulder(actor: u32) {
 /// Whether GU resolved X+A with the weapon shoulder pressed in the same combination.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn attack_chord_with_shoulder(actor: u32) -> bool {
     unsafe { ((actor + COMBO_STATE) as *const u32).read() & SHOULDER_CHORD != 0 }
 }
@@ -222,7 +224,7 @@ pub unsafe fn attack_chord_with_shoulder(actor: u32) -> bool {
 /// Whether X and A are both held in GU's filtered pad state.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn attack_chord_held(actor: u32) -> bool {
     let held = unsafe { ((actor + FILTERED_HELD) as *const u16).read() };
     held & ATTACK_BUTTONS == ATTACK_BUTTONS
@@ -231,7 +233,7 @@ pub unsafe fn attack_chord_held(actor: u32) -> bool {
 /// Whether a fresh attack-button press completed X+A using GU's filtered pad state.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn attack_chord_pressed(actor: u32) -> bool {
     unsafe { attack_chord_held(actor) && attack_buttons_pressed(actor) != 0 }
 }
@@ -248,7 +250,7 @@ pub struct Buttons {
 impl Buttons {
     /// Low halves of the four unfiltered words saved by GU 2A79CC.
     /// # Safety
-    /// Call on the game thread with a live local quest hunter.
+    /// Call on the game thread with a live controlled quest hunter.
     pub unsafe fn native(actor: u32) -> Self {
         let read = |offset: u32| unsafe { ((actor + offset) as *const u16).read() };
         Self {
@@ -261,7 +263,7 @@ impl Buttons {
 
     /// Current filtered commands, including GU's suppression for UI interaction.
     /// # Safety
-    /// Call on the game thread with a live local quest hunter after GU polls input.
+    /// Call on the game thread with a live controlled quest hunter after GU polls input.
     pub unsafe fn filtered(actor: u32) -> Self {
         unsafe { ((actor + FILTERED_HELD) as *const Self).read() }
     }

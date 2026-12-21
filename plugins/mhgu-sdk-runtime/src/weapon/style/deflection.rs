@@ -2,7 +2,7 @@
 use core::sync::atomic::Ordering;
 use mhgu_sdk::{
     combat::melee,
-    sync::Shared,
+    hunter::party::HunterStates,
     weapon::style::{action, rules::Deflection},
 };
 
@@ -19,7 +19,7 @@ impl Window {
     }
 }
 
-static WINDOW: Shared<Option<Window>> = Shared::new(None);
+static WINDOW: HunterStates<Option<Window>> = HunterStates::new(|| None);
 static API: melee::DeflectionService = melee::DeflectionService(take);
 
 pub(super) unsafe fn contact_serial(hit: u32) -> u16 {
@@ -33,10 +33,10 @@ struct Impact {
     serial: u16,
     callback: melee::BladeImpact,
 }
-static IMPACT: Shared<Option<Impact>> = Shared::new(None);
+static IMPACT: HunterStates<Option<Impact>> = HunterStates::new(|| None);
 
 unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeImpact) {
-    if actor == 0 || unsafe { super::local_hunter() } != actor {
+    if crate::weapon::party::controlled(actor).is_none() {
         return;
     }
     let Some(&offset) = melee::BLADE_CONTACT_OFFSETS.get(hand as usize) else {
@@ -46,7 +46,7 @@ unsafe extern "C" fn watch_impact(actor: u32, hand: u32, callback: melee::BladeI
     let current = unsafe { action::current(actor) };
     if action::custom(current.0, current.1) {
         let serial = unsafe { contact_serial(hit) };
-        IMPACT.with(|slot| {
+        IMPACT.with(actor, |slot| {
             *slot = Some(Impact {
                 actor,
                 hit,
@@ -66,7 +66,7 @@ unsafe fn impact(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32
     {
         return;
     }
-    let event = IMPACT.with(|slot| {
+    let event = IMPACT.with(actor, |slot| {
         slot.take_if(|i| {
             i.actor == actor
                 && i.hit == hit
@@ -86,20 +86,16 @@ unsafe fn impact(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32
 }
 
 pub(super) fn clear(actor: u32) {
-    IMPACT.with(|slot| {
-        slot.take_if(|i| i.actor == actor);
-    });
-    WINDOW.with(|window| {
-        window.take_if(|active| active.actor == actor);
-    });
+    IMPACT.remove(actor);
+    WINDOW.remove(actor);
 }
 
 pub(super) fn submitted(actor: u32, slot: u16, hand: usize, serial: Option<u16>) {
-    IMPACT.with(|pending| {
+    IMPACT.with(actor, |pending| {
         pending
             .take_if(|i| i.actor == actor && i.hit == actor + melee::BLADE_CONTACT_OFFSETS[hand]);
     });
-    WINDOW.with(|window| {
+    WINDOW.with(actor, |window| {
         let Some(serial) = serial else {
             if let Some(active) = window.as_mut().filter(|active| active.actor == actor) {
                 active.serials[hand] = None;
@@ -121,7 +117,7 @@ pub(super) fn submitted(actor: u32, slot: u16, hand: usize, serial: Option<u16>)
 
 unsafe extern "C" fn take(actor: u32) -> bool {
     let current = unsafe { action::current(actor) };
-    WINDOW.with(|window| {
+    WINDOW.with(actor, |window| {
         window
             .take_if(|active| active.matches(actor, current) && active.deflected)
             .is_some()
@@ -139,14 +135,14 @@ unsafe fn record(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32
     if target == 0 {
         return;
     }
-    let Some(policy) = unsafe { super::local_entry(actor) }
+    let Some(policy) = unsafe { super::controlled_entry(actor) }
         .and_then(|entry| entry.rules())
         .and_then(|rules| rules.deflection)
     else {
         return;
     };
     let (current, serial) = unsafe { (action::current(actor), contact_serial(hit)) };
-    let response = WINDOW.with(|window| {
+    let response = WINDOW.with(actor, |window| {
         let active = window.as_mut()?;
         if !active.matches(actor, current) || active.serials[hand] != Some(serial) {
             return None;
@@ -167,7 +163,7 @@ unsafe fn record(actor: u32, hit: u32, target: u32, part: u32, ratio: *const f32
     // Run GU's equipment and status callbacks outside the lock, then
     // recheck ownership before publishing the result.
     if response == Some(Deflection::Recoil) && !unsafe { ignores_deflection(actor, hit) } {
-        WINDOW.with(|window| {
+        WINDOW.with(actor, |window| {
             if let Some(active) = window
                 .as_mut()
                 .filter(|active| active.matches(actor, current))

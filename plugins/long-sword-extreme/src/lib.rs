@@ -83,7 +83,9 @@ fn world_contact_ready() -> bool {
 #[cfg(target_arch = "arm")]
 unsafe extern "C" fn expand_world_contact(owner: u32, hit: u32) -> u32 {
     unsafe {
-        let slot = peer::Slot::of(owner);
+        let Some(slot) = peer::Slot::of(owner) else {
+            return 0;
+        };
         let instant = instant::expand(slot, owner, hit);
         if instant != 0 {
             return instant;
@@ -157,7 +159,7 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind(&EXTREME) } {
+        if !unsafe { components.bind_multi(&EXTREME) } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id

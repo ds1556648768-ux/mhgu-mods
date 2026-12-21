@@ -1,18 +1,23 @@
 //! GU 282DA8 and 2B8178 share one input sample and one controller update.
 //! Native dispatch retains the prologue for private actions and all climbing.
 use super::{
-    AUTOMATIC, ExitReason, IDLE, LOCAL, Layer, MANAGER, MODES, Member, Transition, action, api,
-    change, clear_transient, forced, ground_input, hunter, local_hunter, locate, mode, rank,
-    retire,
+    AUTOMATIC, ExitReason, IDLE, Layer, MANAGER, MODES, Member, Transition, action, api, change,
+    clear_transient, forced, ground_input, hunter, locate, mode, party, rank, retire,
 };
 use crate::weapon::style::{actor_entry, routes};
 use core::{ptr, sync::atomic::Ordering};
 use mhgu_sdk::weapon::style::{Input, PASS, input, movement};
 
-unsafe fn equipped(actor: u32, selected: Option<Member>) -> Option<Member> {
+unsafe fn equipped(key: super::HunterKey, selected: Option<Member>) -> Option<Member> {
+    let index = key.index();
+    let actor = key.actor;
+    unsafe { super::observe(index, actor) };
+    if party::find(actor) != Some(key) {
+        return None;
+    }
     let (busy, current) = MANAGER.with(|m| {
-        let s = &m.hunters[LOCAL];
-        (s.busy, (s.actor == actor).then(|| s.top()).flatten())
+        let s = &m.hunters[index];
+        (s.busy, s.top())
     });
     if busy {
         return None;
@@ -28,7 +33,7 @@ unsafe fn equipped(actor: u32, selected: Option<Member>) -> Option<Member> {
     if current.is_none() && selected.is_none() {
         return None;
     }
-    let tx = Transition::begin(LOCAL, actor)?;
+    let tx = Transition::begin(index, actor)?;
     if let Some(member) = selected {
         let layer = unsafe { Layer::new(actor, member, 0) };
         return unsafe { tx.enter(layer, || {}) }.then_some(member);
@@ -63,9 +68,9 @@ unsafe fn sample_input(actor: u32, (group, slot): (u16, u16)) -> Input {
 
 pub(in crate::weapon::style) unsafe fn update_equipment(actor: u32, custom_id: Option<u8>) -> u32 {
     unsafe {
-        if actor == 0 || actor != local_hunter() {
+        let Some(key) = party::controlled(actor) else {
             return PASS;
-        }
+        };
         // Lobby actors are too small for quest-only state.
         if !hunter::is_quest(actor) {
             retire(actor);
@@ -77,7 +82,7 @@ pub(in crate::weapon::style) unsafe fn update_equipment(actor: u32, custom_id: O
         {
             return PASS;
         }
-        let Some(owner) = equipped(actor, selected.and_then(|e| e.style.controls)) else {
+        let Some(owner) = equipped(key, selected.and_then(|e| e.style.controls)) else {
             return PASS;
         };
         let (group, slot) = action::current(actor);
@@ -101,6 +106,9 @@ pub(in crate::weapon::style) unsafe fn update_equipment(actor: u32, custom_id: O
         *((actor + 9472) as *mut u32) &= !1;
         let input = sample_input(actor, (group, slot));
         let result = ground_input::during_controller(actor, || (owner.update)(actor, &input));
+        if party::find(actor) != Some(key) {
+            return 0;
+        }
         if result == PASS {
             let (group, slot) = action::current(actor);
             if action::custom(group, slot) {
@@ -116,16 +124,16 @@ pub(in crate::weapon::style) unsafe fn before_dispatch(actor: u32) {
     if !MODES.load(Ordering::Acquire) || actor == 0 || ground_input::in_controller(actor) {
         return;
     }
-    let local = actor == unsafe { local_hunter() };
+    let controlled = party::controlled(actor);
     let top = mode(actor);
-    if top.is_none() && (!local || !AUTOMATIC.load(Ordering::Acquire)) {
+    if top.is_none() && (controlled.is_none() || !AUTOMATIC.load(Ordering::Acquire)) {
         return;
     }
     if !unsafe { hunter::is_quest(actor) } {
         unsafe { retire(actor) };
         return;
     }
-    let Some(index) = (if local { Some(LOCAL) } else { locate(actor) }) else {
+    let Some(index) = controlled.map(|m| m.index()).or_else(|| locate(actor)) else {
         return;
     };
     let Some(tx) = Transition::begin(index, actor) else {
@@ -144,7 +152,7 @@ pub(in crate::weapon::style) unsafe fn before_dispatch(actor: u32) {
             unsafe { tx.finish(ExitReason::Ineligible) };
         }
     }
-    if !local
+    if controlled.is_none()
         || !AUTOMATIC.load(Ordering::Acquire)
         || !tx.live()
         || !unsafe { hunter::is_alive(actor) }
@@ -207,7 +215,13 @@ pub(in crate::weapon::style) unsafe fn after_change(actor: u32) {
 
 pub(in crate::weapon::style) unsafe fn update_mode(actor: u32, private: bool) -> u32 {
     let Some(owner) = mode(actor) else {
-        if private && !MANAGER.with(|m| m.hunters.iter().any(|s| s.actor == actor && s.busy)) {
+        if private
+            && !MANAGER.with(|m| {
+                m.hunters
+                    .iter()
+                    .any(|s| s.owner.is_some_and(|key| key.actor == actor) && s.busy)
+            })
+        {
             unsafe { change(actor, IDLE, false) };
         }
         return PASS;
@@ -231,7 +245,10 @@ pub(in crate::weapon::style) unsafe fn update_mode(actor: u32, private: bool) ->
         }
         return PASS;
     }
-    let input = if index == LOCAL {
+    let Some(key) = party::find(actor) else {
+        return PASS;
+    };
+    let input = if key.role.controlled() {
         unsafe { sample_input(actor, current) }
     } else {
         Input {
@@ -244,7 +261,9 @@ pub(in crate::weapon::style) unsafe fn update_mode(actor: u32, private: bool) ->
     };
     let result =
         ground_input::during_controller(actor, || unsafe { (owner.member.update)(actor, &input) });
-    if !mode(actor).is_some_and(|l| ptr::eq(l.member, owner.member)) {
+    if party::find(actor) != Some(key)
+        || !mode(actor).is_some_and(|l| ptr::eq(l.member, owner.member))
+    {
         return 0;
     }
     let Some(tx) = Transition::begin(index, actor) else {

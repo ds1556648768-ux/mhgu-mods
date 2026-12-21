@@ -46,6 +46,10 @@ FZ 单手剑为武器 4（`motion/w04.mot`），在 GU 对应武器 1，自定�
 
 等级取自发动的回旋斩狩技。队友通过 GU 动作包中的风格标记回放，联机双方需更新片手插件和风格注册器。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定本风格。连段、翻滚朝向与剑光按猎人保存。真空回旋斩的冲击波跟随原施放者，换人后不会移交给新猎人。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除派生输入、刀轨和真空波。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。

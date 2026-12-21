@@ -1,7 +1,10 @@
-use mhfz_sdk::sound::Clock;
 use alloc::vec::Vec;
+use mhfz_sdk::sound::Clock;
 use mhgu_sdk::{
-    hunter::{self, ContactSound, Hunter},
+    hunter::{
+        self, ContactSound, Hunter,
+        party::{self, Member},
+    },
     sound::Bank,
     sync::Shared,
     weapon::style::{feedback::PadBank, remote::Roster},
@@ -19,7 +22,7 @@ pub(crate) static PAD: PadBank = PadBank::new(c"sound\\se\\pl\\frontier_gl\\feed
 const TRACKS: &[u8] = include_bytes!("../target/assets/frontier_gl_sound.flse");
 
 struct Blast {
-    owner: u32,
+    owner: Member,
     area: u8,
     remaining: f32,
     cue: u8,
@@ -33,26 +36,39 @@ pub(super) fn clear_blasts() {
 
 pub(super) unsafe fn blast(owner: u32, ticks: u8, cue: u8, position: [f32; 3]) {
     let area = unsafe { hunter::area(owner) };
-    BLASTS.with(|pending| pending.push(Blast {
-        owner, area, remaining: f32::from(ticks) * 2., cue, position,
-    }));
+    let Some(owner) = party::member(owner) else {
+        return;
+    };
+    BLASTS.with(|pending| {
+        pending.push(Blast {
+            owner,
+            area,
+            remaining: f32::from(ticks) * 2.,
+            cue,
+            position,
+        })
+    });
 }
 
 pub(super) unsafe fn advance(frames: f32, roster: Option<&Roster>, area: Option<u8>) {
-    BLASTS.with(|pending| pending.retain_mut(|blast| {
-        if area != Some(blast.area)
-            || !roster.is_some_and(|r| r.local() == blast.owner || r.peer_index(blast.owner).is_some())
-            || unsafe { hunter::area(blast.owner) } != blast.area
-        {
-            return false;
-        }
-        blast.remaining -= frames;
-        if blast.remaining > 0. { return true; }
-        if let Some(hunter) = unsafe { Hunter::from_raw(blast.owner) } {
-            BANKS[1].play_hunter_at(hunter, blast.cue, blast.position);
-        }
-        false
-    }));
+    BLASTS.with(|pending| {
+        pending.retain_mut(|blast| {
+            if area != Some(blast.area)
+                || !roster.is_some_and(|r| r.get(blast.owner.index()) == Some(blast.owner))
+                || unsafe { hunter::area(blast.owner.actor) } != blast.area
+            {
+                return false;
+            }
+            blast.remaining -= frames;
+            if blast.remaining > 0. {
+                return true;
+            }
+            if let Some(hunter) = unsafe { Hunter::from_raw(blast.owner.actor) } {
+                BANKS[1].play_hunter_at(hunter, blast.cue, blast.position);
+            }
+            false
+        })
+    });
 }
 
 pub(super) unsafe fn ignition(actor: u32) {

@@ -41,7 +41,7 @@ pub const PASS: u32 = u32::MAX;
 /// Return this from an action request callback to accept the native weapon slot.
 pub const NATIVE_ACTION: u32 = u32::MAX - 1;
 
-/// Receives the local hunter and either the decimal request (encode) or the
+/// Receives the hunter being animated and either the decimal request (encode) or the
 /// packed bank/slot (decode). The actor is borrowed only for this call.
 /// An encoder can return [`action::NO_MOTION`] to reject an owned motion
 /// request. [`PASS`] lets GU resolve the request normally.

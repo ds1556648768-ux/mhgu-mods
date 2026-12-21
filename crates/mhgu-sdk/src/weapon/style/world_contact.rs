@@ -99,7 +99,7 @@ pub unsafe fn bind_pass(id: u32, pass: CollisionPass) -> bool {
     false
 }
 
-/// Observe monster hurt volumes in the active local style's collision pass.
+/// Observe monster hurt volumes for each controlled hunter using this style.
 pub type HurtPass = extern "C" fn(&HurtScene<'_>);
 const HURT_SERVICE: service::Endpoint<HurtService> =
     service::Endpoint::new(c"mhgu::StyleHurtPassV1", *b"SHP1");
@@ -119,8 +119,8 @@ pub fn bind_hurt(id: u32, pass: HurtPass) -> bool {
     unsafe { HURT_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, pass))
 }
 
-/// Observe a collision pass for any local quest hunter. `active`
-/// reports whether that hunter currently uses the observer's style.
+/// Observe the player each pass, and simulated hunters using this
+/// style. `active` says whether the style owns the observed hunter.
 pub type HurtObserver = extern "C" fn(&HurtScene<'_>, active: bool);
 const OBSERVER_SERVICE: service::Endpoint<HurtObservers> =
     service::Endpoint::new(c"mhgu::StyleHurtObserverV1", *b"SHO1");

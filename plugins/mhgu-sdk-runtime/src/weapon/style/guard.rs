@@ -1,5 +1,5 @@
 //! Carry one accepted style block through GU collision, cost and recoil.
-use super::local_entry;
+use super::controlled_entry;
 use core::cell::Cell;
 use core::sync::atomic::{
     AtomicBool, AtomicPtr, AtomicU32,
@@ -7,6 +7,7 @@ use core::sync::atomic::{
 };
 use mhgu_sdk::{
     hunter,
+    hunter::party::HunterStates,
     monster::direction,
     weapon::style::{
         action,
@@ -18,12 +19,17 @@ use mhgu_sdk::{
 const GROUP: u16 = 32;
 const GUARD_ACTIVE: u32 = 16;
 const MIN_GUARD_STAMINA: f32 = 150.;
-static ACTOR: AtomicU32 = AtomicU32::new(0);
+#[derive(Clone, Copy)]
+struct Block {
+    invulnerability: f32,
+    recoil: u32,
+    sharpness_power: u32,
+}
+static BLOCKS: HunterStates<Option<Block>> = HunterStates::new(|| None);
+
+// These are call-stack markers, restored around each nested GU invocation.
 static SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
 static IN_PLACE_SETTLING_ACTOR: AtomicU32 = AtomicU32::new(0);
-static INVULNERABILITY: AtomicU32 = AtomicU32::new(0);
-static RECOIL_TIER: AtomicU32 = AtomicU32::new(0);
-static SHARPNESS_POWER: AtomicU32 = AtomicU32::new(0);
 static SHARPNESS_ENABLED: AtomicBool = AtomicBool::new(false);
 static SHARPNESS: guard::SharpnessService = guard::SharpnessService(bind_sharpness);
 
@@ -201,7 +207,7 @@ unsafe extern "C" fn impact_position(actor: u32, out: *mut [f32; 3]) -> bool {
 }
 
 pub(super) fn pending(actor: u32) -> bool {
-    actor != 0 && ACTOR.load(Acquire) == actor
+    BLOCKS.with(actor, |block| block.is_some())
 }
 
 pub(super) fn permits_private_recoil(actor: u32) -> bool {
@@ -217,7 +223,7 @@ unsafe fn recoil_slot(actor: u32) -> Option<u16> {
 }
 
 pub(super) fn clear(actor: u32) {
-    let _ = ACTOR.compare_exchange(actor, 0, Relaxed, Relaxed);
+    BLOCKS.remove(actor);
 }
 
 unsafe fn has_guard_up(actor: u32) -> bool {
@@ -273,7 +279,7 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
         if !custom && group != GROUP {
             return accepted;
         }
-        let Some(entry) = local_entry(actor) else {
+        let Some(entry) = controlled_entry(actor) else {
             return accepted;
         };
         if recoil_slot(actor).is_none() {
@@ -310,14 +316,16 @@ unsafe fn block(actor: u32, angle: u32) -> u32 {
             Decision::Native => accepted,
             Decision::Reject => 0,
             Decision::InPlace => u32::from(
-                half_angle != 0
-                    && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
+                half_angle != 0 && (accepted == 0 || guardable(actor, angle as u16, half_angle)),
             ),
             Decision::Precise => {
-                INVULNERABILITY.store(result.invulnerability.to_bits(), Relaxed);
-                RECOIL_TIER.store(result.recoil, Relaxed);
-                SHARPNESS_POWER.store(result.sharpness_power, Relaxed);
-                ACTOR.store(actor, Release);
+                BLOCKS.with(actor, |block| {
+                    *block = Some(Block {
+                        invulnerability: result.invulnerability,
+                        recoil: result.recoil,
+                        sharpness_power: result.sharpness_power,
+                    })
+                });
                 accepted.max(1)
             }
         }
@@ -329,10 +337,10 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
     unsafe {
         let (group, slot) = action::current(actor);
         let custom = action::custom(group, slot);
-        if (!custom && group != GROUP) || ((actor + 5068) as *const u32).read() & 1 == 0 {
+        if (!custom && group != GROUP) || !mhgu_sdk::weapon::style::input::commands_enabled(actor) {
             return original!(actor, kind, damage, special);
         }
-        let Some(entry) = local_entry(actor) else {
+        let Some(entry) = controlled_entry(actor) else {
             return original!(actor, kind, damage, special);
         };
         clear(actor);
@@ -385,11 +393,9 @@ unsafe fn settle(actor: u32, kind: u32, damage: *mut i32, special: *mut u8) -> u
 
 #[forge::hook(offset = 0x2f4b20)]
 unsafe fn reaction(actor: u32, recoil: u32, impact: u32, damage: *mut i32) -> u32 {
-    let recoil = if pending(actor) {
-        RECOIL_TIER.load(Relaxed)
-    } else {
-        recoil
-    };
+    let recoil = BLOCKS
+        .with(actor, |b| b.map(|v| v.recoil))
+        .unwrap_or(recoil);
     original!(actor, recoil, impact, damage)
 }
 
@@ -398,15 +404,18 @@ unsafe fn sharpness(actor: u32, amount: i32, fixed: u32) -> u32 {
     unsafe {
         if amount < 0
             && SHARPNESS_ENABLED.load(Acquire)
-            && let Some(entry) = local_entry(actor)
+            && let Some(entry) = controlled_entry(actor)
         {
             let policy = entry.sharpness_policy.load(Acquire);
-            if !policy.is_null() && core::mem::transmute::<_, guard::SharpnessPolicy>(policy)(actor) {
+            if !policy.is_null() && core::mem::transmute::<_, guard::SharpnessPolicy>(policy)(actor)
+            {
                 return 0;
             }
         }
-        if amount < 0 && fixed == 0 && pending(actor) {
-            let threshold = SHARPNESS_POWER.load(Relaxed);
+        if amount < 0
+            && fixed == 0
+            && let Some(threshold) = BLOCKS.with(actor, |b| b.map(|v| v.sharpness_power))
+        {
             if threshold == GuardResult::NO_SHARPNESS_COST {
                 return 0;
             }
@@ -423,12 +432,11 @@ unsafe fn sharpness(actor: u32, amount: i32, fixed: u32) -> u32 {
 }
 
 pub(super) unsafe fn after_change(actor: u32, group: u32, slot: u32) {
-    if !pending(actor) {
+    let Some(invulnerability) = BLOCKS.with(actor, |b| b.map(|v| v.invulnerability)) else {
         return;
-    }
+    };
     unsafe {
         if group == u32::from(GROUP) && recoil_slot(actor).map(u32::from) == Some(slot) {
-            let invulnerability = f32::from_bits(INVULNERABILITY.load(Relaxed));
             movement::grant_evade_invulnerability(actor, invulnerability);
             movement::grant_body_push_ignore(actor, invulnerability);
         } else {

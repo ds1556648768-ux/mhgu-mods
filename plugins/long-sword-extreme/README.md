@@ -42,6 +42,10 @@
 
 房主与队员都安装同一版太刀和注册器。接收端从 GU 的 `netPlAction` 读取队员已选定的动作，按各猎人自己的播放帧提交刀身、瞬斩路径、冲击波和解放连击。房主可以使用其他武器或风格。怪物血量由 GU 结算。
 
+## 多实例
+
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定本风格。练气、反击、瞬斩、解放判定和刀光按猎人保存，HUD 只显示玩家的计量。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+
 ## 构建与验证
 
 [本插件的控制器](src/lib.rs)随[边境装备组](../../docs/porting/weapons.md#控制器组接入)登记。暂停时清除反击、蓄力和派生窗口，保留练气资源。变更控制器后请一并重建运行时，并运行[多组回放](../mhgu-sdk-runtime/tests/verify_controllers.py)。

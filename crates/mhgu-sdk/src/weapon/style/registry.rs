@@ -63,7 +63,7 @@ impl StyleRegistry {
         }
     }
 
-    /// Effective custom ID for this weapon, if one is active.
+    /// The player's selection. Use hunter::party::Member::style for a specific actor.
     pub fn selected(&self, weapon: u8) -> Option<u32> {
         NonZeroU32::new((self.0.selected)(weapon.into())).map(NonZeroU32::get)
     }

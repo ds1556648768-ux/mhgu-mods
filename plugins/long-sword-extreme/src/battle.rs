@@ -1,23 +1,21 @@
 //! Local w07 state machine. GU owns accepted transitions, collisions and terrain.
 use crate::{
     collision, discharge, fx, instant, motion, native,
-    peer::{LOCAL, Slot},
+    peer::Slot,
     program::{
         self, BRAKE, CMD_A, CMD_DISCHARGE, CMD_EVADE_BACK, CMD_EVADE_LEFT, CMD_EVADE_RIGHT,
         CMD_EVADE_SLASH, CMD_PARRY, CMD_RELEASE, CMD_SPIRIT, CMD_SPRINT, CMD_STEP_X, CMD_X, SPRINT,
     },
     read, release, sound, write,
 };
-use core::sync::atomic::{
-    AtomicU8, AtomicU32,
-    Ordering::{AcqRel, Relaxed, Release},
-};
+use mhfz_sdk::combat::blocks;
 use mhfz_sdk::{
     action::Cursor,
     combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames},
     sound::Clock,
     sprint::{self, STICK_DEADZONE},
 };
+use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee::{self, BLADE_CONTACT_OFFSETS, take_deflection},
@@ -38,46 +36,21 @@ const COUNTER_THRUST: u8 = 81;
 const ROLL_INPUT_FRAME: f32 = 6.;
 const ROLL_EXECUTE_FRAME: f32 = 36.;
 
-static OWNER: AtomicU32 = AtomicU32::new(0);
-static CUT: AtomicU32 = AtomicU32::new(0);
-static HUD_CLOCK: AtomicU32 = AtomicU32::new(0);
-static CUT_FLASH: AtomicU32 = AtomicU32::new(0);
-static FULL_TIME: AtomicU32 = AtomicU32::new(0);
-static GUARD_FRAME: AtomicU32 = AtomicU32::new(0);
-static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
-static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
-static STRIKE: AtomicU32 = AtomicU32::new(0);
-
-unsafe extern "C" fn record_guard(actor: u32) {
-    let contact = if unsafe { guard::is_monster_contact(actor) } {
-        2
-    } else {
-        1
-    };
-    GUARD_FRAME.store(unsafe { read::<f32>(actor, 1280) }.to_bits(), Relaxed);
-    if GUARD_BLOCK_ACTOR.swap(actor, AcqRel) == actor {
-        GUARD_BLOCK_CONTACT.fetch_max(contact, AcqRel);
-    } else {
-        GUARD_BLOCK_CONTACT.store(contact, Release);
-    }
+#[derive(Default)]
+struct Gauge {
+    cut: u32,
+    clock: f32,
+    flash: f32,
+    full_time: f32,
+    strike: u16,
 }
 
-fn take_guard_block(actor: u32) -> Option<guard::Contact> {
-    let contact = GUARD_BLOCK_CONTACT.swap(0, AcqRel);
-    let owner = GUARD_BLOCK_ACTOR.swap(0, AcqRel);
-    if owner != actor {
-        return None;
-    }
-    match contact {
-        1 => Some(guard::Contact::Other),
-        2 => Some(guard::Contact::Monster),
-        _ => None,
-    }
-}
+static GAUGES: HunterStates<Gauge> = HunterStates::new(Gauge::default);
 
-fn clear_guard_block() {
-    GUARD_BLOCK_CONTACT.store(0, Release);
-    GUARD_BLOCK_ACTOR.store(0, Release);
+fn controlled(actor: u32) -> bool {
+    BATTLES
+        .owner(actor)
+        .is_some_and(|key| key.role.controlled())
 }
 
 pub(super) unsafe extern "C" fn bind_commands(actor: u32, table: u32) -> *const CommandSet {
@@ -92,22 +65,15 @@ pub(super) unsafe extern "C" fn bind_commands(actor: u32, table: u32) -> *const 
 }
 
 pub(super) fn cut(actor: u32) -> u32 {
-    if actor == OWNER.load(Relaxed) {
-        CUT.load(Relaxed)
-    } else {
-        0
-    }
+    GAUGES.with(actor, |g| g.cut)
 }
 
 pub(super) fn hud_state(actor: u32) -> (u32, u32, u32, bool) {
-    let tick = (f32::from_bits(HUD_CLOCK.load(Relaxed)) * 0.5) as u32;
-    let flash = 30 - libm::ceilf(0.5 * f32::from_bits(CUT_FLASH.load(Relaxed))) as u32;
-    (
-        cut(actor),
-        tick,
-        flash,
-        actor == OWNER.load(Relaxed) && FULL_TIME.load(Relaxed) != 0,
-    )
+    GAUGES.with(actor, |g| {
+        let tick = (g.clock * 0.5) as u32;
+        let flash = 30 - libm::ceilf(0.5 * g.flash) as u32;
+        (g.cut, tick, flash, g.full_time > 0.)
+    })
 }
 
 unsafe fn gain_cut(actor: u32, amount: u32) {
@@ -116,22 +82,24 @@ unsafe fn gain_cut(actor: u32, amount: u32) {
         action::ChargeSkill::Slow => 0.8,
         action::ChargeSkill::Normal => 1.,
     };
-    add_cut((amount as f32 * program::CUT_FACTOR * scale) as u32);
+    add_cut(actor, (amount as f32 * program::CUT_FACTOR * scale) as u32);
 }
 
-fn add_cut(gain: u32) {
-    if let Ok(old) = CUT.try_update(Relaxed, Relaxed, |points| {
-        Some((points + gain).min(program::CUT_MAX))
-    }) && old < program::CUT_MAX
-        && old + gain >= program::CUT_MAX
-    {
-        CUT_FLASH.store(60f32.to_bits(), Relaxed);
-    }
+fn add_cut(actor: u32, gain: u32) {
+    GAUGES.with(actor, |g| {
+        let old = g.cut;
+        g.cut = old.saturating_add(gain).min(program::CUT_MAX);
+        if old < program::CUT_MAX && g.cut == program::CUT_MAX {
+            g.flash = 60.;
+        }
+    });
 }
 
 #[derive(Default)]
 pub(super) struct Battle {
     slot: Slot,
+    actor: u32,
+    pub(super) remote: bool,
     equipment: u32,
     cursor: Option<Cursor>,
     pending_blade: Option<u16>,
@@ -358,8 +326,7 @@ impl Battle {
         self.cursor = None;
         self.guard_follow = None;
         self.guard_protection = None;
-        GUARD_FRAME.store(0, Relaxed);
-        clear_guard_block();
+        blocks::clear(self.actor);
         self.deflected = false;
         self.thrust_released = false;
         self.counter_yaw = None;
@@ -369,7 +336,7 @@ impl Battle {
         self.poise = false;
         instant::reset(self.slot);
         release::disarm(self.slot);
-        STRIKE.store(0, Relaxed);
+        GAUGES.with(self.actor, |g| g.strike = 0);
     }
 
     unsafe fn finish(&mut self, actor: u32) {
@@ -419,10 +386,14 @@ impl Battle {
                 return false;
             }
             if matches!(state, 76 | 83 | 84) {
-                CUT.store(0, Relaxed);
-                CUT_FLASH.store(0, Relaxed);
+                GAUGES.with(actor, |g| {
+                    g.cut = 0;
+                    g.flash = 0.;
+                });
             }
-            if state != 81 && let Some(yaw) = facing {
+            if state != 81
+                && let Some(yaw) = facing
+            {
                 movement::set_facing(actor, yaw);
             }
             if (54..=65).contains(&state) {
@@ -512,7 +483,7 @@ impl Battle {
             let Some(c) = &mut self.cursor else { return };
             if let Some(step) = program::step(c.state, c.time.step, self.discharge_lead) {
                 if step.op == 2 {
-                    if self.slot != LOCAL {
+                    if self.remote {
                         return;
                     }
                     let next = match step.clip {
@@ -566,7 +537,7 @@ impl Battle {
                     return;
                 }
             }
-            if self.slot == LOCAL {
+            if !self.remote {
                 self.finish(actor);
             } else {
                 self.cursor = None;
@@ -579,7 +550,7 @@ impl Battle {
             while let Some(c) = &mut self.cursor
                 && let Some((kind, param, late)) = c.next_event()
             {
-                if self.slot != LOCAL && !matches!(kind, 1 | 2 | 3 | 10 | 17 | 20..=26) {
+                if self.remote && !matches!(kind, 1 | 2 | 3 | 10 | 17 | 20..=26) {
                     continue;
                 }
                 let frames = (2. * f32::from(param) - late).max(0.);
@@ -636,7 +607,7 @@ impl Battle {
                     }
                     // The registry clears the accepted GU recoil on transition.
                     // Drop its saved impact as FZ 8182A760 starts a new guard.
-                    11 => fx::clear_impact(),
+                    11 => fx::clear_impact(actor),
                     12 => stamina(actor, -150., false),
                     13..=16 => {
                         let cost: i32 = match kind {
@@ -649,7 +620,8 @@ impl Battle {
                     // Rows with a clip-relative start wait on the playhead.
                     // GU's collision clock can run ahead of it during a swing.
                     17 if c.state == COUNTER_THRUST => {
-                        if let Some(pending) = self.counter_strikes.iter_mut().find(|s| s.is_none()) {
+                        if let Some(pending) = self.counter_strikes.iter_mut().find(|s| s.is_none())
+                        {
                             *pending = Some((param, c.time.frame - late));
                         }
                     }
@@ -661,7 +633,7 @@ impl Battle {
                     // and attack bonus still require Frontier equipment.
                     18 => movement::record_drawn_evade(actor, movement::DrawnEvade::Step),
                     19 => mhfz_sdk::feedback::camera(actor, param),
-                    20 | 21 => self.trail.start(self.slot, actor, frames, kind == 21),
+                    20 | 21 => self.trail.start(actor, frames, kind == 21),
                     22 | 23 => fx::spirit_flash(actor, kind == 23),
                     24 => {
                         fx::joint(actor, 1, 0);
@@ -770,7 +742,7 @@ impl Battle {
                 let last = self.discharge_frame;
                 self.discharge_frame = last.max(frame);
                 if last < 122. && frame >= 122. {
-                    if self.slot == LOCAL {
+                    if !self.remote {
                         // FZ 811F5D0A and 811F5D12 issue the two independent requests.
                         let preset = u16::from(((state - 54) / 3).saturating_sub(1));
                         crate::sound::PAD.play(actor, preset);
@@ -787,7 +759,7 @@ impl Battle {
                 discharge::frame(self.slot, actor, state, last, frame, self.discharge_yaw);
                 if last < 136. && frame >= 136. {
                     self.trail
-                        .start(self.slot, actor, (20. - (frame - 136.)).max(0.), true);
+                        .start(actor, (20. - (frame - 136.)).max(0.), true);
                 }
             }
         }
@@ -882,9 +854,11 @@ impl Battle {
         }
     }
 
-    pub(super) fn peer(slot: Slot) -> Self {
+    pub(super) fn peer(actor: u32, slot: Slot) -> Self {
         Self {
             slot,
+            actor,
+            remote: true,
             ..Default::default()
         }
     }
@@ -1213,18 +1187,17 @@ impl Battle {
         unsafe {
             clear_blade_color(actor);
             let dt = read::<f32>(actor, 28).max(0.);
-            let clock = (f32::from_bits(HUD_CLOCK.load(Relaxed)) + dt) % 120.;
-            HUD_CLOCK.store(clock.to_bits(), Relaxed);
-            let flash = (f32::from_bits(CUT_FLASH.load(Relaxed)) - dt).max(0.);
-            CUT_FLASH.store(flash.to_bits(), Relaxed);
-            let left = (f32::from_bits(FULL_TIME.load(Relaxed)) - dt).max(0.);
-            FULL_TIME.store(left.to_bits(), Relaxed);
+            GAUGES.with(actor, |g| {
+                g.clock = (g.clock + dt) % 120.;
+                g.flash = (g.flash - dt).max(0.);
+                g.full_time = (g.full_time - dt).max(0.);
+            });
             self.trail.tick(actor, dt);
             let current = action::current(actor);
             let rolling = current == (1, 6);
             let roll_active = rolling && read::<u8>(actor, 5) != 0;
             if !rolling {
-                motion::ROLL.clear();
+                motion::ROLL.clear_for(actor);
             }
             if !roll_active {
                 self.roll_command = None;
@@ -1232,16 +1205,18 @@ impl Battle {
             let custom = action::custom_id(current.0, current.1);
             let drawn = native!(0x2a2444, actor) != 0;
             if read::<i16>(actor, 5078) <= 0 {
-                CUT.store(0, Relaxed);
-                CUT_FLASH.store(0, Relaxed);
+                GAUGES.with(actor, |g| {
+                    g.cut = 0;
+                    g.flash = 0.;
+                });
             }
             if let Some(c) = &self.cursor
                 && c.state == 78
             {
                 if self.guard_follow.is_none()
-                    && let Some(contact) = take_guard_block(actor)
+                    && let Some((contact, frame)) = blocks::take(actor)
                 {
-                    let frame = f32::from_bits(GUARD_FRAME.swap(0, Relaxed)).max(c.time.frame);
+                    let frame = frame.max(c.time.frame);
                     if frame < 36. {
                         crate::sound::PAD.play(actor, 0);
                         self.guard_follow = Some((
@@ -1353,11 +1328,7 @@ impl Battle {
             } else if bits & (1 << CMD_A) != 0 {
                 47
             } else if bits & (1 << CMD_X) != 0 {
-                if bits & (1 << CMD_STEP_X) != 0 {
-                    12
-                } else {
-                    0
-                }
+                if bits & (1 << CMD_STEP_X) != 0 { 12 } else { 0 }
             } else if resume_sprint && bits & (1 << 1) == 0 && !input.command(13) {
                 SPRINT
             } else {
@@ -1388,7 +1359,7 @@ unsafe fn strike(slot: Slot, actor: u32, id: u16, frame: f32, late: f32) {
     }
 }
 
-unsafe fn submit_blade(slot: Slot, actor: u32, id: u16, row: program::Strike, window: HitWindow) {
+unsafe fn submit_blade(_slot: Slot, actor: u32, id: u16, row: program::Strike, window: HitWindow) {
     let HitWindow { delay, duration } = window;
     unsafe {
         let shape = match row.shape {
@@ -1436,53 +1407,44 @@ unsafe fn submit_blade(slot: Slot, actor: u32, id: u16, row: program::Strike, wi
             shape: shape.as_raw(),
             no_sharpness_cost: 0,
         };
-        if attack.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop)) {
+        if attack.submit_with_hitstop(
+            actor,
+            mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
+        ) {
             collision::clear_native_spirit(actor + BLADE_CONTACT);
-            if slot == LOCAL {
-                STRIKE.store(u32::from(id), Relaxed);
+            if controlled(actor) {
+                GAUGES.with(actor, |g| g.strike = id);
             }
         }
     }
 }
 
-static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
+pub(super) static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 
-pub(super) unsafe fn submit_local_counter(actor: u32) {
-    if actor == OWNER.load(Relaxed) {
-        BATTLE.try_with(|state| {
-            if let Some(battle) = state {
-                unsafe { battle.submit_counter_strike(actor) };
-            }
-        });
-    }
-}
-
-fn reset_session() {
-    motion::ROLL.clear();
-    release::reset(LOCAL);
-    instant::reset(LOCAL);
-    discharge::reset(LOCAL);
-    fx::clear_impact();
-    HUD_CLOCK.store(0, Relaxed);
-    CUT_FLASH.store(0, Relaxed);
-    FULL_TIME.store(0, Relaxed);
-    CUT.store(0, Relaxed);
-    STRIKE.store(0, Relaxed);
+fn reset_session(slot: Slot, actor: u32) {
+    motion::ROLL.clear_for(actor);
+    slot.reset_contacts();
+    fx::clear_impact(actor);
+    GAUGES.remove(actor);
+    blocks::clear(actor);
 }
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    BATTLE
-        .try_with(|state| unsafe {
+    let Some(key) = party::member(actor) else {
+        return PASS;
+    };
+    BATTLES
+        .try_with(actor, |state| unsafe {
             let equipment = read(actor, 5060);
-            if state.as_ref().is_none_or(|s| s.equipment != equipment)
-                || actor != OWNER.load(Relaxed)
-            {
+            if state.as_ref().is_none_or(|s| s.equipment != equipment) {
+                let slot = Slot(key.index());
+                reset_session(slot, actor);
                 *state = Some(Battle {
+                    actor,
+                    slot,
                     equipment,
                     ..Default::default()
                 });
-                reset_session();
-                OWNER.store(actor, Relaxed);
             }
             if state.as_mut().unwrap().tick(actor, input) {
                 0
@@ -1493,25 +1455,27 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
         .unwrap_or(PASS)
 }
 
-pub(super) unsafe extern "C" fn suspend(_actor: u32) {
-    BATTLE.try_with(|slot| {
+pub(super) unsafe extern "C" fn suspend(actor: u32) {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot {
             b.clear_action();
+            b.slot.reset_contacts();
             *b = Battle {
+                actor,
+                slot: b.slot,
                 equipment: b.equipment,
                 ..Default::default()
             };
         }
     });
-    motion::ROLL.clear();
-    fx::clear_impact();
+    motion::ROLL.clear_for(actor);
+    fx::clear_impact(actor);
 }
 
-pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
-    BATTLE.try_with(|slot| *slot = None);
-    clear_guard_block();
-    reset_session();
-    OWNER.store(0, Relaxed);
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    if let Some(Some(battle)) = BATTLES.take(actor) {
+        reset_session(battle.slot, actor);
+    }
 }
 
 pub(super) unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
@@ -1546,7 +1510,7 @@ pub(super) unsafe extern "C" fn guard_policy(
         fx::remember_impact(actor);
         result.write(guard::GuardResult {
             invulnerability: mhfz_sdk::combat::PRECISE_GUARD_IMPACT,
-            on_block: Some(record_guard),
+            on_block: Some(blocks::record),
             ..guard::GuardResult::default()
         });
         guard::Decision::InPlace
@@ -1555,11 +1519,11 @@ pub(super) unsafe extern "C" fn guard_policy(
 
 #[forge::hook(offset = 0x119ed98)]
 unsafe fn change_color(actor: u32, delta: u32) -> u32 {
-    if crate::local_actor() == Some(actor) {
+    if party::controls_style(actor, crate::STYLE_ID) {
         unsafe {
             // 119F574 asks for +1 only on Sakura's first qualifying contact.
             if delta == 1 && matches!(action::current(actor), (action::GROUP, 54 | 62)) {
-                add_cut(program::CUT_MAX / 2);
+                add_cut(actor, program::CUT_MAX / 2);
             }
             clear_blade_color(actor);
         }
@@ -1570,7 +1534,7 @@ unsafe fn change_color(actor: u32, delta: u32) -> u32 {
 
 #[forge::hook(offset = 0x119ed8c)]
 unsafe fn set_color(actor: u32, level: u32) -> u32 {
-    if crate::local_actor() == Some(actor) {
+    if party::controls_style(actor, crate::STYLE_ID) {
         return original!(actor, 0);
     }
     original!(actor, level)
@@ -1584,9 +1548,12 @@ unsafe fn contact(actor: u32, hit: u32, target: u32, kind: u32) -> u32 {
         return result;
     }
     let blade = hit == actor + BLADE_CONTACT;
-    if actor != OWNER.load(Relaxed) {
-        let slot = Slot::of(actor);
-        if slot != LOCAL && blade {
+    let Some(key) = BATTLES.owner(actor) else {
+        return result;
+    };
+    let slot = Slot(key.index());
+    if !key.role.controlled() {
+        if blade {
             unsafe {
                 release::mark(slot, actor, hit, target);
             }
@@ -1595,11 +1562,11 @@ unsafe fn contact(actor: u32, hit: u32, target: u32, kind: u32) -> u32 {
     }
 
     unsafe {
-        let instant_spirit = instant::hit_gain(LOCAL, actor, hit);
+        let instant_spirit = instant::hit_gain(slot, actor, hit);
         if instant_spirit != 0 {
             gain_cut(actor, u32::from(program::instant().power));
         }
-        let spirit = discharge::hit_gain(LOCAL, actor, hit) + instant_spirit;
+        let spirit = discharge::hit_gain(slot, actor, hit) + instant_spirit;
         if spirit != 0 {
             change_spirit(actor, i32::from(spirit));
         }
@@ -1607,12 +1574,12 @@ unsafe fn contact(actor: u32, hit: u32, target: u32, kind: u32) -> u32 {
         if !blade {
             return result;
         }
-        let id = STRIKE.load(Relaxed) as u16;
+        let id = GAUGES.with(actor, |g| g.strike);
         if id != 0
             && let Some(row) = program::strike(id)
         {
             if matches!(id, 250 | 263 | 264) {
-                release::mark(LOCAL, actor, hit, target);
+                release::mark(slot, actor, hit, target);
             } else {
                 gain_cut(actor, u32::from(row.power));
             }
@@ -1628,12 +1595,14 @@ unsafe fn contact(actor: u32, hit: u32, target: u32, kind: u32) -> u32 {
 #[forge::hook(offset = 0x119ee7c)]
 unsafe fn full(actor: u32) -> u32 {
     let result = original!(actor);
-    if actor != 0 && actor == OWNER.load(Relaxed) {
+    if controlled(actor) {
         // Frontier 818472DE refreshes mhfdat[0x660]+240, in 30 Hz ticks.
-        let previous = FULL_TIME.swap(program::FULL_DURATION.to_bits(), Relaxed);
+        let previous = GAUGES.with(actor, |g| {
+            core::mem::replace(&mut g.full_time, program::FULL_DURATION)
+        });
         unsafe {
             write(actor, 13108, program::FULL_DURATION);
-            if previous == 0 {
+            if previous == 0. {
                 fx::spirit_full(actor);
             }
         }
@@ -1644,7 +1613,7 @@ unsafe fn full(actor: u32) -> u32 {
 #[forge::hook(offset = 0x1198ab4)]
 unsafe fn full_spirit_status(actor: u32) -> u32 {
     let result = original!(actor);
-    if crate::local_actor() == Some(actor) {
+    if party::controls_style(actor, crate::STYLE_ID) {
         unsafe {
             // Keep GU's gauge timer. Its full-spirit flag changes the cutting
             // coefficient from 100 to 113 on top of Frontier's +10 raw.
@@ -1655,7 +1624,7 @@ unsafe fn full_spirit_status(actor: u32) -> u32 {
 }
 
 unsafe extern "C" fn physical(actor: u32, raw: i32) -> i32 {
-    if actor == OWNER.load(Relaxed) && FULL_TIME.load(Relaxed) != 0 {
+    if controlled(actor) && GAUGES.with(actor, |g| g.full_time > 0.) {
         // FZ 818472DE adds +10 raw; 818300E4 then scales full-spirit attack by 99/80 (1.2375).
         (raw + 10) * 99 / 80
     } else {

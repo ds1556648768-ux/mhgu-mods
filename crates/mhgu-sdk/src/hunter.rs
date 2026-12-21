@@ -6,6 +6,7 @@
 //! quest-hunter callback contract.
 
 pub mod ground;
+pub mod party;
 
 use crate::{
     character::Character,
@@ -79,6 +80,11 @@ impl<'a> Hunter<'a> {
     /// Call on GU's game thread and do not retain the returned handle past this callback.
     pub unsafe fn local() -> Option<Self> {
         unsafe { Self::from_raw(local()?) }
+    }
+
+    /// Resolve the live quest roster identity without assuming a slot number.
+    pub fn member(self) -> Option<party::Member> {
+        party::member(self.actor_address())
     }
 
     pub fn character(self) -> Character<'a> {

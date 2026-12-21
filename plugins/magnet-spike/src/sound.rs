@@ -148,7 +148,7 @@ pub(super) unsafe fn splash(actor: u32, surface: u16, point: [f32; 3]) {
     };
     if matches!(surface, 0 | 3 | 20) {
         BANKS[1].play_hunter_at(hunter, 46, point);
-    } else if crate::magnet::scene_tick() & 7 != 0 {
+    } else if crate::magnet::scene_tick(actor) & 7 != 0 {
         BANKS[1].play_hunter_at(hunter, 112, point);
     }
 }

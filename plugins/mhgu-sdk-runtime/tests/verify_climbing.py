@@ -39,16 +39,16 @@ def motion_lengths(weapon):
     return clips
 
 
-def command_rows(arc, tables):
+def command_rows(arc, tables, suffix=b"_guild"):
     resources = {name: zlib.decompress(raw) for name, kind, raw in quest_entries(arc)
                  if kind in (0x4B4C2BD3, 0x5139901D)}
-    guild = next(raw for name, raw in resources.items() if name.endswith(b"_guild"))
-    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", guild))
+    directory = next(raw for name, raw in resources.items() if name.endswith(suffix))
+    refs = list(re.finditer(rb"rPlBaseCmd\0(player[\\a-zA-Z\d_]+)\0", directory))
     rows = {}
     for table_id, first in tables:
-        count, = struct.unpack_from("<I", guild, refs[first].start() - 22)
+        count, = struct.unpack_from("<I", directory, refs[first].start() - 22)
         rows[table_id] = [
-            (resources[ref[1]], struct.unpack_from("<IfIfIf", guild, ref.end())[1::2])
+            (resources[ref[1]], struct.unpack_from("<IfIfIf", directory, ref.end())[1::2])
             for ref in refs[first:first + count]
         ]
     return rows

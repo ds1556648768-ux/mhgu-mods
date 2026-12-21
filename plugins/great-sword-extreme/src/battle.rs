@@ -5,7 +5,7 @@ use crate::{
     fx::{self, ChargeEffect},
     motion, program, sound,
 };
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use mhfz_sdk::combat::blocks;
 use mhfz_sdk::{
     action::{Cursor, Step},
     combat::{GuardSuccessProtection, PRECISE_GUARD_IMPACT},
@@ -13,6 +13,7 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee,
@@ -41,39 +42,7 @@ const GUARD_GROUP: u16 = 32;
 const GUARD_MOTION: u32 = 5005;
 const MONSTER_GUARD_SUCCESS: u8 = 66;
 const OTHER_GUARD_SUCCESS: u8 = 72;
-static GUARD_BLOCK_ACTOR: AtomicU32 = AtomicU32::new(0);
-static GUARD_BLOCK_CONTACT: AtomicU8 = AtomicU8::new(0);
 
-unsafe extern "C" fn record_guard(actor: u32) {
-    let contact = if unsafe { guard::is_monster_contact(actor) } {
-        2
-    } else {
-        1
-    };
-    if GUARD_BLOCK_ACTOR.swap(actor, Ordering::AcqRel) == actor {
-        GUARD_BLOCK_CONTACT.fetch_max(contact, Ordering::AcqRel);
-    } else {
-        GUARD_BLOCK_CONTACT.store(contact, Ordering::Release);
-    }
-}
-
-fn take_guard_block(actor: u32) -> Option<guard::Contact> {
-    let contact = GUARD_BLOCK_CONTACT.swap(0, Ordering::AcqRel);
-    let owner = GUARD_BLOCK_ACTOR.swap(0, Ordering::AcqRel);
-    if owner != actor {
-        return None;
-    }
-    match contact {
-        1 => Some(guard::Contact::Other),
-        2 => Some(guard::Contact::Monster),
-        _ => None,
-    }
-}
-
-fn clear_guard_block() {
-    GUARD_BLOCK_CONTACT.store(0, Ordering::Release);
-    GUARD_BLOCK_ACTOR.store(0, Ordering::Release);
-}
 const GUARD_CANCEL_FRAME: i16 = 56;
 const SHEATHED_JUMP_SLASH: u16 = 38;
 const DRAWN_JUMP_SLASH: u16 = 67;
@@ -205,21 +174,19 @@ pub(super) unsafe extern "C" fn commands(p: u32, table_id: u32) -> *const Comman
     }
 }
 
-pub(super) unsafe fn local(p: u32) -> bool {
+pub(super) unsafe fn controlled(p: u32) -> bool {
     unsafe {
         if p == 0 || read::<u32>(p, 0) != forge::mem::text_addr() + 0x1749a88 {
             return false;
         }
-        mhgu_sdk::hunter::local() == Some(p)
-            && mhgu_sdk::hunter::equipped_weapon(p) == Some(0)
-            && mhgu_sdk::weapon::style::selected(0) == Some(crate::STYLE_ID)
+        party::controls_style(p, crate::STYLE_ID)
     }
 }
 mod peer;
 pub(super) use peer::{PLAYBACK, model_charge, peer_action};
 
 struct Battle {
-    peer_slot: usize,
+    controlled: bool,
     guard_protection: Option<GuardSuccessProtection>,
     guard_media_frame: f32,
     audio: Clock,
@@ -288,7 +255,7 @@ impl Battle {
 
     fn fresh(p: u32, equip: u32) -> Self {
         Self {
-            peer_slot: 0,
+            controlled: true,
             guard_protection: None,
             guard_media_frame: 0.,
             audio: Default::default(),
@@ -328,8 +295,8 @@ impl Battle {
         self.radiance_contact = None;
         self.guard_protection = None;
         // Peer playback can end between local settlement and the next local tick.
-        if self.peer_slot == 0 {
-            clear_guard_block();
+        if self.controlled {
+            blocks::clear(self.owner);
         }
         self.cursor = program::cursor(IDLE);
         self.motion_fx.seek(0, 0.);
@@ -346,7 +313,7 @@ impl Battle {
     unsafe fn finish(&mut self, p: u32) {
         unsafe {
             self.cancel_attack(p);
-            if self.peer_slot == 0 {
+            if self.controlled {
                 native!(0x2b6e5c, p);
             }
         }
@@ -372,7 +339,7 @@ impl Battle {
                     self.finish(p);
                     true
                 }
-                2 if self.peer_slot == 0 => self.begin(p, s.clip as u8),
+                2 if self.controlled => self.begin(p, s.clip as u8),
                 2 => {
                     self.cancel();
                     true
@@ -468,7 +435,7 @@ impl Battle {
             if matches!(state, 13 | 20 | 38 | 47) {
                 native!(0x2a264c, p, 1); // GU draw-attack bookkeeping/skills
             }
-            if state == DASH && self.peer_slot == 0 {
+            if state == DASH && self.controlled {
                 // GU's ground collision (2A9098) uses the roll bit for ledge drops.
                 native!(0x283238, p, 0, 0x1180, 0);
                 native!(0x2e9b7c, p, 2000, 0);
@@ -494,15 +461,15 @@ impl Battle {
                     // 2F5780 reads it in the incoming damage decision.
                     7 | 8 if param != 0 => {
                         let remaining = (f32::from(param) * 2. - late).max(0.);
-                        if self.peer_slot == 0 && is_guard_success(self.cursor.state) {
+                        if self.controlled && is_guard_success(self.cursor.state) {
                             self.guard_protection =
                                 Some(GuardSuccessProtection::set(read::<f32>(p, 28), remaining));
                         } else {
                             movement::grant_evade_invulnerability(p, remaining);
                         }
                     }
-                    12 if self.peer_slot == 0 => movement::stamina(p, -150., false),
-                    4 if self.peer_slot == 0 => {
+                    12 if self.controlled => movement::stamina(p, -150., false),
+                    4 if self.controlled => {
                         let dir = read::<u32>(p, 4076).wrapping_add(u32::from(param)) & 0xffff;
                         write(p, 4076, dir);
                         write(p, 5280, dir);
@@ -523,10 +490,10 @@ impl Battle {
                     19 => {
                         combat::emit(p, 110 + u16::from(self.level.min(5)), late, false, false);
                     }
-                    20 | 21 if self.peer_slot == 0 && (kind == 20 || !self.hit) => {
+                    20 | 21 if self.controlled && (kind == 20 || !self.hit) => {
                         mhfz_sdk::feedback::camera(p, param);
                     }
-                    22 | 23 if self.peer_slot == 0 && (kind == 22 || !self.hit) => {
+                    22 | 23 if self.controlled && (kind == 22 || !self.hit) => {
                         crate::sound::PAD.play(p, param);
                     }
                     24..=26 if !self.hit => fx::ground_strike(p, kind, self.level),
@@ -986,7 +953,9 @@ impl Battle {
                 // with X already released; it must not flash a new charge effect.
                 if held_charge {
                     self.charge_effect
-                        .get_or_insert_with(|| ChargeEffect::start(p, self.peer_slot))
+                        .get_or_insert_with(|| {
+                            ChargeEffect::start(p, mhfz_sdk::weapon::effect_bank(p))
+                        })
                         .update(p, self.charge, self.level);
                 } else {
                     self.charge_effect = None;
@@ -1019,9 +988,8 @@ impl Battle {
             self.radiance_delay = Some(RADIANCE_INTERVAL - late);
             self.radiance_pulses_left -= 1;
             let origin = fx::shockwave_origin(p, yaw);
-            self.radiance_contact =
-                combat::emit(p, program::RADIANCE, late, false, false)
-                    .map(|shapes| (origin, shapes));
+            self.radiance_contact = combat::emit(p, program::RADIANCE, late, false, false)
+                .map(|shapes| (origin, shapes));
             fx::radiance(p, origin, self.radiance_yaw);
         }
     }
@@ -1120,7 +1088,7 @@ impl Battle {
             if group == GUARD_GROUP && matches!(act, 0 | 1 | 9 | 12 | 14) {
                 if phase == 0 {
                     self.guard_dash = false;
-                    clear_guard_block();
+                    blocks::clear(p);
                     // GU 32:0 plays w00 state 65 without running its events.
                     // Replay 7(0) once, before 2C5054 opens guard. Otherwise
                     // 2A680C skips hits during the previous move's protection.
@@ -1143,7 +1111,7 @@ impl Battle {
                     let raised = motion::decode(p, u32::from(physical)) == GUARD_MOTION;
                     // 2F0670 already checked the guard pose and accepted this
                     // hit. A later idle pose must not discard the settlement.
-                    if let Some(block) = take_guard_block(p)
+                    if let Some((block, _)) = blocks::take(p)
                         && (raised || Self::guard_displaced_by_idle(p, physical))
                     {
                         crate::sound::PAD.play(p, 0);
@@ -1245,16 +1213,13 @@ impl Battle {
     }
 }
 
-// The game can re-enter its action dispatcher while changing state. Only the
-// outer call borrows the controller; contact callbacks publish through atomics.
-static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
+// A GU action transition can re-enter this controller on the same hunter.
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
 
 pub(super) fn radiance_origin(owner: u32, shapes: u32) -> Option<[f32; 3]> {
-    if let Some(origin) = unsafe { peer::radiance_origin(owner, shapes) } {
-        return Some(origin);
-    }
-    BATTLE
-        .try_with(|slot| {
+    BATTLES.owner(owner)?;
+    BATTLES
+        .try_with(owner, |slot| {
             slot.as_ref()
                 .filter(|battle| battle.owner == owner)
                 .and_then(|battle| battle.radiance_contact)
@@ -1321,8 +1286,8 @@ pub(super) unsafe extern "C" fn request(p: u32, raw: *const ActionRequest) -> u3
     }
 }
 pub(super) unsafe extern "C" fn update(p: u32, input: &Input) -> u32 {
-    let handled = BATTLE
-        .try_with(|slot| unsafe {
+    let handled = BATTLES
+        .try_with(p, |slot| unsafe {
             let eq = read::<u32>(p, 5060);
             if slot.as_ref().is_some_and(|b| b.owner != p || b.equip != eq) {
                 *slot = None;
@@ -1337,7 +1302,7 @@ pub(super) unsafe extern "C" fn update(p: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    BATTLE.try_with(|slot| {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot.as_mut().filter(|b| b.owner == actor) {
             b.cancel();
             *b = Battle {
@@ -1351,14 +1316,11 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
     peer::publish(actor, 0);
 }
 
-pub(super) unsafe extern "C" fn exit(_actor: u32, _reason: ExitReason) {
-    BATTLE.try_with(|slot| {
-        if let Some(mut battle) = slot.take() {
-            battle.cancel();
-            motion::clear_roll(battle.owner);
-        }
-    });
-    peer::publish(0, 0);
+pub(super) unsafe extern "C" fn exit(actor: u32, _reason: ExitReason) {
+    BATTLES.remove(actor);
+    motion::clear_roll(actor);
+    blocks::clear(actor);
+    peer::clear(actor);
 }
 
 pub(super) unsafe extern "C" fn guard_policy(
@@ -1382,7 +1344,7 @@ pub(super) unsafe extern "C" fn guard_policy(
         // sharpness costs while keeping Guard Up and angle checks intact.
         result.write(guard::GuardResult {
             invulnerability: PRECISE_GUARD_IMPACT,
-            on_block: Some(record_guard),
+            on_block: Some(blocks::record),
             ..guard::GuardResult::default()
         });
         guard::Decision::InPlace

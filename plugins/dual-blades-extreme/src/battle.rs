@@ -9,13 +9,13 @@ use crate::{
     program::{self, AERIAL_DANCE, AERIAL_FINISH, AERIAL_MOUNT_FINISH, BRAKE, SPRINT},
     read, sound, write,
 };
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use mhfz_sdk::{
     action::{Cursor, Time},
     combat::{GU_EVADE_BASE_FRAMES, HitWindow, evade_bonus_frames, knockback_recovery},
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee::{self, BLADE_CONTACT_OFFSETS},
@@ -105,50 +105,47 @@ fn single_attack_commands(buttons: u16, relative_yaw: u16) -> u32 {
     bits
 }
 
-static PHASE: AtomicU32 = AtomicU32::new(0);
-static OWNER: AtomicU32 = AtomicU32::new(0);
-static FLAME: AtomicU32 = AtomicU32::new(0);
-static MONSTER_HIT: AtomicBool = AtomicBool::new(false);
-
-fn reset_local_state() {
-    sharpen::clear_active_level();
-    PHASE.store(0, Relaxed);
-    FLAME.store(0, Relaxed);
-    maw::clear();
+// GU can report contacts from inside an action transition. Keep the fields
+// those hooks touch separate from the mutable motion controller.
+#[derive(Default)]
+struct Demon {
+    phase: u8,
+    flame: u32,
+    hit: bool,
+    polish: u32,
+    contacts: [u32; 2],
 }
 
-fn add_flame(amount: u32) {
-    let _ = FLAME.try_update(Relaxed, Relaxed, |points| {
-        (points < program::FLAME_MAX).then(|| points.saturating_add(amount).min(program::FLAME_MAX))
+static DEMONS: HunterStates<Demon> = HunterStates::new(Demon::default);
+
+fn add_flame(actor: u32, amount: u32) {
+    DEMONS.with(actor, |d| {
+        d.flame = d.flame.saturating_add(amount).min(program::FLAME_MAX)
     });
 }
 
 pub(super) fn hud_state(actor: u32) -> (u8, u32, u32) {
-    if OWNER.load(Relaxed) == actor {
-        (phase(actor), FLAME.load(Relaxed), sharpen::active_level())
-    } else {
-        (0, 0, 0)
-    }
+    DEMONS.with(actor, |d| (d.phase, d.flame, d.polish))
 }
 
 fn phase(actor: u32) -> u8 {
-    if OWNER.load(Relaxed) == actor {
-        PHASE.load(Relaxed) as u8
-    } else {
-        0
-    }
+    DEMONS.with(actor, |d| d.phase)
 }
 
-fn demon_phase(actor: u32, slot: usize) -> u8 {
-    if slot == 0 {
-        phase(actor)
-    } else {
-        peer::bits(slot) & 3
-    }
+fn flame_full(actor: u32) -> bool {
+    DEMONS.with(actor, |d| d.flame == program::FLAME_MAX)
 }
 
-fn flame_full() -> bool {
-    FLAME.load(Relaxed) == program::FLAME_MAX
+fn bits(actor: u32) -> u8 {
+    DEMONS.with(actor, |d| {
+        d.phase | (u8::from(d.flame == program::FLAME_MAX) << 2)
+    })
+}
+
+fn controlled(actor: u32) -> bool {
+    BATTLES
+        .owner(actor)
+        .is_some_and(|key| key.role.controlled())
 }
 
 #[derive(Clone, Copy)]
@@ -174,7 +171,7 @@ struct AttackPress {
 
 #[derive(Default)]
 struct Battle {
-    peer_slot: usize,
+    remote: bool,
     owner: u32,
     equipment: u32,
     cursor: Option<Cursor>,
@@ -203,17 +200,17 @@ struct Battle {
 impl Battle {
     unsafe fn set_phase(&mut self, actor: u32, phase: u8) {
         unsafe {
-            if self.peer_slot != 0 {
-                peer::set_phase(self.peer_slot, actor, phase);
-                return;
-            }
             self.health_clock = 0.;
             if phase < 2 {
                 self.flame_subframe = 0.;
-                FLAME.store(0, Relaxed);
             }
-            let previous = PHASE.swap(u32::from(phase), Relaxed);
-            if previous == 1 && phase >= 2 {
+            let previous = DEMONS.with(actor, |d| {
+                if phase < 2 {
+                    d.flame = 0;
+                }
+                core::mem::replace(&mut d.phase, phase)
+            });
+            if !self.remote && previous == 1 && phase >= 2 {
                 // A held R can upgrade the phase within the same action.
                 native!(0x2a25f0, actor, 1);
             }
@@ -327,8 +324,8 @@ impl Battle {
         self.attack_press = None;
         self.effects.clear_action();
         self.sprint.set_resume(false);
-        if self.peer_slot == 0 {
-            MONSTER_HIT.store(false, Relaxed);
+        if !self.remote {
+            DEMONS.with(actor, |d| d.hit = false);
         }
         self.deflected = false;
         self.keep_evade = false;
@@ -342,7 +339,7 @@ impl Battle {
     unsafe fn finish(&mut self, actor: u32) {
         unsafe {
             self.clear_action(actor);
-            if self.peer_slot == 0 {
+            if !self.remote {
                 native!(0x2b6e5c, actor);
             }
         }
@@ -396,14 +393,14 @@ impl Battle {
             } else {
                 native!(0x2a2560, actor, 1);
             }
-            if sprint && self.peer_slot == 0 {
+            if sprint && !self.remote {
                 native!(0x283238, actor, 0, 0x180, 0);
                 native!(0x2e9b7c, actor, 2000, 0);
             }
             if sprint || matches!(state, 36..=40 | 73..=77 | 83..=88) {
                 movement::ground_evade_terrain(actor);
             }
-            if let Some(aerial) = aerial.filter(|_| self.peer_slot == 0) {
+            if let Some(aerial) = aerial.filter(|_| !self.remote) {
                 let yaw = f32::from(read::<u16>(actor, 4076)) * (core::f32::consts::TAU / 65536.);
                 let (x, z) = libm::sincosf(yaw);
                 let speed = aerial.forward_speed;
@@ -439,7 +436,7 @@ impl Battle {
                         return true;
                     }
                 }
-                Some(step) if step.op == 2 && self.peer_slot == 0 => {
+                Some(step) if step.op == 2 && !self.remote => {
                     return self.begin(actor, step.clip as u8);
                 }
                 _ => {}
@@ -456,7 +453,7 @@ impl Battle {
             };
             let demon_step = matches!(state, 36..=40 | 73..=75 | 83..=88);
             // Keep recovery deferred even after the last authored event.
-            if demon_step && self.peer_slot == 0 {
+            if demon_step && !self.remote {
                 movement::defer_stamina_recovery(actor);
             }
             while let Some(cursor) = &mut self.cursor
@@ -476,7 +473,7 @@ impl Battle {
                     2 => {
                         native!(0x2a2560, actor, u32::from(parameter != 0));
                     }
-                    3 if self.peer_slot == 0 => movement::turn(actor, parameter),
+                    3 if !self.remote => movement::turn(actor, parameter),
                     4 => {
                         self.keep_poise = false;
                         write(actor, 10288, frames);
@@ -498,40 +495,36 @@ impl Battle {
                         movement::grant_evade_invulnerability(actor, remaining);
                     }
                     8 => self.keep_evade = true,
-                    9 if self.peer_slot == 0 => {
+                    9 if !self.remote => {
                         stamina(actor, -EVADE_STAMINA_COST, false);
                         if demon_step {
                             // GU w11 11C17DC uses category 6 on entry to its demon step.
                             movement::record_drawn_evade(actor, movement::DrawnEvade::DemonStep);
                         }
                     }
-                    10 if self.peer_slot == 0 => mhfz_sdk::feedback::camera(actor, parameter),
+                    10 if !self.remote => mhfz_sdk::feedback::camera(actor, parameter),
                     11 | 12 => submit_strike(actor, state, parameter, late, kind == 12),
                     13 => {
                         let phase = parameter as u8;
                         self.set_phase(actor, phase);
-                        let full = if self.peer_slot == 0 {
-                            flame_full()
-                        } else {
-                            peer::bits(self.peer_slot) & 4 != 0
-                        };
+                        let full = flame_full(actor);
                         self.effects.demon(actor, phase, full, 0.);
                     }
-                    14 if self.peer_slot == 0 => {
+                    14 if !self.remote => {
                         native!(0x2ad288, actor, u32::from(parameter), 1);
                     }
-                    15 => self.polish.add_stack(),
+                    15 => self.polish.add_stack(actor),
                     16 => {
                         self.effects.sharpen(actor);
                         sound::sharpen(actor);
-                        self.polish.activate(2. * f32::from(parameter));
+                        self.polish.activate(actor, 2. * f32::from(parameter));
                         self.effects.sharpen_glint(actor, true, 0.);
-                        if self.peer_slot == 0 {
+                        if !self.remote {
                             sound::PAD.play(actor, 0);
                         }
                     }
                     18 => self.effects.sharpen_slash(actor, parameter),
-                    19 if demon_phase(actor, self.peer_slot) == 3 => fx::evade(actor),
+                    19 if phase(actor) == 3 => fx::evade(actor),
                     _ => {}
                 }
             }
@@ -638,7 +631,7 @@ impl Battle {
             }
             let frame = sample.frame;
             sound::update(&mut self.audio, actor, Some(step.clip), frame, None);
-            if MONSTER_HIT.swap(false, Relaxed) {
+            if DEMONS.with(actor, |d| core::mem::take(&mut d.hit)) {
                 self.hit = true;
                 if state == AERIAL_DANCE {
                     self.finish_window = program::finish_window();
@@ -850,7 +843,7 @@ impl Battle {
             if read::<i16>(actor, 5078) <= 0 {
                 self.set_phase(actor, 0);
                 self.polish = sharpen::Polish::default();
-                sharpen::clear_active_level();
+                DEMONS.with(actor, |d| d.polish = 0);
                 self.cursor = None;
                 self.attack_press = None;
                 self.chord_pending = false;
@@ -861,7 +854,7 @@ impl Battle {
             let current = action::current(actor);
             motion::finish_blood_wind_frame(actor, current);
             if current != (1, 6) {
-                motion::ROLL.clear();
+                motion::ROLL.clear_for(actor);
             }
             let drawn = native!(0x2a2444, actor) != 0;
             let custom = action::custom_id(current.0, current.1);
@@ -886,7 +879,11 @@ impl Battle {
             self.effects.sharpen_glint(
                 actor,
                 self.polish.active(),
-                if melee::hitstop_active(actor) { 0. } else { self.elapsed },
+                if melee::hitstop_active(actor) {
+                    0.
+                } else {
+                    self.elapsed
+                },
             );
             let mode = phase(actor);
             if drawn && mode >= 2 {
@@ -894,13 +891,13 @@ impl Battle {
                 let ticks = (self.flame_subframe / 2.) as u32;
                 if ticks > 0 {
                     self.flame_subframe %= 2.;
-                    add_flame(ticks.saturating_mul(program::FLAME_PER_TICK));
+                    add_flame(actor, ticks.saturating_mul(program::FLAME_PER_TICK));
                 }
             }
             self.effects.demon(
                 actor,
                 if drawn { mode } else { 0 },
-                flame_full(),
+                flame_full(actor),
                 self.elapsed,
             );
             if drawn && (mode != 0 || sprint) && self.elapsed > 0. {
@@ -969,11 +966,11 @@ impl Battle {
             // GU also uses the shared 1/6 and 1/7 evade requests from
             // standing and walking. Recover B before a queued stock step
             // has evaluated any motion or spent stamina.
-            let evade =
-                commands.has(0) || Pad::sample(actor).pressed(PadButton::B)
+            let evade = commands.has(0)
+                || Pad::sample(actor).pressed(PadButton::B)
                     && movement::has_evade_stamina(actor, EVADE_STAMINA_COST);
-            let queued_step = mode >= 2 && evade
-                && matches!(current, (1, 6 | 7)) && read::<u8>(actor, 5) == 0;
+            let queued_step =
+                mode >= 2 && evade && matches!(current, (1, 6 | 7)) && read::<u8>(actor, 5) == 0;
             if !drawn || !(ground || queued_step) {
                 return false;
             }
@@ -1106,24 +1103,34 @@ unsafe fn submit_strike(actor: u32, state: u8, strike_id: u16, late: f32, swap_h
     }
 }
 
-static BATTLE: mhgu_sdk::sync::Shared<Option<Battle>> = mhgu_sdk::sync::Shared::new(None);
+static BATTLES: HunterStates<Option<Battle>> = HunterStates::new(|| None);
+
+impl Battle {
+    fn fresh(owner: u32, equipment: u32, remote: bool) -> Self {
+        DEMONS.remove(owner);
+        let mut battle = Self {
+            owner,
+            equipment,
+            remote,
+            ..Self::default()
+        };
+        battle
+            .effects
+            .set_slot(mhfz_sdk::weapon::effect_bank(owner));
+        battle
+    }
+}
 
 pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
-    BATTLE
-        .try_with(|battle| unsafe {
+    BATTLES
+        .try_with(actor, |battle| unsafe {
             let equipment = read(actor, 5060);
             if battle
                 .as_ref()
                 .is_none_or(|old| old.owner != actor || old.equipment != equipment)
             {
-                motion::ROLL.clear();
-                reset_local_state();
-                OWNER.store(actor, Relaxed);
-                *battle = Some(Battle {
-                    owner: actor,
-                    equipment,
-                    ..Battle::default()
-                });
+                motion::ROLL.clear_for(actor);
+                *battle = Some(Battle::fresh(actor, equipment, false));
             }
             if battle.as_mut().unwrap().tick(actor, input) {
                 0
@@ -1135,7 +1142,7 @@ pub(super) unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
 }
 
 pub(super) unsafe extern "C" fn suspend(actor: u32) {
-    BATTLE.try_with(|slot| {
+    BATTLES.try_with(actor, |slot| {
         if let Some(b) = slot.as_mut().filter(|b| b.owner == actor) {
             unsafe { b.clear_action(actor) };
             b.sprint = Default::default();
@@ -1147,22 +1154,17 @@ pub(super) unsafe extern "C" fn suspend(actor: u32) {
             b.evade_yaw = None;
         }
     });
-    motion::ROLL.clear();
+    motion::ROLL.clear_for(actor);
 }
 
 pub(super) unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
-    BATTLE.try_with(|slot| {
-        if let Some(mut old) = slot.take()
-            && reason != ExitReason::Retired
-            && actor != 0
-            && old.owner == actor
-        {
-            unsafe { old.set_phase(actor, 0) };
-        }
-    });
-    motion::ROLL.clear();
-    OWNER.store(0, Relaxed);
-    reset_local_state();
+    if let Some(Some(mut old)) = BATTLES.take(actor)
+        && reason != ExitReason::Retired
+    {
+        unsafe { old.set_phase(actor, 0) };
+    }
+    motion::ROLL.clear_for(actor);
+    DEMONS.remove(actor);
 }
 
 pub(super) unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -> u32 {
@@ -1199,7 +1201,7 @@ pub(super) unsafe extern "C" fn request(actor: u32, raw: *const ActionRequest) -
 
 #[forge::hook(offset = 0x11c1454)]
 unsafe fn native_demon_gauge(actor: u32, amount: u32, kind: u32) -> u32 {
-    if crate::local_actor() == Some(actor) {
+    if party::controls_style(actor, crate::STYLE_ID) {
         return 0;
     }
     original!(actor, amount, kind)
@@ -1216,18 +1218,23 @@ fn blade_hand(actor: u32, hit: u32) -> Option<usize> {
 // slots on the next controller tick would lose successive contacts in a frame.
 #[forge::hook(offset = 0x169d44)]
 unsafe fn record_contact(hit: u32, target: u32, kind: u32) -> u32 {
-    let actor = OWNER.load(Relaxed);
-    if actor != 0
-        && kind == 1
+    if kind == 1
         && target != 0
-        && let Some(hand) = blade_hand(actor, hit)
+        && let Some((hand, actor)) =
+            BLADE_CONTACT_OFFSETS
+                .iter()
+                .enumerate()
+                .find_map(|(hand, &offset)| {
+                    let actor = hit.checked_sub(offset)?;
+                    controlled(actor).then_some((hand, actor))
+                })
     {
         let (group, slot) = unsafe { action::current(actor) };
         if action::custom(group, slot) {
-            MONSTER_HIT.store(true, Relaxed);
+            DEMONS.with(actor, |d| d.hit = true);
         }
         if phase(actor) >= 2 {
-            add_flame(program::FLAME_PER_HIT);
+            add_flame(actor, program::FLAME_PER_HIT);
         }
         unsafe { maw::recover_on_contact(actor, hit, hand) };
     }
@@ -1238,16 +1245,14 @@ unsafe fn record_contact(hit: u32, target: u32, kind: u32) -> u32 {
 unsafe fn adjust_strike(actor: u32, hit: u32, row: u32, flags: u32) -> u32 {
     unsafe {
         // 2B76CC calls this with the HDP row pointer and flags.
-        let local = OWNER.load(Relaxed) == actor;
-        let peer = if local { None } else { peer::slot_of(actor) };
-        if (!local && peer.is_none()) || flags & 1 == 0 {
+        let Some(key) = BATTLES.owner(actor).filter(|_| flags & 1 != 0) else {
             return original!(actor, hit, row, flags);
-        }
+        };
         let Some(hand) = blade_hand(actor, hit) else {
             return original!(actor, hit, row, flags);
         };
-        if local {
-            maw::clear_contact(hand);
+        if key.role.controlled() {
+            DEMONS.with(actor, |d| d.contacts[hand] = 0);
         }
         let power = read::<i16>(hit, 56);
         let result = original!(actor, hit, row, flags);
@@ -1261,7 +1266,7 @@ unsafe fn adjust_strike(actor: u32, hit: u32, row: u32, flags: u32) -> u32 {
             write(hit, 86, 0u8);
             write(hit, 89, 0u8);
         }
-        let bits = peer.map_or_else(|| phase(actor) | (u8::from(flame_full()) << 2), peer::bits);
+        let bits = bits(actor);
         let mode = bits & 3;
         if mode != 0 {
             // 81DBDE7A / 81DBE87E snapshot the motion value at hit creation.
@@ -1278,7 +1283,7 @@ unsafe fn adjust_strike(actor: u32, hit: u32, row: u32, flags: u32) -> u32 {
 
 #[forge::hook(offset = 0x11c11d0)]
 unsafe fn native_demon_upkeep(actor: u32) -> u32 {
-    if phase(actor) != 0 {
+    if controlled(actor) && phase(actor) != 0 {
         // The active branch's remaining work is the shared weapon timer.
         // Frontier's controller owns the cost and the depletion transition.
         return unsafe { native!(0x53aa84, actor, actor + 13144) };
@@ -1290,7 +1295,7 @@ unsafe fn native_demon_upkeep(actor: u32) -> u32 {
 unsafe fn native_demon_status(actor: u32) -> u32 {
     // GU's demon status update blocks passive stamina recovery. Keep any
     // block already set by a move such as sprinting.
-    if phase(actor) < 2 || unsafe { read::<u8>(actor, 10057) } & 2 != 0 {
+    if !controlled(actor) || phase(actor) < 2 || unsafe { read::<u8>(actor, 10057) } & 2 != 0 {
         return original!(actor);
     }
     let result = original!(actor);

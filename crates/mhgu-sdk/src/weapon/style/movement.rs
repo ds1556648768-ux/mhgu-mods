@@ -90,7 +90,7 @@ pub unsafe fn motion_frames(actor: u32) -> f32 {
 /// root motion, ground and wall contact.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter in its ground action update.
+/// The actor must be a live controlled quest hunter in its ground action update.
 pub unsafe fn displace_forward(actor: u32, distance: f32) {
     unsafe { displace_local(actor, 0., distance, 0.) };
 }
@@ -98,7 +98,7 @@ pub unsafe fn displace_forward(actor: u32, distance: f32) {
 /// Add a vertical displacement in world units during a private action's windup.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter in its ground action update.
+/// The actor must be a live controlled quest hunter in its ground action update.
 pub unsafe fn displace_vertical(actor: u32, distance: f32) {
     unsafe { displace_local(actor, 0., 0., distance) };
 }
@@ -106,7 +106,7 @@ pub unsafe fn displace_vertical(actor: u32, distance: f32) {
 /// Add a horizontal displacement along the hunter's local X and Z axes.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter in its ground action update.
+/// The actor must be a live controlled quest hunter in its ground action update.
 pub unsafe fn displace_horizontal(actor: u32, side: f32, forward: f32) {
     unsafe { displace_local(actor, side, forward, 0.) };
 }
@@ -210,7 +210,7 @@ pub unsafe fn advance_airborne(
 /// Return to an airborne action's saved takeoff position and attempt native landing.
 ///
 /// # Safety
-/// The actor must be the live local hunter in the same area as the saved position.
+/// The actor must be the live controlled hunter in the same area as the saved position.
 pub unsafe fn recover_airborne(actor: u32, position: [f32; 3]) -> bool {
     unsafe {
         let hunter = Object::at(actor).unwrap();
@@ -236,7 +236,7 @@ pub unsafe fn stamina(actor: u32, amount: f32, continuous: bool) {
 /// Both arguments are positive, and the duration is in 60 Hz frames.
 ///
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn spend_stamina(actor: u32, cost: f32, waiver_frames: f32) {
     const DASH_JUICE: Field<f32> = Field::at(10500);
     const MELODY: Field<f32> = Field::at(10768);
@@ -329,7 +329,7 @@ pub unsafe fn has_evade_stamina(actor: u32, cost: f32) -> bool {
 }
 
 /// # Safety
-/// The actor must be a live local quest hunter on the game thread.
+/// The actor must be a live controlled quest hunter on the game thread.
 pub unsafe fn has_stamina(actor: u32) -> bool {
     unsafe { ((actor + 5088) as *const f32).read() > 0. }
 }
@@ -436,7 +436,7 @@ pub unsafe fn record_airborne_evade(actor: u32, evade: DrawnEvade) {
 /// Uses the native 30-point step entry, including the status and terrain checks.
 ///
 /// # Safety
-/// Call once per accepted step for the live local quest hunter on the game thread.
+/// Call once per accepted step for the live controlled quest hunter on the game thread.
 pub unsafe fn recover_fireblight_with_step(actor: u32) {
     unsafe { recover_fireblight(actor, 2) };
 }
@@ -451,7 +451,7 @@ unsafe fn recover_fireblight(actor: u32, kind: u32) {
 /// GU lets the timer expire on its own when the action stops refreshing it.
 ///
 /// # Safety
-/// The actor must be a live local hunter on the game thread.
+/// The actor must be a live controlled hunter on the game thread.
 pub unsafe fn defer_stamina_recovery(actor: u32) {
     unsafe {
         let elapsed = ((actor + 28) as *const f32).read();
@@ -464,7 +464,7 @@ pub unsafe fn defer_stamina_recovery(actor: u32) {
 /// Use GU's running stamina latch and continuous drain together.
 ///
 /// # Safety
-/// The actor must be a live local hunter in a running action on the game thread.
+/// The actor must be a live controlled hunter in a running action on the game thread.
 pub unsafe fn drain_running_stamina(actor: u32) {
     unsafe {
         let running: unsafe extern "C" fn(u32, u32) = core::mem::transmute(entry(0x2a25a8));
@@ -506,7 +506,7 @@ unsafe fn fixed_command_yaw(actor: u32) -> Option<u16> {
 /// 2A79CC copies the directional-control option to the hunter each frame.
 ///
 /// # Safety
-/// The actor must be a live local hunter on the game thread.
+/// The actor must be a live controlled hunter on the game thread.
 pub unsafe fn command_stick_yaw(actor: u32) -> Option<u16> {
     unsafe {
         let strength: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(entry(0x27e608));
@@ -525,7 +525,7 @@ pub unsafe fn command_stick_yaw(actor: u32) -> Option<u16> {
 /// The active world camera's normalized look direction.
 ///
 /// # Safety
-/// Call on GU's game thread while controlling the local hunter.
+/// Call on GU's game thread while controlling this hunter.
 #[deprecated(note = "use mhgu_sdk::scene::camera::direction")]
 pub unsafe fn camera_direction() -> Option<[f32; 3]> {
     unsafe { camera::direction() }
@@ -534,7 +534,7 @@ pub unsafe fn camera_direction() -> Option<[f32; 3]> {
 /// The active camera's eye and the unit ray through the center of the HUD.
 ///
 /// # Safety
-/// Call on GU's game thread while controlling the local hunter.
+/// Call on GU's game thread while controlling this hunter.
 #[deprecated(note = "use mhgu_sdk::scene::camera::center_ray")]
 pub unsafe fn camera_center_ray() -> Option<([f32; 3], [f32; 3])> {
     unsafe { camera::center_ray() }
@@ -552,7 +552,7 @@ pub unsafe fn hud_projection(point: [f32; 3]) -> Option<[f32; 2]> {
 /// Relative stick direction using the current camera azimuth during a held input.
 ///
 /// # Safety
-/// The actor must be a live local hunter on the game thread.
+/// The actor must be a live controlled hunter on the game thread.
 pub unsafe fn live_relative_stick_yaw(actor: u32) -> Option<u16> {
     unsafe {
         let relative = relative_stick_yaw(actor)?;
@@ -574,7 +574,7 @@ pub unsafe fn live_relative_stick_yaw(actor: u32) -> Option<u16> {
 /// turn follows the live camera; Type 2 takes the stick relative to the hunter.
 ///
 /// # Safety
-/// The actor must be a live local hunter on the game thread.
+/// The actor must be a live controlled hunter on the game thread.
 pub unsafe fn attack_turn_yaw(actor: u32) -> Option<u16> {
     unsafe {
         if fixed_command_yaw(actor).is_some() {
@@ -600,7 +600,7 @@ pub unsafe fn keep_upright(actor: u32) {
 
 /// Bind GU's drawn terrain commands for a controller-owned ground run.
 /// # Safety
-/// Call on the local quest hunter after starting the weapon state.
+/// Call on a controlled quest hunter after starting the weapon state.
 pub unsafe fn bind_drawn_ground(actor: u32) {
     let terrain: unsafe extern "C" fn(u32, u32, u32, u32) =
         unsafe { core::mem::transmute(entry(0x283238)) };

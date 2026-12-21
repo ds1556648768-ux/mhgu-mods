@@ -1,5 +1,5 @@
 //! Optional style state on GU's native periodic position packet.
-use super::{Entry, local_entry, local_hunter, packet_action, peer_entry, registered_entry};
+use super::{Entry, controlled_entry, local_hunter, packet_action, peer_entry, registered_entry};
 use crate::weapon::{gu, read, set};
 use core::{ptr, sync::atomic::Ordering};
 use mhgu_sdk::{
@@ -92,7 +92,7 @@ extern "C" fn send_event(style: u32, actor: u32, payload: u32) -> bool {
     if payload > EVENT_MAX
         || !on_game_thread()
         || unsafe { local_hunter() } != actor
-        || unsafe { local_entry(actor) }
+        || unsafe { controlled_entry(actor) }
             .filter(|entry| entry.style.id == style)
             .and_then(event_receiver)
             .is_none()
@@ -208,7 +208,7 @@ unsafe fn is_position(packet: u32) -> bool {
 
 unsafe fn position_extension() -> Option<u32> {
     let actor = unsafe { local_hunter() };
-    let entry = unsafe { local_entry(actor) }?;
+    let entry = unsafe { controlled_entry(actor) }?;
     let state = codec(entry)?;
     let sample = unsafe { (state.encode)(actor) };
     let mut flags = 0;
@@ -352,6 +352,9 @@ unsafe fn apply_extension(packet: u32, actor: u32) -> Option<()> {
 
 #[forge::hook(offset = 0x1ffff4)]
 unsafe fn unpack_position(packet: u32, actor: u32) -> u32 {
+    if crate::weapon::party::simulated(actor) {
+        return 0;
+    }
     let result = original!(packet, actor);
     unsafe { apply_extension(packet, actor) };
     result
