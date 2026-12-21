@@ -49,7 +49,9 @@ impl Current {
             // 144768 installs the new box record before 2861F0 updates
             // the actor's category. The record is authoritative in between.
             let category = unsafe { read::<u16>(equipment, 28) } & 31;
-            let weapon = if (7..=21).contains(&category) {
+            let weapon = if let Some(kind) = inventory::selected_native() {
+                u32::from(kind)
+            } else if (7..=21).contains(&category) {
                 unsafe { gu!(0xdaea4, u32::from(category)) }
             } else {
                 u32::from(unsafe { read::<u8>(equipment, 1236) })

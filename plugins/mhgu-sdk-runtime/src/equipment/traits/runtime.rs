@@ -42,6 +42,7 @@ struct BoundInstance {
     template_id: TemplateId,
     descriptor: &'static TraitTemplate,
     handle: InstanceHandle,
+    profile: u32,
 }
 
 #[derive(Default)]
@@ -292,6 +293,23 @@ fn try_instantiate_one(
         template_id: tpl_entry.id,
         descriptor,
         handle,
+        // Include the resolved template and parameters, never plugin-local IDs or addresses.
+        profile: if canonical_target.kind == EquipmentTargetKind::ExtendedWeapon {
+            let name = unsafe { CStr::from_ptr(descriptor.name) }.to_bytes_with_nul();
+            let params = serde_json::to_vec(&merged).unwrap_or_default();
+            name.iter().chain(&params).fold(0, |h, &v| crate::equipment::wide::mix(h, u32::from(v)))
+        } else { 0 },
+    })
+}
+
+pub(crate) fn weapon_profile(id: EquipmentId, expected: usize, hash: u32) -> Option<u32> {
+    let target = EquipmentTarget::extended_weapon(id);
+    STATE.with(|s| {
+        let entries = s.by_target.get(&target.key()).map_or(&[][..], Vec::as_slice);
+        if entries.len() < expected || s.pending.iter().any(|(t, _)| t.key() == target.key()) {
+            return None;
+        }
+        Some(entries.iter().fold(hash, |h, &i| crate::equipment::wide::mix(h, s.instances[i].profile)))
     })
 }
 

@@ -72,7 +72,7 @@ def install_commands(g, actor, field, first, rows):
             args = [struct.unpack_from("<I", row, i)[0] for i in (528, 536, 544, 552)]
             g.cpu.mem_write(resource + 100, struct.pack("<4H4I", *fields, *args))
 
-def create_expanded_hunter(g, manager, slot, actor, source):
+def create_expanded_hunter(g, manager, slot, actor, source, *, native_kind=None):
     # Run the native factory, equipment binding and base-record constructor.
     # Supply the scene allocator, model builder and computed-stat buffers.
     g.put(manager + 28 + slot * 4, 0)
@@ -89,6 +89,12 @@ def create_expanded_hunter(g, manager, slot, actor, source):
     assert g.run(0x275A68, manager, slot, 0, source) == actor
     equipment = g.get(actor + 5060)
     assert equipment != source and g.get(equipment + 1292) == actor
+    if native_kind is not None:
+        assert applied == [(native_kind, actor, equipment)], (native_kind, applied)
+        assert g.half(equipment + 28) == 7 + native_kind and g.half(equipment + 30) == 1
+        assert g.cpu.mem_read(equipment + 1236, 1) == bytes([native_kind])
+        assert g.cpu.mem_read(equipment + 1241, 1) == g.cpu.mem_read(source + 1241, 1)
+        return equipment
     assert applied == [(0, actor, equipment)]
     assert g.half(equipment + 28) == 7 and g.half(equipment + 30) == 0
     assert g.cpu.mem_read(equipment + 1236, 1) == bytes(1)

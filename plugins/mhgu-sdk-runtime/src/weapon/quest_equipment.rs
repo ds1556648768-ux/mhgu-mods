@@ -20,11 +20,19 @@ impl Equipment {
             // The native copy inherits the source's actor back-reference.
             set(dest, 1292, 0u32);
             gu!(0xdaba4, dest + 24);
-            set(dest, 28, 7u16); // Great Sword record category, row 0.
+            if weapon.definition.native.is_some() {
+                set(dest, 28, weapon.carrier());
+            } else {
+                set(dest, 28, 7u16);
+            }
             set(dest, 34, weapon.jewels);
             gu!(0xe1018, dest + 4, 0, 0xffff); // This record has no box index.
-            set(dest, 1236, 0u8); // Great Sword cPlayer category.
-            set(dest, 1241, 0u8); // Guild.
+            if let Some(native) = weapon.definition.native {
+                set(dest, 1236, native.kind);
+            } else {
+                set(dest, 1236, 0u8);
+                set(dest, 1241, 0u8);
+            }
             records::remember(dest, Some(weapon));
             gu!(0x26e580, dest, 1);
             gu!(0x26fc24, dest);
@@ -38,6 +46,17 @@ impl Drop for Equipment {
         records::remember(self.address(), None);
         unsafe { gu!(0x26e50c, self.address()) };
     }
+}
+
+// Resource handles keep their path for the lifetime of the game.
+fn quest_archive(kind: usize, slot: usize) -> &'static core::ffi::CStr {
+    use core::ffi::CStr;
+    static PATHS: Shared<[[Option<&'static CStr>; 8]; 15]> = Shared::new([[None; 8]; 15]);
+    PATHS.with(|paths| *paths[kind][slot].get_or_insert_with(|| {
+        let suffix = ["", "_m", "_m0", "_m1", "_m2", "_m3", "_m4", "_m5"][slot];
+        let path = alloc::ffi::CString::new(alloc::format!(r"arc\player\quest\w{kind:02}{suffix}")).unwrap();
+        Box::leak(path.into_boxed_c_str())
+    }))
 }
 
 struct Creation {
@@ -97,15 +116,15 @@ unsafe fn create_hunter(manager: u32, slot: u32, kind: u32, source: u32) -> u32 
     let weapon = unsafe {
         records::display(source).or_else(|| profile::quest_display(manager, slot, source))
     };
-    let Some(weapon) = weapon.filter(|weapon| !weapon.definition.kind.ranged) else {
+    let Some(weapon) = weapon.filter(|weapon| weapon.definition.native.is_some() || !weapon.definition.kind.ranged) else {
         return original!(manager, slot, kind, source);
     };
-    for path in [
-        cr"arc\player\quest\w00",
-        cr"arc\player\quest\w00_m",
-        cr"arc\player\quest\w00_m0",
-    ] {
-        resource::load(0x2124df0, path);
+    let class = weapon.definition.native.map_or(0, |n| usize::from(n.kind));
+    let style = if weapon.definition.native.is_some() {
+        usize::from(unsafe { read::<u8>(source, 1241) }).min(5)
+    } else { 0 };
+    for slot in [0, 1, style + 2] {
+        resource::load(0x2124df0, quest_archive(class, slot));
     }
     let equipment = unsafe { Equipment::new(source, weapon) };
     let dest = equipment.address();

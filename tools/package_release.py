@@ -13,6 +13,11 @@ import sys
 import tempfile
 import zlib
 
+if __package__:
+    from .weapon_ids import check_weapons
+else:
+    from weapon_ids import check_weapons
+
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "plugins"
 RELEASE_DIR = REPO / "dist/mods"
@@ -179,12 +184,15 @@ def package(
     if include_utilities:
         standalone[UTILITIES_FOLDER] = UTILITIES
     equipment_files = []
+    manifests_by_path = {}
+    active_plugins = set(standalone.values()) | {f"{name}-extreme" for name in WEAPONS}
     for name, enabled, folder, namespace in (
         (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
         (TONFA, include_tonfa, WEAPONS_FOLDER, "frontier"),
         (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
     ):
         if enabled:
+            active_plugins.add(name)
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
             equip_dir = root / "table/equipment"
@@ -195,12 +203,18 @@ def package(
             ) if equip_dir.is_dir() else []
             if not manifests:
                 raise ValueError(f"Build {name} before assembling the release (missing table/equipment/*.json)")
+            for relative in manifests:
+                if relative in manifests_by_path:
+                    other = manifests_by_path[relative][1]
+                    raise ValueError(f"Shadowed equipment manifest: {other} and {root / relative}")
+                manifests_by_path[relative] = (name, root / relative)
             for relative in (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
                              f"GUI/{namespace}_{tag}/icon.tex", *manifests):
                 src = root / relative
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
                 equipment_files.append((src, Path(folder) / "romfs/nativeNX" / relative))
+    check_weapons(manifests_by_path.values(), active=active_plugins)
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():

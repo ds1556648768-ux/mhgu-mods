@@ -16,12 +16,18 @@
 
 | 目标 | Rust 模块与服务 | SDK 接受的范围 |
 | --- | --- | --- |
-| 原生武器的新装备 | [weapon::native](../src/weapon/native.rs) · `mhgu::NativeWeaponRegistry` / `NWP1` | `w00`–`w14`，跳过 `w05`。以 `native_weapon_count(kind)` 为下限，最大 255。用 `is_valid_extended_index` 验证 |
+| 原生武器的新装备 | [weapon::native](../src/weapon/native.rs) · `mhgu::NativeWeaponRegistry` / `NWP1` | `w00`–`w14`，跳过 `w05`。用 `is_valid_equipment_id` 校验。原生追加行从 `native_weapon_count(kind)` 到 255，256–65535 为全局 ID |
 | 独立类型与装备 | [weapon::registry](../src/weapon/registry.rs) | `WeaponId::FIRST_CUSTOM` 为 16，`EquipmentId::FIRST_CUSTOM` 为 256。构造和注册时都检查保留范围 |
 | 防具 | [armor](../src/armor.rs) · `mhgu::ArmorRegistry` / `ARM1` | 系列 1287–65535。支持等级、生产、强化、商店、语言文本及男女模型与物理链 |
 | 护石 | [amulet](../src/amulet.rs) · `mhgu::AmuletRegistry` / `AML1` | 等级 11–255。可追加技能池、孔数池与 GMD |
 
 防具配置顺序是头、胸、手、腰、脚，模型槽顺序是 `body/arm/wst/leg/helm`。用 `ArmorPart::model_slot` 和 `from_model_slot` 双向转换。内置模型范围及成长行的处理见[目录校验](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#清单字段与模型)。
+
+### 高编号原生武器
+
+`NativeWeaponBase.index` 大于 255 时，运行时以原生 `WeaponKind` 登记全局定义。与独立武器共享 `EquipmentId`，同一编号只能登记一次。原生表仍只接受 `is_valid_extended_index`，内置行、等级关联与原有派生槽保持原样。注册高编号原生派生前先登记同类母装备和目标，提供固定素材的 Lv.1 配方。
+
+`NWP1`、`WPN9`、`WTR3` 的 ABI 保持原样。`WeaponEquipment` 默认类型参数为 `WeaponId`，运行时以 `WeaponEquipment<EquippedWeapon>` 统一处理两类定义。`registry.equipment(id)` 只返回独立武器的元数据，原生类型没有独立 `WeaponId`。`level`、`grant`、`instance` 和 `equipped_instance` 均接受全局装备或其角色实例。`equipped()` 对原生高编号返回 `EquippedWeapon::Native`。词条和特效按 `EquipmentTarget::extended_weapon(id)` 绑定。项目分配见[编号约定](../../../docs/content-ids.md)。
 
 ### 独立武器与装备实例
 
@@ -33,7 +39,7 @@
 
 GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能可以由游戏的命中与装备逻辑消费。音效请求号、音色目前可通过装备定义查询。自定义招式的刀光、粒子和时间点由风格的动作事件提供。
 
-在游戏线程用 `registry.equipment(id)`、`registry.level(id, upgrade)`、`registry.model(id)` 查询注册值。用 `grant(equipment_id)` 发放实例，`upgrade(instance_id)` 提升强化等级，`equipped_instance()` 查询当前实例。存档仅保存装备 ID、实例号和强化等级。[磁斩锤注册示例](../../../plugins/magnet-spike/src/lib.rs)
+在游戏线程用 `registry.equipment(id)`、`registry.level(id, upgrade)`、`registry.model(id)` 查询注册值。用 `grant(equipment_id)` 发放实例，`upgrade(instance_id)` 提升强化等级，`equipped_instance()` 查询当前实例。角色 JSON 以实例号关联装备 ID、强化等级、装饰品、格位和组合。[磁斩锤注册示例](../../../plugins/magnet-spike/src/lib.rs)
 
 ### 商店、生产与派生
 

@@ -1,0 +1,12 @@
+[
+  {"id":4097, "weapon":16, "plugin":"magnet-spike", "route":"试作型磁斩锤－α"},
+  {"id":4098, "weapon":16, "plugin":"magnet-spike", "route":"幻影神威"},
+  {"id":4353, "weapon":17, "plugin":"tonfa", "route":"试作型穿龙棍"},
+  {"id":4354, "weapon":17, "plugin":"tonfa", "route":"死兆･加利"},
+  {"id":4609, "weapon":18, "plugin":"accel-axe", "route":"试作型爆速斧"},
+  {"id":4610, "weapon":18, "plugin":"accel-axe", "route":"豪火爆速斧"},
+  {"id":4611, "weapon":18, "plugin":"accel-axe", "route":"迅雷爆速斧"},
+  {"id":4865, "weapon":18, "plugin":"accel-axe", "route":"霸玉･冰牙爆速斧"},
+  {"id":4866, "weapon":18, "plugin":"accel-axe", "route":"霸玉･极炎爆速斧"},
+  {"id":4867, "weapon":18, "plugin":"accel-axe", "route":"霸玉･天翔爆速斧"}
+]

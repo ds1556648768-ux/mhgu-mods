@@ -4,6 +4,27 @@
 
 先确定需要增加哪种内容。已有武器类型追加一件装备时，直接使用该类型的装备表。新增武器类型还需要在插件注册类型、风格和控制器，衔接[武器移植](weapons.md)。
 
+## 原生类型和独立武器的装备 ID
+
+按[分配表](../../tools/weapon_ids.json)选定全局编号。顶层 `weapon` 决定类型，条目 `id` 决定装备。原生类型的高编号使用该类原生字段，独立武器使用自己的字段。两者都使用 SDK 实例、配方和角色 JSON。建议将原生高编号放在单独的文件中，以便旧运行时仍能加载旧行。模型号和装备号分别分配。
+
+下面的示例只用于本地回放，发布前按系列分配实际编号。
+
+```json
+{
+  "weapon": 0,
+  "equipments": [
+    {
+      "id": 10000, "model_id": 1, "name": "测试大剑", "details": "编号回放",
+      "price": 100, "shop": true, "forge_recipe": {"materials": [[9, 1]]},
+      "levels": [{"attack": 100, "sharpness_type": 12, "sharpness_level": 4}]
+    }
+  ]
+}
+```
+
+在武器商店的「购买武器」或工房的「武器生产」选中大剑，按 A 打开列表。示例中的「测试大剑」会排在原有大剑之后。商店按 `shop` 判断是否解锁，工房按 `forge_recipe` 登记生产。高编号的生产和强化使用固定素材。派生两端需同类且都使用 SDK 实例，写 `derivations` 或 `derived_from`，每条附目标 Lv.1 配方。旧行与高编号间的派生会在登记时被拒绝。详见[读写与联机](../design/weapon-equipment-ids.md)。
+
 ## 阶段与产物
 
 | 阶段 | 需要完成 | 通过条件 |
@@ -35,6 +56,8 @@
 ```sh
 python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_ids.py
+python3 -m unittest tools.tests.test_weapon_ids tools.tests.test_package_release
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py
 ```

@@ -59,6 +59,7 @@ unsafe fn details_with_stats(
     }
     unsafe {
         if let Some(entry) = entry {
+            let entry = entry.at_upgrade(level.saturating_sub(1) as u16);
             gu!(0x56e528, panel, 17, 1);
 
             gu!(0x56ea08, panel, 17, 3, entry.name.as_ptr() as u32);
@@ -235,7 +236,7 @@ unsafe fn stat_page(panel: u32, weapon: records::DisplayEquipment, stats: Detail
         if ranged {
             return;
         }
-        sharpness_bar(panel, level, stats.equipment, stats.compared_equipment);
+        sharpness_bar(panel, weapon, stats.equipment, stats.compared_equipment);
     }
 }
 
@@ -251,12 +252,13 @@ fn handicraft(equipment: u32) -> u32 {
     }
 }
 
-unsafe fn sharpness_bar(panel: u32, level: mhgu_sdk::weapon::EquipmentLevel, aggregate: u32, compared: u32) {
+unsafe fn sharpness_bar(panel: u32, shown: records::DisplayEquipment, aggregate: u32, compared: u32) {
     unsafe {
         let messages = read::<u32>(forge::mem::text_addr(), 0x1899220);
         if messages == 0 { return; }
         let layout = read::<u32>(panel, 36);
-        let Some(curve) = super::stats::sharpness_curve(level.sharpness_type) else {
+        let level = shown.level();
+        let Some(curve) = shown.sharpness() else {
             return;
         };
         if layout == 0 {
@@ -305,7 +307,7 @@ unsafe fn sharpness_detail(panel: u32, record: u32) -> u32 {
             let flags = read::<u32>(panel, 80);
             let aggregate = if flags & 0x8000 != 0 { read(panel, 184) } else { 0 };
             let compared = if flags & 0x4000 != 0 { read(panel, 188) } else { 0 };
-            sharpness_bar(panel, w.level(), aggregate, compared);
+            sharpness_bar(panel, w, aggregate, compared);
         }
         return 0;
     }

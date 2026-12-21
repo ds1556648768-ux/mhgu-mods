@@ -139,7 +139,7 @@ pub(crate) unsafe fn preview(slot: u32, equipment: u32) -> Option<&'static Entry
     let save = unsafe { read(forge::mem::text_addr(), 0x1856fe8) };
     let (id, style) = saved(slot, unsafe { record(save, slot) }?);
     inventory::owned_equipment(id)
-        .map(|(_, entry)| entry)
+        .and_then(|(_, def)| def.entry.or_else(|| saved_style(style, u32::from(def.equipment.weapon.get()))))
         .or_else(|| saved_style(style, unsafe { profile::equipment_weapon(equipment) }))
 }
 
@@ -332,10 +332,13 @@ unsafe fn apply_set(save: u32, slot: u32) -> u32 {
             let equipment = unsafe { *((actor + 5060) as *const u32) };
             if equipment != 0 && unsafe { equipped_index(equipment + 4, 0) } == u32::from(expected)
             {
-                let weapon = unsafe { profile::equipment_weapon(equipment) };
+                let (id, style) = saved(slot, record);
+                let instance = CHARACTER.with(|p| p.equipment_box.weapon(id).map(|_| id));
+                // The outgoing selection is still active until set_selection.
+                let weapon = instance.and_then(inventory::owned_equipment)
+                    .and_then(|(_, def)| def.native)
+                    .map_or_else(|| u32::from(unsafe { read::<u8>(equipment, 1236) }), |n| u32::from(n.kind));
                 if (weapon as usize) < WEAPONS {
-                    let (id, style) = saved(slot, record);
-                    let instance = CHARACTER.with(|p| p.equipment_box.weapon(id).map(|_| id));
                     choose_style(weapon, saved_style(style, weapon));
                     // 146560 has already installed this set's own slots and SP.
                     // Keep the outgoing preference without overriding the set.

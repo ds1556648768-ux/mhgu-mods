@@ -277,6 +277,8 @@ def verify(sdk_last, preview_only=False):
     assert g.cpu.mem_read(smith.owner + 4, 1) == bytes([1])
     assert len(smith.render_category()) == 4 and smith.highlights[2] == 4
     smith.open_upgrades()
+    # GU focuses the equipped second copy. Explicitly choose the first for this test.
+    smith.press(LEFT)
     g.put(pouch + 26, (1 << 16) | POTION)
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))

@@ -405,6 +405,9 @@ def verify_smithy(g, api):
     smith.press(B)
     smith.press(B)
     smith.open_upgrades()
+    # GU refreshes the equipped preview after each upgrade. No hunter is spawned yet.
+    g.put(0x1885B58, g.alloc(40032))
+    g.stub(0x3F8398, lambda *_: 0)
     # Upgrade the trial already present in the original save, using only potions.
     g.cpu.mem_write(records + 56 * 9 + 14, bytes([10]))
     g.put(pouch + 26, 9 | 7 << 16)
@@ -575,6 +578,8 @@ def replay():
         if order[0] == PLUGIN:
             verify_guide(g)
             verify_smithy(g, api)
+            g.cpu.hook_del(g.traps.pop(0x3F8398))
+            g.put(0x1885B58, 0)
             verify_guard_assets(g, archive)
     manager, actor = g.alloc(40032), g.alloc(14000)
     g.put(0x1885B58, manager)

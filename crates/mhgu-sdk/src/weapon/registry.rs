@@ -125,10 +125,12 @@ impl WeaponRegistry {
         }
     }
 
-    /// Read the registered base metadata or the stats of a particular upgrade.
+    /// Read an independent weapon's WPN9 metadata. Native classes have no
+    /// WeaponId and return None even when the ID has a registered level.
     pub fn equipment(&self, id: EquipmentId) -> Option<&'static WeaponEquipment> {
         unsafe { (self.0.base)(id.get()).as_ref() }
     }
+    /// Common stats for a global equipment ID, including native classes.
     pub fn level(&self, id: EquipmentId, upgrade: u16) -> Option<&'static EquipmentLevel> {
         unsafe { (self.0.level)(id.get(), upgrade).as_ref() }
     }

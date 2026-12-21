@@ -1,15 +1,17 @@
-//! Extension categories in the native Buy Weapon and Forge Weapon selectors.
+//! Shared weapon catalogues in the native Buy Weapon and Forge Weapon selectors.
 //! Panel 2 consumes GU's 8-row catalogue, and smithy panel 10 its recipe.
 use super::{Offer, global, has_offers, inventory, offers, read};
-use alloc::borrow::ToOwned;
-use alloc::{ffi::CString, vec::Vec};
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::{cell::Cell, ffi::CStr};
 use forge::log::prelude::info;
 use mhgu_sdk::sync::Shared;
 
 mod native;
+mod page;
 mod upgrade;
+
+pub(crate) use native::catalogue_preview;
 
 const ACCEPT: u32 = 0x2000;
 const BACK: u32 = 0x4000;
@@ -18,6 +20,7 @@ const DOWN: u32 = 0x40;
 const PREV: u32 = 0x80;
 const NEXT: u32 = 0x20;
 const CATEGORY_ROWS: usize = 7;
+const PAGE_SIZE: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -47,15 +50,27 @@ impl Place {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Transaction {
+    Native,
+    Quoted(usize, Offer),
+    PendingEquip(u32),
+    Finished,
+    Failed,
+}
+
 struct Catalogue {
     owner: u32,
     place: Place,
     weapon: u16,
     stock_cursor: [u32; 9],
     entries: Vec<Offer>,
-    labels: Vec<CString>,
+    // The GU tables own the ordered, unlocked prefix. Never copy SDK IDs into them.
+    stock: Cell<usize>,
+    loading_page: Cell<bool>,
+    resume: Cell<Option<u16>>,
+    transaction: Cell<Transaction>,
     list: bool,
-    pending_equip: Cell<Option<u32>>,
 }
 static MENU: Shared<Option<Catalogue>> = Shared::new(None);
 static PAGE_PANEL: Shared<Option<(u32, u32, Place)>> = Shared::new(None);
@@ -123,61 +138,46 @@ impl Catalogue {
     fn selected(&self) -> usize {
         unsafe { gu!(0x557d78, self.cursor()) as usize }
     }
-    fn refresh(&mut self) {
-        self.entries = offers(self.place == Place::Smith);
-        self.entries.retain(|offer| {
-            inventory::definition(offer.equipment)
-                .is_some_and(|(_, entry)| entry.equipment.weapon.get() == self.weapon)
-        });
-        self.entries.truncate(u16::MAX as usize);
-        self.labels = self
-            .entries
-            .iter()
-            .map(|o| {
-                let name = inventory::definition(o.equipment).unwrap().1.name;
-                name.to_owned()
-            })
-            .collect();
-    }
-    unsafe fn rows(&self) {
-        let selected = self.selected();
-        let first = selected / 8 * 8;
-        let header = self.owner + self.place.rows();
-        unsafe {
-            core::ptr::write_bytes(header as *mut u8, 0, 16 + 24 * 8);
-            put(header + 2, 1u8);
-            for (i, offer) in self.entries.iter().skip(first).take(8).enumerate() {
-                let (_, weapon) = inventory::definition(offer.equipment).unwrap();
-                let row = header + 16 + 24 * i as u32;
-                put(row, super::super::icon::equipment_color(weapon));
-                put(row + 4, u16::from(weapon.kind.icon));
-                put(
-                    row + 6,
-                    if super::CHARACTER.with(|d| offer.check(&d.equipment_box)).is_ok() {
-                        1u8
-                    } else {
-                        2u8
-                    },
-                );
-                put(row + 8, offer.zenny);
-                let label = self.labels[first + i].as_ptr() as u32;
-                put(row + 16, label);
-                put(row + 20, label);
-            }
-            if let Some(offer) = self.entries.get(selected) {
-                let (_, entry) = inventory::definition(offer.equipment).unwrap();
-                let level = match offer.kind {
-                    super::Kind::Upgrade(level) => u32::from(level) + 2,
-                    _ => 1,
-                };
-                super::super::menu::details(gu!(0x65cb3c, self.owner, 5), Some(entry), level, [0; 3]);
-                put(header, entry.equipment.rarity - 1);
-                let (count, room) = super::super::menu::owned_count(offer.equipment);
-                put(header + 1, if room { 0u8 } else { 4 });
-                put(header + 6, count as u16);
-            }
+
+    fn new(owner: u32, place: Place, weapon: u16) -> Self {
+        Self {
+            owner,
+            place,
+            weapon,
+            stock_cursor: [0; 9],
+            entries: offers(place == Place::Smith, weapon),
+            stock: Cell::new(0),
+            loading_page: Cell::new(false),
+            resume: Cell::new(None),
+            transaction: Cell::new(Transaction::Native),
+            list: false,
         }
     }
+
+    fn total(&self) -> usize {
+        (self.stock.get() + self.entries.len()).min(u16::MAX as usize)
+    }
+
+    fn offer(&self, index: usize) -> Option<Offer> {
+        if index >= self.total() {
+            return None;
+        }
+        self.entries
+            .get(index.checked_sub(self.stock.get())?)
+            .copied()
+    }
+
+    fn page_start(&self) -> usize {
+        self.selected() / PAGE_SIZE * PAGE_SIZE
+    }
+
+    fn stock_rows(&self) -> usize {
+        self.stock
+            .get()
+            .saturating_sub(self.page_start())
+            .min(PAGE_SIZE)
+    }
+
     fn viewer(&self) -> u32 {
         unsafe {
             read(
@@ -194,7 +194,11 @@ impl Catalogue {
 
 fn play_cursor_sound(direction: u32) {
     // Matches GU cursor table dword_162D0C0: UP/DOWN (row) -> (0, 4), PREV/NEXT (page) -> (0, 7).
-    let sound = if matches!(direction, PREV | NEXT) { 7 } else { 4 };
+    let sound = if matches!(direction, PREV | NEXT) {
+        7
+    } else {
+        4
+    };
     unsafe { gu!(0x54f260, 0, sound) };
 }
 
@@ -248,13 +252,26 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
             return handled.then_some(0);
         }
         if pressed & (ACCEPT | BACK) != 0 {
-            if pressed & (ACCEPT | BACK) == ACCEPT
-                && let Some(mut current) = menu
-            {
-                let result = native::tick(&mut current, original);
-                return Some(keep_category(current, result));
+            if pressed & (ACCEPT | BACK) != ACCEPT {
+                return None;
             }
-            return None;
+            // Let GU open the selected class as usual. Only attach a catalogue
+            // when this exact class has additional, unlocked offers.
+            let mut current = if let Some(current) = menu {
+                current
+            } else {
+                if total != crate::weapon::NATIVE_MENU_ORDER.len() {
+                    return None;
+                }
+                let kind = *crate::weapon::NATIVE_MENU_ORDER.get(first + selected)? as u16;
+                let current = Catalogue::new(owner, place, kind);
+                if current.entries.is_empty() {
+                    return None;
+                }
+                current
+            };
+            let result = native::tick(&mut current, original);
+            return Some(keep_category(current, result));
         }
         if total == 0 || weapons.is_empty() {
             return None;
@@ -305,20 +322,9 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
             return Some(result);
         }
         let weapon = weapons.get(next - total)?;
-        let mut current = menu.unwrap_or_else(|| Catalogue {
-            owner,
-            place,
-            weapon: weapon.id,
-            stock_cursor: read(cursor),
-            entries: Vec::new(),
-            labels: Vec::new(),
-            list: false,
-            pending_equip: Cell::new(None),
-        });
-        if current.weapon != weapon.id || current.entries.is_empty() {
-            current.weapon = weapon.id;
-            current.refresh();
-        }
+        let current = menu
+            .filter(|current| current.weapon == weapon.id)
+            .unwrap_or_else(|| Catalogue::new(owner, place, weapon.id));
         if current.entries.is_empty() {
             return None;
         }
@@ -330,7 +336,9 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
 }
 
 fn keep_category(current: Catalogue, result: u32) -> u32 {
-    MENU.with(|s| *s = Some(current));
+    if current.list || current.weapon >= 16 {
+        MENU.with(|s| *s = Some(current));
+    }
     result
 }
 
@@ -358,7 +366,9 @@ unsafe fn category(panel: u32) -> u32 {
         else {
             return original!(panel);
         };
-        let Some(owner) = cursor.checked_sub(place.cursor()) else { return original!(panel) };
+        let Some(owner) = cursor.checked_sub(place.cursor()) else {
+            return original!(panel);
+        };
         if !place.category(owner) {
             return original!(panel);
         }

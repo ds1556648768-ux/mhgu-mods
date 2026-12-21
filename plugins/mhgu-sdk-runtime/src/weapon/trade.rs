@@ -25,6 +25,7 @@ macro_rules! gu {
 }
 
 mod menu;
+pub(crate) use menu::catalogue_preview;
 
 fn global(offset: u32) -> u32 {
     unsafe { read(forge::mem::text_addr() + offset) }
@@ -88,7 +89,7 @@ fn shop_entry_open(open_flag: i32, open_flag2: i32) -> bool {
 }
 
 fn register(equipment: u16, kind: Kind, recipe: Recipe) -> u32 {
-    let Some((_, definition)) = inventory::definition(equipment) else {
+    let Some(definition) = inventory::definition(equipment) else {
         return 1;
     };
     if !valid_recipe(&recipe)
@@ -106,7 +107,7 @@ fn register(equipment: u16, kind: Kind, recipe: Recipe) -> u32 {
 }
 
 extern "C" fn derive(equipment: u16, min_upgrade: u16, target: u16, recipe: Recipe) -> u32 {
-    let (Some((_, from_def)), Some((_, to_def))) =
+    let (Some(from_def), Some(to_def)) =
         (inventory::definition(equipment), inventory::definition(target))
     else {
         return 1;
@@ -119,6 +120,15 @@ extern "C" fn derive(equipment: u16, min_upgrade: u16, target: u16, recipe: Reci
         return 1;
     }
     DERIVATIONS.with(|rows| {
+        // A late manifest or native plugin must not close a cycle.
+        let mut pending = alloc::vec![target];
+        let mut seen = alloc::collections::BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            if next == equipment { return 1; }
+            if seen.insert(next) && let Some(children) = rows.get(&next) {
+                pending.extend(children.iter().map(|d| d.target));
+            }
+        }
         let list = rows.entry(equipment).or_default();
         if let Some(existing) = list.iter().find(|d| d.target == target) {
             return if existing.min_upgrade == min_upgrade && existing.recipe == recipe {
@@ -160,7 +170,7 @@ extern "C" fn upgrade(equipment: u16, level: u16, recipe: Recipe) -> u32 {
     register(equipment, Kind::Upgrade(level), recipe)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Offer {
     equipment: u16,
     kind: Kind,
@@ -172,7 +182,7 @@ pub(super) struct Offer {
 fn has_offers(smith: bool, weapon: u16) -> bool {
     let matches_weapon = |equipment| {
         inventory::definition(equipment)
-            .is_some_and(|(_, entry)| entry.equipment.weapon.get() == weapon)
+            .is_some_and(|entry| entry.equipment.weapon.get() == weapon)
     };
     if smith {
         RECIPES.with(|recipes| {
@@ -189,7 +199,7 @@ fn has_offers(smith: bool, weapon: u16) -> bool {
     }
 }
 
-fn offers(smith: bool) -> Vec<Offer> {
+fn offers(smith: bool, weapon: u16) -> Vec<Offer> {
     if smith {
         RECIPES.with(|recipes| {
             recipes
@@ -198,7 +208,10 @@ fn offers(smith: bool) -> Vec<Offer> {
                     if action != Kind::Forge {
                         return None;
                     }
-                    let (_, def) = inventory::definition(equipment)?;
+                    let def = inventory::definition(equipment)?;
+                    if def.equipment.weapon.get() != weapon {
+                        return None;
+                    }
                     Some(Offer {
                         equipment,
                         kind: Kind::Forge,
@@ -217,7 +230,10 @@ fn offers(smith: bool) -> Vec<Offer> {
                     if !shop_entry_open(f1, f2) {
                         return None;
                     }
-                    let (_, def) = inventory::definition(equipment)?;
+                    let def = inventory::definition(equipment)?;
+                    if def.equipment.weapon.get() != weapon {
+                        return None;
+                    }
                     Some(Offer {
                         equipment,
                         kind: Kind::Purchase,
@@ -233,7 +249,7 @@ fn offers(smith: bool) -> Vec<Offer> {
 
 fn upgrade_offer(item: WeaponInstance) -> Option<Offer> {
     let equipment = item.equipment.get();
-    let (_, def) = inventory::definition(equipment)?;
+    let def = inventory::definition(equipment)?;
     let kind = Kind::Upgrade(item.upgrade);
     let recipe = RECIPES.with(|recipes| recipes.get(&(equipment, kind)).copied())?;
     Some(Offer {
@@ -250,15 +266,15 @@ pub(super) fn derivations(equipment: u16) -> Vec<Derivation> {
 }
 
 pub(super) fn derivation_zenny(target: u16) -> u32 {
-    inventory::definition(target).map_or(0, |(_, def)| trade::derivation_price(def.equipment))
+    inventory::definition(target).map_or(0, |def| trade::derivation_price(def.equipment))
 }
 
 pub(super) fn derivation_offer(item: WeaponInstance, d: Derivation) -> Option<Offer> {
-    let (_, target_def) = inventory::definition(d.target)?;
+    let target_def = inventory::definition(d.target)?;
     Some(Offer {
         equipment: item.equipment.get(),
         kind: Kind::Derive {
-            min_upgrade: d.min_upgrade,
+            min_upgrade: item.upgrade.max(d.min_upgrade),
             target: d.target,
         },
         instance: Some(item.id),
@@ -275,7 +291,7 @@ pub(super) fn decoration_overflow_for(
         return None;
     }
     let target_slots = inventory::definition(target)
-        .and_then(|(_, d)| d.levels.first())
+        .and_then(|d| d.levels.first())
         .map_or(0, |lvl| lvl.slots);
     let used: u16 = jewels
         .iter()
@@ -338,7 +354,7 @@ pub(crate) fn register_derivation_parsed(
 }
 
 pub(crate) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
-    let (_, def) = inventory::definition(item.equipment.get())?;
+    let def = inventory::definition(item.equipment.get())?;
     let price = trade::base_sale_price(def.equipment, def.levels.len(), item.upgrade);
     with_jewels(price, super::decorations::installed(item.id))
 }
@@ -426,7 +442,7 @@ impl Offer {
                 Kind::Derive {
                     min_upgrade,
                     target,
-                } if item.upgrade >= min_upgrade && inventory::definition(target).is_some() => {
+                } if item.upgrade == min_upgrade && inventory::definition(target).is_some() => {
                     let jewels = item.decorations;
                     if let Some(overflow) = decoration_overflow_for(jewels, target)
                         && !item_box_can_receive(overflow)

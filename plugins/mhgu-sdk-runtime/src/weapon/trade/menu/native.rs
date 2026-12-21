@@ -1,22 +1,24 @@
 //! Supply expansion rows to GU's weapon shop and smithy controllers.
 use super::upgrade;
-use super::{ACCEPT, Catalogue, Place, global, inventory, put, read};
-use crate::{save::CHARACTER, weapon::model};
-use core::sync::atomic::{AtomicU32, Ordering};
+use super::{
+    ACCEPT, Catalogue, PAGE_SIZE, Place, Transaction, global, inventory, offers, put, read,
+};
+use crate::weapon::{menu, model, records};
 use mhgu_sdk::sync::Shared;
 
 static ACTIVE: Shared<Option<u32>> = Shared::new(None);
-static TRADE_RESULT: AtomicU32 = AtomicU32::new(0);
-const EQUIP_ANSWERED: u32 = 1;
-const TRADE_FAILED: u32 = 2;
 
-fn active(owner: u32, place: Place) -> Option<&'static Catalogue> {
+fn current() -> Option<&'static Catalogue> {
     let address = ACTIVE.with(|active| *active)?;
     if !mhgu_sdk::service::on_game_thread() {
         return None;
     }
     // Only valid for the synchronous native controller invocation.
-    let catalogue = unsafe { &*(address as *const Catalogue) };
+    Some(unsafe { &*(address as *const Catalogue) })
+}
+
+fn active(owner: u32, place: Place) -> Option<&'static Catalogue> {
+    let catalogue = current()?;
     (catalogue.owner == owner && catalogue.place == place).then_some(catalogue)
 }
 
@@ -28,7 +30,12 @@ fn with_catalogue<T>(catalogue: &Catalogue, invoke: impl FnOnce() -> T) -> T {
 }
 
 pub(super) fn preview_pose(id: u16) -> (u16, u16) {
-    if inventory::definition(id).is_some_and(|(_, item)| item.offhand.is_some()) {
+    if let Some(w) = inventory::definition(id)
+        && let Some(n) = w.native
+    {
+        return (u16::from(n.kind) + 7, 1);
+    }
+    if inventory::definition(id).is_some_and(|item| item.offhand.is_some()) {
         // 4AD8CC sets both display transforms and render flags for GU Dual Blades.
         return (18, 1);
     }
@@ -44,64 +51,34 @@ pub(super) fn preview_pose(id: u16) -> (u16, u16) {
     }
 }
 
-unsafe fn rows(catalogue: &Catalogue) {
-    let owner = catalogue.owner;
-    let first = catalogue.selected() / 8 * 8;
-    unsafe {
-        let (native_rows, stride) = match catalogue.place {
-            Place::Shop => {
-                put(owner + 66, 0u16);
-                (owner + 1652, 12)
-            }
-            Place::Smith => {
-                put(owner + 92, 0u16);
-                (owner + 10452, 48)
-            }
-        };
-        core::ptr::write_bytes(native_rows as *mut u8, 0, stride as usize * 8);
-        for row in 0..8 {
-            put(native_rows + stride * row, 16u16);
-        }
-        for (row, offer) in catalogue.entries.iter().skip(first).take(8).enumerate() {
-            let record = native_rows + stride * row as u32;
-            let status = CHARACTER.with(|data| match offer.check(&data.equipment_box) {
-                Ok(()) => 0u16,
-                Err(super::super::Blocked::Money) => 2,
-                Err(super::super::Blocked::Material) => 4,
-                Err(_) => 16,
-            });
-            put(record, status);
-            if catalogue.place == Place::Shop {
-                put(record + 8, offer.zenny);
-            } else {
-                put(record + 16, offer.zenny);
-                for (index, material) in offer.materials.iter().enumerate() {
-                    put(record + 20 + 4 * index as u32, material.item);
-                    put(record + 22 + 4 * index as u32, material.quantity as u8);
-                }
-            }
-        }
-        catalogue.rows();
+pub(crate) fn catalogue_preview(dest: u32, carrier: u32) -> Option<records::DisplayEquipment> {
+    let catalogue = current()?;
+    if dest != catalogue.scratch() || catalogue.weapon >= 16 {
+        return None;
     }
+    let offer = catalogue.offer(catalogue.selected())?;
+    let weapon = records::DisplayEquipment::registered(offer.equipment, 0)?;
+    (carrier & 0xffff001f == weapon.carrier()).then_some(weapon)
 }
 
 unsafe fn preview(catalogue: &Catalogue) {
-    let Some(offer) = catalogue.entries.get(catalogue.selected()) else {
-        return;
-    };
     let viewer = catalogue.viewer();
     if viewer == 0 {
         return;
     }
+    let id = catalogue
+        .offer(catalogue.selected())
+        .map_or(0, |offer| offer.equipment);
     unsafe {
-        model::select_trade_preview(viewer, offer.equipment);
+        if !model::select_trade_preview(viewer, id) && id == 0 {
+            return;
+        }
         match catalogue.place {
             Place::Shop => {
                 let pad = global(0x188c670);
                 with_catalogue(catalogue, || {
                     gu!(0x6ed600, catalogue.owner, read::<u32>(pad + 27636))
                 });
-                // Start GU's own preview state machine with the live pose parameters.
                 put(viewer + 53, 0u8);
                 put(viewer + 60, 1u32);
             }
@@ -113,24 +90,17 @@ unsafe fn preview(catalogue: &Catalogue) {
     }
 }
 
-unsafe fn init_cursor(catalogue: &Catalogue) {
+unsafe fn init_shop_cursor(catalogue: &Catalogue) {
     let owner = catalogue.owner;
     unsafe {
-        gu!(0x54edec, catalogue.cursor(), 8, 1, 0);
-        gu!(
-            0x54ee34,
-            catalogue.cursor(),
-            catalogue.entries.len().max(1) as u32,
-            3
-        );
+        put(catalogue.cursor() + 8, 0u32);
+        gu!(0x54edec, catalogue.cursor(), PAGE_SIZE as u32, 1, 0);
+        gu!(0x54ee34, catalogue.cursor(), catalogue.total() as u32, 3);
         gu!(0x54ecc0, catalogue.cursor(), 0);
-        let cursor = if catalogue.place == Place::Shop {
-            owner + 128
-        } else {
-            owner + 8072
-        };
-        gu!(0x54edec, cursor, 1, 5, 0);
-        gu!(0x54ecc0, cursor, 0);
+        gu!(0x54edec, owner + 128, 1, 5, 0);
+        gu!(0x54ecc0, owner + 128, 0);
+        gu!(0x54edec, owner + 164, 10, 1, 0);
+        gu!(0x54edec, owner + 200, 1, 3, 0);
     }
 }
 
@@ -139,32 +109,52 @@ pub(super) unsafe fn tick(catalogue: &mut Catalogue, original: impl FnOnce() -> 
     let selected = catalogue.selected();
     unsafe {
         let was_open = catalogue.list;
+        let state = read::<u8>(owner + 5);
         if !was_open {
             catalogue.stock_cursor = read(catalogue.cursor());
-        } else if read::<u32>(global(0x188c670) + 27644) & ACCEPT != 0 && read::<u8>(owner + 5) == 0
-        {
-            rows(catalogue);
+        } else {
+            if catalogue.place == Place::Smith
+                && read::<u8>(owner + 60) != 0
+                && usize::from(read::<u16>(owner + 104)) >= catalogue.stock.get()
+            {
+                // 6F9A04 only wraps its asynchronous scan index once. An
+                // SDK-only page can start far beyond the physical recipe list.
+                put(owner + 104, 0u16);
+            }
+            if state == 0 && read::<u32>(global(0x188c670) + 27644) & ACCEPT != 0 {
+                catalogue.transaction.set(Transaction::Native);
+                catalogue.write_offers();
+            }
         }
-        TRADE_RESULT.store(0, Ordering::Relaxed);
         let result = with_catalogue(catalogue, original);
         catalogue.list = read::<u8>(owner + 4) == catalogue.place.trade_phase();
         if !catalogue.list {
             model::preview(0);
+            records::remember(catalogue.scratch(), None);
             if was_open {
                 put(catalogue.cursor(), catalogue.stock_cursor);
-                if catalogue.place == Place::Smith {
-                    // 6F53E4 also runs when leaving Equipment Upgrade. Its
-                    // retail catalogue cannot read the projected forge rows.
-                    put(owner + 98, 0u16);
-                }
             }
             return result;
         }
 
-        let trade = TRADE_RESULT.swap(0, Ordering::Relaxed);
-        if trade != 0 {
-            catalogue.refresh();
-            // Rearm GU's weapon-page initializer after the reward prompt.
+        let transaction = catalogue.transaction.get();
+        let refresh = matches!(transaction, Transaction::Finished | Transaction::Failed);
+        if catalogue.place == Place::Smith
+            && matches!(
+                transaction,
+                Transaction::PendingEquip(_) | Transaction::Failed
+            )
+        {
+            // A projected reward suppresses GU's post-commit unlock lookup
+            // until the native controller has finished processing this frame.
+            put(catalogue.category_field(), catalogue.category());
+        }
+        if refresh {
+            catalogue.transaction.set(Transaction::Native);
+            catalogue
+                .resume
+                .set(catalogue.offer(selected).map(|offer| offer.equipment));
+            catalogue.entries = offers(catalogue.place == Place::Smith, catalogue.weapon);
             // The native storage widget cannot display an SDK-only slot.
             with_catalogue(catalogue, || match catalogue.place {
                 Place::Shop => {
@@ -173,29 +163,44 @@ pub(super) unsafe fn tick(catalogue: &mut Catalogue, original: impl FnOnce() -> 
                 }
                 Place::Smith => gu!(0x6f2c90, owner),
             });
-            if !catalogue.entries.is_empty() && catalogue.place == Place::Shop {
-                gu!(
-                    0x557d90,
-                    catalogue.cursor(),
-                    selected.min(catalogue.entries.len() - 1) as u32
-                );
-                rows(catalogue);
-                shop_prompt(catalogue);
-            }
-            if trade == TRADE_FAILED {
+            if matches!(transaction, Transaction::Failed) {
                 gu!(0x54f260, 0, 3);
             }
         }
-        if !was_open || selected != catalogue.selected() || trade != 0 {
+        let loading = catalogue.place == Place::Smith && read::<u8>(owner + 5) == 9;
+        if !loading && (!was_open || selected != catalogue.selected() || refresh || state == 9) {
             preview(catalogue);
         }
         result
     }
 }
 
+// Rebuild the correct raw page after GU resets its cursor at the end of a
+// transaction. New stock or changed unlocks can move the offer to another row.
+unsafe fn resume(catalogue: &Catalogue) {
+    let Some(id) = catalogue.resume.take() else {
+        return;
+    };
+    let Some(position) = catalogue.entries.iter().position(|o| o.equipment == id) else {
+        return;
+    };
+    let index = catalogue.stock.get() + position;
+    if index == 0 || index >= catalogue.total() {
+        return;
+    }
+    unsafe {
+        gu!(0x557d90, catalogue.cursor(), index as u32);
+        let page = (index / PAGE_SIZE) as u32;
+        match catalogue.place {
+            Place::Shop => gu!(0x6eb9fc, catalogue.owner, page, 0),
+            Place::Smith => gu!(0x6f53e4, catalogue.owner, page, 0),
+        };
+    }
+}
+
 unsafe fn shop_prompt(catalogue: &Catalogue) {
     unsafe {
-        let status = read::<u16>(catalogue.owner + 1652 + (catalogue.selected() % 8) as u32 * 12);
+        let status = read::<u16>(catalogue.record(catalogue.selected() % PAGE_SIZE));
         let message = if status & 2 != 0 {
             11
         } else if status & 4 != 0 {
@@ -213,12 +218,21 @@ unsafe fn shop_page(owner: u32, page: u32, init: u32) -> u32 {
         return original!(owner, page, init);
     };
     unsafe {
-        if init != 0 {
-            init_cursor(catalogue);
-        }
-        rows(catalogue);
-        if init != 0 {
+        if catalogue.has_stock_table() && (init != 0 || catalogue.stock_rows() != 0) {
+            catalogue.loading_page.set(true);
+            original!(owner, page, init);
+        } else {
+            put(catalogue.category_field(), catalogue.category());
+            if init != 0 {
+                catalogue.stock.set(0);
+                init_shop_cursor(catalogue);
+            }
+            catalogue.finish_page();
+            gu!(0x6ec2cc, owner, init);
             shop_prompt(catalogue);
+        }
+        if init != 0 {
+            resume(catalogue);
         }
     }
     0
@@ -229,7 +243,21 @@ unsafe fn shop_rows(owner: u32) -> u32 {
     let Some(catalogue) = active(owner, Place::Shop) else {
         return original!(owner);
     };
-    unsafe { rows(catalogue) };
+    unsafe { catalogue.render(|| original!(owner)) }
+}
+
+unsafe fn details(catalogue: &Catalogue, original: impl FnOnce() -> u32) -> u32 {
+    let Some(offer) = catalogue.offer(catalogue.selected()) else {
+        records::remember(catalogue.scratch(), None);
+        return original();
+    };
+    unsafe {
+        let panel = gu!(0x65cb3c, catalogue.owner, 5);
+        if catalogue.weapon < 16 && panel != 0 {
+            return with_preview_pose(catalogue, original);
+        }
+        menu::details(panel, inventory::definition(offer.equipment), 1, [0; 3]);
+    }
     0
 }
 
@@ -238,13 +266,72 @@ unsafe fn shop_details(owner: u32, init: u32) -> u32 {
     let Some(catalogue) = active(owner, Place::Shop) else {
         return original!(owner, init);
     };
-    unsafe { catalogue.rows() };
+    unsafe {
+        if catalogue.loading_page.replace(false) {
+            if init != 0 {
+                catalogue
+                    .stock
+                    .set(usize::from(read::<u16>(catalogue.cursor() + 20)));
+            }
+            catalogue.finish_page();
+        }
+        details(catalogue, || original!(owner, init))
+    }
+}
+
+fn quote(catalogue: &Catalogue) -> bool {
+    let index = catalogue.selected();
+    let Some(offer) = catalogue.offer(index) else {
+        return false;
+    };
+    catalogue.transaction.set(Transaction::Quoted(index, offer));
+    true
+}
+
+unsafe fn commit(catalogue: &Catalogue, original: impl FnOnce() -> u32) -> u32 {
+    let owner = catalogue.owner;
+    let (row, slot) = match catalogue.place {
+        Place::Shop => (58, 72),
+        Place::Smith => (68, 102),
+    };
+    unsafe {
+        let index = catalogue.page_start() + usize::from(read::<u8>(owner + row));
+        let transaction = catalogue.transaction.get();
+        if matches!(transaction, Transaction::Native)
+            && index < catalogue.stock.get()
+            && index == catalogue.selected()
+        {
+            return original();
+        }
+        // GU's forge grant reads the row as a byte. Only its debit is valid
+        // for SDK offers. Category zero also skips the insect and unlock paths.
+        put(catalogue.category_field(), 0u16);
+        let reward = match transaction {
+            Transaction::Quoted(quoted, offer)
+                if quoted == index && catalogue.matches_quote(index, offer) =>
+            {
+                offer
+                    .complete(|| {
+                        original();
+                    })
+                    .ok()
+            }
+            _ => None,
+        };
+        catalogue
+            .transaction
+            .set(reward.map_or(Transaction::Failed, Transaction::PendingEquip));
+        put(owner + slot, u16::MAX);
+        if catalogue.place == Place::Shop {
+            put(catalogue.category_field(), catalogue.category());
+        }
+    }
     0
 }
 
 #[forge::hook(offset = 0x6ece8c)]
 unsafe fn shop_delivery(owner: u32, kind: u32, item: u32) -> u32 {
-    if active(owner, Place::Shop).is_some() {
+    if active(owner, Place::Shop).is_some_and(quote) {
         1
     } else {
         unsafe { inventory::with_effective_weapon_kind(|| original!(owner, kind, item)) }
@@ -256,40 +343,17 @@ unsafe fn shop_commit(owner: u32) -> u32 {
     let Some(catalogue) = active(owner, Place::Shop) else {
         return original!(owner);
     };
-    let index = unsafe { read::<u16>(owner + 108) } as usize * 8
-        + unsafe { read::<u8>(owner + 58) } as usize;
-    if let Some(offer) = catalogue.entries.get(index) {
-        // The projected category and item are zero. GU's allocation
-        // routine returns 0xffff before touching the retail equipment box.
-        let result = offer.complete(|| {
-            original!(owner);
-        });
-        remember_reward(catalogue, result.ok());
-    } else {
-        remember_reward(catalogue, None);
-    }
-    unsafe { put(owner + 72, u16::MAX) };
-    0
+    unsafe { commit(catalogue, || original!(owner)) }
 }
 
 #[forge::hook(offset = 0x6ed200)]
 unsafe fn shop_equipment_box(owner: u32) -> u32 {
-    if let Some(catalogue) = active(owner, Place::Shop) {
-        answer_equip(catalogue, false);
-        0
-    } else {
-        original!(owner)
-    }
+    answer_equip(owner, Place::Shop, false, || original!(owner))
 }
 
 #[forge::hook(offset = 0x6ed344)]
 unsafe fn shop_equip(owner: u32) -> u32 {
-    if let Some(catalogue) = active(owner, Place::Shop) {
-        answer_equip(catalogue, true);
-        0
-    } else {
-        original!(owner)
-    }
+    answer_equip(owner, Place::Shop, true, || original!(owner))
 }
 
 // The native smithy enters phase 9 while its list provider gathers rows.
@@ -299,8 +363,15 @@ unsafe fn smith_catalogue(owner: u32) -> u32 {
         return original!(owner);
     };
     unsafe {
-        put(owner + 98, catalogue.entries.len() as u16);
-        put(owner + 60, 0u8);
+        put(catalogue.category_field(), catalogue.category());
+        if catalogue.has_stock_table() {
+            original!(owner);
+        } else {
+            put(owner + 98, 0u16);
+            put(owner + 60, 0u8);
+        }
+        // 6F9A04 scans six-byte records at +204 using this physical count.
+        catalogue.stock.set(usize::from(read::<u16>(owner + 98)));
     }
     0
 }
@@ -311,10 +382,13 @@ unsafe fn smith_page(owner: u32, page: u32, init: u32) -> u32 {
         return original!(owner, page, init);
     };
     unsafe {
+        // 6F53E4 checks +98 before reading a recipe, even on a page
+        // entirely beyond GU's prefix. Keep its panel and cursor setup.
+        catalogue.loading_page.set(true);
+        original!(owner, page, init);
         if init != 0 {
-            init_cursor(catalogue);
+            resume(catalogue);
         }
-        rows(catalogue);
     }
     0
 }
@@ -324,8 +398,7 @@ unsafe fn smith_rows(owner: u32) -> u32 {
     let Some(catalogue) = active(owner, Place::Smith) else {
         return original!(owner);
     };
-    unsafe { rows(catalogue) };
-    0
+    unsafe { catalogue.render(|| original!(owner)) }
 }
 
 #[forge::hook(offset = 0x6f9b18)]
@@ -337,15 +410,16 @@ unsafe fn smith_details(owner: u32, mode: u32) -> u32 {
         return original!(owner, mode);
     };
     unsafe {
-        catalogue.rows();
-        gu!(0x6fa3d8, owner);
+        if catalogue.loading_page.replace(false) {
+            catalogue.finish_page();
+        }
+        details(catalogue, || original!(owner, mode))
     }
-    0
 }
 
 #[forge::hook(offset = 0x6fcabc)]
 unsafe fn smith_delivery(owner: u32, kind: u32, item: u32) -> u32 {
-    if upgrade::selection(owner).is_some() || active(owner, Place::Smith).is_some() {
+    if upgrade::selection(owner).is_some() || active(owner, Place::Smith).is_some_and(quote) {
         // 70B6EC returns bit 0 for a compatible weapon.
         1
     } else {
@@ -363,74 +437,47 @@ unsafe fn smith_commit(owner: u32) -> u32 {
     let Some(catalogue) = active(owner, Place::Smith) else {
         return original!(owner);
     };
-    let index = unsafe { read::<u16>(owner + 8052) } as usize * 8
-        + unsafe { read::<u8>(owner + 68) } as usize;
-    if let Some(offer) = catalogue.entries.get(index) {
-        // The projected category and item are zero. GU skips retail
-        // allocation and runs its original recipe debit.
-        let result = offer.complete(|| {
-            original!(owner);
-        });
-        remember_reward(catalogue, result.ok());
-    } else {
-        remember_reward(catalogue, None);
-    }
-    unsafe { put(owner + 102, u16::MAX) };
-    0
+    unsafe { commit(catalogue, || original!(owner)) }
 }
 
 #[forge::hook(offset = 0x6fb364)]
 unsafe fn smith_equipment_box(owner: u32) -> u32 {
-    if let Some(catalogue) = active(owner, Place::Smith) {
-        answer_equip(catalogue, false);
-        0
-    } else {
-        original!(owner)
-    }
+    answer_equip(owner, Place::Smith, false, || original!(owner))
 }
 
 #[forge::hook(offset = 0x6fbf4c)]
 unsafe fn smith_equip(owner: u32) -> u32 {
-    if let Some(catalogue) = active(owner, Place::Smith) {
-        answer_equip(catalogue, true);
-        0
-    } else {
-        original!(owner)
+    answer_equip(owner, Place::Smith, true, || original!(owner))
+}
+
+fn answer_equip(owner: u32, place: Place, equip: bool, original: impl FnOnce() -> u32) -> u32 {
+    let Some(catalogue) = active(owner, place) else {
+        return original();
+    };
+    match catalogue.transaction.get() {
+        Transaction::PendingEquip(id) => {
+            if equip {
+                inventory::select(Some(id));
+            }
+            catalogue.transaction.set(Transaction::Finished);
+            0
+        }
+        Transaction::Failed => 0,
+        _ => original(),
     }
 }
 
-fn remember_reward(catalogue: &Catalogue, reward: Option<u32>) {
-    catalogue.pending_equip.set(reward);
-    if reward.is_none() {
-        TRADE_RESULT.store(TRADE_FAILED, Ordering::Relaxed);
-    }
-}
-
-fn answer_equip(catalogue: &Catalogue, equip: bool) {
-    if let Some(id) = catalogue.pending_equip.take()
-        && equip
-    {
-        inventory::select(Some(id));
-    }
-    if TRADE_RESULT.load(Ordering::Relaxed) != TRADE_FAILED {
-        TRADE_RESULT.store(EQUIP_ANSWERED, Ordering::Relaxed);
-    }
-}
-
-// GU's viewer still needs a pose from the current native loadout. Give
-// only the preview callback those inputs; the commerce rows retain no
-// valid retail equipment identity.
+// Details and the viewer need a valid pose. Restore the SDK row's empty
+// retail identity before GU returns to commerce and checks the debit.
 unsafe fn with_preview_pose(catalogue: &Catalogue, invoke: impl FnOnce() -> u32) -> u32 {
     let selected = catalogue.selected();
-    let Some(offer) = catalogue.entries.get(selected) else {
+    let Some(offer) = catalogue.offer(selected) else {
         return invoke();
     };
     let (category, row_id) = preview_pose(offer.equipment);
-    let index = (selected % 8) as u32;
-    let (category_field, row_field) = match catalogue.place {
-        Place::Shop => (catalogue.owner + 66, catalogue.owner + 1656 + index * 12),
-        Place::Smith => (catalogue.owner + 92, catalogue.owner + 10454 + index * 48),
-    };
+    let category_field = catalogue.category_field();
+    let row_field =
+        catalogue.record(selected % PAGE_SIZE) + if catalogue.place == Place::Shop { 4 } else { 2 };
     unsafe {
         let old_category = read::<u16>(category_field);
         let old_row = read::<u16>(row_field);
@@ -469,9 +516,7 @@ unsafe fn trade_sound(group: u32, sound: u32) -> u32 {
     // GU plays these cues immediately after its reward callback, which has
     // no failure return. Suppress them if the scoped SDK debit rolled back.
     if matches!((group, sound), (0, 10) | (1, 117))
-        && ACTIVE.with(|active| active.is_some())
-        && mhgu_sdk::service::on_game_thread()
-        && TRADE_RESULT.load(Ordering::Relaxed) == TRADE_FAILED
+        && current().is_some_and(|c| matches!(c.transaction.get(), Transaction::Failed))
     {
         return 0;
     }

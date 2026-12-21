@@ -70,10 +70,9 @@ pub struct Weapon {
     pub icon: u8,
 }
 
-/// Stable ID of a registered custom weapon equipment definition.
+/// Global ID shared by independent weapons and native classes backed by SDK instances.
 ///
-/// `0..=255` are reserved for GU's native weapon `mIndex` values; custom extended
-/// weapon equipment IDs start at `256` ([`EquipmentId::FIRST_CUSTOM`]).
+/// `0..=255` are reserved for GU native weapon rows. Class is never inferred from ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct EquipmentId(u16);
@@ -108,9 +107,9 @@ pub struct EquipmentModel {
 /// One registered weapon's base data, shared by all its upgrade levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
-pub struct WeaponEquipment {
+pub struct WeaponEquipment<W = WeaponId> {
     pub id: EquipmentId,
-    pub weapon: WeaponId,
+    pub weapon: W,
     /// Display rarity (1-based, 1..=11), applied to the weapon type's icon.
     pub rarity: u8,
     /// GU mElement and, for dual-element equipment, mElement2.
@@ -178,6 +177,16 @@ pub struct WeaponInstance {
 pub enum EquippedWeapon {
     Native(WeaponKind),
     Custom(WeaponId),
+}
+
+impl EquippedWeapon {
+    /// Manifest weapon class. Equipment numbers are independent of this value.
+    pub const fn get(self) -> u16 {
+        match self {
+            Self::Native(kind) => kind.gu_id() as u16,
+            Self::Custom(id) => id.get(),
+        }
+    }
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]

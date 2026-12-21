@@ -240,7 +240,10 @@ pub(super) fn order(p: u32, g: &Grid) -> alloc::vec::Vec<usize> {
             &Cell::Archived(id) => native(inv.overflow[&id][0], NATIVE_SLOTS + i as u16),
             &Cell::Sdk(id) => {
                 let w = inv.weapon(id).unwrap();
-                (0, category(0), w.equipment, Reverse(w.upgrade), i as u16)
+                let native = crate::weapon::inventory::definition(w.equipment).and_then(|d| d.native);
+                let class = native.map_or(0, |n| n.kind + 7);
+                let sort = native.map_or(w.equipment, |n| n.sort_id);
+                (0, category(class), sort, Reverse(w.upgrade), i as u16)
             }
         });
     });
