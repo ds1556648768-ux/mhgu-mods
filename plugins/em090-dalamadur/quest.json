@@ -21,7 +21,7 @@
         "kind": "mirror",
         "quest_id": 10701
       },
-      "required_species": [90, 91],
+      "required_species": [96, 97],
       "required_map": 60,
       "icons": [14024],
       "hp_rank": 43,
@@ -54,7 +54,7 @@
         "kind": "mirror",
         "quest_id": 10701
       },
-      "required_species": [90, 91],
+      "required_species": [96, 97],
       "required_map": 60,
       "icons": [14024],
       "hp_rank": 49,
@@ -90,7 +90,7 @@
         "kind": "mirror",
         "quest_id": 11408
       },
-      "required_species": [90, 91],
+      "required_species": [96, 97],
       "required_map": 60,
       "icons": [14024],
       "hp_rank": 80,
@@ -114,7 +114,7 @@
         "kind": "mirror",
         "quest_id": 11408
       },
-      "required_species": [346, 347],
+      "required_species": [352, 353],
       "required_map": 60,
       "icons": [14110],
       "hp_rank": 65,

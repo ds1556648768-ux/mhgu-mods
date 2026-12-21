@@ -30,11 +30,11 @@ target = 111
 
 ```toml
 source = "em024"
-target = 90
+target = 96
 
 [entities.tail]
 source = "em083"
-target = 91
+target = 97
 ```
 
 按需增加 `[entities.角色名]`，每个实体都独立定位资源和生成 ARC。主实体排第一，其余按角色名字典序排列。目标编号组合必须唯一。

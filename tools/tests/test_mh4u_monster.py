@@ -180,9 +180,14 @@ target=91
 
         config["quests"].reverse()
         groups, manifest = read(config)
-        expected = [([90, 91], [14000003, 14000002, 14000001]), ([346, 347], [14000007])]
+        expected = [([96, 97], [14000003, 14000002, 14000001]), ([352, 353], [14000007])]
         self.assertEqual([([a.species for a in actors], [q.target for q in quests])
                           for actors, quests in groups], expected)
+        rewards = json.loads((root / "rewards.json").read_bytes())["rewards"]
+        self.assertCountEqual(
+            [(row["species"], row["rank"]) for row in rewards],
+            [(96, 2), (96, 4), (97, 2), (97, 4), (352, 4), (353, 4)],
+        )
         rows = json.loads(manifest)
         self.assertEqual([row["quest_id"] for row in rows], [q["quest_id"] for q in config["quests"]])
         self.assertFalse(set(rows[0]) & {"payout", "titles", "second_rewards", "break_slot"})
@@ -201,7 +206,8 @@ target=91
             with self.subTest(roles=roles), self.assertRaises(ValueError):
                 read(config, roles)
         for change in (
-            {"required_species": [347, 346]}, {"required_species": [90, 91, 346, 347]},
+            {"required_species": [353, 352]}, {"required_species": [96, 97, 352, 353]},
+            {"required_species": [346, 347]},
             {"icons": [14024]}, {"quest_id": 14000001}, {"break_slot": True},
             {"titles": {"chS": ["title", "target", "description"]}}, {"payout": {"fee": 1}},
             {"second_rewards": [{"item": 1, "quantity": 1, "weight": 99}]},
