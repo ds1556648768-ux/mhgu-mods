@@ -256,7 +256,7 @@ def check_push(g, tag, pose, pairs):
     assert found == pairs
 
 
-def verify_surfaces(g=None, body_tag="em090_00", tail_tag="em091_00"):
+def verify_surfaces(g=None, body_tag="em096_00", tail_tag="em097_00"):
     front, body, front_sbc = read_actor(body_tag)
     rear, tail, rear_sbc = read_actor(tail_tag)
     check_tracks(body, tail)
@@ -305,5 +305,5 @@ def verify_surfaces(g=None, body_tag="em090_00", tail_tag="em091_00"):
 
 if __name__ == "__main__":
     verify_surfaces()
-    verify_surfaces(None, "em090_01", "em091_01")
+    verify_surfaces(None, "em096_01", "em097_01")
     print("verify_surfaces: OK")

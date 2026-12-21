@@ -1,4 +1,4 @@
-//! Shared dual-entity encounter state between Dalamadur body (`em090_00`) and tail (`em091_00`).
+//! Shared dual-entity encounter state between Dalamadur body (`em096_00`) and tail (`em097_00`).
 //!
 //! Mirrors MH4U `sEnemy` manager fields (`M+804..822`), stance machine (`S+457`),
 //! shared HP pool & lethal permission (`773174` / `8A1FD0`), rage accumulation (`ETD+0x200`),
@@ -438,7 +438,7 @@ pub unsafe extern "C" fn on_action_request(
     }
 }
 
-/// Shared `DamageQueuedFn` bound to both `em090_00` and `em091_00`.
+/// Shared `DamageQueuedFn` bound to both `em096_00` and `em097_00`.
 pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: i32) {
     let pair = crate::pair(ctx);
     if amount <= 0 {

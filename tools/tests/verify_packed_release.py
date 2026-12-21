@@ -295,7 +295,7 @@ def verify_payloads(
     mh4u_files = set()
     for enabled, plugin, manifest, actors, quests in (
         (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), (14000004, 14000005, 14000006)),
-        (include_dalamadur, DALAMADUR, "dalamadur", ("em090_00", "em091_00", "em090_01", "em091_01"),
+        (include_dalamadur, DALAMADUR, "dalamadur", ("em096_00", "em097_00", "em096_01", "em097_01"),
          (14000001, 14000002, 14000003, 14000007)),
     ):
         if not enabled:
@@ -312,7 +312,7 @@ def verify_payloads(
         primary = actors[0]
         files.update((f"sound/bgm/em/bgm_{primary}.stqr", f"sound/bgm/em/wav/bgm_{primary}_p1.opus"))
         if plugin == DALAMADUR:
-            files.add("sound/bgm/em/wav/bgm_em090_00_p2.opus")
+            files.add("sound/bgm/em/wav/bgm_em096_00_p2.opus")
         for quest in quests:
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))

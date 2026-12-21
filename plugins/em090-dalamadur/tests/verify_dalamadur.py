@@ -26,8 +26,8 @@ from verify_motion import MotionReplay
 from verify_surfaces import read_actor, reference_pose, verify_surfaces
 
 SHAH = "--shah" in sys.argv[1:]
-BODY, TAIL = (346, 347) if SHAH else (90, 91)
-BODY_TAG, TAIL_TAG = ("em090_01", "em091_01") if SHAH else ("em090_00", "em091_00")
+BODY, TAIL = (352, 353) if SHAH else (96, 97)
+BODY_TAG, TAIL_TAG = ("em096_01", "em097_01") if SHAH else ("em096_00", "em097_00")
 SOURCE = "em110" if SHAH else "em024"
 WORLD_RADII = (800., 800., 270., 270.) + ((600., 600., 450., 700., 450., 450.) if SHAH else ())
 DALAMADUR_DIST = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX"
@@ -429,15 +429,15 @@ def verify_assets(g):
     for rel in (
         f"GUI/mh4u/species/{BODY_TAG}.tex",
         f"GUI/mh4u/species/{TAIL_TAG}.tex",
-        "sound/bgm/em/bgm_em090_00.stqr",
-        "sound/bgm/em/wav/bgm_em090_00_p1.opus",
-        "sound/bgm/em/wav/bgm_em090_00_p2.opus",
+        "sound/bgm/em/bgm_em096_00.stqr",
+        "sound/bgm/em/wav/bgm_em096_00_p1.opus",
+        "sound/bgm/em/wav/bgm_em096_00_p2.opus",
         "table/item/dalamadur.json",
         "table/monster_reward/dalamadur.json",
     ):
         assert (DALAMADUR_DIST / rel).is_file(), f"missing {rel}"
 
-    stqr = (DALAMADUR_DIST / "sound/bgm/em/bgm_em090_00.stqr").read_bytes()
+    stqr = (DALAMADUR_DIST / "sound/bgm/em/bgm_em096_00.stqr").read_bytes()
     assert stqr[:4] == b"STQR" and struct.unpack_from("<I", stqr, 4)[0] == 8
     return loaded_assets
 
@@ -481,7 +481,7 @@ def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
 
     stg_svc = find_service(g, b"mhgu::Stage", b"STG2")
     assert g.run(g.get(stg_svc + 4), 60) == 1
-    for dti_str in (b"uEm090_00\0", b"uEm091_00\0", b"uEm090_01\0", b"uEm091_01\0"):
+    for dti_str in (b"uEm096_00\0", b"uEm097_00\0", b"uEm096_01\0", b"uEm097_01\0"):
         p = g.alloc(len(dti_str))
         g.cpu.mem_write(p, dti_str)
         h = g.run(0x7CBDB4, p, 0xFFFFFFFF) & 0x7FFFFFFF
@@ -758,7 +758,7 @@ def main():
     assert g.run(0x4E60D4, sound, cand, bank_out, track_out) == 1
     assert g.cpu.mem_read(bank_out, 1)[0] == 4
     assert g.get(track_out) == 1
-    assert loaded_stqr == [r"sound\bgm\em\bgm_em090_00"]
+    assert loaded_stqr == [r"sound\bgm\em\bgm_em096_00"]
     g.cpu.mem_write(kowares[0] + 388, bytes([6]))
     assert g.run(0x4E60D4, sound, cand, bank_out, track_out) == 1
     assert g.get(track_out) == 2
@@ -818,7 +818,7 @@ def main():
         ]
         g.cpu.mem_write(joint_data + 160 * phys + 16, struct.pack("<16f", *mat))
 
-    # Resolve custom DTIs -> vtables for uEm090_00 (body) and uEm091_00 (tail).
+    # Resolve custom DTIs -> vtables for uEm096_00 (body) and uEm097_00 (tail).
     def get_dti(name: bytes):
         p = g.alloc(len(name) + 1)
         g.cpu.mem_write(p, name + b"\0")
@@ -839,7 +839,7 @@ def main():
     g.stub(noop_stub, lambda *_: 0)
     registered = (vtbl_body, vtbl_tail)
     if SHAH:
-        base_pair = (get_dti(b"uEm090_00"), get_dti(b"uEm091_00"))
+        base_pair = (get_dti(b"uEm096_00"), get_dti(b"uEm097_00"))
         registered += base_pair
     for vt in registered:
         g.put(vt + 72, 0x45884)  # C2100 binds actor+48/+52

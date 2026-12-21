@@ -294,14 +294,14 @@ impl Encounter {
     }
 }
 
-/// CommonLarge replication codec for Dalamadur front body (`em090_00`).
+/// CommonLarge replication codec for Dalamadur front body (`em096_00`).
 pub static BODY_CODEC: CheckedCodec = CheckedCodec {
     pack: pack_body_action,
     unpack: unpack_body_action,
     snapshot: Some(receive_body_snapshot),
 };
 
-/// CommonLarge replication codec for Dalamadur rear/tail (`em091_00`).
+/// CommonLarge replication codec for Dalamadur rear/tail (`em097_00`).
 pub static TAIL_CODEC: CheckedCodec = CheckedCodec {
     pack: pack_tail_action,
     unpack: unpack_tail_action,

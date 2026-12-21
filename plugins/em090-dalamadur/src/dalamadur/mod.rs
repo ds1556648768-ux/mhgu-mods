@@ -58,11 +58,11 @@ pub(crate) static PAIR: Pair = Pair::new(Assets {
 const NAME: NoteText = note_text(c"ダラ・アマデュラ", c"Dalamadur", c"蛇王龍", c"蛇王龙");
 const BODY_ICON: SpeciesIcon = SpeciesIcon::Texture {
     code: 14024,
-    path: c"GUI\\mh4u\\species\\em090_00",
+    path: c"GUI\\mh4u\\species\\em096_00",
 };
 const TAIL_ICON: SpeciesIcon = SpeciesIcon::Texture {
     code: 14083,
-    path: c"GUI\\mh4u\\species\\em091_00",
+    path: c"GUI\\mh4u\\species\\em097_00",
 };
 
 // GU MonsterNote family 13 = Elder Dragon (古龍種, verified on em012/em013/em027/em072/em084 at 0x162D9F0).
