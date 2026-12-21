@@ -354,7 +354,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-stygian-zinogre", action="store_true",
                         help="include MH4U Stygian Zinogre (em057_01) and three GU Sanctuary quests")
     parser.add_argument("--include-dalamadur", action="store_true",
-                        help="include MH4U Dalamadur and Shah Dalamadur with their four Hub quests "
+                        help="include MH4U Dalamadur and Shah Dalamadur with their three regular Hub quests "
                              "(add --include-mh4u-maps to bundle Speartip Crag m60)")
     parser.add_argument("--include-mh4u-maps", "--include-speartip-crag", action="store_true",
                         help="include the independent MH4U map pack (Speartip Crag m60)")

@@ -13,6 +13,12 @@ use mhgu_sdk::monster::{
 };
 
 const NET_SNAPSHOT_INTERVAL: f32 = 30.0;
+// Four native words. Preserve both sequence bytes and the full 20-bit
+// controller epoch. Large custom HP pools fall back to full-width HP.
+const HP_BITS: u32 = 19;
+const HP_MASK: u32 = (1 << HP_BITS) - 1;
+const BODY_EXT: u32 = 1 << 23;
+const TAIL_EXT: u32 = 1 << 31;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Synced {
@@ -34,6 +40,8 @@ pub(crate) struct Synced {
     pub tail_sync_ack: bool,
     pub tail_ack_seq: u8,
     pub local_tail_dmg_total: u32,
+    pub local_tail_rage: u16,
+    pub local_tail_mount: u16,
 }
 
 impl Synced {
@@ -53,6 +61,8 @@ impl Synced {
         tail_sync_ack: false,
         tail_ack_seq: 0,
         local_tail_dmg_total: 0,
+        local_tail_rage: 0,
+        local_tail_mount: 0,
     };
 }
 
@@ -63,6 +73,8 @@ struct TailStream {
     epoch: u32,
     seq: u16,
     applied: u32,
+    rage: u16,
+    mount: u16,
 }
 
 impl TailStream {
@@ -70,6 +82,8 @@ impl TailStream {
         epoch: 0,
         seq: 0,
         applied: 0,
+        rage: 0,
+        mount: 0,
     };
 }
 
@@ -115,6 +129,9 @@ impl Encounter {
         self.stream.tail_was_local = false;
         self.stream.last_local_tail_controller = None;
         self.synced.local_tail_dmg_total = 0;
+        self.synced.local_tail_rage = 0;
+        self.synced.local_tail_mount = 0;
+        self.reactions.sent[1] = 0;
     }
 
     /// Track local ownership transitions on the tail so controller handoff begins a fresh
@@ -133,6 +150,9 @@ impl Encounter {
             self.stream.tail_was_local = true;
             self.stream.last_local_tail_controller = controller;
             self.synced.local_tail_dmg_total = 0;
+            self.synced.local_tail_rage = 0;
+            self.synced.local_tail_mount = 0;
+            self.reactions.sent[1] = 0;
             self.stream.tail_seq = 0;
             let previous =
                 self.stream.tail_streams[usize::from(controller.unwrap_or(0) & 15)].epoch;
@@ -178,7 +198,23 @@ impl Encounter {
         if shah {
             word3 |= self.synced.heat.pack();
         }
-        [self.synced.shared_hp, self.synced.max_hp, word2, word3]
+        let mut hp = self.synced.shared_hp;
+        let mut max = self.synced.max_hp;
+        if self.synced.max_hp <= HP_MASK {
+            word3 |= BODY_EXT;
+            let rage = if self.synced.enraged {
+                (self.rage_timer as u32).max(1)
+            } else {
+                u32::from(self.rage_buildup)
+            };
+            hp |= rage << HP_BITS;
+            // The two 19-bit HP fields leave thirteen bits each. Preserve
+            // the 9-bit gauge and split the 9-bit reaction across words 1/3.
+            let event = u32::from(self.reactions.sent[0]);
+            max |= u32::from(self.reactions.meter.min(511)) << HP_BITS | (event & 15) << 28;
+            word3 |= (event >> 4) << 18;
+        }
+        [hp, max, word2, word3]
     }
 
     fn apply_body_words(&mut self, words: &Words, shah: bool) -> bool {
@@ -195,10 +231,43 @@ impl Encounter {
             self.synced.heat = overheat::Heat::unpack(word3);
         }
 
-        if (word2 & (1 << 6)) != 0 && words[1] > 0 {
+        let extended = word3 & BODY_EXT != 0;
+        let enraged = word2 & 4 != 0;
+        let rage = if extended { words[0] >> HP_BITS } else { 0 };
+        self.rage_buildup = if enraged {
+            0
+        } else {
+            (rage as u16).min(super::encounter::RAGE_THRESHOLD - 1)
+        };
+        self.rage_timer = if enraged {
+            (rage as f32).min(super::encounter::RAGE_DURATION_FRAMES)
+        } else {
+            0.
+        };
+        let max = if extended {
+            words[1] & HP_MASK
+        } else {
+            words[1]
+        };
+        if extended {
+            self.reactions.meter = ((words[1] >> HP_BITS) & 511) as u16;
+            self.reactions.restore_meter = true;
+            let event = ((words[1] >> 28) | ((word3 >> 18) & 31) << 4) as u16;
+            let local = self.tail_actor != 0
+                && unsafe { MonsterContext::from_raw(self.tail_actor) }
+                    .is_some_and(|ctx| ctx.locally_owned());
+            self.reactions.receive(0, event, local);
+            self.reactions.sent[0] = event;
+        }
+        if (word2 & (1 << 6)) != 0 && max > 0 {
             self.synced.hp_initialized = true;
-            self.synced.max_hp = words[1];
-            self.synced.shared_hp = words[0].min(words[1]);
+            self.synced.max_hp = max;
+            self.synced.shared_hp = (if extended {
+                words[0] & HP_MASK
+            } else {
+                words[0]
+            })
+            .min(max);
         }
         self.set_stance((word2 & 3) as u8);
         self.synced.enraged = (word2 & (1 << 2)) != 0;
@@ -240,7 +309,18 @@ impl Encounter {
             word1 |= 1 << 17;
         }
         word1 |= u32::from(self.synced.tail_ack_seq & 0x1F) << 24;
-        let word2 = (epoch >> 12) << 24;
+        // GU uses groups 0..=14 here. Preserve the slot, ack, controller,
+        // sequence and epoch while carrying two wrapping dose counters.
+        let event = u32::from(self.reactions.sent[1]);
+        let mount = u32::from(self.synced.local_tail_mount & 0x7ff);
+        word1 = (word1 & !0xf0)
+            | TAIL_EXT
+            | ((event & 63) << 18)
+            | ((event & 0xc0) << 23)
+            | ((event & 0x100) >> 1)
+            | ((mount >> 8) << 4);
+        let word2 =
+            ((epoch >> 12) << 24) | u32::from(self.synced.local_tail_rage) | ((mount & 255) << 16);
         let word3 = u32::from(seq) | (u32::from(controller & 15) << 16) | (epoch << 20);
         [self.synced.local_tail_dmg_total, word1, word2, word3]
     }
@@ -272,16 +352,37 @@ impl Encounter {
         } else {
             stream.epoch = epoch;
             stream.applied = 0;
+            stream.rage = 0;
+            stream.mount = 0;
+            self.reactions.reset_tail_stream();
         }
         self.stream.last_tail_sender = Some(sender);
         stream.seq = seq;
         let delta = words[0].saturating_sub(stream.applied);
         stream.applied = stream.applied.max(words[0]);
+        let gain = (words[2] as u16).wrapping_sub(stream.rage);
+        stream.rage = words[2] as u16;
         if delta > 0 && body_is_local && self.synced.hp_initialized {
-            self.apply_shared_damage(delta.min(i32::MAX as u32) as i32);
+            self.apply_shared_damage(delta, true, (words[1] & TAIL_EXT != 0).then_some(gain));
         }
         let word1 = words[1];
-        self.synced.tail_action = ActionId::new((word1 & 0xFF) as u8, ((word1 >> 8) & 0xFF) as u8);
+        let extended = word1 & TAIL_EXT != 0;
+        if extended {
+            let event =
+                (((word1 >> 18) & 63) | ((word1 >> 23) & 0xc0) | ((word1 << 1) & 0x100)) as u16;
+            let mount = (((words[2] >> 16) & 255) | ((word1 & 0x70) << 4)) as u16;
+            let stream = &mut self.stream.tail_streams[usize::from(sender)];
+            let dose = mount.wrapping_sub(stream.mount) & 0x7ff;
+            stream.mount = mount;
+            if body_is_local {
+                self.reactions.mount_queue = self.reactions.mount_queue.saturating_add(dose);
+            }
+            self.reactions.receive(1, event, body_is_local);
+        }
+        self.synced.tail_action = ActionId::new(
+            (word1 & if extended { 15 } else { 255 }) as u8,
+            ((word1 >> 8) & 0xFF) as u8,
+        );
         let ack_seq = ((word1 >> 24) & 0x1F) as u8;
         if (word1 & (1 << 16)) != 0 && ack_seq == (self.synced.sync_seq & 0x1F) {
             self.synced.tail_sync_ack = true;

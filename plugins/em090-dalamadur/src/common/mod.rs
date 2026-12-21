@@ -15,19 +15,24 @@ use mhgu_sdk::{
 };
 
 mod appearance;
+mod attacks;
 mod bgm;
 mod body;
+pub(crate) mod breath;
 pub(crate) mod effects;
 mod emc_query;
 pub(crate) mod encounter;
-mod heat;
+pub(crate) mod heat;
 mod hyperbeam;
 pub(crate) mod meteors;
 pub(crate) mod mining;
 mod motion;
 mod network;
 pub(crate) mod playback;
+mod reaction;
 mod surfaces;
+mod walk;
+pub(crate) use walk::register as register_walk;
 mod tail;
 
 pub(crate) const fn note_text(
@@ -61,8 +66,12 @@ pub(crate) struct Assets {
     pub spans: &'static [port::MefSpan],
     pub physical: fn(u8) -> Option<u16>,
     pub heat_fx: [usize; 2],
+    pub aura_hit: usize,
     pub beam_fx: usize,
     pub beam_rows: [u16; 2],
+    pub tremor_row: u16,
+    pub impact_rows: [u16; 2],
+    pub breath: breath::Resources,
     pub head_drops: [&'static [mhgu_sdk::gather::GatherDropRow]; 2],
     pub meteor_fx: [usize; 4],
     pub meteor_rows: [u16; 2],
@@ -78,9 +87,11 @@ pub(crate) struct Pair {
     tail: Shared<tail::TailState>,
     heat: Shared<heat::HeatState>,
     beam: Shared<hyperbeam::BeamState>,
+    shots: Shared<breath::Shots>,
     meteors: Shared<meteors::MeteorScheduler>,
     mining: Shared<mining::HeadMiningState>,
     handles: Shared<surfaces::SurfaceHandles>,
+    walk: Shared<walk::Walk>,
 }
 
 impl Pair {
@@ -92,9 +103,11 @@ impl Pair {
             tail: Shared::new(tail::TailState::new()),
             heat: Shared::new(heat::HeatState::EMPTY),
             beam: Shared::new(hyperbeam::BeamState::EMPTY),
+            shots: Shared::new(breath::Shots::EMPTY),
             meteors: Shared::new(meteors::MeteorScheduler::new()),
             mining: Shared::new(mining::HeadMiningState::EMPTY),
             handles: Shared::new(surfaces::SurfaceHandles::EMPTY),
+            walk: Shared::new(walk::Walk::EMPTY),
         }
     }
 
@@ -153,6 +166,8 @@ pub(crate) const fn entities(
             hooks: Some(&body::HOOKS),
             emc_query: Some(emc_query::body_query),
             ailments: Some(&AILMENTS),
+            combat: Some(&reaction::COMBAT),
+            behavior_ext: Some(&reaction::BEHAVIOR),
             on_damage_queued: Some(encounter::on_damage_queued),
             attack_rate_bonus: Some(encounter::attack_rate_bonus),
             replication: Some(Replication::Checked(&network::BODY_CODEC)),
@@ -162,6 +177,8 @@ pub(crate) const fn entities(
             hooks: Some(&tail::HOOKS),
             emc_query: Some(emc_query::tail_query),
             ailments: Some(&AILMENTS),
+            combat: Some(&reaction::COMBAT),
+            behavior_ext: Some(&reaction::BEHAVIOR),
             on_damage_queued: Some(encounter::on_damage_queued),
             attack_rate_bonus: Some(encounter::attack_rate_bonus),
             replication: Some(Replication::Checked(&network::TAIL_CODEC)),
@@ -170,10 +187,10 @@ pub(crate) const fn entities(
     ]
 }
 
-pub(crate) fn bind(definition: &'static MonsterDefinition) {
+pub(crate) fn bind(definition: &'static MonsterDefinition) -> bool {
     if let Err(err) = monster::register(definition) {
         forge::log::prelude::error!("{}: {err:?}", env!("CARGO_PKG_NAME"));
-        return;
+        return false;
     }
     if !sdk_bgm::register(
         definition.entities[0].species.id,
@@ -182,4 +199,5 @@ pub(crate) fn bind(definition: &'static MonsterDefinition) {
     ) {
         forge::log::prelude::error!("{} BattleBgmV1 unavailable", env!("CARGO_PKG_NAME"));
     }
+    true
 }

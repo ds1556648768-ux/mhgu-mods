@@ -4,7 +4,7 @@ Covers all static assets, dual-order plugin boot, simulated creation and native 
 in both body-first and tail-first orders, real front MOD 256-byte bone remap + GU 0x53AAD8,
 all appended world-attack HDE rows, post-create 0xFF draw-group mask recovery, exact calm &
 enraged hitzone slots, directional lunges/hyperbeams + interrupt root restore, wait-for-tail
-stage breaks & native-only BGM/lethal gate, world-space head mining with bone-local offset,
+stage breaks & native-only BGM/lethal gate, world-space live head carving with bone-local offset,
 meteor landing 1-frame sweep grace, sync ACK ordering + MonsterReplication codecs, and full
 0xC9D98 (enemy_dtor) teardown across quest restarts.
 """
@@ -23,13 +23,15 @@ from frontier_quest import EXT, LINK, members
 from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame as Game
 from verify_equipment_registry import install_fake_heap
 from verify_motion import MotionReplay
+from verify_quests import QUESTS, verify_quest
 from verify_surfaces import read_actor, reference_pose, verify_surfaces
 
+SBC = "--sbc" in sys.argv[1:]
 SHAH = "--shah" in sys.argv[1:]
 BODY, TAIL = (352, 353) if SHAH else (96, 97)
 BODY_TAG, TAIL_TAG = ("em096_01", "em097_01") if SHAH else ("em096_00", "em097_00")
 SOURCE = "em110" if SHAH else "em024"
-WORLD_RADII = (800., 800., 270., 270.) + ((600., 600., 450., 700., 450., 450.) if SHAH else ())
+WORLD_RADII = (800., 800., 270., 270.) + (600., 600., 450., 700., 450., 450.)
 DALAMADUR_DIST = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX"
 DALAMADUR_NRO = DALAMADUR_DIST / "plugins/em090_dalamadur.nro"
 MH4U_MAPS_NRO = ROOT / "plugins/mh4u-maps/dist/mh4u-maps/romfs/nativeNX/plugins/mh4u_maps.nro"
@@ -141,6 +143,12 @@ def verify_effects(by_kind):
     assert len(layers[beam_path]) == 9
     for route, mask in (("HEAT_ENRAGED", 8), ("HEAT_COILED", 16)):
         assert rows[fx_route(route)] == (rows[fx_route("016")][0], (1, 1, 1), mask)
+    assert rows[fx_route("AURA_HIT")][2]==0x80000000
+    if SHAH:
+        assert rows[fx_route("GROUND_HIT")] == (rows[fx_route("AURA_HIT")][0], (1,1,1),1)
+        for index in (200, 203, 204):
+            a, b = (rows[fx_route(f"{phase}_{index}")] for phase in ("GROUND", "COOL"))
+            assert a[0] == b[0] and (a[2], b[2]) == (1, 2)
     return proofs
 
 
@@ -157,7 +165,7 @@ def load_sound_requests(g, tag):
     g.put(resource + 80, 1)
     g.put(resource + 104, count)
     g.put(resource + 108, table)
-    cues = [6] if tag == TAIL_TAG else [200, 202, 203, 204, 205, 208, 210, 212, 213, 214]
+    cues = [6] if tag == TAIL_TAG else [200, 202, 203, 204, 205, 208, 210, 211, 212, 213, 214]
     if SHAH and tag == BODY_TAG:
         cues += [215, 216]
     for cue in cues:
@@ -238,19 +246,21 @@ def verify_quest_size(g, qid, ext):
     assert g.get(parsed + 8) == qid
     quest = g.get(0x188AD90)
     g.put(quest + 164, parsed)
-    if SHAH:
-        from unicorn import arm_const as arm
-        # Run the native EXT objective decoder with its live-in registers.
-        # A raw bit flag in place of the type byte names a different objective.
-        g.cpu.reg_write(arm.UC_ARM_REG_R4, quest)
-        g.cpu.reg_write(arm.UC_ARM_REG_R5, 266)
-        g.cpu.reg_write(arm.UC_ARM_REG_R7, parsed)
-        g.run(0x3ABE80, 0, parsed, until=0x3AC0B8)
-        assert struct.unpack("<IHH", g.cpu.mem_read(quest + 236, 8)) == (0x109, BODY, 1)
-        assert struct.unpack("<IHH", g.cpu.mem_read(quest + 260, 8)) == (0x20C, BODY, 3)
-        assert g.get(parsed + 48) == 3600
-        assert (g.get(parsed + 56), g.get(parsed + 60)) == (35400, 4200)
-        assert (g.get(parsed + 76), g.get(parsed + 80)) == (2880, 290)
+    from unicorn import arm_const as arm
+    # Run the native EXT objective decoder with its live-in registers.
+    g.cpu.mem_write(quest + 236, bytes(36))
+    g.cpu.reg_write(arm.UC_ARM_REG_R4, quest)
+    g.cpu.reg_write(arm.UC_ARM_REG_R5, 266)
+    g.cpu.reg_write(arm.UC_ARM_REG_R7, parsed)
+    g.run(0x3ABE80, 0, parsed, until=0x3AC0B8)
+    assert struct.unpack("<IHH", g.cpu.mem_read(quest + 236, 8)) == (0x109, BODY, 1)
+    _, sub, payout = QUESTS[qid]
+    actual = struct.unpack("<IHH", g.cpu.mem_read(quest + 260, 8))
+    if sub[0]:
+        assert actual == (0x20C, *sub), (qid, actual)
+    else:
+        assert not actual[0] & 0x200 and actual[1:] == (0, 0), actual
+    assert tuple(g.get(parsed + o) for o in (48, 56, 60, 76, 80)) == payout
     actor, status, spawn = g.alloc(51904), g.alloc(24576), g.alloc(32)
     g.put(actor, 0x1734D44)
     g.put(actor + 5160, status)
@@ -312,7 +322,10 @@ def verify_assets(g):
             elif i in (2, 4):
                 assert spec == [albedo[0] + "+A"] and not sphere
             elif i in (3, 7):
-                assert row[0] == 0x3C8994E1 and row[12] == row[14] == 0
+                assert row[0] == 0x3C8994E1 and row[12] and row[14]
+        from verify_materials import check_rows
+        check_rows(mrl, names, SHAH)
+        loaded_assets[tag, "materials"] = mrl
         assert set(names) <= {name for name, _ in by_kind[0x241F5DEB]}
         assert last_idx[0x79C47B59] < first_idx[0x15D782FB] < first_idx[0x1BCC4966]
         if has_fx:
@@ -342,6 +355,10 @@ def verify_assets(g):
                             (3, 1, 1, 0), (3, 2, 2, 2), (4, 1, 1, 0), (4, 2, 2, 3)]
         else:
             assert rows == [(5, 1, 1, 1), (6, 1, 1, 2), (7, 1, 1, 0)]
+        look = [(103+i if i<5 else 5,1,i,364 if i<5 else 728) for i in range(6)] if tag==BODY_TAG else []
+        assert dtp[9] == len(look)
+        assert list(struct.iter_unpack("<IBII",dtp[points:points+13*dtp[9]])) == look
+        points += 13*dtp[9]
         # Tail point precedes the corpse when present. These are logical bone IDs.
         corpse = points + 12 * int(has_tail)
         assert struct.unpack_from("<BB2xfxB", dtp, corpse) == (
@@ -379,7 +396,7 @@ def verify_assets(g):
                 )
                 assert abs(rad - expected_rad) < 1e-3
 
-        elif SHAH:
+        else:
             hde, hts = loaded_assets[(tag, "attack")]
             assert struct.unpack_from("<I", hde, 8)[0] == 24
             row = hde[16 + 23 * 32:]
@@ -396,7 +413,8 @@ def verify_assets(g):
 
     # 2. Verify both sets of dual-entity quest ARCs: BossSets BEFORE QDL + exact EXT/QDL slots.
     q_manifest = json.loads((DALAMADUR_DIST / "table/quest/dalamadur.json").read_text())
-    assert [q["quest_id"] for q in q_manifest] == [14000001, 14000002, 14000003, 14000007]
+    assert [q["quest_id"] for q in q_manifest] == list(QUESTS)
+    loaded_assets["objectives"] = {}
     for q in q_manifest:
         if (q["quest_id"] == 14000007) != SHAH:
             continue
@@ -417,10 +435,8 @@ def verify_assets(g):
         assert struct.unpack_from("<H", ext, 100)[0] == BODY
         assert struct.unpack_from("<H", ext, 113)[0] == TAIL
         verify_quest_size(g, qid, ext)
-        if SHAH:
-            from verify_shah import verify_quest
-            loaded_assets["objectives"] = bytes(g.cpu.mem_read(QUEST + 236, 36))
-            verify_quest(qarc, ext, qdl)
+        loaded_assets["objectives"][qid % 100] = bytes(g.cpu.mem_read(QUEST + 236, 36))
+        verify_quest(g, qid, qarc, ext, qdl)
         qdl0 = qdl[12:28].split(b"\0", 1)[0].decode()
         qdl1 = qdl[32:48].split(b"\0", 1)[0].decode()
         assert qdl0 == f"b_m60{BODY_TAG}" and qdl1 == f"b_m60{TAIL_TAG}"
@@ -444,6 +460,9 @@ def verify_assets(g):
 
 def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
     g = Game(elf)
+    from verify_intro import TRIGGERS
+    g.grid_hooks = g.grid_hooks | TRIGGERS | {0x2E846C, 0x18192C, 0x9A828, 0x9A34C, 0xC09C8, 0xA79F8}
+    g.inline_hooks = g.inline_hooks | g.grid_hooks
     g.inline_hooks |= {
         0x3A30F4, 0x3BD2A8, 0x3AD988, 0x15339C, 0x4FE9C0, 0x518C08,
         0x61225C, 0x613170, 0x6135FC, 0x614778,
@@ -478,7 +497,17 @@ def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
         g.run(ex["forge_onLoad"], MANAGER)
     for ex in order:
         g.run(ex["forge_onInit"], MANAGER)
+        if ex is ex_sdk and sdk_first and SBC:
+            # Simulate a runtime predating the player-only ground service.
+            h = g.alloc(32)
+            g.cpu.mem_write(h, b"mhgu::HunterGroundV1\0")
+            dti = g.run(0x7AEF68, g.run(0x7CBDB4, h, 0xffffffff) & 0x7fffffff)
+            assert dti
+            g.put(dti + 32, 0)
+    if sdk_first:
+        assert ({0x2E846C, 0x18192C} <= g.trampolines.keys()) == (not SBC)
 
+    assert {0x9A828,0x9A34C,0xC09C8,0xA79F8} <= g.trampolines.keys()
     stg_svc = find_service(g, b"mhgu::Stage", b"STG2")
     assert g.run(g.get(stg_svc + 4), 60) == 1
     for dti_str in (b"uEm096_00\0", b"uEm097_00\0", b"uEm096_01\0", b"uEm097_01\0"):
@@ -517,23 +546,27 @@ def verify_native_breaks(g, body, tail):
         g.cpu.mem_write(actor + 29728, bytes([1]))
         assert [g.run(0x9D428, actor, p) for p in range(8)] == counts
 
+    def pending():
+        assert g.get(QUEST + 260) == 0x20C and g.half(QUEST + 266) == (3 if SHAH else 1)
+        assert g.cpu.mem_read(QUEST + 99, 1) == bytes(1)
+
+    # Neither the climb unlock nor the rear's own rewards complete a head/back break.
     receive(body, [1, 3, 0, 1, 1, 0, 0, 0], 1)
     assert g.cpu.mem_read(QUEST + 1380, 1)[0] == 0
+    pending()
     receive(tail, [0, 0, 0, 0, 0, 1, 1, 1], 7)
-    if SHAH:
-        # The intermediate back break and the rear's own reward 3 do not count.
-        assert g.get(QUEST + 260) == 0x20C and g.half(QUEST + 266) == 3
-        assert g.cpu.mem_read(QUEST + 99, 1) == bytes(1)
+    pending()
     receive(body, [4, 3, 2, 2, 2, 0, 0, 0], 15)
-    if SHAH:
-        assert g.get(QUEST + 260) == 0x22C and g.half(QUEST + 266) == 0
-        assert g.cpu.mem_read(QUEST + 99, 1) == bytes([1])
+    assert g.get(QUEST + 260) == 0x22C and g.half(QUEST + 266) == 0
+    assert g.cpu.mem_read(QUEST + 99, 1) == b"\1"
     # Now locally controlled. Completing the right claw must use the left
     # claw restored by GU, even when the last network update is repeated.
     g.run(0x99D64, body, 2, 1)
     g.run(0x99F98, body, 2)
     assert g.cpu.mem_read(g.get(body + 5160) + 23742, 1)[0] == 31
     receive(body, [4, 3, 3, 2, 2, 0, 0, 0], 31)
+    assert g.get(QUEST + 260) == 0x22C and g.half(QUEST + 266) == 0
+    assert g.cpu.mem_read(QUEST + 99, 1) == b"\1"
     assert g.cpu.mem_read(QUEST + 1380, 1)[0] == 6
     rows = struct.iter_unpack("<HBBH", g.cpu.mem_read(QUEST + 1382, 36))
     assert sorted(rows) == [(BODY, 20, 1, 0), (BODY, 30, 1, 0), (BODY, 40, 1, 0),
@@ -612,9 +645,29 @@ def verify_monster_push(g, assets, body, tail):
             g.run(0x17CBF0, manager)
             assert calls == ([] if skip or priority == 11 else [first, second]), calls
     g.cpu.hook_del(watch)
-    if SHAH:
-        g.cpu.mem_write(QUEST + 236, assets["objectives"])
+    g.cpu.mem_write(QUEST + 236, assets["objectives"][7 if SHAH else 1])
     verify_native_breaks(g, body, tail)
+    if SHAH:
+        # The rear resource row must expose a detachable child. Exercise the
+        # native C2330 -> 4BCD4 -> 9D458 -> 3A6F54 path, skipping only the
+        # secondary model's render setup and landing animation.
+        g.cpu.mem_write(QUEST + 236, assets["objectives"][7])
+        g.cpu.mem_write(QUEST + 99, b"\0")
+        child_vt, apply = g.alloc(168), g.alloc(4)
+        g.put(child_vt + 164, apply)
+        g.put(tail + 30496, child_vt)
+        g.cpu.mem_write(tail + 30288, struct.pack("<H", TAIL))
+        g.stub(apply, lambda *_: 0)
+        g.stub(0xA4410, lambda *_: 0)
+        assert g.run(0x4BCD4, tail + 30284, 0) == 1
+        g.run(0xC2330, tail, 0, 0, 154, tail + 64)
+        assert g.cpu.mem_read(g.get(tail + 5160) + 23742, 1)[0] & 0x80
+        assert g.get(QUEST + 260) == 0x20C and g.half(QUEST + 266) == 3
+        assert g.cpu.mem_read(QUEST + 99, 1) == b"\0"
+        for pc in (apply, 0xA4410):
+            g.cpu.hook_del(g.traps.pop(pc))
+        g.put(tail + 30496, 0)
+        print("Shah tail sever leaves the back break subquest pending")
     for pc in (0x8260D4, 0x82710C, 0x826130, 0x7AF37C, 0x7AF3A0, 0x13EFDE8, 0x13EFDF4):
         g.cpu.hook_del(g.traps.pop(pc))
     g.put(0x188CA48, 0)
@@ -626,11 +679,16 @@ def main():
     assert DALAMADUR_NRO.is_file(), f"missing {DALAMADUR_NRO}; build plugins/em090-dalamadur first"
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; build plugins/mh4u-maps first"
     elf = (ROOT / "mhgu/main.elf").read_bytes()
+    if "--intro" in sys.argv or not any(arg in sys.argv for arg in ("--responses", "--mechanics", "--walk", "--sbc", "--carves", "--rain")):
+        import verify_intro
+        verify_intro.verify(boot_plugins(elf, sdk_first=True), DALAMADUR_DIST, MH4U_MAPS_NRO.parents[1], SHAH)
+        if "--intro" in sys.argv:
+            return
     # 1. Verify reverse load order (dalamadur -> maps -> sdk) succeeds cleanly.
     assets = verify_assets(boot_plugins(elf, sdk_first=False))
     # 2. Boot canonical load order and run live dual-entity gameplay verification.
     g = boot_plugins(elf, sdk_first=True)
-    verify_surfaces(g, BODY_TAG, TAIL_TAG)
+    corpse_pose = verify_surfaces(g, BODY_TAG, TAIL_TAG)
 
     # Let GU merge the actual PEL rows into an initialized world proof.
     # Check that world position and angle overrides retain per-axis scale and mask.
@@ -697,9 +755,8 @@ def main():
     col_mgr = g.alloc(28512)
     col_slots = g.alloc(64 * 4)
     g.put(0x21270E0, col_mgr)
-    if SHAH:
-        from verify_shah import Arena
-        arena = Arena(g)
+    from verify_shah import Arena
+    arena = Arena(g)
     g.put(col_mgr + 188, 64)
     g.put(col_mgr + 200, col_slots)
     col_state = {"next": 1, "active": {}, "unregistered": []}
@@ -729,6 +786,9 @@ def main():
             if g.get(entry + 28) == actor and g.cpu.mem_read(entry + 5, 1)[0]:
                 current[entry] = struct.unpack("<f", g.cpu.mem_read(cmd + 64, 4))[0]
         return sorted(current.values())
+
+    def check_surfaces(actor, expected):
+        assert queued_translations(actor) == (expected if SBC else [])
 
     def stub_col_remove(_mgr, h, *_):
         col_state["unregistered"].append(h)
@@ -838,6 +898,7 @@ def main():
     noop_stub = g.alloc(4)
     g.stub(noop_stub, lambda *_: 0)
     registered = (vtbl_body, vtbl_tail)
+    native_end={vt:g.get(vt+988) for vt in registered}
     if SHAH:
         base_pair = (get_dti(b"uEm096_00"), get_dti(b"uEm097_00"))
         registered += base_pair
@@ -848,7 +909,7 @@ def main():
         g.put(vt + 228, noop_stub)
         g.put(vt + 304, noop_stub)  # particle_parent -> 0 in offline test
         g.put(vt + 988, resume_stub)
-        g.put(vt + 1056, resume_stub)
+        assert g.get(vt + 1056) == 0xAC6C4
 
     def make_actor(vtbl: int, kind: int):
         actor = g.alloc(51904)
@@ -879,11 +940,9 @@ def main():
     # Stub GU native helpers and record hitzone / detach_tail / koware / motion calls.
     motion = MotionReplay(g)
     played_clips = motion.clips
-    hitzone_calls = {0: []}
     current_hz = {}
     detach_calls = []
     koware_triggers = []
-    env_damages = []
 
     g.stub(0xBABF4, lambda a, *_: (current_hz.__setitem__(a, []), 0)[1])
     g.stub(0xBABB8, lambda a, slot, alt, *_: (current_hz.setdefault(a, []).append((slot, alt)), 0)[1])
@@ -906,7 +965,6 @@ def main():
         g.cpu.mem_write(st + 948, struct.pack("<H", mask | 1))
         return 1
 
-    g.stub(0xC2330, stub_detach_tail)
 
     koware_should_succeed = [True]
     def stub_trigger_koware(_stg, _area, kid, *_):
@@ -915,7 +973,7 @@ def main():
             g.cpu.mem_write(kowares[kid - 1] + 388, bytes([6]))
         return 1
     g.stub(0x501EC0, stub_trigger_koware)
-    g.stub(0x18192C, lambda *_: 0)  # floor_at -> fallback 0.0
+    g.stub(g.trampolines.get(0x18192C, 0x18192C), lambda *_: 0)  # floor_at -> fallback 0.0
 
     # Set up trampolines for 0x6FB14, 0xC9D98, 0x76154, 0x9D6F8, 0xADB3C.
     for addr in (0x6FB14, 0xC9D98, 0x76154, 0x9D6F8, 0xADB3C):
@@ -974,7 +1032,12 @@ def main():
         assert grp(g, t_first, bg) is False, f"Finding #6 regression: body group {bg} leaked onto tail!"
 
     # Tear down quest 1 via real 0xC9D98 (enemy_dtor) — Finding #5!
-    assert len(col_state["active"]) == 8, f"expected 8 dynamic SBCs (5 body + 3 tail), got {len(col_state['active'])}"
+    assert len(col_state["active"]) == (8 if SBC else 0)
+    if not SBC and "--responses" not in sys.argv:
+        import verify_walk
+        verify_walk.verify(g, b_second, t_first, BODY_TAG, TAIL_TAG, joint_data, assets["remap"])
+        if "--walk" in sys.argv:
+            return
     assert g.cpu.mem_read(ts_first + 23599, 1) == b"\x04"
     assert g.get(ts_first + 23600) == b_second and g.get(ts_first + 23604) == 0
     assert g.cpu.mem_read(t_first + 58, 2) == b"\x01\x00"
@@ -984,14 +1047,31 @@ def main():
         verify_emc(g, b_second, t_first, kowares, DALAMADUR_DIST / "enemy")
     cleaned = len(col_state["unregistered"])
     body_tables, tail_tables = verify_monster_push(g, assets, b_second, t_first)
+    g.stub(0xC2330, stub_detach_tail)
+    from verify_carves import verify as verify_carves
+    if "--carves" in sys.argv:
+        verify_carves(g, b_second, t_first, BODY_TAG, TAIL_TAG, corpse_pose, remote=True)
+        return
+    # Run the group-1 entries on the first quest. 1:9..11 legitimately
+    # consume a 7200-frame meteor cooldown even if interrupted immediately.
+    from verify_shah import verify_windups
+    verify_windups(g, b_second, contact_events)
+    from verify_blur import verify as verify_blur
+    verify_blur(g, b_second, assets["remap"])
     g.run(0xC9D98, b_second)
     assert g.get(ts_first + 23600) == 0 and g.cpu.mem_read(ts_first + 23599, 1) == b"\0"
     assert g.get(t_first + 48) == 0 and g.cpu.mem_read(t_first + 58, 2) == bytes(2)
     g.run(0xC9D98, t_first)
     assert len(col_state["active"]) == 0, f"Finding #5 regression: leaked SBC handles {col_state['active']}"
-    assert len(col_state["unregistered"]) - cleaned == 8
+    assert len(col_state["unregistered"]) - cleaned == (8 if SBC else 0)
 
+    if "--responses" in sys.argv:
+        from verify_response import verify
+        verify(g,make_actor,vtbl_body,vtbl_tail,BODY,TAIL,body_tables,tail_tables,native_end,
+               dispatched,reject_next_action,kowares,remap_mem,gather_mgr,gather_pool,assets[BODY_TAG, "materials"])
+        return
     # --- TEST B (Finding #1 & #2 & #4): BODY-FIRST + partial HP init + NaN matrix + null SBC slot ---
+    g.put(gather_mgr + 36, 0)
     body_actor, body_status = make_actor(vtbl_body, BODY)
     tail_actor, tail_status = make_actor(vtbl_tail, TAIL)
     g.cpu.mem_write(body_actor + 30184, body_tables)
@@ -1010,7 +1090,7 @@ def main():
     unreg_before = len(col_state["unregistered"])
     g.run(0xADB3C, body_actor)
     assert len(col_state["active"]) == 0, "Finding #4 regression: null-entry DynamicCollisionHandle was retained!"
-    assert len(col_state["unregistered"]) == unreg_before + 5, "Finding #4: failed register must clean up via 0xC482A0"
+    assert len(col_state["unregistered"]) == unreg_before + (5 if SBC else 0), "Finding #4: failed register must clean up via 0xC482A0"
     col_state["fail_slot_entry"] = False
     g.run(0xADB3C, tail_actor)
     assert g.get(tail_status + 880) == 0 and g.get(tail_status + 884) == 0, (
@@ -1027,9 +1107,9 @@ def main():
 
     # Verify Finding #2 on dynamic SBC surfaces:
     # Body bones 1..4 -> phys 20, 21, 22, 23 enabled with exact matrices; bone 5 (head) disabled before break!
-    assert len(col_state["active"]) == 8
-    assert queued_translations(body_actor) == [2000, 2100, 2200, 2300]
-    assert queued_translations(tail_actor) == [200, 300, 400]
+    assert len(col_state["active"]) == (8 if SBC else 0)
+    check_surfaces(body_actor, [2000, 2100, 2200, 2300])
+    check_surfaces(tail_actor, [200, 300, 400])
 
     # Invalid joints suppress their surfaces. The very first valid pose
     # must reach GU's queue, even when the handle was disabled last tick.
@@ -1037,11 +1117,11 @@ def main():
     g.cpu.mem_write(joint_data + 160 * 20 + 16, struct.pack("<f", float("nan")))
     g.put(col_mgr + 28356, 0)
     g.run(0xADB3C, body_actor)
-    assert queued_translations(body_actor) == [2100, 2200, 2300]
+    check_surfaces(body_actor, [2100, 2200, 2300])
     g.cpu.mem_write(joint_data + 160 * 20 + 16, saved_mat20)
     g.put(col_mgr + 28356, 0)
     g.run(0xADB3C, body_actor)
-    assert queued_translations(body_actor) == [2000, 2100, 2200, 2300]
+    check_surfaces(body_actor, [2000, 2100, 2200, 2300])
 
     # --- TEST C (Finding #3): REAL mhgu_sdk_runtime WorldAttack spawning on ALL 4 HDE rows (69..72) ---
     mwa_svc = find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1")
@@ -1054,20 +1134,19 @@ def main():
         assert handle != 0, f"Finding #3 regression: HDE row {row} failed to spawn WorldAttack!"
         g.run(fn_wa_cancel, body_actor, handle)
 
-    if SHAH:
-        g.cpu.mem_write(wa_struct, struct.pack("<HH3ffffI", 23, 0, -805., 489., -1105., 1., 0., 0., 0))
-        handle = g.run(fn_wa_create, tail_actor, wa_struct)
-        assert handle != 0, "GU rejected the tail's HTS capsule"
-        g.run(fn_wa_cancel, tail_actor, handle)
+    g.cpu.mem_write(wa_struct, struct.pack("<HH3ffffI", 23, 0, -805., 489., -1105., 1., 0., 0., 0))
+    handle = g.run(fn_wa_create, tail_actor, wa_struct)
+    assert handle != 0, "GU rejected the tail's HTS capsule"
+    g.run(fn_wa_cancel, tail_actor, handle)
 
-    # --- TEST D (Finding #2 + #4 + #11): Head mining world-space node with local offset (0, 350, 400) ---
+    # --- TEST D (Finding #2 + #4 + #11): Live head carve world-space node with local offset (0, 350, 400) ---
     # First verify Finding #4 SDK safety guards: null node pool (`manager+36 == 0`) or invalid area (`13`)
     # MUST safely return None without invoking GU `0x31B6E0` or `0x31ABAC`!
     set_part_count(body_status, 0, 1)
     g.put(col_mgr + 28356, 0)
     g.put(gather_mgr + 36, 0)  # null pool
     g.run(0xADB3C, body_actor)
-    assert queued_translations(body_actor) == [2000, 2100, 2200, 2300, 3100]
+    check_surfaces(body_actor, [2000, 2100, 2200, 2300, 3100])
     assert g.get(gather_mgr + 92) == 0, "Finding #4 regression: GatherNodeHandle spawned with null pool!"
     g.put(gather_mgr + 36, gather_pool)
     g.cpu.mem_write(body_actor + 4180, bytes([13]))  # invalid area == MAX_STAGE_AREAS
@@ -1076,23 +1155,22 @@ def main():
     g.cpu.mem_write(body_actor + 4180, bytes([1]))  # restore valid area 1
 
     g.put(col_mgr + 28356, 0)
-    # Now run with valid pool + area 1 -> enables bone 5 SBC (phys 31 -> tx=3100) AND spawns world-space head mining!
+    # The live carve uses logical bone 5 (phys 31 -> tx=3100), independently of the walk surface.
     g.run(0xADB3C, body_actor)
-    enabled_body_tx = queued_translations(body_actor)
-    assert enabled_body_tx == [2000, 2100, 2200, 2300, 3100], f"bone 5 SBC must enable at phys 31: {enabled_body_tx}"
-    assert not follow_calls, "Finding #11: head mining must NOT use GU mode 1 (ignores offset)"
+    check_surfaces(body_actor, [2000, 2100, 2200, 2300, 3100])
+    assert not follow_calls, "Finding #11: live head carving must NOT use GU mode 1 (ignores offset)"
     assert gather_hooks <= g.trampolines.keys()
     head_node = g.get(gather_mgr + 92)
     assert head_node == gather_pool and g.get(head_node + 44) == 0
     hx, hy, hz = struct.unpack("<3f", bytes(g.cpu.mem_read(head_node + 4, 12)))
     # phys 31 translation is (3100, 310, 31) + local (0, 350, 400) = (3100, 660, 431)!
     assert (round(hx), round(hy), round(hz)) == (3100, 660, 431), (
-        f"Finding #11: expected head mining world pos (3100,660,431), got {(hx, hy, hz)}"
+        f"Finding #11: expected live head carving world pos (3100,660,431), got {(hx, hy, hz)}"
     )
 
     # Reuse every identity field, including drops and max count, via native calls.
     head_id, drops = g.half(head_node + 76), g.get(head_node + 56)
-    assert drops and g.half(head_node + 80) == 2
+    assert drops and g.half(head_node + 80) == 2 and g.get(head_node + 100) == 1
     if SHAH:
         assert list(struct.iter_unpack("<BBH", g.cpu.mem_read(drops, 12))) == [
             (20, 1, 41379), (80, 1, 41378), (255, 255, 0)]
@@ -1103,7 +1181,7 @@ def main():
     g.run(0x3191A0, reused, 1)
     g.run(0x319358, reused, drops, 0)
     g.cpu.mem_write(reused + 78, struct.pack("<HH", 2, 2))
-    g.put(reused + 100, 18)
+    g.put(reused + 100, 1)
     g.cpu.mem_write(reused + 4, struct.pack("<3f", 999, 999, 999))
     g.run(0x31ABAC, gather_mgr, reused, 0)
     before = bytes(g.cpu.mem_read(reused, 128))
@@ -1164,19 +1242,29 @@ def main():
     g.stub(0x2F4930, lambda h, delta, *_: (env_hits.append((h, delta & 0xFFFFFFFF)), 0)[1])
     g.stub(0x2864D4, lambda *_: 0)
 
-    # Calm clip 516 at sample 100.0 (< 400) must NOT deal heat damage!
+    # Match the 4U hunter's cooling clock at +116 (GU +10376).
+    g.cpu.mem_write(hunter+10376,struct.pack("<f",22.))
+    # 774AA8 refreshes a two-tick pulse only *before* 400. Five
+    # updates accrue 20/22, so the carried tick alone can deal damage.
     g.cpu.mem_write(body_actor + 1204, struct.pack("<H", 516))
-    g.cpu.mem_write(body_actor + 1280, struct.pack("<f", 100.0))
-    for _ in range(8):
+    for frame in (100, 120, 250, 330, 399):
+        g.cpu.mem_write(body_actor + 1280, struct.pack("<f", frame))
         g.run(0xADB3C, body_actor)
-    assert len(env_hits) == 0, f"Finding #13: clip 516 @ 100.0 must not burn, got {env_hits}"
+    assert not env_hits
+    for frame in (400, 401, 401, 401, 401, 401, 401, 401):
+        g.cpu.mem_write(body_actor + 1280, struct.pack("<f", frame))
+        g.run(0xADB3C, body_actor)
+    assert env_hits == [(hunter, 0xFFFFFFFF)], env_hits
+    env_hits.clear()
 
+    assert g.get(hunter+10320)&0x1000
+    env_hits.clear()
     # Calm clip 3 at sample 10.0 (clip 3 is only 291 frames!) MUST deal heat damage via bone 101!
     g.cpu.mem_write(body_actor + 1204, struct.pack("<H", 3))
     g.cpu.mem_write(body_actor + 1280, struct.pack("<f", 10.0))
     for _ in range(6):  # 6 * 4.0 = 24.0 >= 22.0 frames
         g.run(0xADB3C, body_actor)
-    assert len(env_hits) >= 1 and env_hits[0] == (hunter, 0xFFFFFFFF), (
+    assert len(env_hits) == 1 and env_hits[0] == (hunter, 0xFFFFFFFF), (
         f"Finding #13 regression: calm clip 3 @ 10.0 did not deal heat damage: {env_hits}"
     )
     g.put(0x1885B58, 0)
@@ -1230,6 +1318,12 @@ def main():
         g.cpu.mem_write(active_scene + 73, bytes([area if mode else 1 - area]))
         g.cpu.mem_write(active_scene + 77, bytes([1 - area if mode else area]))
 
+    if "--rain" in sys.argv:
+        from verify_source import verify_rain
+        display_area(0)
+        verify_rain(g, body_actor, fn_wa_create, clock_obj, arena, SHAH)
+        return
+
     meteor_sweeps = []
     meteor_cancels = []
 
@@ -1241,9 +1335,21 @@ def main():
         pos_ptr = uc.reg_read(arm.UC_ARM_REG_R2)
         meteor_sweeps.append((cid, struct.unpack("<3f", bytes(uc.mem_read(pos_ptr, 12)))))
 
+    rain_starts = []
+    impacts = []
+
+    def on_rain_spawn(cpu, *_):
+        request = cpu.reg_read(arm.UC_ARM_REG_R1)
+        row = g.half(request)
+        if row in (71, 72):
+            rain_starts.append((row, vec3(request + 4)))
+        elif row in (75, 77):
+            impacts.append((row, vec3(request + 4)))
+
+    hk_rain = g.cpu.hook_add(UC_HOOK_CODE, on_rain_spawn, begin=fn_wa_create, end=fn_wa_create)
     hk_cancel = g.cpu.hook_add(UC_HOOK_CODE, on_cancel_code, begin=real_mwa_cancel, end=real_mwa_cancel)
     hk_sweep = g.cpu.hook_add(UC_HOOK_CODE, on_sweep_code, begin=real_mwh2_sweep, end=real_mwh2_sweep)
-    # Mode 4. For em110, 773F34 delays the first rock by 960 frames and
+    # Mode 4. For both species, 773F34 delays the first rock by 960 frames and
     # starts table 2 at seed % 15, independently of the hunter position.
     assert g.run(0x76154, body_actor, 2, 0, 0, 0) == 1
     # The body action's GU seed 127 selects offset table 2. Neither a
@@ -1255,7 +1361,7 @@ def main():
     def heights(contact):
         return [pos[1] for cid, pos in meteor_sweeps if cid == contact]
 
-    delay, altitude, step = (960, 10000, 280) if SHAH else (30, 9000, 360)
+    delay, altitude, step = (960, 10000, 280)
     for _ in range((delay - 1) // 4):
         g.run(0xADB3C, body_actor)
     assert not meteor_sweeps
@@ -1267,7 +1373,7 @@ def main():
             break
     first = meteor_sweeps[0][0]
     assert heights(first) == [*range(altitude - step, 0, -step), 0], heights(first)
-    impact_route = fx_route("METEOR_HIT" if SHAH else "005")
+    impact_route = fx_route("METEOR_HIT")
     assert first not in meteor_cancels
     assert [r for r, _ in emitted if r in (fx_route("003"), impact_route)] == [
         fx_route("003"), fx_route("003"), impact_route]
@@ -1281,10 +1387,7 @@ def main():
     assert all(pos in [p for _, p in meteor_sweeps] for _, pos in moved)
     second_id, second = next(item for item in meteor_sweeps if item[0] != first)
     assert initial[next_rock][0] == second
-    if SHAH:
-        assert start == (-330., 9720., 420.) and second == (-280., 9720., -210.), (start, second)
-    else:
-        assert (second[0] - start[0], second[2] - start[2]) == (170., -100.), (start, second)
+    assert start == (-2307., 9720., 2689.) and second == (-2257., 9720., 2059.), (start, second)
 
     # Leave before the second impact. Its contact continues off-screen.
     display_area(0)
@@ -1293,30 +1396,38 @@ def main():
     g.run(0xADB3C, body_actor)
     assert first in meteor_cancels and second_id not in meteor_cancels
     assert impact in stopped and next_rock in stopped
-    if SHAH:
-        arena.floor = 187.  # different platform after launch
+    arena.floor = 187.  # different platform after launch
     for _ in range(30):
         g.run(0xADB3C, body_actor)
-        if heights(second_id)[-1] == (187 if SHAH else 0):
+        if heights(second_id)[-1] == 187:
             break
     assert len(emitted) == before
-    floor = 187 if SHAH else 0
+    floor = 187
     assert heights(second_id) == [*range(10000 - step, floor, -step), floor], heights(second_id)
-    if SHAH:
-        arena.floor = 0.
-        third = next(cid for cid, pos in meteor_sweeps if cid not in (first, second_id))
-        x, _, z = next(pos for cid, pos in meteor_sweeps if cid == third)
-        arena.gap = (x, z)
-        for _ in range(46):
-            if third in meteor_cancels:
-                break
-            g.run(0xADB3C, body_actor)
-        assert third in meteor_cancels
-        assert heights(third) == list(range(9720, 10000 - 45 * 280, -280)), heights(third)
-        arena.gap = None
+    arena.floor = 0.
+    third = next(cid for cid, pos in meteor_sweeps if cid not in (first, second_id))
+    x, _, z = next(pos for cid, pos in meteor_sweeps if cid == third)
+    arena_gap = arena.gap = (x, z)
+    for _ in range(46):
+        if third in meteor_cancels:
+            break
+        g.run(0xADB3C, body_actor)
+    assert third in meteor_cancels
+    assert heights(third) == list(range(9720, 10000 - 45 * 280, -280)), heights(third)
+    arena.gap = None
     display_area(1)
     g.run(0xADB3C, body_actor)
     assert not any(r == impact_route for r, _ in emitted[before:])
+    for _ in range(260):
+        if len(rain_starts) >= 12:
+            break
+        g.run(0xADB3C, body_actor)
+    # D25968 / 76DA88, mode 4 switches from A to B at the 12th rock.
+    assert rain_starts[0] == (72, (-2307., 10000., 2689.)), rain_starts
+    assert rain_starts[10:] == [(72, (-1437., 10000., 2679.)), (72, (1506., 10000., -138.))], rain_starts
+    assert impacts[:2] == [(77, (-2307., 0., 2689.)), (77, (-2257., 187., 2059.))], impacts
+    assert not any((px, pz) == arena_gap for _, (px, _, pz) in impacts)
+    g.cpu.hook_del(hk_rain)
     g.cpu.hook_del(hk_cancel)
     g.cpu.hook_del(hk_sweep)
     assert g.run(0x76154, body_actor, 0, 0, 0, 0) == 1
@@ -1336,6 +1447,8 @@ def main():
     assert len(heat_units) == 1 and heat_units[0] not in stopped, (emitted[-12:], stopped[-12:])
     assert struct.unpack("<h", g.cpu.mem_read(heat_units[0] + 194, 2))[0] == 101
     sample_fx(542, 66)
+    assert heat_units[0] not in stopped
+    sample_fx(542, 67)
     assert heat_units[0] in stopped
     before = len(emitted)
     sample_fx(542, 70)
@@ -1431,50 +1544,39 @@ def main():
             sample_fx(772, 61)
         assert contact_events.count((body_actor, 0, None, None)) == 1
 
-    if not SHAH:
-        # Frame-zero dispatch is shared with Shah. The original pair
-        # must still open exactly its own single timed contact.
-        for actor, slot, clip, row in (
-                (body_actor, 0, 513, 2), (body_actor, 2, 513, 2),
-                (body_actor, 1, 516, 4), (body_actor, 20, 533, 3),
-                (body_actor, 21, 534, 6), (body_actor, 22, 536, 6),
-                (body_actor, 40, 553, 7), (body_actor, 41, 555, 60),
-                (body_actor, 42, 557, 60), (body_actor, 87, 542, 8),
-                (tail_actor, 0, 613, 1), (tail_actor, 1, 614, 2),
-                (tail_actor, 3, 616, 3), (tail_actor, 20, 633, 4),
-                (tail_actor, 21, 634, 4), (tail_actor, 40, 653, 4)):
-            contact_events.clear()
-            assert g.run(0x76154, actor, 7, slot, 0, 0) == 1
-            g.run(0xADB3C, actor)
-            for frame in (0, 0, 24):
-                g.cpu.mem_write(actor + 1204, struct.pack("<HB", clip, 0))
-                g.cpu.mem_write(actor + 1280, struct.pack("<f", frame))
-                g.run(0xADB3C, actor)
-            assert contact_events == [(actor, 0, row, 1)], (slot, contact_events)
-        print("Dalamadur front and rear entries: single original contact per clip OK")
-
-    if SHAH:
-        from verify_shah import (
-            verify_audio, verify_breath, verify_contacts, verify_hot_ground,
-            verify_mining_shower, verify_zones,
-        )
-        display_area(1)
-        stage_mark = len(koware_triggers)
-        verify_contacts(g, body_actor, tail_actor, contact_events, fn_wa_create)
-        assert koware_triggers[stage_mark:] == [1]
-        g.cpu.mem_write(kowares[0] + 388, bytes(1))
-        del koware_triggers[stage_mark:]
-        verify_zones(g, body_actor, tail_actor, hunter, hunter_mgr)
-        sweep_svc = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
-        with verify_audio(g, body_actor, banks):
-            verify_breath(g, body_actor, fn_wa_create, real_mwh2_sweep, emitted, fx_route,
-                          arena, g.get(sweep_svc + 8))
+    from verify_shah import (
+        verify_audio, verify_breath, verify_contacts, verify_hot_ground,
+        verify_mining_shower, verify_zones,
+    )
+    display_area(1)
+    stage_mark = len(koware_triggers)
+    verify_contacts(g, body_actor, tail_actor, contact_events, fn_wa_create)
+    assert koware_triggers[stage_mark:] == [1]
+    g.cpu.mem_write(kowares[0] + 388, bytes(1))
+    del koware_triggers[stage_mark:]
+    verify_zones(g, body_actor, tail_actor, hunter, hunter_mgr)
+    sweep_svc = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
+    with verify_audio(g, body_actor, banks, BODY_TAG, SHAH):
+        g.put(0x1885B58,hunter_mgr)
+        g.put(hunter+10376,0)
+        before=len(emitted)
+        env_hits.clear()
+        sample_fx(3,10)
+        sample_fx(3,14)
+        assert [r for r,_ in emitted[before:]].count(fx_route("AURA_HIT"))==1
+        assert env_hits==[(hunter,0xffffffff)]
+        g.put(0x1885B58,0)
+        sample_fx(1,0)
+        sample_fx(1,0)
+        verify_breath(g, body_actor, fn_wa_create, real_mwh2_sweep, emitted, fx_route,
+                      arena, g.get(sweep_svc + 8))
+        if SHAH:
             verify_hot_ground(g, body_actor, tail_actor, hunter, hunter_mgr, env_hits,
-                              emitted, fx_route, kowares, current_hz, motion_route)
-            verify_mining_shower(g, body_actor, gather_mgr, fn_wa_create)
-        g.put(0x188CA48, 0)
-        if "--mechanics" in sys.argv:
-            return
+                          emitted, fx_route, kowares, current_hz, motion_route)
+        verify_mining_shower(g, body_actor, gather_mgr, fn_wa_create, arena, kowares)
+    g.put(0x188CA48, 0)
+    if "--mechanics" in sys.argv:
+        return
 
     # --- TEST G (Finding #9): Exact MH4U 0x771E60/0x8A1604 source stances (65..69->2, 70..74->0, 75..79->1),
     #     timers, tail accompaniment (663/679, 673->674->675, 676->677->675), & interrupt root restore ---
@@ -1533,8 +1635,8 @@ def main():
         for actor, clip in ((body_actor, front), (tail_actor, rear)):
             g.cpu.mem_write(actor + 1204, struct.pack("<HB", clip, 0))
             g.run(0xADB3C, actor)
-        assert queued_translations(body_actor) == ([2000, 2100, 2200, 2300, 3100] if front == 1 else [])
-        assert queued_translations(tail_actor) == ([200, 300, 400] if rear == 101 else [])
+        check_surfaces(body_actor, ([2000, 2100, 2200, 2300, 3100] if front == 1 else []))
+        check_surfaces(tail_actor, ([200, 300, 400] if rear == 101 else []))
     for actor in (body_actor, tail_actor):
         g.cpu.mem_write(actor + 1204, bytes(2))
 
@@ -1602,7 +1704,11 @@ def main():
         g.cpu.mem_write(body_actor + 1280, struct.pack("<f", frame))
         g.run(0xADB3C, body_actor)
 
+    beam_hook = g.cpu.hook_add(UC_HOOK_CODE, on_sweep_code, begin=real_mwh2_sweep, end=real_mwh2_sweep)
+
     def check_beam(second):
+        from math import atan2, degrees
+        pitch=degrees(atan2(4617.51855-273,11887.98145-751))
         # MH4U 770EC0 / 775CBC with a one-frame clock, including the inclusive
         # first vertical step and the exact 506 snap after 58 f32 additions.
         g.cpu.mem_write(clock_obj + 104, struct.pack("<f", 1))
@@ -1630,12 +1736,19 @@ def main():
             assert len(beam_units) == 1 and beam_units[0] not in stopped
             assert not any(r == fx_route("012") for r, _ in emitted[beam_start:])
             if frame == 248:
-                assert initial[beam_units[0]] == ((3100., 37., 782.), (0., 0., 0.))
+                point, rotation = initial[beam_units[0]]
+                assert point == (3100., 37., 782.) and abs(rotation[0]-pitch)<.04, (point,rotation,pitch)
+                assert rotation[1:] == (0., 0.)
+                end = meteor_sweeps[-1][1]
+                assert max(abs(x-y) for x,y in zip(end,(3100.,310-4617.51855,31+11887.98145))) < .01, end
             if frame == 279:
                 assert moved[-1] == (beam_units[0], (3951., 37., 31.)), moved[-1]
-                assert rotated[-1] == (beam_units[0], (0., 90., 0.)), rotated[-1]
+                assert rotated[-1][0] == beam_units[0] and abs(rotated[-1][1][0]-pitch)<.04
+                assert rotated[-1][1][1:] == (90.,0.), rotated[-1]
+                end=meteor_sweeps[-1][1]
+                assert max(abs(x-y) for x,y in zip(end,(3200+11887.98145,310-4617.51855,31))) < .01, end
             if frame == 280:
-                assert abs(rotated[-1][1][0] - 330.) < .01, rotated[-1]
+                assert abs(rotated[-1][1][0] - (330.+pitch)) < .04, rotated[-1]
                 assert abs(moved[-1][1][1] - (310. - 273.*c + 751.*.5)) < .01
             if second:
                 x, y, z, yaw = root()
@@ -1793,6 +1906,7 @@ def main():
     # Reset k03 back to intact for lethal-gate check in Test J below.
     g.cpu.mem_write(kowares[2] + 388, bytes([0]))
 
+    g.cpu.hook_del(beam_hook)
     # --- TEST H2 (Finding #7): Out-of-order snapshots, remote enraged persistence, remote action reset,
     #     and split-ownership tail controller handoff ---
     # Grab registered BODY_CODEC & TAIL_CODEC by intercepting network::register or invoking via MonsterLink!
@@ -1856,7 +1970,7 @@ def main():
             assert len(blink.sent) == 1, f"expected 1 MRS1 body snapshot, got {len(blink.sent)}"
             pkt_body_1 = blink.sent[-1]
             hot_parts = pkt_body_1[36]
-            assert pkt_body_1[37:39] == bytes(2)
+            assert pkt_body_1[37:39] == bytes([0, 128])
             if SHAH:
                 assert 1 <= hot_parts.bit_count() <= 4 and hot_parts <= 31
             else:
@@ -1904,7 +2018,7 @@ def main():
             g.run(0xADB3C, tail_actor)
             assert len(tlink.sent) == 1
             pkt_tail_1 = tlink.sent[-1]
-            assert pkt_tail_1[32:35] == bytes(3)
+            assert pkt_tail_1[32:35] == bytes(3) and pkt_tail_1[31] & 0x80
 
         # Simulate handoff on tail from controller 1 -> controller 2 dealing opening 200 damage!
         tlink.owned(False)
@@ -1978,7 +2092,7 @@ def main():
             g.stub(0xCC154, native_action)
             wire = bytearray(link.pack(65))
             start = 166 if actor == body_actor else 162
-            assert wire[start:start+3] == bytes([hot_parts if actor == body_actor else 0, 0, 0])
+            assert wire[start:start+3] == (bytes([hot_parts, 0, 128]) if actor == body_actor else bytes(3))
             wire[89] = 7  # MonsterLink's generic fixture uses group 3.
             # This VM also packed the local body packet. Advance the remote
             # sequence beyond the sender's own watermark for a fresh packet.
@@ -2049,10 +2163,10 @@ def main():
                 assert root() == (-3321, -17949 + 33 * 16.896484375, 10261, 29258)
                 sample_beam(506)
                 assert root() == (-3321, -16969, 10261, 29258)
-                # 7:24 in em110 and 7:20 in em024 schedule a shower. Enter after launch,
+                # 7:24 in both species schedule a shower. Enter after launch,
                 # leave while falling, and return before impact.
                 before = len(emitted)
-                shower = 24 if SHAH else 20
+                shower = 24
                 link.action(action_packet(shower, 4))
                 assert native_entries[-1] == shower
                 advance_timer_ticks(actor, 36)
@@ -2152,11 +2266,23 @@ def main():
     g.run(0xADB3C, body_actor)
     assert g.run(q_body, body_actor, 0) == 2
 
-    # Deal lethal damage -> HP hits 0 and BOTH body & tail enter 11:0 (Interrupt mode = 5)!
-    dispatched.clear()
-    g.run(0x9D6F8, body_actor, 0, 50000, 0)
-    g.run(0xADB3C, body_actor)
-    g.run(0xADB3C, tail_actor)
+    # Replay the two routes separately. Prior to k03, a hit to the head
+    # leaves one HP, then a rear killing blow also terminates the front.
+    if "--tail-kill" in sys.argv:
+        g.cpu.mem_write(kowares[2] + 388, b"\0")
+        assert g.run(q_body, body_actor, 1) == 2
+        g.run(0x9D6F8, body_actor, 0, 50000, 0)
+        g.run(0xADB3C, body_actor)
+        assert g.get(body_status + 880) == 1
+        dispatched.clear()
+        g.run(0x9D6F8, tail_actor, 5, 50000, 0)
+        first, second = tail_actor, body_actor
+    else:
+        dispatched.clear()
+        g.run(0x9D6F8, body_actor, 0, 50000, 0)
+        first, second = body_actor, tail_actor
+    g.run(0xADB3C, first)
+    g.run(0xADB3C, second)
     assert g.get(body_status + 880) == 0 and g.get(tail_status + 880) == 0
     assert any(a == body_actor and gr == 11 and m == 5 for a, gr, _, m in dispatched)
     assert any(a == tail_actor and gr == 11 and m == 5 for a, gr, _, m in dispatched)
@@ -2164,6 +2290,7 @@ def main():
     g.run(0xADB3C, tail_actor)
     assert (body_actor, 829) in played_clips and (tail_actor, 929) in played_clips
 
+    verify_carves(g, body_actor, tail_actor, BODY_TAG, TAIL_TAG, corpse_pose, remote=False)
     # Final teardown via 0xC9D98 -> zero leaked handles!
     g.run(0xC9D98, body_actor)
     g.run(0xC9D98, tail_actor)

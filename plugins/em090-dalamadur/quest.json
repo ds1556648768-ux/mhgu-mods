@@ -1,15 +1,5 @@
 {
-  "main_rewards": [
-    {"item": 41369, "quantity": 1, "weight": 22},
-    {"item": 41374, "quantity": 1, "weight": 18},
-    {"item": 41370, "quantity": 1, "weight": 14},
-    {"item": 40685, "quantity": 2, "weight": 14},
-    {"item": 41375, "quantity": 1, "weight": 8},
-    {"item": 41372, "quantity": 1, "weight": 8},
-    {"item": 40679, "quantity": 1, "weight": 6},
-    {"item": 40686, "quantity": 1, "weight": 6},
-    {"item": 41376, "quantity": 1, "weight": 4}
-  ],
+  "main_rewards": [],
   "quests": [
     {
       "quest_id": 14000001,
@@ -24,25 +14,11 @@
       "required_species": [96, 97],
       "required_map": 60,
       "icons": [14024],
-      "hp_rank": 43,
-      "stat_increase": 3,
       "titles": {
-        "chS": ["高难度：千剑之凶兆", "讨伐一头蛇王龙", "盘踞于千剑山之巅的巨大古龙苏醒了。\n讨伐蛇王龙，阻止灾难降临。"],
-        "chT": ["高難度：千劍之凶兆", "討伐一頭蛇王龍", "盤踞於千劍山之巔的巨大古龍甦醒了。\n討伐蛇王龍，阻止災難降臨。"],
-        "eng": ["Advanced: Speartip Menace", "Slay a Dalamadur", "The colossal Elder Dragon atop Speartip Crag\nhas awakened. Slay the Dalamadur!"],
-        "fre": ["Avancé : Menace de la pointe", "Terrasser un Dalamadur", "Le dragon ancien colossal du Pic de la Lance\ns'est éveillé. Terrassez le Dalamadur !"],
-        "ger": ["Erweitert: Speerspitzen-Plage", "Erlege einen Dalamadur", "Der kolossale Drachenälteste auf dem\nSpeerspitzen-Fels ist erwacht. Erlege ihn!"],
-        "ita": ["Avanzata: Minaccia della punta", "Uccidi un Dalamadur", "Il colossale drago anziano in cima al Picco\ndella Lancia si è risvegliato. Uccidilo!"],
-        "spa": ["Avanzada: Amenaza en la cima", "Abate a un Dalamadur", "El colosal dragón anciano de la Cima de la\nLanza ha despertado. ¡Abátelo!"]
+        "chS": ["高难度：千剑之凶兆", "讨伐一头蛇王龙", "谁知童话里的古龙竟是真的！\n它就在千剑山顶，若再不阻止它，\n整个世界都将毁于一旦……", "破坏蛇王龙的头部", "公会会长"],
+        "chT": ["高難度：千劍之凶兆", "討伐一頭蛇王龍", "誰知童話裡的古龍竟是真的！\n牠就在千劍山頂，若再不阻止牠，\n整個世界都將毀於一旦……", "破壞蛇王龍的頭部", "公會會長"]
       },
-      "main_rewards": [
-        {"item": 40677, "quantity": 1, "weight": 27},
-        {"item": 40678, "quantity": 1, "weight": 21},
-        {"item": 40681, "quantity": 1, "weight": 12},
-        {"item": 40685, "quantity": 1, "weight": 30},
-        {"item": 442, "quantity": 1, "weight": 8},
-        {"item": 40686, "quantity": 1, "weight": 2}
-      ]
+      "source_quest": 10709
     },
     {
       "quest_id": 14000002,
@@ -57,52 +33,11 @@
       "required_species": [96, 97],
       "required_map": 60,
       "icons": [14024],
-      "hp_rank": 49,
-      "stat_increase": 6,
       "titles": {
-        "chS": ["高难度：千剑山脉的霸主", "讨伐一头蛇王龙", "千剑山再次传来震动大地的咆哮。\n前往山巅，讨伐更为凶猛的蛇王龙。"],
-        "chT": ["高難度：千劍山脈的霸主", "討伐一頭蛇王龍", "千劍山再次傳來震動大地的咆哮。\n前往山巔，討伐更為兇猛的蛇王龍。"],
-        "eng": ["Advanced: Here to Eternity", "Slay a Dalamadur", "An earth-shaking roar echoes from Speartip Crag\nonce more. Slay this fiercer Dalamadur!"],
-        "fre": ["Avancé : Vers l'éternité", "Terrasser un Dalamadur", "Un rugissement ébranle de nouveau le Pic de la\nLance. Terrassez ce Dalamadur féroce !"],
-        "ger": ["Erweitert: Bis in die Ewigkeit", "Erlege einen Dalamadur", "Ein gewaltiges Brüllen erschüttert den\nSpeerspitzen-Fels. Erlege diesen Dalamadur!"],
-        "ita": ["Avanzata: Verso l'eternità", "Uccidi un Dalamadur", "Un ruggito scuote di nuovo il Picco della\nLancia. Abbatti questo Dalamadur feroce!"],
-        "spa": ["Avanzada: Hacia la eternidad", "Abate a un Dalamadur", "Un rugido sacude de nuevo la Cima de la\nLanza. ¡Abate a este Dalamadur feroz!"]
+        "chS": ["高难度：千剑山脉的霸主", "讨伐一头蛇王龙", "千剑山的霸主正高居峰顶，\n纵情歌颂着这片天地。\n猎人，你能把它从王座上拉下来吗？", "无", "龙人商人"],
+        "chT": ["高難度：千劍山脈的霸主", "討伐一頭蛇王龍", "千劍山的霸主正高居峰頂，\n縱情歌頌著這片天地。\n獵人，你能把牠從王座上拉下來嗎？", "無", "龍人商人"]
       },
-      "main_rewards": [
-        {"item": 40677, "quantity": 1, "weight": 20},
-        {"item": 40678, "quantity": 1, "weight": 18},
-        {"item": 40681, "quantity": 1, "weight": 14},
-        {"item": 40685, "quantity": 1, "weight": 16},
-        {"item": 40685, "quantity": 2, "weight": 8},
-        {"item": 40683, "quantity": 1, "weight": 8},
-        {"item": 40682, "quantity": 1, "weight": 8},
-        {"item": 40679, "quantity": 1, "weight": 4},
-        {"item": 40686, "quantity": 1, "weight": 4}
-      ]
-    },
-    {
-      "quest_id": 14000003,
-      "category": "hub",
-      "star": 14,
-      "prowler": false,
-      "group": [0, 0, 1],
-      "unlock": {
-        "kind": "mirror",
-        "quest_id": 11408
-      },
-      "required_species": [96, 97],
-      "required_map": 60,
-      "icons": [14024],
-      "hp_rank": 80,
-      "titles": {
-        "chS": ["千剑山之王", "讨伐一头蛇王龙", "唯有经历无数死斗的G级猎人方可踏足千剑山。\n正面迎击缠绕群峰的蛇王龙吧！"],
-        "chT": ["千劍山之王", "討伐一頭蛇王龍", "唯有經歷無數死鬥的G級獵人方可踏足千劍山。\n正面迎擊纏繞群峰的蛇王龍吧！"],
-        "eng": ["The Speartip's King", "Slay a Dalamadur", "Only seasoned G-Rank hunters may climb Speartip\nCrag to confront the towering Dalamadur!"],
-        "fre": ["Le roi de la pointe", "Terrasser un Dalamadur", "Seuls les chasseurs de rang G aguerris peuvent\naffronter le Dalamadur au Pic de la Lance !"],
-        "ger": ["König der Speerspitze", "Erlege einen Dalamadur", "Nur erfahrene G-Rang-Jäger können dem\nDalamadur auf dem Speerspitzen-Fels trotzen!"],
-        "ita": ["Il re della punta", "Uccidi un Dalamadur", "Solo i cacciatori di grado G più esperti\npossono sfidare il Dalamadur sul picco!"],
-        "spa": ["El rey de la cima", "Abate a un Dalamadur", "¡Solo los cazadores de rango G más curtidos\npueden enfrentarse al Dalamadur en la cima!"]
-      }
+      "source_quest": 10721
     },
     {
       "quest_id": 14000007,
@@ -117,39 +52,11 @@
       "required_species": [352, 353],
       "required_map": 60,
       "icons": [14110],
-      "hp_rank": 65,
-      "stat_ranks": [109, 79],
-      "break_slot": 3,
-      "payout": {"fee": 3600, "main_z": 35400, "sub_z": 4200, "main_hrp": 2880, "sub_hrp": 290},
       "titles": {
-        "chS": ["高难度：永恒的帝王", "讨伐一头蛇帝龙", "古文书记载的白色巨龙出现在千剑山。\n瞄准赤热的部位，避开灼烧的地面。", "破坏蛇帝龙的背部", "大长老"],
-        "chT": ["高難度：永恆的帝王", "討伐一頭蛇帝龍", "古文書記載的白色巨龍出現在千劍山。\n瞄準赤熱的部位，避開灼燒的地面。", "破壞蛇帝龍的背部", "大長老"],
-        "eng": ["Advanced: Eternal Emperor", "Slay Shah Dalamadur", "The pale dragon of the ancient texts has\ncome to Speartip Crag. Strike the glowing\nparts and watch for scorched rock.", "Wound Shah Dalamadur's back", "His Immenseness"],
-        "fre": ["Avancé : Empereur éternel", "Tuer le Shah Dalamadur", "Le dragon blanc des anciens écrits est à\nla Pointe de lance. Frappez les parties\nincandescentes et évitez les roches brûlantes.", "Blesser le dos Shah Dalamadur", "P'tit chef"],
-        "ger": ["Fortg.: Ewiger Imperator", "Erlege einen Shah Dalamadur.", "Der bleiche Drache ist am Speerspitzen-Fels.\nGreife die glühenden Stellen an und meide\nden brennenden Boden.", "S.-Dalamadur-Rücken verletzen", "Winzhäuptling"],
-        "ita": ["Avanzata: Re immortale", "Uccidi uno Shah Dalamadur", "Il drago bianco è sul Picco della Lancia.\nColpisci le parti incandescenti ed evita\nle rocce roventi.", "Ferisci dorso Shah Dalamadur", "Capo minuto"],
-        "spa": ["Reto: Emperador perpetuo", "Abate al Zar Dalamadur", "El dragón blanco ha llegado al Risco Afilado.\nAtaca sus partes incandescentes y evita\nel suelo abrasador.", "Hiere Zar Dalamadur en el lomo", "Honorable"]
+        "chS": ["高难度：永恒的帝王", "讨伐一头蛇帝龙", "勇敢的猎人，你解读的古文书里，\n记载着一头非同寻常的蛇帝龙。\n大老殿已决定对它展开讨伐。", "破坏蛇帝龙的背部", "大长老"],
+        "chT": ["高難度：永恆的帝王", "討伐一頭蛇帝龍", "勇敢的獵人，你解讀的古文書裡，\n記載著一頭非同尋常的蛇帝龍。\n大老殿已決定對牠展開討伐。", "破壞蛇帝龍的背部", "大長老"]
       },
-      "main_rewards": [
-        {"item": 41377, "quantity": 1, "weight": 27},
-        {"item": 41383, "quantity": 1, "weight": 22},
-        {"item": 41378, "quantity": 1, "weight": 14},
-        {"item": 40685, "quantity": 1, "weight": 15},
-        {"item": 40685, "quantity": 2, "weight": 8},
-        {"item": 442, "quantity": 2, "weight": 8},
-        {"item": 40686, "quantity": 1, "weight": 4},
-        {"item": 41376, "quantity": 1, "weight": 2}
-      ],
-      "second_rewards": [
-        {"item": 1775, "quantity": 1, "weight": 3},
-        {"item": 419, "quantity": 1, "weight": 20},
-        {"item": 442, "quantity": 1, "weight": 15},
-        {"item": 350, "quantity": 2, "weight": 12},
-        {"item": 351, "quantity": 1, "weight": 15},
-        {"item": 355, "quantity": 1, "weight": 10},
-        {"item": 356, "quantity": 1, "weight": 15},
-        {"item": 344, "quantity": 1, "weight": 10}
-      ]
+      "source_quest": 11030
     }
   ]
 }

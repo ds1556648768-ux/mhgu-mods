@@ -77,10 +77,6 @@ impl Playback {
 impl Window {
     // Start native contacts outside the actor-state lock.
     pub(super) fn enter(self, ctx: &mut MonsterContext<'_>, action: ActionId) {
-        if crate::pair(ctx).is_shah() {
-            crate::shah::attacks::apply(ctx, action, self);
-        } else {
-            crate::dalamadur::open_motion_attack(ctx, self.clip);
-        }
+        super::attacks::apply(ctx, action, self);
     }
 }

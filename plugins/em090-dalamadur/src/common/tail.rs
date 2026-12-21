@@ -28,6 +28,7 @@ pub(super) struct TailState {
     dive: Dive,
     recovery: Recovery,
     fx: effects::SpanTracker,
+    pub(super) carve: Option<mhgu_sdk::gather::BodyCarve>,
 }
 
 impl TailState {
@@ -42,6 +43,7 @@ impl TailState {
             dive: Dive::Start,
             recovery: Recovery::Start,
             fx: effects::SpanTracker::new_const(),
+            carve: None,
         }
     }
 
@@ -345,8 +347,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             ctx.shake_camera_at(6, pos);
         }
     }
-    if pair.is_shah() && !waiting {
-        crate::shah::attacks::apply(ctx, action, window);
+    if !waiting {
+        super::attacks::apply(ctx, action, window);
     }
     surfaces::update_tail(ctx, cur_clip);
     pair.tail.with(|s| s.fx.update(ctx, cur_clip, sample));
@@ -533,7 +535,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
         // Death (`11:*`, LMT `929`, 749 frames -> rear 4× body carve via `finish_slain_motion`).
         (11, _) => {
-            ctx.tick_motion_sequence_with(
+            let terminal = ctx.tick_motion_sequence_local(
                 0,
                 SEG_DEATH,
                 |_, c| {
@@ -541,8 +543,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                     blend
                 },
                 |_, _, _, _| surfaces::teardown_tail(pair),
-                MonsterContext::finish_slain_motion,
             );
+            super::mining::corpse(ctx, terminal);
         }
 
         _ => {

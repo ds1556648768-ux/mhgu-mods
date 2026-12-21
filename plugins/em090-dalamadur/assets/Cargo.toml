@@ -7,3 +7,5 @@ publish = false
 [dependencies]
 anyhow = "1"
 mh4u-monster-port = { path = "../../../tools/mh4u-monster-port" }
+mh4u-resource = { path = "../../../tools/mh4u-resource" }
+mhgu-resource = { path = "../../../crates/mhgu-resource" }

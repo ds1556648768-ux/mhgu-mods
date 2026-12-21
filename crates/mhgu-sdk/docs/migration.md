@@ -41,6 +41,12 @@ fn start() {
 
 边境插件将上例中的 `monster::register` 换为 [mhfz_sdk::monster::register_port](../../mhfz-sdk/src/monster.rs)，由该入口在物种登记成功后启用边境粒子渲染。`EMD_AILMENTS` 仍由边境插件显式选择。参见[单实体示例](../../../plugins/em057_11-howling-zinogre/src/lib.rs)。
 
+### 物种回调与任务演出
+
+在 [MonsterEntity](../src/monster/registration.rs) 上声明 `combat: Some(&COMBAT)` 和 `behavior_ext: Some(&BEHAVIOR)`，对应 [CombatHooks](../src/monster/hit.rs) 与 [BehaviorExt](../src/monster/behavior.rs)。两项按需独立填写，限 `CommonLarge` 和 `CommonLargeNoTerrain`。具体组合见[双蛇实体](../../../plugins/em090-dalamadur/src/common/mod.rs)及[回调表](../../../plugins/em090-dalamadur/src/common/reaction.rs)。旧运行时缺少任何一项所需服务时，在登记首个物种前返回 `RegisterError::Unavailable`。
+
+独立的猎人承载由 `hunter::ground::register` 提交。物种登记成功后再通过 [QuestManager](../src/quest/mod.rs) 调用 `register_intro`，逐项检查返回值。旧运行时可继续通过 `QST4` 查询解锁、登记分组和读取文件，不能登记登场演出。
+
 ### 多实体与清理
 
 将本体、尾部等分别放入 `entities`，各自填写物种、回调、异常和同步方式。运行时先检查编号、重复项和所需服务，再按数组顺序登记所有物种，最后绑定回调。`on_destroy` 放在定义顶层，只登记一次。它会收到所有怪物的析构通知，回调必须按实例筛选后再释放句柄。共享血量、联动阶段和所有权仍由插件管理。参见[双实体示例](../../../plugins/em090-dalamadur/src/lib.rs)。
@@ -70,13 +76,15 @@ fn start() {
 | 主服务 | 兼容端点 |
 | --- | --- |
 | `MonsterRegistryV1` / `MGR1` | `SPC7` 物种、`MNT1` 图鉴 |
-| `MonsterBehaviorV2` / `MHB2` | `MHB1` 行为、`MHQ1` 查询、`MHD1` 析构 |
-| `MonsterCombatV1` / `MCB1` | `MHH1` 命中、`MDM1` 伤害、`MAI1` 异常、`MAD1` 方向 |
+| `MonsterBehaviorV3` / `MHB3` | `MHB2` 原分组、`MHB1` 行为、`MHQ1` 查询、`MHD1` 析构 |
+| `MonsterCombatV2` / `MCB2` | `MCB1` 原分组、`MHH1` 命中、`MDM1` 伤害、`MAI1` 异常、`MAD1` 方向 |
 | `MonsterWorldV1` / `MWD1` | `MWA1`、`MPW1`、`MAA1`、`MAA2`、`MWH2`、`MWS1` |
 | `MonsterNetworkV1` / `MNW1` | `MRP1` 普通编解码和快照、`MRC1` 可拒绝动作的编解码 |
 | `MonsterRewards` / `MRW1` | 原服务和 `monster::rewards::register` 不变 |
 
-`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
+`MonsterBehaviorV3`、`MonsterCombatV2` 和 `QuestV5`（`QST5`）各把上一版表放在起始位置，旧名称、标签和布局不变。新接口通过新版端点查询，禁止对旧表直接读取新增字段。[兼容回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)会分别隐藏新旧端点，核对物种预检、任务服务回退与空注册。
+
+`HunterGroundV1` / `HGR1`、`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
 
 构建运行时后，在仓库根目录运行以下[兼容性回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)，检查启动顺序、函数表地址、新旧端点单独可见和能力缺失时的拒绝路径。
 

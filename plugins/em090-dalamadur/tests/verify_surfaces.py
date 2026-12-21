@@ -10,6 +10,31 @@ from frontier_quest import members
 ENEMY = ROOT / "plugins/em090-dalamadur/dist/em090-dalamadur/romfs/nativeNX/arc/enemy"
 
 
+def arena_floor():
+    """Read the packed m60 ground SBC, including replacement platforms."""
+    path = ROOT / "plugins/mh4u-maps/dist/mh4u-maps/romfs/nativeNX/loc/arc/stage/map_com/m60.arc"
+    data, = [unpack() for name, *_, unpack in members(path.read_bytes())
+             if name.endswith("a01d-a-g00")]
+    objects, attrs, parts, faces, vertices = struct.unpack_from("<HHIII", data, 16)
+    assert faces == 1912
+    tree = 84 + 80 * objects + 28 * parts
+    first = tree + 64 + 112 * word(data, tree + 48)
+    coords = first + 32 * faces
+    table = coords + 16 * vertices
+    assert table + 32 * attrs <= len(data)
+    for obj in range(objects):
+        start, count, base, size, group = struct.unpack_from("<5I", data, 84 + 80 * obj + 52)
+        for index in range(start, start + count):
+            offset = first + 32 * index
+            if struct.unpack_from("<f", data, offset + 4)[0] < .7:
+                continue
+            a, b, c, attr = struct.unpack_from("<4H", data, offset + 12)
+            assert max(a, b, c) < size and attr < attrs
+            zone = data[table + 32 * attr + 7]
+            pts = [struct.unpack_from("<3f", data, coords + (base + v) * 16) for v in (a, b, c)]
+            yield group, zone, tuple(sum(axis) / 3 for axis in zip(*pts))
+
+
 def read_actor(tag):
     model, motions, surfaces = None, {}, {}
     for name, kind, _, _, unpack in members((ENEMY / f"{tag}.arc").read_bytes()):
@@ -138,6 +163,7 @@ def verify_motion_poses(g, front, rear, banks):
             local = pose(clip, frame)[0][13]
             assert local > 16000 and abs(local + y - expected) < 1, (clip, local)
 
+        corpse = pose(829, -1)
         # Check the actual skinned rim during motion, including offset idle samples.
         for clip, frame, rear_frame in (
             (1, 216, 220), (61, 1039, 1039), (63, 1345, 1341),
@@ -148,6 +174,7 @@ def verify_motion_poses(g, front, rear, banks):
             a = shell_vertices(skin_triangles(front, body, 0))
             b = shell_vertices(skin_triangles(rear, tail, 1))
             assert len(a & b) == 14, (clip, frame, rear_frame)
+        return {joint: corpse[joint] for joint in (5, 101)}
     finally:
         for pc in (0x13EFDDC, 0x13F0ED4):
             g.cpu.hook_del(g.traps.pop(pc))
@@ -260,8 +287,7 @@ def verify_surfaces(g=None, body_tag="em096_00", tail_tag="em097_00"):
     front, body, front_sbc = read_actor(body_tag)
     rear, tail, rear_sbc = read_actor(tail_tag)
     check_tracks(body, tail)
-    if g is not None:
-        verify_motion_poses(g, front, rear, body)
+    corpse = verify_motion_poses(g, front, rear, body) if g is not None else None
     faces, shell = [], []
     anchor = reference_pose(front, body[0], 1)[0]
     halves = []
@@ -301,6 +327,7 @@ def verify_surfaces(g=None, body_tag="em096_00", tail_tag="em097_00"):
         # At these six reference points the largest separation is 55 units.
         top = max(h for tri in shell if (h := height(tri, -2200, z)) is not None)
         assert abs(top - y) < 60, (z, top, y)
+    return corpse
 
 
 if __name__ == "__main__":

@@ -125,7 +125,12 @@ fn encode_pcm_to_ogg_opus(pcm: &DecodedPcm) -> Result<Vec<u8>> {
 /// Convert an MH4U `.mca` file into a Switch MHGU `.opus` container with rescaled loop points.
 pub fn convert_mca_to_switch_opus(mca_bytes: &[u8]) -> Result<(Vec<u8>, SwitchOpusMeta)> {
     let pcm = decode_madp_pcm(mca_bytes)?;
-    let ogg = encode_pcm_to_ogg_opus(&pcm)?;
+    encode_switch_opus(&pcm)
+}
+
+/// Encode a prepared stereo stream, including mixdowns with the source sample clock.
+pub fn encode_switch_opus(pcm: &DecodedPcm) -> Result<(Vec<u8>, SwitchOpusMeta)> {
+    let ogg = encode_pcm_to_ogg_opus(pcm)?;
     let packets = extract_ogg_opus_packets(&ogg)?;
 
     let scale = |s: u32| -> u32 {
@@ -229,7 +234,28 @@ pub fn build_battle_stqr_v8(
     bgm_bt_template: &[u8],
     tracks: &[(u16, &str, SwitchOpusMeta)],
 ) -> Result<Vec<u8>> {
-    ensure!(!tracks.is_empty(), "battle STQR requires at least one track");
+    stream_bank(bgm_bt_template, 58, tracks, None)
+}
+
+/// Prepare a bank of one-shot event tracks sharing GU's native group.
+pub fn event_stqr(template: &[u8], tracks: &[(u16, &str, SwitchOpusMeta)]) -> Result<Vec<u8>> {
+    // 14D93C -> 4DF678 starts the prepared event through the type-11
+    // group request. Without it the wave is queued but never released.
+    let mut tracks = tracks.to_vec();
+    for (_, _, meta) in &mut tracks {
+        meta.loop_start = u32::MAX;
+        meta.loop_end = u32::MAX;
+    }
+    stream_bank(template, 100, &tracks, Some(1000))
+}
+
+fn stream_bank(
+    bgm_bt_template: &[u8],
+    template_id: u16,
+    tracks: &[(u16, &str, SwitchOpusMeta)],
+    start_request: Option<u16>,
+) -> Result<Vec<u8>> {
+    ensure!(!tracks.is_empty(), "STQR requires at least one track");
     ensure!(
         bgm_bt_template.len() >= 56
             && &bgm_bt_template[..4] == b"STQR"
@@ -242,27 +268,34 @@ pub fn build_battle_stqr_v8(
         tpl_req_off + tpl_req_count * 140 <= bgm_bt_template.len(),
         "truncated bgm_bt.stqr request table"
     );
-    // Locate Amatsu Phase 1 track 58 (type=1, priority=100, fade=1000) as canonical template row.
-    let mut tpl_row = None;
-    for i in 0..tpl_req_count {
-        let row = &bgm_bt_template[tpl_req_off + i * 140..tpl_req_off + (i + 1) * 140];
-        if u16::from_le_bytes([row[0], row[1]]) == 58 {
-            tpl_row = Some(row);
-            break;
-        }
+    // The requested track supplies type, priority and fade parameters.
+    let requests = &bgm_bt_template[tpl_req_off..tpl_req_off + tpl_req_count * 140];
+    let find = |id: u16| {
+        requests
+            .chunks_exact(140)
+            .find(|row| row[..2] == id.to_le_bytes())
+            .with_context(|| format!("missing STQR request {id}"))
+    };
+    let tpl_row = find(template_id)?;
+    let start = start_request.map(find).transpose()?;
+    if let Some(row) = start {
+        ensure!(
+            row[8..12] == 11u32.to_le_bytes() && row[92..96] == u32::MAX.to_le_bytes(),
+            "unexpected STQR start request"
+        );
     }
-    let tpl_row = tpl_row.context("missing reference track 58 in bgm_bt.stqr")?;
 
     let n = tracks.len();
     let wave_off = 56usize;
     let req_off = wave_off + n * 36;
-    let strings_off = req_off + n * 140;
+    let request_count = n + usize::from(start.is_some());
+    let strings_off = req_off + request_count * 140;
 
     let mut out = vec![0u8; strings_off];
     out[0..4].copy_from_slice(b"STQR");
     out[4..8].copy_from_slice(&8u32.to_le_bytes());
     out[8..12].copy_from_slice(&(n as u32).to_le_bytes()); // wave_count
-    out[12..16].copy_from_slice(&(n as u32).to_le_bytes()); // req_count
+    out[12..16].copy_from_slice(&(request_count as u32).to_le_bytes());
     // Copy header revision/flags at +16..32 from bgm_bt.stqr (keeping aux counts = 0).
     out[28..32].copy_from_slice(&bgm_bt_template[28..32]);
     out[32..36].copy_from_slice(&(wave_off as u32).to_le_bytes());
@@ -291,6 +324,9 @@ pub fn build_battle_stqr_v8(
         out[r + 136..r + 140].fill(0); // runtime wave ptr
     }
 
+    if let Some(start) = start {
+        out[req_off + n * 140..strings_off].copy_from_slice(start);
+    }
     while out.len() % 16 != 0 {
         out.push(0);
     }

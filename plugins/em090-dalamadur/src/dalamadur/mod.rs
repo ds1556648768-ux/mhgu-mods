@@ -17,7 +17,7 @@ use mhgu_sdk::{
 };
 
 mod behavior;
-pub(crate) use behavior::{open_motion_attack, schedule_meteors, sync_parts, target_zone};
+pub(crate) use behavior::sync_parts;
 
 // 1001486 (HR) / 1002936 (G).
 static HEAD_DROPS_HR: [GatherDropRow; 3] = [
@@ -42,17 +42,36 @@ pub(crate) static PAIR: Pair = Pair::new(Assets {
     spans: fx::MEF_SPANS,
     physical: fx::logical_to_physical,
     heat_fx: [fx::FX_HEAT_ENRAGED, fx::FX_HEAT_COILED],
+    aura_hit: fx::FX_AURA_HIT,
     beam_fx: fx::FX_HYPERBEAM,
     beam_rows: [fx::HDE_SHELL_BEAM_NORMAL, fx::HDE_SHELL_BEAM_SURGE],
+    tremor_row: port::entity_tail::HDE_TAIL_TREMOR,
+    impact_rows: [fx::HDE_METEOR_IMPACT, fx::HDE_LIGHT_IMPACT],
+    breath: common::breath::Resources {
+        multi: fx::HDE_BREATH_MULTI,
+        single: fx::HDE_BREATH_SINGLE,
+        impact: fx::HDE_BREATH_IMPACT,
+        chain: fx::HDE_BREATH_CHAIN,
+        flight_fx: fx::FX_BREATH,
+        wall_multi_fx: fx::FX_BREATH_HIT_MULTI,
+        wall_single_fx: fx::FX_BREATH_HIT_SINGLE,
+        floor_fx: fx::FX_BREATH_FLOOR,
+        chain_fx: fx::FX_BREATH_CHAIN,
+    },
     head_drops: [&HEAD_DROPS_HR, &HEAD_DROPS_G],
     meteor_fx: [
         fx::FX_EM024_003,
-        fx::FX_EM024_005,
+        fx::FX_METEOR_HIT,
         fx::FX_EM024_006,
         fx::FX_EM024_007,
     ],
     meteor_rows: [fx::HDE_SHELL_METEOR_HEAVY, fx::HDE_SHELL_METEOR_LIGHT],
-    surfaces: Surfaces::new(port::SURFACE_SETS_BODY[1], port::SURFACE_SETS_TAIL[1]),
+    surfaces: Surfaces::new(
+        port::SURFACE_SETS_BODY[1],
+        port::SURFACE_SETS_TAIL[1],
+        port::STRIPS_BODY[1],
+        port::STRIPS_TAIL[1],
+    ),
 });
 
 const NAME: NoteText = note_text(c"ダラ・アマデュラ", c"Dalamadur", c"蛇王龍", c"蛇王龙");
@@ -109,6 +128,6 @@ extern "C" fn on_destroy(actor: u32) {
     common::encounter::on_actor_destroyed(&PAIR, actor);
 }
 
-pub(crate) fn bind() {
-    common::bind(&DEFINITION);
+pub(crate) fn bind() -> bool {
+    common::bind(&DEFINITION)
 }

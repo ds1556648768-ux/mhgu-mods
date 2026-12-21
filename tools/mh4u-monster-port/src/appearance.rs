@@ -1,8 +1,10 @@
 //! Preserve the source rig, material maps, draw groups and shadow passes.
+mod animation;
 use anyhow::{Context, Result, ensure};
 use mh4u_resource::{
     arc::{self as m4_arc, Asset as ArcAsset},
     model::{ModFile, ModVertex},
+    mrl::animation::{Color, Track},
     mrl::{BS_ADD_ALPHA, BS_BLEND_ALPHA, BS_SOLID, MrlFile, MrlMaterial, RS_MESH, RS_MESH_CN},
     tex,
 };
@@ -15,7 +17,7 @@ use mhgu_resource::{
     mrl::{self as gu_mrl, Material as GuMaterial, SkinBlend},
     tex as gu_tex,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn mrl_albedo<'a>(mrl: &'a MrlFile, mat: &MrlMaterial) -> Option<&'a str> {
     mat.albedo_tex
@@ -132,7 +134,8 @@ fn unlit_layer(mat: &MrlMaterial) -> Option<gu_mrl::UnlitSkin> {
         (mat.raster_state & 0xfff).checked_sub(RS_MESH & 0xfff)?
     };
     (bias <= 12).then_some(gu_mrl::UnlitSkin {
-        uv_anim: mat.uv_animation(),
+        // The complete MRL pass writes the original UV keys once.
+        uv_anim: gu_mrl::StageUvAnim::None,
         color,
         double_sided,
         depth_bias: bias as u8,
@@ -178,28 +181,79 @@ pub(super) fn convert_skinned_body(
             normals.insert(path, (first, first + 1));
         }
     }
-    for mat in &mrl_file.materials {
-        let Some(src_path) = mrl_albedo(mrl_file, mat) else {
-            continue;
-        };
-        if tex_idx_by_src.contains_key(src_path) {
-            continue;
+    // Resolve texture users before encoding. Texture keys can be the only
+    // reference to a map. Importing the whole MRL directory would also
+    // duplicate split normal maps and include unrelated shader resources.
+    let mut animations = Vec::with_capacity(mod_file.material_names.len());
+    let mut albedos: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+    let mut spheres = BTreeSet::new();
+    let dual: BTreeSet<_> = mod_file
+        .meshes
+        .iter()
+        .filter(|mesh| !mesh.secondary_uv.is_empty())
+        .map(|mesh| usize::from(mesh.material_index))
+        .collect();
+    let dual_template = if dual.is_empty() {
+        None
+    } else {
+        Some(super::monster_mrl(&inputs.args.romfs, "em003_00")?)
+    };
+    maps.secondary_template = dual_template.as_deref();
+    for (index, name) in mod_file.material_names.iter().enumerate() {
+        let mat = mrl_file
+            .find_by_name(name)
+            .with_context(|| format!("missing body material {name}"))?;
+        if let Some(path) = mrl_albedo(mrl_file, mat) {
+            albedos.entry(path).or_default().push(mat);
         }
+        // The 4U second sampler is an albedo layer on dual-UV draws,
+        // a sphere map on other monster skins.
+        if dual.contains(&index) {
+            let ti = mat.sphere_texture().context("missing dual-UV texture")?;
+            albedos
+                .entry(&mrl_file.textures[ti].path)
+                .or_default()
+                .push(mat);
+        }
+        let clips = mat
+            .animations()
+            .with_context(|| format!("material {name}"))?;
+        for track in clips.iter().flat_map(|clip| &clip.tracks) {
+            if let Track::Texture { sphere, keys } = track {
+                for &(_, id) in keys {
+                    if id == 0 {
+                        continue;
+                    }
+                    let texture = mrl_file
+                        .textures
+                        .get(id as usize - 1)
+                        .context("bad animated texture index")?;
+                    ensure!(
+                        texture.kind == m4_arc::TEXTURE,
+                        "invalid animated texture for {name}"
+                    );
+                    if *sphere && !dual.contains(&index) {
+                        spheres.insert(texture.path.as_str());
+                    } else {
+                        albedos.entry(&texture.path).or_default().push(mat);
+                    }
+                }
+            }
+        }
+        animations.push((mat, clips));
+    }
+    for (src_path, materials) in albedos {
         let asset = m4_arc::find_asset(src_arc, src_path, m4_arc::TEXTURE)
             .with_context(|| format!("missing body texture {src_path}"))?;
         let decoded = tex::decode(&asset.data)?;
         // Hair can share its base map with the head. Decide whether the
         // fourth channel is opacity or a mask across all users of the map.
-        let mut users = mrl_file
-            .materials
+        let uses_opacity = materials
             .iter()
-            .filter(|m| mrl_albedo(mrl_file, m) == Some(src_path));
-        let uses_opacity = users
-            .clone()
             .any(|m| m.flags & 0x0100_0000 != 0 || m.blend_state != BS_SOLID);
         if !uses_opacity
             && decoded.format == tex::FMT_ETC1A4
-            && users.any(|m| normal_path(mrl_file, m).is_none())
+            && materials.iter().any(|m| normal_path(mrl_file, m).is_none())
         {
             // GU's BM+A sampler reads red. Keep the same data in alpha for
             // shader variants that use a packed BM, without weighting base RGB.
@@ -236,6 +290,21 @@ pub(super) fn convert_skinned_body(
             data: gu_bytes,
         });
     }
+    if mrl_file
+        .materials
+        .iter()
+        .all(|mat| mat.albedo_tex.is_none())
+    {
+        // Some skinned event props are transform carriers with no texture.
+        let name = format!(r"enemy\{tag_name}\tex\flat");
+        tex_idx_by_src.insert(String::new(), tex_paths.len());
+        tex_paths.push(name.clone());
+        tex_assets.push(GuAsset {
+            name,
+            kind: gu_arc::TEXTURE,
+            data: gu_tex::rgba8(4, 4, &[255; 64])?,
+        });
+    }
     // Transparent layers and untextured specular slots use a black mask.
     let spec_path = format!(r"enemy\{tag_name}\tex\spec_flat");
     let spec_idx = tex_paths.len();
@@ -252,11 +321,10 @@ pub(super) fn convert_skinned_body(
     let mut sort_keys = BTreeMap::new();
     let mut vertex_alpha = Vec::new();
     let mut glow = Vec::new();
+    let mut sphere_users = Vec::new();
     for (mi, name) in mod_file.material_names.iter().enumerate() {
-        let mat = mrl_file
-            .find_by_name(name)
-            .with_context(|| format!("missing body material {name}"))?;
-        let src = mrl_albedo(mrl_file, mat).context("missing base texture")?;
+        let (mat, clips) = &animations[mi];
+        let src = mrl_albedo(mrl_file, mat).unwrap_or_default();
         let albedo = *tex_idx_by_src
             .get(src)
             .with_context(|| format!("missing body albedo {name}"))?;
@@ -278,29 +346,24 @@ pub(super) fn convert_skinned_body(
             let (normal, specular) = normals[path];
             cutout = bind_normal(mat, &mut maps, mi as u32, normal, specular)?;
         }
-        if mat.blend_state == BS_SOLID
-            && let Some(ti) = mat.sphere_texture()
-        {
-            let path = &mrl_file.textures[ti].path;
-            let index = if let Some(&index) = tex_idx_by_src.get(path) {
-                index
-            } else {
-                let asset = m4_arc::find_asset(src_arc, path, m4_arc::TEXTURE)?;
-                let image = tex::decode(&asset.data)?;
-                let leaf = path.rsplit('\\').next().context("empty sphere map path")?;
-                let name = format!(r"enemy\{tag_name}\tex\{leaf}");
-                let index = tex_paths.len();
-                tex_paths.push(name.clone());
-                tex_idx_by_src.insert(path.clone(), index);
-                tex_assets.push(GuAsset {
-                    name,
-                    kind: gu_arc::TEXTURE,
-                    data: gu_tex::rgba8(image.width, image.height, image.rgba())?,
-                });
-                index
-            };
-            maps.sphere.insert(mi as u32, index);
-            // The GU sphere variant reads its mask from the BM alpha channel.
+        let tracks = || clips.iter().flat_map(|clip| &clip.tracks);
+        let keyed_sphere =
+            tracks().any(|track| matches!(track, Track::Texture { sphere: true, .. }));
+        if dual.contains(&mi) {
+            let ti = mat.sphere_texture().context("missing dual-UV texture")?;
+            let source = &mrl_file.textures[ti].path;
+            maps.secondary_albedo
+                .insert(mi as u32, tex_idx_by_src[source]);
+        } else if keyed_sphere || (mat.blend_state == BS_SOLID && mat.sphere_texture().is_some()) {
+            // Even a transparent layer can animate a sphere binding. Some
+            // start unbound and select their first texture at playback.
+            let initial = mat
+                .sphere_texture()
+                .map(|ti| mrl_file.textures[ti].path.as_str());
+            if let Some(path) = initial {
+                spheres.insert(path);
+            }
+            sphere_users.push((mi as u32, initial));
             maps.specular.insert(mi as u32, albedo);
         }
         let additive = inputs
@@ -317,7 +380,11 @@ pub(super) fn convert_skinned_body(
             other => anyhow::bail!("unsupported body blend {other:#x} in {name}"),
         };
         if let Some(blend) = blend {
-            if let Some(layer) = unlit_layer(mat) {
+            if let Some(mut layer) = unlit_layer(mat) {
+                if tracks().any(|track| matches!(track, Track::Color(Color::Constant, ..))) {
+                    // The constant track already includes the source multiplier.
+                    layer.color = [1.; 4];
+                }
                 maps.unlit.insert(mi as u32, layer);
             }
             blends.insert(mi as u32, blend);
@@ -342,7 +409,26 @@ pub(super) fn convert_skinned_body(
             .context("missing GU MaterialConstant template")?;
         Some(material.unpack()?)
     };
-    let gu_mrl_bytes = gu_mrl::encode_skin_with_maps(
+    for path in spheres {
+        if tex_idx_by_src.contains_key(path) {
+            continue;
+        }
+        let asset = m4_arc::find_asset(src_arc, path, m4_arc::TEXTURE)?;
+        let image = tex::decode(&asset.data)?;
+        let leaf = path.rsplit('\\').next().context("empty sphere map path")?;
+        let name = format!(r"enemy\{tag_name}\tex\{leaf}");
+        tex_idx_by_src.insert(path.to_owned(), tex_paths.len());
+        tex_paths.push(name.clone());
+        tex_assets.push(GuAsset {
+            name,
+            kind: gu_arc::TEXTURE,
+            data: gu_tex::rgba8(image.width, image.height, image.rgba())?,
+        });
+    }
+    for (index, path) in sphere_users {
+        maps.sphere.insert(index, path.map(|p| tex_idx_by_src[p]));
+    }
+    let mut gu_mrl_bytes = gu_mrl::encode_skin_with_maps(
         inputs.skin_mrl,
         &tex_paths,
         &gu_mats,
@@ -352,6 +438,14 @@ pub(super) fn convert_skinned_body(
         Some(&maps),
     )?;
 
+    animation::bind(
+        &mut gu_mrl_bytes,
+        &gu_mats,
+        mrl_file,
+        &tex_idx_by_src,
+        &maps,
+        animations,
+    )?;
     if mod_file.bones.is_empty() {
         return Ok((tex_assets, gu_mrl_bytes, static_model(mod_file)?));
     }
@@ -374,6 +468,9 @@ pub(super) fn convert_skinned_body(
     };
     for (i, mesh) in mod_file.meshes.iter().enumerate() {
         let id = u32::from(mesh.material_index);
+        if !mesh.secondary_uv.is_empty() {
+            layers.secondary_uv.insert(i, mesh.secondary_uv.clone());
+        }
         if maps.unlit.contains_key(&id) {
             let alpha = vertex_alpha[id as usize];
             layers.colors.insert(
@@ -476,7 +573,7 @@ pub(super) fn convert_tail_prop(
         }
         if let Some(ti) = mat.sphere_texture() {
             maps.sphere
-                .insert(i as u32, texture_index(&mrl.textures[ti].path, "")?);
+                .insert(i as u32, Some(texture_index(&mrl.textures[ti].path, "")?));
             maps.specular.insert(i as u32, albedo);
         }
         mats.push(GuMaterial {

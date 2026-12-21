@@ -48,9 +48,10 @@ impl Node {
                 let prefix = if self.kind == 13 { 4 } else { 0 };
                 matches!(self.kind, 13 | 14)
                     && keys.len() == count
-                    && keys
-                        .iter()
-                        .all(|k| k.get(prefix..).is_some_and(|s| !s.contains(&0)))
+                    && keys.iter().all(|k| {
+                        (self.kind == 13 && k.is_empty())
+                            || k.get(prefix..).is_some_and(|s| !s.contains(&0))
+                    })
             }
         };
         ensure!(valid, "invalid SDL keys for {}", self.name);
@@ -175,7 +176,11 @@ impl Scene {
                 Values::Bytes(bytes) => out.extend_from_slice(bytes),
                 Values::Strings(keys) => {
                     for bytes in keys {
-                        out.u32(intern(bytes));
+                        out.u32(if node.kind == 13 && bytes.is_empty() {
+                            0
+                        } else {
+                            intern(bytes)
+                        });
                     }
                 }
             }

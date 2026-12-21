@@ -12,9 +12,9 @@ OBJECTIVES = {"hunt": (0, 1), "slay": (1, 1), "capture": (2, 2)}
 EXT, LINK, MESSAGE = 0x1BBFD18E, 0x00E0BB1C, 0x242BB29A
 
 
-def members(raw):
+def members(raw, *, expected_version=17):
     magic, version, entries = struct.unpack_from("<4sHH", raw)
-    if (magic, version) != (b"ARC\0", 17) or 12 + 80 * entries > len(raw):
+    if (magic, version) != (b"ARC\0", expected_version) or 12 + 80 * entries > len(raw):
         raise ValueError("unexpected ARC directory")
     for i in range(entries):
         row = 12 + 80 * i
@@ -125,6 +125,11 @@ class Payout(NamedTuple):
     sub_hrp: int
 
 
+class SupplyBox(NamedTuple):
+    slots: bytes
+    triggers: bytes
+
+
 class ArenaQuest(NamedTuple):
     source: int
     target: int
@@ -137,6 +142,7 @@ class ArenaQuest(NamedTuple):
     second_rewards: bytes | None = None
     break_slot: int | None = None
     payout: Payout | None = None
+    supplies: SupplyBox | None = None
 
 
 def build_arena_quests(
@@ -215,6 +221,8 @@ def build_arena_quests(
         if quest.break_slot is not None:
             if links[252:268].split(b"\0")[0].decode("ascii") != reward_names[0]:
                 raise ValueError(f"unexpected subquest reward link in GU {source}")
+        if quest.supplies and (len(quest.supplies.slots) != 168 or len(quest.supplies.triggers) != 12):
+            raise ValueError(f"invalid supply box in {target}")
         primary_set_leaf = f"b_m{map_id:02d}{tag}"
         extra_sets = [f"b_m{map_id:02d}{a.tag}" for a in additional]
         overrides = {"b_m16em072_00": primary_set_leaf, **rewards}
@@ -249,7 +257,9 @@ def build_arena_quests(
                 return None
             name = name.replace(old, new)
             data = bytearray(unpack())
-            if kind == SUPPLY and quest.objective == "capture":
+            if kind == SUPPLY and quest.supplies:
+                data = quest.supplies.slots
+            elif kind == SUPPLY and quest.objective == "capture":
                 # Only the first 32 slots are the initial supply box.
                 if kit is None or len(data) != 168 or any(data[8 + 16 * 4:8 + 19 * 4]):
                     raise ValueError(f"unexpected supply layout in GU {source}")
@@ -277,10 +287,16 @@ def build_arena_quests(
                     # 3ABF44 decodes EXT type 8 through 162A760 into
                     # 0x20C before 3A6F54 checks the part-break bit.
                     struct.pack_into("<BBHH", data, 40, 0, 8, species, quest.break_slot)
+                if quest.supplies:
+                    data[88:100] = quest.supplies.triggers
                 if quest.payout is not None:
                     pay = quest.payout
                     struct.pack_into("<I", data, 49, pay.fee)
-                    struct.pack_into("<II", data, 57, pay.main_z, pay.sub_z)
+                    # Academy points are GU-specific. Keep the template's ratio,
+                    # and never award subquest points to a quest without one.
+                    base_z, _, points = struct.unpack_from("<III", data, 57)
+                    struct.pack_into("<III", data, 57, pay.main_z, pay.sub_z, int(round(points * pay.main_z / base_z, -1)))
+                    struct.pack_into("<I", data, 73, pay.sub_z // 10)
                     struct.pack_into("<II", data, 77, pay.main_hrp, pay.sub_hrp)
                 data[105] = quest.hp_rank
                 if quest.stat_ranks is not None:
@@ -317,6 +333,10 @@ def build_arena_quests(
                         if slot != "b_m00em000_00":
                             raise ValueError(f"unexpected QDL[{idx}] slot {slot!r} in {source}")
                         patch_fixed_slot(data, off + 4, extra_sets[idx - 1])
+                    elif idx == 11 and quest.supplies:
+                        # An imported quest provides its own payouts. Omit any
+                        # template-specific additional roll (e.g. Shagaru's).
+                        patch_fixed_slot(data, off + 4, rewards[reward_names[2]])
                     elif slot in link_map:
                         patch_fixed_slot(data, off + 4, link_map[slot])
                         matched.add(slot)

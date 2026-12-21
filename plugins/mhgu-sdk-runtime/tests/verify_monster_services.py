@@ -32,6 +32,13 @@ GROUPS = {
     ],
 }
 
+# The new ABI is the old table prefix followed by one registration slot.
+UPGRADES = {
+    ("MonsterBehaviorV3", "MHB3"): (("MonsterBehaviorV2", "MHB2"), 3),
+    ("MonsterCombatV2", "MCB2"): (("MonsterCombatV1", "MCB1"), 4),
+    ("QuestV5", "QST5"): (("Quest", "QST4"), 4),
+}
+
 PROBE = r'''
 #![no_std]
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -98,6 +105,65 @@ fn start() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn probe_status() -> u32 { STATUS.load(Ordering::Relaxed) }
+
+// Put both new requirements on the last actor. Missing either group
+// must leave even the first species available.
+static HEAD: SpeciesDefinition = species_def(202);
+static REAR: SpeciesDefinition = species_def(203);
+extern "C" fn can_die(_: &MonsterContext<'_>) -> bool { false }
+extern "C" fn finish(_: &MonsterContext<'_>) -> monster::behavior::Completion {
+    monster::behavior::Completion::Native
+}
+static EXTENDED: MonsterDefinition = MonsterDefinition {
+    entities: &[
+        MonsterEntity::new(&HEAD),
+        MonsterEntity {
+            behavior_ext: Some(&monster::behavior::BehaviorExt {
+                complete: Some(finish), before_look: None, map_joint: None,
+            }),
+            combat: Some(&monster::hit::CombatHooks {
+                shared_hit: true, allow_secondary: None, break_flinch: None,
+                allow_death: Some(can_die), painted: None, before_ailments: None, reaction: None,
+            }),
+            ..MonsterEntity::new(&REAR)
+        },
+    ],
+    ..MonsterDefinition::DEFAULT
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_extensions() -> u32 {
+    let Some(manager) = SpeciesManager::current() else { return 0 };
+    let result = monster::register(&EXTENDED);
+    let registered = (manager.is_registered(HEAD.id), manager.is_registered(REAR.id));
+    match (result, registered) {
+        (Ok(()), (true, true)) => 1,
+        (Err(RegisterError::Unavailable("combat")), (false, false)) => 2,
+        (Err(RegisterError::Unavailable("behavior_ext")), (false, false)) => 3,
+        _ => 0,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_intro() -> u32 {
+    use mhgu_sdk::quest::{Error, QuestManager, QuestGroup, intro::Intro};
+    let Some(quests) = QuestManager::current() else { return 0 };
+    if quests.register_group(QuestGroup { quest_id: 10334, group: [0; 3] }) != Err(Error::InvalidQuestId) {
+        return 0;
+    }
+    // Out-of-range actor slot. A rejection must not install any event hooks.
+    static INVALID: Intro = Intro {
+        quest_id: 11000001, map: 16, area: 1, player_slot: 16,
+        archive: c"probe", scheduler: c"probe", player_motions: [c"probe"; 4],
+        player_sounds: None, voices: &[], player_effects: None,
+        multiplayer: false, stream: c"probe", cue: 0,
+    };
+    match quests.register_intro(&INVALID) {
+        Err(Error::IntroRejected) => 1,
+        Err(Error::ServiceUnavailable) => 2,
+        _ => 0,
+    }
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn probe_terrain(actor: u32, op: u32) -> u32 {
@@ -354,13 +420,17 @@ def check_reaction_cursor(game, probe):
             assert not game.get(actor + 29424) and game.get(actor + 29664) == (10 | 7 << 8)
 
 
-def descriptor(game, key):
-    name, magic = key
+def find(game, name):
     raw = f"mhgu::{name}".encode() + b"\0"
     string = game.alloc(len(raw))
     game.cpu.mem_write(string, raw)
     index = game.run(0x7CBDB4, string, 0xFFFFFFFF) & 0x7FFFFFFF
-    entry = game.run(0x7AEF68, index)
+    return game.run(0x7AEF68, index)
+
+
+def descriptor(game, key):
+    name, magic = key
+    entry = find(game, name)
     assert entry and game.get(entry + 32) == int.from_bytes(magic.encode(), "little"), key
     assert game.get(entry + 36), key
     return entry
@@ -382,6 +452,21 @@ def verify(sdk, probe, mode):
         client = load(probe, 0x9200000)
         assert game.run(client["probe_status"]) == 0
     load(sdk, 0x6000000)
+    assert not find(game, "MonsterResponseV1") and not find(game, "QuestIntroV1")
+    upgrades = {}
+    for key, (prefix, count) in UPGRADES.items():
+        extended = descriptor(game, key)
+        old = descriptor(game, prefix)
+        address = game.get(extended + 36)
+        assert address == game.get(old + 36) and game.get(address + count * 4)
+        upgrades[key[1]] = extended
+        if mode == "latest" and key[1] == "QST5":
+            game.put(old + 32, 0)
+    descriptor(game, ("HunterGroundV1", "HGR1"))
+    assert not {0x2E846C, 0x18192C, 0x14CD64, 0x14CAD8, 0x14DFDC, 0x14E9B0, 0x69F4D8, 0x14FB50,
+                0x14FC5C, 0x14FCBC, 0x69F0B4, 0x14FBFC, 0x9A34C, 0xC09C8, 0xA79F8} & game.hooks.keys()
+    for slot, original in ((38, 0xAFBBC), (209, 0x6C18C), (240, 0xC0908), (247, 0x75224)):
+        assert game.get(0x1734D44 + slot * 4) == original
     for key, members in GROUPS.items():
         group = descriptor(game, key)
         api = game.get(group + 36)
@@ -389,16 +474,24 @@ def verify(sdk, probe, mode):
             old = descriptor(game, member)
             assert game.get(api + i * 4) == game.get(old + 36), member
             # Simulate an incompatible/missing endpoint in this replay only.
-            if mode == "group" or (mode == "missing" and member[1] == "MRC1"):
+            if mode in ("latest", "group") or (mode == "missing" and member[1] == "MRC1"):
                 game.put(old + 32, 0)
-        if mode in ("legacy", "missing"):
+        if mode in ("legacy", "missing") or (mode == "latest" and key[1] in ("MCB1", "MHB2")):
             game.put(group + 32, 0)
+    for tag, entry in upgrades.items():
+        if mode in ("group", "legacy", "missing") or mode == tag:
+            game.put(entry + 32, 0)
     for key in [("MonsterRewards", "MRW1"), ("GatherNodeV1", "GTN1"), ("HunterDamageV2", "HDM2")]:
         descriptor(game, key)
     if mode != "early":
         client = load(probe, 0x9200000)
     status = game.run(client["probe_status"])
     assert status == (18 if mode == "missing" else 17), (mode, status)
+    expected = 2 if mode == "MCB2" else 3 if mode in ("group", "legacy", "missing", "MHB3") else 1
+    assert game.run(client["probe_extensions"]) == expected, mode
+    old_quest = mode in ("group", "legacy", "missing", "QST5")
+    assert game.run(client["probe_intro"]) == (2 if old_quest else 1), mode
+    assert not {0x14CAD8, 0x14DFDC, 0x69F4D8} & game.hooks.keys()
     check_terrain(game, client["probe_terrain"])
     check_motion(game, client["probe_motion"])
     check_reaction_cursor(game, client["probe_motion"])
@@ -411,5 +504,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory() as directory:
         probe = build_probe(Path(directory), "monster-services-probe", PROBE)
-        for mode in ("early", "group", "legacy", "missing"):
+        for mode in ("early", "latest", "group", "legacy", "missing", "MCB2", "MHB3", "QST5"):
             verify(args.sdk, probe, mode)

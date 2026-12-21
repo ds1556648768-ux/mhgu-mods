@@ -21,6 +21,11 @@ pub(super) struct SpeciesActor {
 }
 
 impl SpeciesActor {
+    /// The cloned table belongs to this DTI for its entire lifetime.
+    pub(super) fn actor_table(&self) -> *mut u32 {
+        self.descriptor.actor_table as *mut u32
+    }
+
     /// Register a DTI and vtable wrapper for `kind`.
     /// `native_actor_row == None` uses GU's common large-monster base (`uFestaEnemy`);
     /// `Some(row)` inherits the retail GU actor class at dense row `row`.

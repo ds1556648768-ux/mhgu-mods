@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import argparse
+import json
 import struct
 import sys
 import zlib
@@ -296,7 +297,7 @@ def verify_payloads(
     for enabled, plugin, manifest, actors, quests in (
         (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", ("em057_01",), (14000004, 14000005, 14000006)),
         (include_dalamadur, DALAMADUR, "dalamadur", ("em096_00", "em097_00", "em096_01", "em097_01"),
-         (14000001, 14000002, 14000003, 14000007)),
+         (14000001, 14000002, 14000007)),
     ):
         if not enabled:
             continue
@@ -309,10 +310,16 @@ def verify_payloads(
             resources = assets(mh4u_mon / f"arc/enemy/{species}.arc")
             assert any(kind == KINDS[".mrl"] and name.startswith(rf"effect\mh4u_{species}")
                        for name, kind in resources), species
+        rows = json.loads((mh4u_mon / f"table/quest/{manifest}.json").read_bytes())
+        assert tuple(row["quest_id"] for row in rows) == quests, manifest
         primary = actors[0]
         files.update((f"sound/bgm/em/bgm_{primary}.stqr", f"sound/bgm/em/wav/bgm_{primary}_p1.opus"))
         if plugin == DALAMADUR:
             files.add("sound/bgm/em/wav/bgm_em096_00_p2.opus")
+            for scene in ("d0801", "d0802"):
+                files.update((f"arc/ev/{scene}.arc", f"sound/bgm/event/quest/{scene}.stqr",
+                              f"sound/bgm/event/quest/wav/{scene}.opus"))
+                files.update(f"sound/bgm/event/quest/wav/{scene}_{n}.opus" for n in (2, 3, 4))
         for quest in quests:
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))

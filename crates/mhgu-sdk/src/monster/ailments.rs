@@ -55,7 +55,7 @@ pub(crate) fn allows_ground_hold(kind: MonsterKind) -> bool {
 /// # Safety
 /// The provider must remain resident for the process lifetime.
 #[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterCombatV1 instead")]
+#[deprecated(note = "publish monster::services::MonsterCombatV2 instead")]
 pub unsafe fn publish(api: &'static Service) -> bool {
     unsafe { SERVICE.publish(api) }
 }

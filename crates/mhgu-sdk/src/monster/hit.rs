@@ -36,6 +36,34 @@ mod runtime {
     use crate::{hunter::Hunter, monster::context::MonsterContext, service};
     use core::marker::PhantomData;
 
+    /// GU 97DDC computes these fields immediately before 9A828 chooses an action.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(C)]
+    pub struct Reaction {
+        pub kind: u16,
+        pub part: u8,
+        pub secondary: u8,
+    }
+
+    pub type PartTest = extern "C" fn(&MonsterContext<'_>, u8) -> bool;
+    pub type ActorTest = extern "C" fn(&MonsterContext<'_>) -> bool;
+    pub type ActorCallback = extern "C" fn(&mut MonsterContext<'_>);
+
+    /// Optional CommonLarge combat callbacks. Missing fields retain native behavior.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct CombatHooks {
+        /// Use GU's shared-target record bit (16C990 / 106F964).
+        pub shared_hit: bool,
+        pub allow_secondary: Option<PartTest>,
+        pub break_flinch: Option<PartTest>,
+        pub allow_death: Option<ActorTest>,
+        pub painted: Option<ActorCallback>,
+        /// Immediately before the native status accumulation pass (9A34C).
+        pub before_ailments: Option<ActorCallback>,
+        pub reaction: Option<extern "C" fn(&mut MonsterContext<'_>, Reaction) -> Reaction>,
+    }
+
     /// Confirmed monster-to-hunter contact record populated by GU `0x178b00`.
     pub struct HunterHit<'a> {
         hunter: u32,
@@ -169,7 +197,7 @@ mod runtime {
     /// # Safety
     /// Call once during provider initialization with a process-lifetime service.
     #[doc(hidden)]
-    #[deprecated(note = "publish monster::services::MonsterCombatV1 instead")]
+    #[deprecated(note = "publish monster::services::MonsterCombatV2 instead")]
     pub unsafe fn publish(api: &'static Service) -> bool {
         unsafe { SERVICE.publish(api) }
     }
@@ -237,7 +265,7 @@ mod runtime {
     /// # Safety
     /// Provider only, during initialization with a process-lifetime service.
     #[doc(hidden)]
-    #[deprecated(note = "publish monster::services::MonsterCombatV1 instead")]
+    #[deprecated(note = "publish monster::services::MonsterCombatV2 instead")]
     pub unsafe fn publish_damage(api: &'static DamageService) -> bool {
         unsafe { DAMAGE_SERVICE.publish(api) }
     }

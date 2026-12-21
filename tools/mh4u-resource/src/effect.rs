@@ -401,12 +401,29 @@ pub fn proof_template(pel: &[u8], path: &[u8]) -> Result<[u8; 160]> {
 
 /// Encode GU `PEL\0` v15 (`0x5a525c16`) consumable directly by `mhgu_sdk::particle::Bank`.
 pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u8>> {
+    encode_proofs(entries.iter().map(|e| (e, -1)), template, false)
+}
+
+/// Group 2 is addressed by uPlayerActor.EffectUniqueID (279F84).
+/// The preview supplies the parent; the PEL supplies the joint and pose.
+pub fn encode_actor_pel(entries: &[(PelEntry, i16)], template: &[u8; 160]) -> Result<Vec<u8>> {
+    encode_proofs(entries.iter().map(|(e, j)| (e, *j)), template, true)
+}
+
+fn encode_proofs<'a>(
+    entries: impl ExactSizeIterator<Item = (&'a PelEntry, i16)>,
+    template: &[u8; 160],
+    actor: bool,
+) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(b"PEL\0");
     out.extend_from_slice(&15u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes()); // group 0 count = 0
-    out.extend_from_slice(&(entries.len() as u32).to_le_bytes()); // group 1 count
-    for entry in entries {
+    if actor {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out.extend_from_slice(&u32::try_from(entries.len())?.to_le_bytes());
+    for (entry, joint) in entries {
         let bytes = entry.efl_path.as_bytes();
         ensure!(
             bytes.len() <= 255,
@@ -427,7 +444,7 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
             params[32 + k * 4..36 + k * 4].copy_from_slice(&v.to_le_bytes());
         }
         params[48..50].copy_from_slice(&entry.index.to_le_bytes());
-        params[50..52].copy_from_slice(&(-1i16).to_le_bytes());
+        params[50..52].copy_from_slice(&joint.to_le_bytes());
         params[72..76].copy_from_slice(&entry.generator_mask.to_le_bytes());
         params[76..80].copy_from_slice(&entry.surface_mask.to_le_bytes());
         if entry.stage_color {
@@ -441,6 +458,8 @@ pub fn encode_gu_pel(entries: &[PelEntry], template: &[u8; 160]) -> Result<Vec<u
         }
         out.extend_from_slice(&params);
     }
-    out.extend_from_slice(&0u32.to_le_bytes()); // group 2 count = 0
+    if !actor {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
     Ok(out)
 }

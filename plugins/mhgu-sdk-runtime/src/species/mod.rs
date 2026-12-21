@@ -18,6 +18,7 @@ mod custom;
 mod hunt;
 pub(crate) mod icon;
 mod notes;
+pub(crate) mod response;
 mod spawn;
 mod templates;
 
@@ -25,6 +26,7 @@ struct Definition {
     layout: u32,
     actor: spawn::SpeciesActor,
     data: custom::Data,
+    callbacks: response::Callbacks,
     // GU's per-quest row at +272: largest, smallest, slain, captured.
     encounter: [u16; 4],
     credited: bool,
@@ -274,6 +276,7 @@ unsafe extern "C" fn register_species(raw: *const SpeciesRegistration) -> i32 {
                 layout,
                 actor,
                 data,
+                callbacks: response::Callbacks::default(),
                 encounter: [0; 4],
                 credited: false,
             },

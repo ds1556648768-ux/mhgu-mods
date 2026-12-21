@@ -16,6 +16,8 @@ use source::ResolvedAssets;
 #[derive(Default)]
 pub struct Extensions {
     pub carve_geometry: CarveGeometry,
+    /// Build a separately loaded encounter scene using the same mesh conversion settings.
+    pub scene: Option<fn(&SceneBuilder<'_>, &mut String) -> Result<()>>,
     /// Map this entity's MH4U EMD conditions to GU reward groups.
     pub break_rewards: &'static [(u8, BreakReward)],
     pub world_attacks: Vec<WorldAttack>,
@@ -190,6 +192,7 @@ struct BuiltEntity {
     resources: String,
     sound_srqr_path: String,
     surface_sets: Vec<Vec<(i32, String)>>,
+    strips: Vec<Vec<mh4u_resource::etd::SurfaceStrip>>,
     logical_to_physical: BTreeMap<u8, u8>,
 }
 
@@ -199,6 +202,63 @@ struct Inputs<'a> {
     extensions: &'a Extensions,
     skin_mrl: &'a [u8],
     sphere_mrl: &'a [u8],
+}
+
+/// A content-specific scheduler can reference additional skinned props
+/// without publishing their resources as part of an enemy's motion banks.
+pub struct SceneBuilder<'a> {
+    inputs: &'a Inputs<'a>,
+    common: &'a [ArcAsset],
+    quest: &'a [ArcAsset],
+    pub dat: &'a std::path::Path,
+    pub romfs: &'a std::path::Path,
+    pub output: &'a std::path::Path,
+    /// Native PEL template used for scene-local effect lists.
+    pub proof: &'a [u8; 160],
+}
+
+impl SceneBuilder<'_> {
+    /// Keep the original request IDs when the scene targets the new bank directly.
+    pub fn sound_bank(
+        &self,
+        source: &[ArcAsset],
+        request: &ArcAsset,
+        path: &str,
+    ) -> Result<Vec<GuAsset>> {
+        let mut assets = Vec::new();
+        sound::bank(
+            source,
+            request,
+            path,
+            &format!(r"{path}\wav"),
+            0,
+            &mut assets,
+        )?;
+        Ok(assets)
+    }
+
+    pub fn effects(&self, arc: &[ArcAsset], tag: &str) -> Result<Vec<GuAsset>> {
+        effects::scene_lists(tag, arc, self.common, self.quest)
+    }
+
+    pub fn model(&self, arc: &[ArcAsset], source: &str, tag: &str) -> Result<Vec<GuAsset>> {
+        let model = ModFile::parse(&m4_arc::find_asset(arc, source, m4_arc::MODEL)?.data)?;
+        let material = MrlFile::parse(&m4_arc::find_asset(arc, source, m4_arc::MATERIAL)?.data)?;
+        let (mut assets, mrl, model) =
+            convert_skinned_body(&model, &material, None, arc, self.inputs, tag)?;
+        let name = format!(r"enemy\{tag}\mod\{tag}");
+        assets.push(GuAsset {
+            name: name.clone(),
+            kind: gu_arc::MATERIAL,
+            data: mrl,
+        });
+        assets.push(GuAsset {
+            name,
+            kind: gu_arc::MODEL,
+            data: model,
+        });
+        Ok(assets)
+    }
 }
 
 fn map_breaks(rows: &[BreakRow], mapping: &[(u8, BreakReward)]) -> Result<Vec<PartBreak>> {
@@ -447,11 +507,17 @@ fn build_entity_arc(
         &inputs.extensions.world_attacks,
         &inputs.extensions.world_capsules,
     )?;
-    let emd = EmdFile::parse(
-        &m4_arc::find_asset(em_data_arc, etd_path_4u, mh4u_resource::etd::EMD_KIND)
-            .with_context(|| format!("missing EMD {etd_path_4u}"))?
-            .data,
-    )?;
+    let source_emd = &m4_arc::find_asset(em_data_arc, etd_path_4u, mh4u_resource::etd::EMD_KIND)
+        .with_context(|| format!("missing EMD {etd_path_4u}"))?
+        .data;
+    let emd = EmdFile::parse(source_emd)?;
+    for row in &emd.tracking {
+        ensure!(
+            logical_to_physical.contains_key(&row.joint),
+            "missing tracking joint {}",
+            row.joint
+        );
+    }
     let breaks = map_breaks(&emd.breaks, inputs.extensions.break_rewards)
         .with_context(|| format!("{src_tag}: break rewards"))?;
 
@@ -573,10 +639,13 @@ fn build_entity_arc(
         &inputs.args.romfs,
         entity.target,
     )?);
-    inputs
-        .extensions
-        .carve_geometry
-        .assets(&tag_name, gathering, &breaks, &mut assets)?;
+    inputs.extensions.carve_geometry.assets_with_look(
+        &tag_name,
+        gathering,
+        &breaks,
+        &emd.tracking,
+        &mut assets,
+    )?;
 
     let resources = monster_port::resources(
         entity.target,
@@ -598,8 +667,18 @@ fn build_entity_arc(
         follow_ups,
         sound_srqr_path: sound_path,
         surface_sets,
+        strips: emd.surface_sets,
         logical_to_physical,
     })
+}
+
+fn monster_mrl(romfs: &Path, tag: &str) -> Result<Vec<u8>> {
+    let raw = fs::read(romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
+    gu_arc::entries(&raw)?
+        .into_iter()
+        .find(|e| e.kind == gu_arc::MATERIAL && e.name.ends_with(&format!(r"\mod\{tag}")))
+        .with_context(|| format!("missing GU monster material {tag}"))?
+        .unpack()
 }
 
 pub fn run(extensions: Extensions) -> Result<()> {
@@ -636,16 +715,8 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
     let core_quest = m4_arc::read_arc(&args.dat.join("eng/data/core_quest.arc"))?;
 
     // em023 provides both normal-mapped and sphere-mapped skin permutations.
-    let monster_mrl = |tag: &str| -> Result<Vec<u8>> {
-        let raw = fs::read(args.romfs.join(format!("nativeNX/arc/enemy/{tag}.arc")))?;
-        gu_arc::entries(&raw)?
-            .into_iter()
-            .find(|e| e.kind == gu_arc::MATERIAL && e.name.ends_with(&format!(r"\mod\{tag}")))
-            .with_context(|| format!("missing GU monster material {tag}"))?
-            .unpack()
-    };
-    let skin_mrl_tpl = monster_mrl("em030_00")?;
-    let sphere_tpl = monster_mrl("em023_00")?;
+    let skin_mrl_tpl = monster_mrl(&args.romfs, "em030_00")?;
+    let sphere_tpl = monster_mrl(&args.romfs, "em023_00")?;
     let mut micon = None;
     let load_icons = || {
         tex::decode(
@@ -724,6 +795,20 @@ pub fn run_entities(mut extensions: impl FnMut(&str) -> Result<Extensions>) -> R
             std::mem::take(&mut effects.assets),
         )
         .with_context(|| format!("converting {role} ({tag})"))?;
+        if let Some(build) = ext.scene {
+            build(
+                &SceneBuilder {
+                    inputs: &inputs,
+                    common: &core_common,
+                    quest: &core_quest,
+                    dat: &args.dat,
+                    romfs: &args.romfs,
+                    output: &args.output_native,
+                    proof: &proof,
+                },
+                &mut out,
+            )?;
+        }
         if role == "body" {
             primary_joints = built.logical_to_physical.clone();
         }

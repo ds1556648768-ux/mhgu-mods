@@ -15,6 +15,8 @@ mod board;
 mod capacity;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod flags;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+mod intro;
 pub mod manifest;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -988,14 +990,17 @@ mod runtime {
     }
 
     pub(crate) fn install() {
-        static SERVICE: quest::Service = quest::Service {
-            register_unlock,
-            is_unlocked,
-            register_group,
-            read_romfs,
+        static SERVICE: quest::ServiceV5 = quest::ServiceV5 {
+            base: quest::Service {
+                register_unlock,
+                is_unlocked,
+                register_group,
+                read_romfs,
+            },
+            register_intro: super::intro::register,
         };
         unsafe {
-            quest::publish(&SERVICE);
+            SERVICE.publish();
         }
         super::board::install(forge::mem::text_addr());
     }

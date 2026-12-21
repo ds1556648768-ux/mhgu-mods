@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "plugins/mhgu-sdk-runtime/tests")]
 from gu_replay import StrictGame
+from mh4u_materials import compare_materials, compare_secondary_uv, load_materials
 from monster_replay import _verify_initial_threat, member, verify_mh4u_emc
 from verify_equipment_registry import install_fake_heap
 
@@ -61,12 +62,41 @@ def native_loaders(elf):
         resource, blob = game.alloc(size), game.alloc(len(data))
         if pc == 0x538BC:
             game.put(resource, 0x1732FEC)
+        elif pc == 0x5575C:
+            game.put(resource, 0x1733020)
         game.cpu.mem_write(blob, data)
         assert game.run(pc, resource, blob) == 1
         assert consumed == len(data), (hex(pc), consumed, len(data))
         return resource
 
-    def check(base, tune, emd, etd, emc, expected_hp):
+    def check(base, tune, emd, etd, emc, expected_hp, dtp, mrl):
+        from unicorn import arm_const as arm
+        load_materials(game, actor, mrl)
+        tracking = []
+        p = word(emd, 0x8C)
+        while p and word(emd, p) != 0xFFFFFFFF:
+            if emd[p + 4] == 1:
+                tracking.append(struct.unpack_from("<IB3xII", emd, p))
+            p += 24
+        parts = load(dtp, 0x5575C, 216)
+        assert game.cpu.mem_read(parts + 141, 1)[0] == len(tracking)
+        base_ptr = game.get(parts + 104)
+        for i, row in enumerate(tracking):
+            assert struct.unpack("<IB3xII", game.cpu.mem_read(base_ptr + 16 * i, 16)) == row
+        # A zero default weight still occupies a slot for a mode-3 override.
+        if any(row[3] == 0 for row in tracking):
+            game.put(actor + 30192, parts)
+            for off in (28, 30020):
+                game.put(actor + off, 0x3F800000)
+            for mode in (1, 3):
+                game.put(actor + 30024, mode)
+                game.cpu.mem_write(actor + 29984, bytes(12))
+                game.cpu.mem_write(actor + 29996, struct.pack("<6H", *([128] * 6)))
+                game.cpu.reg_write(arm.UC_ARM_REG_S0, 0x47000000)
+                game.run(0xA7BAC, actor)
+                assert [game.half(actor + 29984 + 2 * slot) for _, _, slot, _ in tracking] == [
+                    limit if mode == 1 else 128 for _, _, _, limit in tracking
+                ]
         verify_mh4u_emc(game, emc)
         game.put(actor + 30184, load(base, 0x538BC, 208))
         for pc, field, size in [(0x712E8, 0x54, 52), (0x71304, 0x58, 4)]:
@@ -103,17 +133,30 @@ def verify(source, tag, nx, bindings, elf, check, *, base_hp=None):
     assert all(index < word(hts, 8) for index in hde[16 + 25::32])
     emc = member(arc, rf"enemy\cmd_tbl\{tag}_cmdtbl")
     assert emc == (nx / f"enemy/{tag}/main.emc").read_bytes()
-    check(base, tune, emd, etd, emc, word(etd, 16) if base_hp is None else base_hp)
+    mrl = member(arc, rf"enemy\{tag}\mod\{tag}", 0x2749C8A8)
     if source == 45:
         assert "EMC_EVENT_21_0" in bindings
     original = DAT / f"data/em{source:03}.arc"
     raw = original.read_bytes()
     source_motions = {}
+    materials = []
     for i in range(struct.unpack_from("<H", raw, 6)[0]):
         name, kind = struct.unpack_from("<64sI", raw, 12 + 80*i)
         name = name.rstrip(b"\0").decode()
+        if kind == 0x2749C8A8 and name.startswith("enemy\\"):
+            leaf = name.split("\\")[-1]
+            if leaf.startswith("em") and len(leaf) == 5 and leaf[2:].isdigit():
+                materials.append(name)
         if kind == 0x76820D81 and name.startswith("enemy\\"):
             source_motions[int(name.rsplit("_", 1)[1])] = name
+    own = rf"enemy\em{source:03}\mod\em{source:03}"
+    if own not in materials:
+        (own,) = materials
+    model = member(original, own, 0x58A15856)
+    src_mrl = member(original, own, 0x2749C8A8)
+    compare_materials(model, src_mrl, mrl)
+    compare_secondary_uv(model, src_mrl, member(arc, rf"enemy\{tag}\mod\{tag}", 0x58A15856), mrl)
+    check(base, tune, emd, etd, emc, word(etd, 16) if base_hp is None else base_hp, dtp, mrl)
     for bank, name in source_motions.items():
         assert member(arc, rf"enemy\{tag}\mot\{tag}_{bank}") == member(original, name)
     if not source_motions:
@@ -183,7 +226,7 @@ def main():
                 e.add_note(f"MH4U source em{source:03}")
                 raise
     verify_entity_hp(elf, gu)
-    print(f"Verified per-entity HP overrides, {len(sources)} 4U enemy ARCs, GU EMC references, DTB/DTT loaders and initial threat updates")
+    print(f"Verified per-entity HP overrides, {len(sources)} 4U enemy ARCs, material tracks, autoplay, GU EMC references, DTB/DTT/DTP loaders and initial threat updates")
 
 
 if __name__ == "__main__":

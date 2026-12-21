@@ -1,4 +1,4 @@
-//! Switch rModel (MOD 0xD4), skinned 0x14D40022 vertex layout.
+//! Switch rModel (MOD 0xD4), including skinned, vertex-coloured and dual-UV draws.
 use crate::binary::Fields;
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Vec2, Vec3};
@@ -141,11 +141,49 @@ pub fn encode_draw_groups(
     encode_layered_skin(joints, objects, material_names, logical, overrides, &SkinLayers::default())
 }
 
-/// Optional vertex colors and translucent draw ordering for skinned character layers.
+/// Optional per-draw colours, second UVs and translucent draw order for skinned meshes.
 #[derive(Default)]
 pub struct SkinLayers {
     pub colors: BTreeMap<usize, Vec<[u8; 4]>>,
+    pub secondary_uv: BTreeMap<usize, Vec<Vec2>>,
     pub sort_keys: BTreeMap<u32, u8>,
+}
+
+impl SkinLayers {
+    fn write_vertices(
+        &self,
+        draw: usize,
+        vertices: &[Vertex],
+        bounds: Bounds,
+        side: f32,
+        out: &mut Vec<u8>,
+    ) -> Result<(u32, u32)> {
+        let colors = self.colors.get(&draw);
+        let second = self.secondary_uv.get(&draw);
+        let format = match (colors, second) {
+            (Some(c), None) if c.len() == vertices.len() => (32, 0x77d8_7024),
+            (None, Some(uv)) if uv.len() == vertices.len() => (40, 0x6459_3025),
+            (None, None) => (28, 0x14d4_0022),
+            _ => anyhow::bail!("incompatible skin layers or vertex count for draw {draw}"),
+        };
+        for (i, vertex) in vertices.iter().enumerate() {
+            row(vertex, bounds, side, out);
+            if let Some(colors) = colors {
+                out.extend(colors[i]);
+            }
+            if let Some(second) = second {
+                // em003_00: the first 28 bytes match IASkinTB4wt.
+                // The second pair of half-floats starts at +36.
+                out.extend([0; 8]);
+                for value in second[i].to_array() {
+                    let value = f16::from_f32(value);
+                    ensure!(value.is_finite(), "invalid secondary UV");
+                    out.u16(value.to_bits());
+                }
+            }
+        }
+        Ok(format)
+    }
 }
 
 pub fn encode_layered_skin(
@@ -235,20 +273,8 @@ pub fn encode_layered_skin(
     let mut furthest = vec![0f32; joints.len()];
     for (group, o) in objects.iter().enumerate() {
         let stream = u32::try_from(vb.len())?;
-        let colors = layers.colors.get(&group);
-        ensure!(colors.is_none_or(|c| c.len() == o.vertices.len()), "skinned color count mismatch");
-        let (stride, layout) = if colors.is_some() {
-            (32, 0x77d87024) // IASkinTBC4wt, color follows the 28-byte TB stream.
-        } else {
-            (28, 0x14d40022)
-        };
+        let (stride, layout) = layers.write_vertices(group, &o.vertices, bounds, side, &mut vb)?;
         vertex_count += o.vertices.len();
-        for (i, v) in o.vertices.iter().enumerate() {
-            row(v, bounds, side, &mut vb);
-            if let Some(colors) = colors {
-                vb.extend(colors[i]);
-            }
-        }
         for (&mat, indices) in &o.strips {
             ensure!(
                 (mat as usize) < materials,
@@ -447,23 +473,8 @@ pub fn encode_skinned_grouped(
     for (obj_idx, gm) in objects.iter().enumerate() {
         let o = &gm.mesh;
         let stream = u32::try_from(vb.len())?;
-        let colors = layers.colors.get(&obj_idx);
-        ensure!(
-            colors.is_none_or(|c| c.len() == o.vertices.len()),
-            "skinned color count mismatch"
-        );
-        let (stride, layout) = if colors.is_some() {
-            (32, 0x77d87024)
-        } else {
-            (28, 0x14d40022)
-        };
+        let (stride, layout) = layers.write_vertices(obj_idx, &o.vertices, bounds, side, &mut vb)?;
         vertex_count += o.vertices.len();
-        for (i, v) in o.vertices.iter().enumerate() {
-            row(v, bounds, side, &mut vb);
-            if let Some(colors) = colors {
-                vb.extend(colors[i]);
-            }
-        }
         for (&mat, indices) in &o.strips {
             ensure!(
                 (mat as usize) < materials,

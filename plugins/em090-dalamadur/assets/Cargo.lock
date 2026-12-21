@@ -137,6 +137,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "mh4u-monster-port",
+ "mh4u-resource",
+ "mhgu-resource",
 ]
 
 [[package]]

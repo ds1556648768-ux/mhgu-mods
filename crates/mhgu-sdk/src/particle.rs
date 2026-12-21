@@ -1,4 +1,7 @@
 //! GU particle resources, anchors, unit lifecycle tracking, and model particle renderers.
+mod radial;
+pub use radial::RadialBlur;
+
 use crate::{
     memory::{Field, Object, entry, singleton},
     resource::CachedResource,

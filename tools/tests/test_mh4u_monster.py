@@ -1,6 +1,10 @@
-"""Validate MH4U monster packager ID range and manifest checks without game data."""
+"""Validate MH4U packager IDs, manifests, and optional local quest data."""
 
 import json
+import os
+import runpy
+import struct
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import sys
 import unittest
@@ -11,7 +15,6 @@ import mh4u_monster as m4
 
 class Mh4uMonsterValidation(unittest.TestCase):
     def test_shared_roster_uses_named_entities_and_preserves_packed_variants(self):
-        from tempfile import TemporaryDirectory
         from monster_port import actors
 
         text = """source='em024'
@@ -40,7 +43,6 @@ target=91
                     actors(profile)
 
     def test_rejects_legacy_profiles_and_mixed_fields(self):
-        from tempfile import TemporaryDirectory
         from monster_port import actors
 
         with TemporaryDirectory() as tmp:
@@ -82,9 +84,6 @@ target=91
                 read(**fields)
 
     def test_arena_template_all_five_slots_and_overflow(self):
-        import os
-        import struct
-        from tempfile import TemporaryDirectory
         from monster_port import Actor
         from frontier_quest import ArenaQuest, BOSS_SET, EXT, LINK, build_arena_quests, members, reward_table
 
@@ -168,11 +167,34 @@ target=91
         with self.assertRaises(ValueError):
             m4.quest_data(bad_id, 90, 14024, 60, ids)
 
-    def test_dalamadur_encounters_preserve_roles_and_quest_lanes(self):
+    def dalamadur_sources(self):
         root = Path(__file__).resolve().parents[2] / "plugins/em090-dalamadur"
+        dat = Path(os.environ.get("MH4U_DAT", root.parents[1] / "game_resources/mh4u"))
+        if not (dat / "loc/data/quest01.arc").is_file():
+            self.skipTest("requires MH4U quest01.arc")
+        return root, dat, runpy.run_path(str(root / "quests.py"))["prepare_quests"]
+
+    def test_dalamadur_only_includes_cartridge_quests(self):
+        root = Path(__file__).resolve().parents[2] / "plugins/em090-dalamadur"
+        rows = json.loads((root / "quest.json").read_bytes())["quests"]
+        self.assertEqual([(q["quest_id"], q["source_quest"]) for q in rows],
+                         [(14000001, 10709), (14000002, 10721), (14000007, 11030)])
+        items = m4.material_ids((root / "materials.json").read_bytes())
+        self.assertTrue(items.isdisjoint({40881, 41724}))
+        self.assertTrue({40951, 41700} <= items)
+
+    def test_dalamadur_rejects_non_cartridge_sources(self):
+        root, dat, prepare = self.dalamadur_sources()
+        config = json.loads((root / "quest.json").read_bytes())
+        config["quests"][0]["source_quest"] = 60209
+        with self.assertRaisesRegex(ValueError, "missing m60209"):
+            prepare(config, dat)
+
+    def test_dalamadur_encounters_preserve_roles_and_quest_lanes(self):
+        root, dat, prepare = self.dalamadur_sources()
         roster = m4.actors(root / "port.toml")
         ids = m4.material_ids((root / "materials.json").read_bytes())
-        config = json.loads((root / "quest.json").read_bytes())
+        config = prepare(json.loads((root / "quest.json").read_bytes()), dat)
         parties = (("body", "tail"), ("shah", "shah_tail"))
 
         def read(cfg, roles=parties):
@@ -180,7 +202,7 @@ target=91
 
         config["quests"].reverse()
         groups, manifest = read(config)
-        expected = [([96, 97], [14000003, 14000002, 14000001]), ([352, 353], [14000007])]
+        expected = [([96, 97], [14000002, 14000001]), ([352, 353], [14000007])]
         self.assertEqual([([a.species for a in actors], [q.target for q in quests])
                           for actors, quests in groups], expected)
         rewards = json.loads((root / "rewards.json").read_bytes())["rewards"]
@@ -190,17 +212,23 @@ target=91
         )
         rows = json.loads(manifest)
         self.assertEqual([row["quest_id"] for row in rows], [q["quest_id"] for q in config["quests"]])
-        self.assertFalse(set(rows[0]) & {"payout", "titles", "second_rewards", "break_slot"})
-        quest, = groups[1][1]
+        for row in rows:
+            self.assertEqual(set(row), {"quest_id", "category", "star", "group", "icons", "required_map",
+                                        "required_species", "unlock", "prowler"})
+        (quest,) = groups[1][1]
         self.assertEqual((quest.break_slot, quest.hp_rank, quest.stat_ranks), (3, 65, (109, 79)))
         self.assertEqual(quest.payout, (3600, 35400, 4200, 2880, 290))
         self.assertEqual(quest.main_rewards[8:10], bytes([1, 8]))
-        self.assertEqual(quest.second_rewards[8:10], bytes([2, 8]))
+        self.assertEqual(quest.second_rewards[8:10], bytes([1, 8]))
         self.assertEqual(len(quest.titles), 7)
         for title, goal, description, sub, client in quest.titles.values():
             self.assertTrue(all((title, goal, description, sub, client)))
             self.assertNotIn(r"\n", description)
-        self.assertTrue(all(q.break_slot is None and q.second_rewards is None for q in groups[0][1]))
+        eternity, menace = groups[0][1]
+        self.assertEqual([q.break_slot for q in groups[0][1]], [None, 1])
+        self.assertEqual([q.second_rewards[8] for q in groups[0][1]], [1, 1])
+        self.assertEqual(eternity.supplies.triggers, bytes(12))
+        self.assertEqual(menace.supplies.triggers[6:8], b"\4\4")
 
         for roles in (parties[:1], parties + parties[:1], (("body", "shah_tail"), ("shah", "tail"))):
             with self.subTest(roles=roles), self.assertRaises(ValueError):
@@ -210,6 +238,7 @@ target=91
             {"required_species": [346, 347]},
             {"icons": [14024]}, {"quest_id": 14000001}, {"break_slot": True},
             {"titles": {"chS": ["title", "target", "description"]}}, {"payout": {"fee": 1}},
+            {"break_slot": 7}, {"second_condition": 3},
             {"second_rewards": [{"item": 1, "quantity": 1, "weight": 99}]},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -295,7 +324,6 @@ target=91
             m4.reward_manifest(dual_rewards, {90}, ids)
 
     def test_repack_archive_inserts_companion_before_qdl(self):
-        import struct
         import tempfile
         import zlib
         import frontier_quest as mq

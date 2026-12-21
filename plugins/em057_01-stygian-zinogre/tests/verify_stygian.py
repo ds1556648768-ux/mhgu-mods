@@ -103,6 +103,17 @@ def verify_skin(original):
             digest.update(tex[base : base + width * 256 * 4])
         assert digest.hexdigest() == expected, part
 
+    from mh4u_materials import compare_materials
+    compare_materials(
+        member(original, r"enemy\em049\mod\em049", 0x58A15856),
+        member(original, r"enemy\em049\mod\em049", 0x2749C8A8),
+        member(ARC, r"enemy\em057_01\mod\em057_01", 0x2749C8A8),
+    )
+    parts = member(ARC, r"enemy\dt_base\em057_01_dtbparts", 0x1BBC291E)
+    start = 77 + 4 * parts[8]
+    assert parts[9] == 2
+    assert list(struct.iter_unpack("<IBII", parts[start : start + 26])) == [(100, 1, 0, 3641), (3, 1, 2, 5461)]
+
     sheet = member(ARC, r"enemy\em057_01\tex\em049_03_BM")
     base = 20 + 4 * (word(sheet, 8) & 63)
     assert set(sheet[base + 3 : base + 64 * 64 * 4 : 4]) == set(range(0, 256, 17))
@@ -148,7 +159,12 @@ def verify_skin(original):
             hair = index == (1 if suffix else 4)
             assert bool(word(mrl, row + 28) & 0x01000000) == hair
             assert word(mrl, row + 20) == (0x923331D0 if hair else 0x108CF1C2)
-            assert word(mrl, row + 48) == 0  # no donor animation
+            if suffix:
+                assert word(mrl, row + 48) == 0
+            else:
+                # The body has two non-autoplay 15-frame albedo clips per group.
+                assert word(mrl, row + 24) >> 21 & 255 == {0: 3, 2: 4, 4: 5}[index]
+                assert word(mrl, row + 48) == 164 and word(mrl, word(mrl, row + 56)) == 2
 
         source = member(original, rf"enemy\em049\mod\em049{suffix}", 0x58A15856)
         model = member(ARC, path, 0x58A15856)

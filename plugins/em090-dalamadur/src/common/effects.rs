@@ -80,6 +80,80 @@ impl Drop for Effect {
     }
 }
 
+// 76E050 / 76C7B4 post a world-space filter at the instant of the
+// reaction. 3E3B14 owns the rest of its life, independent of the motion.
+pub(super) struct Roar {
+    filter: particle::RadialBlur,
+    bias: f32,
+    phase: u8,
+}
+
+impl Roar {
+    pub(super) fn update(
+        state: &mut Option<Self>,
+        ctx: &MonsterContext<'_>,
+        action: mhgu_sdk::monster::ActionId,
+        window: super::playback::Window,
+        dt: f32,
+    ) {
+        if !ctx.in_active_area() {
+            *state = None;
+            return;
+        }
+        if let Some(blur) = state
+            && !blur.tick(dt)
+        {
+            *state = None;
+        }
+        if !matches!((action.group, action.slot), (1, 3..=11) | (2, 0..=5)) {
+            return;
+        }
+        let marker = match window.clip {
+            2 => 168.,
+            22 => 228.,
+            42 => 208.,
+            _ => return,
+        };
+        if window.prev < marker
+            && window.sample >= marker
+            && let Some(center) = ctx.character().joint_position(5)
+            && let Some(filter) = particle::RadialBlur::world(center, 10000., 0.35, 4, 20000)
+        {
+            *state = Some(Self {
+                filter,
+                bias: 0.,
+                phase: 0,
+            });
+        }
+    }
+
+    fn tick(&mut self, dt: f32) -> bool {
+        match self.phase {
+            0 => {
+                self.bias += 0.005 * dt;
+                if self.bias >= 0.035 {
+                    self.bias = 0.035;
+                    self.phase = 1;
+                }
+            }
+            1 => {
+                self.bias -= 0.0002 * dt;
+                if self.bias <= 0.025 {
+                    self.phase = 2;
+                }
+            }
+            _ => {
+                self.bias -= 0.0015 * dt;
+                if self.bias <= 0. {
+                    return false;
+                }
+            }
+        }
+        // GU samples backward from mBlurStart = 1 towards the center.
+        self.filter.set_width(-self.bias)
+    }
+}
+
 // 0x774AA8 indexes 0xFDC898 by packed motion and 0x7731A4 stage progress.
 // 0x391A18 checks the bit for each nonzero MEF gate.
 fn motion_mask(pair: &super::Pair, clip: u16) -> u16 {

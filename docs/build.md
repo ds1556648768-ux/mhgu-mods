@@ -124,7 +124,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |
 | `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |
-| `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)两对实体、BGM、素材、报酬与四项任务 |
+| `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)两对实体、登场演出、BGM、素材、报酬与三场常规任务 |
 | `7-mh4u-maps` | 用 `--include-mh4u-maps`（别名 `--include-speartip-crag`）加入[千剑山](../plugins/mh4u-maps/README.md)地图包。未启用时蛇王龙和蛇帝龙任务因 `required_map: 60` 自动保持锁定 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。

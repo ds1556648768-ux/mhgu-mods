@@ -12,9 +12,39 @@ pub(super) fn convert(
     tag_name: &str,
     assets: &mut Vec<GuAsset>,
 ) -> Result<String> {
+    let sound_path = format!(r"sound\se\em\{tag_name}\snd_{tag_name}");
+    let wave_prefix = format!(r"sound\se\em\{tag_name}\wav");
+    bank(
+        em_arc,
+        request,
+        &sound_path,
+        &wave_prefix,
+        sound::GU_CUSTOM_CUE_OFFSET,
+        assets,
+    )?;
+    if let Some(mss) = em_arc.iter().find(|a| a.kind == sound::MH4U_MSS_KIND) {
+        let mss_bytes = sound::mss_to_gu_mss(&mss.data, sound::GU_CUSTOM_CUE_OFFSET)?;
+        let mss_path = format!(r"sound\call\em\{tag_name}");
+        assets.push(GuAsset {
+            name: mss_path,
+            kind: sound::GU_MSS_KIND,
+            data: mss_bytes,
+        });
+    }
+
+    Ok(sound_path)
+}
+
+pub(super) fn bank(
+    em_arc: &[ArcAsset],
+    request: &ArcAsset,
+    sound_path: &str,
+    wave_prefix: &str,
+    cue_offset: u16,
+    assets: &mut Vec<GuAsset>,
+) -> Result<()> {
     let sndb_raw = &m4_arc::find_asset(em_arc, &request.name, sound::MH4U_SNDB_KIND)?.data;
     let sreq_raw = &request.data;
-    let wave_prefix = format!(r"sound\se\em\{tag_name}\wav");
     let (sbkr_bytes, orig_waves) = sound::sndb_to_gu_sbkr(sndb_raw, |w| {
         let leaf = w.rsplit('\\').next().unwrap_or(w);
         format!(r"{wave_prefix}\{leaf}")
@@ -29,27 +59,16 @@ pub(super) fn convert(
             data: audio::madp_to_gu_switch_adpcm(&wave_asset.data)?,
         });
     }
-    let sound_path = format!(r"sound\se\em\{tag_name}\snd_{tag_name}");
-    let srqr_bytes = sound::sreq_to_gu_srqr(sreq_raw, &sound_path, sound::GU_CUSTOM_CUE_OFFSET)?;
+    let srqr_bytes = sound::sreq_to_gu_srqr(sreq_raw, sound_path, cue_offset)?;
     assets.push(GuAsset {
-        name: sound_path.clone(),
+        name: sound_path.to_owned(),
         kind: sound::GU_SBKR_KIND,
         data: sbkr_bytes,
     });
     assets.push(GuAsset {
-        name: sound_path.clone(),
+        name: sound_path.to_owned(),
         kind: sound::GU_SRQR_KIND,
         data: srqr_bytes,
     });
-    if let Some(mss) = em_arc.iter().find(|a| a.kind == sound::MH4U_MSS_KIND) {
-        let mss_bytes = sound::mss_to_gu_mss(&mss.data, sound::GU_CUSTOM_CUE_OFFSET)?;
-        let mss_path = format!(r"sound\call\em\{tag_name}");
-        assets.push(GuAsset {
-            name: mss_path,
-            kind: sound::GU_MSS_KIND,
-            data: mss_bytes,
-        });
-    }
-
-    Ok(sound_path)
+    Ok(())
 }

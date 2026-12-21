@@ -373,3 +373,48 @@ impl Recovery {
         Some(clip)
     }
 }
+
+// 76EC80 / 76FCE8 capture the point once. 77199C and 771E60 keep
+// updating it strictly before the fire cutoff. GU relaxes outside these
+// windows via the individual DTP limits, including the opposite direction.
+pub(super) extern "C" fn track_neck(ctx: &mut MonsterContext<'_>) {
+    if ctx.kind() != crate::pair(ctx).assets.body {
+        return;
+    }
+    let action = ctx.current_action();
+    let (clip, second, until, refresh) = match (action.group, action.slot) {
+        (7, 0 | 2..=4) => (513, false, 322., 0.),
+        (7, 41 | 43 | 45 | 46) => (555, true, 392., 0.),
+        (7, 86) => (522, false, f32::INFINITY, 210.),
+        (7, 88) => (559, true, f32::INFINITY, 228.),
+        _ => return,
+    };
+    if ctx.entering_action() {
+        ctx.capture_look_target();
+        return;
+    }
+    let sample = ctx.character().motion_sample();
+    if ctx.character().packed_motion() != clip || !(0. ..=until).contains(&sample) {
+        return;
+    }
+    if sample < refresh {
+        ctx.capture_look_target();
+    }
+    if second {
+        ctx.track_from(
+            [2283.16, 0., 3886.47],
+            0x8555,
+            0.015,
+            [3641, 91, 91, 91, 2185, 5461],
+            [0; 6],
+        );
+    } else {
+        ctx.track_from(
+            [-6500., 0., 1657.],
+            0x43ce,
+            0.005,
+            [182, 364, 546, 728, 910, 1092],
+            [8192, 182, 182, 182, 182, 182],
+        );
+    }
+}

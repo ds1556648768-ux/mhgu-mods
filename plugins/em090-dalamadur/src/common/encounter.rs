@@ -11,7 +11,7 @@ use mhgu_sdk::{
 };
 
 pub const ARENA_AREA: u8 = 1;
-pub const RAGE_THRESHOLD: f32 = 450.0;
+pub const RAGE_THRESHOLD: u16 = 450;
 pub const RAGE_DURATION_FRAMES: f32 = 4200.0;
 pub const RAGE_ATTACK_MUL: f32 = 1.3;
 pub const RAGE_HP_MULTIPLIERS: [f32; 10] = [1.0, 3.0, 3.0, 2.0, 2.0, 3.5, 3.5, 5.0, 3.0, 5.0];
@@ -76,6 +76,7 @@ pub const STANCE_TRANSITIONS: [StanceTransition; 6] = [
 pub struct Encounter {
     pub synced: network::Synced,
     pub stream: network::Stream,
+    pub(super) reactions: super::reaction::Reactions,
     pub body_actor: u32,
     pub tail_actor: u32,
     pub area: u8,
@@ -86,7 +87,7 @@ pub struct Encounter {
     pub body_action: ActionId,
     pub body_action_timer: f32,
     pub body_sync_timeout: f32,
-    pub rage_buildup: f32,
+    pub rage_buildup: u16,
     pub rage_timer: f32,
     pub target_pos: [f32; 3],
     pub has_target: bool,
@@ -97,6 +98,7 @@ impl Encounter {
         Self {
             synced: network::Synced::EMPTY,
             stream: network::Stream::EMPTY,
+            reactions: super::reaction::Reactions::EMPTY,
             body_actor: 0,
             tail_actor: 0,
             area: ARENA_AREA,
@@ -107,7 +109,7 @@ impl Encounter {
             body_action: ActionId::new(0, 0),
             body_action_timer: 0.0,
             body_sync_timeout: 0.0,
-            rage_buildup: 0.0,
+            rage_buildup: 0,
             rage_timer: 0.0,
             target_pos: [0.0; 3],
             has_target: false,
@@ -210,9 +212,10 @@ impl Encounter {
         }
     }
 
-    /// Exact MH4U `0x773174` lethal gate: Dalamadur can ONLY die in stance 2 after all 3 stage breaks.
-    pub fn lethal_permitted(&self) -> bool {
-        self.synced.stance == 2 && self.stage_progress() == 3
+    // 954778 asks the struck actor (773174 / 8A1FD0). Only a committed
+    // shared death reaction (948B9C case 1) may bypass the other half's veto.
+    pub fn lethal_permitted(&self, tail: bool) -> bool {
+        self.synced.stance == 2 && (tail || self.stage_progress() == 3)
     }
 
     /// Exact MH4U `0x775370`: tail sync permission (`EMC 6F(5)`).
@@ -267,41 +270,72 @@ impl Encounter {
         };
     }
 
-    /// Apply damage from either body or tail into the shared HP pool.
-    pub fn apply_shared_damage(&mut self, amount: i32) -> u32 {
-        if amount <= 0 || !self.synced.hp_initialized || self.synced.max_hp == 0 {
+    // 773F34 runs after action acceptance. A break and its animation
+    // alone do not imply that the rage meter is cleared.
+    pub fn clear_rage_on_entry(&mut self, action: ActionId, part: u8) {
+        if action.group != 10 {
+            return;
+        }
+        let clear = match action.slot {
+            20 | 148 => true,
+            180 => self.synced.stance == 0,
+            7 => part == 5 || (part == 0 && self.synced.stance == 0),
+            _ => false,
+        };
+        if clear {
+            self.synced.enraged = false;
+            self.rage_buildup = 0;
+            self.rage_timer = 0.;
+            self.stream.body_dirty = true;
+        }
+    }
+
+    // 933B30 computes the index in single precision *after* the hit and
+    // truncates each addition before clamping it to the ETD threshold.
+    fn rage_delta(&self, hp: u32, damage: u32, tail: bool) -> u16 {
+        if self.synced.enraged || hp == 0 || self.synced.max_hp == 0 {
+            return 0;
+        }
+        let index = ((1. - hp as f32 / self.synced.max_hp as f32) * 10.) as usize;
+        let mul = RAGE_HP_MULTIPLIERS[index.min(9)];
+        let scale = |amount: u32| ((amount as f32 * mul + 0.0001) as u16).min(RAGE_THRESHOLD);
+        let gain = scale(damage);
+        // 920104: 83/111 transfer the *processed* increment through
+        // 68E08C/68E26C, then 24/110 call 933B30 on that increment.
+        if tail { scale(u32::from(gain)) } else { gain }
+    }
+
+    fn next_hp(&self, damage: u32, tail: bool) -> u32 {
+        let floor = self
+            .action_hp_floor
+            .max(u32::from(!self.lethal_permitted(tail)));
+        let hp = self.synced.shared_hp;
+        hp.saturating_sub(damage).max(floor.min(hp))
+    }
+
+    /// Remote tail packets carry the sum of the individually truncated gains.
+    pub fn apply_shared_damage(
+        &mut self,
+        damage: u32,
+        tail: bool,
+        transferred: Option<u16>,
+    ) -> u32 {
+        if damage == 0 || !self.synced.hp_initialized || self.synced.max_hp == 0 || self.is_dead() {
             return self.synced.shared_hp;
         }
-        let dmg = amount as u32;
-        let min_hp = self
-            .action_hp_floor
-            .max(u32::from(!self.lethal_permitted()));
-        // A late snapshot or controller change must never turn damage into healing.
-        let hp = self.synced.shared_hp;
-        let next = hp.saturating_sub(dmg).max(min_hp.min(hp));
-        if next != self.synced.shared_hp {
-            self.synced.shared_hp = next;
-            self.stream.body_dirty = true;
-        }
-
-        // Accumulate rage from both body and tail hits (MH4U M+820 + ETD+0x200).
-        if !self.synced.enraged && next > 0 {
-            let lost_decile = (10u64.saturating_sub(
-                10 * u64::from(next.min(self.synced.max_hp)) / u64::from(self.synced.max_hp.max(1)),
-            )) as usize;
-            let mul = RAGE_HP_MULTIPLIERS[lost_decile.min(9)];
-            self.rage_buildup += (amount as f32) * mul;
+        let next = self.next_hp(damage, tail);
+        self.synced.shared_hp = next;
+        self.stream.body_dirty = true;
+        if next == 0 {
+            self.synced.death_triggered = true;
+        } else if !self.synced.enraged {
+            let delta = transferred.unwrap_or_else(|| self.rage_delta(next, damage, tail));
+            self.rage_buildup = self.rage_buildup.saturating_add(delta);
             if self.rage_buildup >= RAGE_THRESHOLD {
                 self.synced.enraged = true;
-                self.rage_buildup = 0.0;
+                self.rage_buildup = 0;
                 self.rage_timer = RAGE_DURATION_FRAMES;
-                self.stream.body_dirty = true;
             }
-        }
-
-        if next == 0 && self.lethal_permitted() {
-            self.synced.death_triggered = true;
-            self.stream.body_dirty = true;
         }
         next
     }
@@ -319,8 +353,8 @@ impl Encounter {
         }
         if body_is_local && self.synced.enraged {
             if self.rage_timer <= 0.0 {
-                // Handoff while already enraged: start a safe remaining window instead of instant drop.
-                self.rage_timer = RAGE_DURATION_FRAMES * 0.5;
+                // Only a legacy snapshot can lack a clock.
+                self.rage_timer = RAGE_DURATION_FRAMES;
             }
             self.rage_timer -= dt;
             if self.rage_timer <= 0.0 {
@@ -388,6 +422,9 @@ pub(crate) fn on_actor_destroyed(pair: &super::Pair, actor: u32) {
             e.synced.tail_sync_ack = false;
             e.note_tail_ownership(false, None);
         }
+        if is_body || is_tail {
+            e.reactions = super::reaction::Reactions::EMPTY;
+        }
         let gone = (is_body || is_tail) && e.body_actor == 0 && e.tail_actor == 0;
         if gone {
             *e = Encounter::empty();
@@ -431,7 +468,11 @@ pub unsafe extern "C" fn on_action_request(
     _mode: TransitionMode,
 ) -> ActionDecision {
     let pair = crate::pair(ctx);
-    if requested.group == 11 && !pair.encounter.with(|e| e.lethal_permitted()) {
+    if requested.group == 11
+        && !pair.encounter.with(|e| {
+            e.synced.death_triggered || e.lethal_permitted(ctx.kind() != pair.assets.body)
+        })
+    {
         ActionDecision::Block
     } else {
         ActionDecision::Native
@@ -461,7 +502,7 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
             return None;
         }
         if body_local {
-            let next_hp = e.apply_shared_damage(amount);
+            let next_hp = e.apply_shared_damage(amount as u32, !is_body, None);
             let pending = if is_body {
                 e.pending_body_dmg = e.pending_body_dmg.saturating_add(amount as u32);
                 e.pending_body_dmg
@@ -475,6 +516,11 @@ pub extern "C" fn on_damage_queued(ctx: &MonsterContext<'_>, _part: u8, amount: 
         } else {
             // Split ownership: local peer owns tail while a remote peer owns body.
             // Replicate cumulative tail damage for this ownership stream to the body controller.
+            let next = e.next_hp(e.pending_tail_dmg.saturating_add(amount as u32), true);
+            e.synced.local_tail_rage =
+                e.synced
+                    .local_tail_rage
+                    .wrapping_add(e.rage_delta(next, amount as u32, true));
             e.synced.local_tail_dmg_total =
                 e.synced.local_tail_dmg_total.saturating_add(amount as u32);
             e.pending_tail_dmg = e.pending_tail_dmg.saturating_add(amount as u32);
@@ -524,7 +570,8 @@ pub fn sync_actor_hp_and_rage(ctx: &mut MonsterContext<'_>, is_body: bool) {
             && is_local
             && e.synced.hp_initialized
             && e.synced.shared_hp == 0
-            && !e.lethal_permitted()
+            && !e.synced.death_triggered
+            && !e.lethal_permitted(false)
         {
             e.synced.shared_hp = 1;
             e.stream.body_dirty = true;
@@ -563,15 +610,6 @@ pub fn transform_point(m: &[f32; 16], local: [f32; 3]) -> [f32; 3] {
         m[12] + m[0] * local[0] + m[4] * local[1] + m[8] * local[2],
         m[13] + m[1] * local[0] + m[5] * local[1] + m[9] * local[2],
         m[14] + m[2] * local[0] + m[6] * local[1] + m[10] * local[2],
-    ]
-}
-
-/// Transform a local direction vector by the upper-left 3x3 of a column-major matrix.
-pub fn transform_dir(m: &[f32; 16], dir: [f32; 3]) -> [f32; 3] {
-    [
-        m[0] * dir[0] + m[4] * dir[1] + m[8] * dir[2],
-        m[1] * dir[0] + m[5] * dir[1] + m[9] * dir[2],
-        m[2] * dir[0] + m[6] * dir[1] + m[10] * dir[2],
     ]
 }
 

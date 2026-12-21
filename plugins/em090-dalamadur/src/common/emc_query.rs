@@ -1,34 +1,30 @@
 //! MH4U EMC `0x6F` species query handlers (`0x774888` for `em096_00`, `0x8A2864` for `em097_00`).
 use mhgu_sdk::monster::context::MonsterContext;
 
-/// Classify a hunter target's position on Speartip Crag (`m60a01`) into MH4U's
-/// navigation zone ID (`1..=10`), then map via `774888` / `8A2864` tables.
+// 774888 / 8A2864 read the target's ground record on both variants.
+// Stacked ledges cannot be classified by XYZ alone.
 fn classify_target_zone(ctx: &MonsterContext<'_>, is_body: bool) -> i32 {
-    let Some(position) = ctx.primary_target_position() else {
+    if ctx.primary_target_position().is_none() {
         return 0;
-    };
-    let shah = crate::pair(ctx).is_shah();
-    let nav_zone = if shah {
-        ctx.primary_target_zone().unwrap_or(255)
-    } else {
-        crate::dalamadur::target_zone(position)
-    };
+    }
+    let nav_zone = ctx.primary_target_zone().unwrap_or(255);
     if is_body {
         match nav_zone {
             1 | 5 | 6 => 1,
             2 | 3 | 10 => 0,
             4 | 8 => 2,
-            7 if shah => {
+            7 => {
                 if ctx
                     .primary_hunter_actor()
                     .is_some_and(|hunter| hunter.airborne())
+                    || ctx.primary_palico_airborne()
                 {
                     3
                 } else {
                     0
                 }
             }
-            7 | 9 => 3,
+            9 => 3,
             _ => 4,
         }
     } else {

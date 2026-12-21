@@ -90,7 +90,7 @@ target = 97
 
 - 删除 `arc`、手工资源清单和 `[bgm]`。[4U 转换器](../../tools/mh4u-monster-port/README.md)按源 ARC 的内容和命名规则查找关联资源与音乐。
 - 对照[蛇王龙构建入口](../../plugins/em090-dalamadur/assets/src/main.rs)，通过 `run_entities` 按角色提供图标格、相对根节点、剥取几何、断尾条件和特效路由。迁移 `icon_tile`、`relative_root`、`[effect_routes]` 等参数时先核对源数据，再移除旧字段。
-- 4U 默认读取 ETD。只有要覆盖基础体力时才填 `[combat]` 下的 `base_hp`。附属实体单独使用 `[entities.tail.combat]`，不会继承主实体参数。4U 不填 `rank`。
+- 4U 默认读取 ETD。只有要覆盖基础体力时才填 `[combat]` 下的 `base_hp`。附属实体单独使用 `[entities.tail.combat]`，不会继承主实体参数。4U 不填 `rank`。构建代码从 `Extensions` 移除 `look_joints`、`material_animations` 字段，追踪骨和材质动画随源文件自动转换。无需在 `port.toml` 增加对应配置。
 
 ## 3. 核对多实体任务和掉落
 

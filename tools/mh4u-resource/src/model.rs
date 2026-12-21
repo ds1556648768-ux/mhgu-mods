@@ -47,6 +47,8 @@ pub struct ModMesh {
     pub mesh_id: u16,
     pub vertex_decl: u32,
     pub vertices: Vec<ModVertex>,
+    /// The second coordinate set is present only on 44-byte draws.
+    pub secondary_uv: Vec<Vec2>,
     /// Local triangle-strip indices (`0xffff` restarts strip).
     pub strip_indices: Vec<u16>,
 }
@@ -208,6 +210,7 @@ impl ModFile {
 
             // Read local vertices starting at vb_off + stream + vstart * stride.
             let mut vertices = Vec::with_capacity(vcnt);
+            let mut secondary_uv = Vec::new();
             for vi in 0..vcnt {
                 let voff = vb_off + stream + (vstart + vi) * stride;
                 ensure!(
@@ -223,7 +226,10 @@ impl ModFile {
                 let ny = (data[voff + 13] as i8) as f32 / 127.0;
                 let nz = (data[voff + 14] as i8) as f32 / 127.0;
                 let normal = Vec3::new(nx, ny, nz).normalize_or_zero();
-                let tangent = if matches!(decl, DECL_SKINNED_TANGENT | DECL_STATIC_TANGENT) {
+                let tangent = if matches!(
+                    decl,
+                    DECL_SKINNED_TANGENT | DECL_SKINNED_UV2 | DECL_STATIC_TANGENT
+                ) {
                     ensure!(stride >= 32, "short tangent vertex");
                     let bytes: [u8; 4] = data[voff + 28..voff + 32].try_into()?;
                     Vec4::from_array(bytes.map(|b| f32::from(b as i8) / 127.))
@@ -275,6 +281,12 @@ impl ModFile {
                             _ => 36,
                         };
                         ensure!(stride == expected, "unexpected skinned stride {stride}");
+                        if decl == DECL_SKINNED_UV2 {
+                            secondary_uv.push(Vec2::new(
+                                f32_le(data, voff + 36)?,
+                                1.0 - f32_le(data, voff + 40)?,
+                            ));
+                        }
                         let position = bbox_min + raw_pos * dequant_side;
                         let mut j_raw = [data[voff + 24], data[voff + 25], 0, 0];
                         let mut w_raw = [data[voff + 26], data[voff + 27], 0, 0];
@@ -351,6 +363,7 @@ impl ModFile {
                 mesh_id,
                 vertex_decl: decl,
                 vertices,
+                secondary_uv,
                 strip_indices,
             });
         }

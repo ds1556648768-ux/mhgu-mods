@@ -13,6 +13,39 @@ use core::ffi::CStr;
 const HUNTER_GROUP: u32 = 7;
 const MONSTER_GROUP: u32 = 8;
 
+/// Preloaded GU world sound banks. These use native request IDs.
+#[derive(Clone, Copy)]
+pub enum WorldBank {
+    Quest,
+    Area,
+}
+
+impl WorldBank {
+    /// Queue a positional request through the current quest or area bank.
+    pub fn play_at(self, area: u8, id: u16, position: [f32; 3]) {
+        if !position.into_iter().all(f32::is_finite) || !crate::service::on_game_thread() {
+            return;
+        }
+        let Some(engine) = (unsafe { crate::memory::singleton(0x1896f5c) }) else {
+            return;
+        };
+        let pc = match self {
+            Self::Quest => 0x4ef098,
+            Self::Area => 0x4ef334,
+        };
+        let play: unsafe extern "C" fn(u32, u32, *const f32, u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(pc)) };
+        unsafe {
+            play(
+                engine.addr(),
+                u32::from(id),
+                position.as_ptr(),
+                u32::from(area),
+            );
+        }
+    }
+}
+
 pub struct Bank {
     resource: CachedResource,
 }

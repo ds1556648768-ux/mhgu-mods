@@ -203,7 +203,54 @@ def verify_storm_light(data, count, strings):
         assert struct.unpack_from("<4f", data, values + 16 * i) == (brightness,) * 3 + (0.,)
 
 
-def verify_scene_assets(resources):
+def verify_area_sound(g, entries, area, tag):
+    expected = ([1, 2, 3], [1, 2, 11, 12, 13, 15, 16, 17, 18, 35, 36])[area]
+    base = rf"sound\se\map\m60d\{tag}"
+    path = rf"{base}\snd_{tag}"
+    bank = entries[path, 0x15D782FB]()
+    assert bank[:8] == b"SBKR\x04\0\0\0"
+    groups, waves = struct.unpack_from("<2I", bank, 8)
+    cursor = 20 + groups * 12
+    resolved = set()
+    for _ in range(waves):
+        end = bank.index(0, cursor)
+        wave = bank[cursor:end].decode()
+        assert wave.startswith(base + "\\wav\\")
+        assert struct.unpack_from("<I", bank, end+1)[0] == 0x79C47B59
+        assert entries[wave, 0x79C47B59]()[:4] == b"\x02\0\0\0"
+        resolved.add(wave)
+        cursor = end + 81
+    assert len(resolved) == (3, 9)[area]
+    req = entries[path, 0x1BCC4966]()
+    assert req[:8] == b"SRQR\x05\0\0\0"
+    count = struct.unpack_from("<I", req, 8)[0]
+    assert count == len(expected)
+    ptr = struct.unpack_from("<I", req, 52 + count*132)[0]
+    assert req[ptr:].split(b"\0")[0].decode() == path
+    resource, table = g.alloc(176), g.alloc(count*132)
+    g.cpu.mem_write(table, req[52:52+count*132])
+    g.put(resource+80,1)
+    g.put(resource+104,count)
+    g.put(resource+108,table)
+    for i, cue in enumerate(expected):
+        assert g.run(0xB68280,resource,cue)==table+132*i
+    assert not g.run(0xB68280,resource,4096+1)
+    ses = entries[rf"sound\call\map\m60d\{tag}",0x2543B93E]()
+    assert ses[:8] == b"SES\0\x06\x07\x16\x20"
+    src = ROOT / f"game_resources/mh4u/loc/data/m08a{area:02}.arc"
+    orig = next(u() for _, kind, _, _, u in members(src.read_bytes(),expected_version=19) if kind==0x68CD2933)
+    assert struct.unpack_from("<I",ses,8)[0]==area+1
+    for i in range(area+1):
+        p, = struct.unpack_from("<I",ses,20+8*i)
+        q, = struct.unpack_from("<I",orig,20+8*i)
+        assert ses[p:p+12]==orig[q:q+12] and ses[p+16:p+20]==orig[q+12:q+16]
+        assert ses[p+20:p+28]==bytes(8)
+        assert ses[p+28:p+92].split(b"\0")[0].decode()==path
+        size = 16*ses[p+5]
+        assert ses[p+92:p+92+size]==orig[q+88:q+88+size]
+
+
+def verify_scene_assets(g, resources):
     # Check the *value offsets* used by GU, not just strings surviving in SDL.
     scenes = ((("a00", "a01", "a02"), ("a03", "a04", "a05"), ("a06",)),
               (("a00", "a01"), ("sky",)))
@@ -212,6 +259,7 @@ def verify_scene_assets(resources):
         base = rf"stage\m60d\{tag}"
         arc = MH4U_MAPS_DIST / f"arc/stage/m60d/a{area:02}.arc"
         entries = {(n, k): u for n, k, _, _, u in members(arc.read_bytes())}
+        verify_area_sound(g, entries, area, tag)
         verify_light(entries[rf"{base}\sdl\{tag}-f", 0x4C0DB839](), area)
         for slot, targets in enumerate(slots):
             name = rf"{base}\sdl\{tag}-a{slot:02}"
@@ -322,7 +370,7 @@ def main():
         (path_hash(r"stage\m60d\m60a01d\sdl\m60a01d-k03"), 0x4C0DB839): 0x60010013,
         (path_hash(r"table\stage\kowareObjData\m60d"), 0x02DD067F): 0x60010020,
     }
-    verify_scene_assets(resources)
+    verify_scene_assets(g, resources)
     g.stub(lookup, lambda _c, _l, h, k: resources.get((h, k), 0))
 
     # Area 1 terrain MOD, k01/k02/k03 SDLs, and kowareObjData lookup on m60 day & night fallback (160).

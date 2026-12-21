@@ -83,6 +83,33 @@ mod runtime {
         layers: u32,
         mask: u32,
     ) -> Option<TerrainHit> {
+        trace(area, from, to, layers, mask, None)
+    }
+
+    /// Trace and retain the terrain object ID from GU's surface record.
+    /// GU 1815A4 decodes StageAttr word 1 bits 16..19 into contact byte 3.
+    pub fn trace_with_object(
+        area: u8,
+        from: [f32; 3],
+        to: [f32; 3],
+        layers: u32,
+        mask: u32,
+    ) -> Option<(TerrainHit, u8)> {
+        #[repr(align(16))]
+        struct Contact([u32; 12]);
+        let mut surface = Contact([0; 12]);
+        let hit = trace(area, from, to, layers, mask, Some(&mut surface.0))?;
+        Some((hit, surface.0[0].to_le_bytes()[3]))
+    }
+
+    fn trace(
+        area: u8,
+        from: [f32; 3],
+        to: [f32; 3],
+        layers: u32,
+        mask: u32,
+        surface: Option<&mut [u32; 12]>,
+    ) -> Option<TerrainHit> {
         if area >= super::MAX_STAGE_AREAS
             || from == to
             || !from.into_iter().chain(to).all(f32::is_finite)
@@ -109,7 +136,7 @@ mod runtime {
                 from.as_ptr(),
                 area.into(),
                 point.as_mut_ptr(),
-                0,
+                surface.map_or(0, |data| data.as_mut_ptr() as u32),
                 layers,
                 mask,
             )
@@ -199,6 +226,21 @@ mod runtime {
         let find: unsafe extern "C" fn(u32, u32, u32) -> u32 =
             unsafe { core::mem::transmute(crate::memory::entry(0x500e9c)) };
         unsafe { find(stage, u32::from(area), u32::from(id)) }
+    }
+
+    /// GU 51597C is true in the disappearing / destroyed phases (3..8, 10).
+    /// Unlike the general trigger test, it excludes an unbroken object with a pending event.
+    pub fn koware_is_disappearing(area: u8, id: u8) -> bool {
+        if id == 0 || id >= 50 || area >= super::MAX_STAGE_AREAS {
+            return false;
+        }
+        let Some(stage) = (unsafe { stage_singleton() }) else {
+            return false;
+        };
+        let obj = unsafe { find_koware(stage, area, id) };
+        let test: unsafe extern "C" fn(u32) -> u32 =
+            unsafe { core::mem::transmute(crate::memory::entry(0x51597c)) };
+        obj != 0 && unsafe { test(obj) != 0 }
     }
 
     /// Report whether stage destructible `(area, id)` has reached a broken state (`0x4FFFD4`).

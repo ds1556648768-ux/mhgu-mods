@@ -6,6 +6,7 @@ version = 4
 name = "em090-dalamadur"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "mhgu-forge",
  "mhgu-sdk",
 ]

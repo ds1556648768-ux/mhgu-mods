@@ -1,4 +1,5 @@
 //! Switch MRL v0x22 materials for model particles, skinned meshes and stages.
+pub mod animation;
 mod particle;
 mod stage;
 pub use stage::{StageSurface, encode_lit_stage};
@@ -17,6 +18,7 @@ fn shader(index: u32, name: &str) -> u32 {
 }
 
 const ALBEDO: u32 = 0xcd06f371;
+const ALBEDO2: u32 = 0xff5b_e372;
 const NORMAL: u32 = 0x2266_0374;
 const SPHERE: u32 = 0x343f_4382;
 const SPECULAR: u32 = 0x0ed1b385;
@@ -52,6 +54,7 @@ struct Template<'a> {
 enum SkinTemplate {
     Standard,
     Unlit,
+    DualAlbedo,
     Sphere,
     Normal,
     ConstantFog,
@@ -69,7 +72,11 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
         .0
         .iter()
     {
-        if word(row, 48)? != 0 && !matches!(mode, SkinTemplate::ConstantFog | SkinTemplate::Normal)
+        if word(row, 48)? != 0
+            && !matches!(
+                mode,
+                SkinTemplate::ConstantFog | SkinTemplate::Normal | SkinTemplate::DualAlbedo
+            )
         {
             continue;
         }
@@ -106,6 +113,7 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
             continue;
         }
         if slots.iter().any(|&(_, h)| h == SPHERE) != (mode == SkinTemplate::Sphere)
+            || slots.iter().any(|&(_, h)| h == ALBEDO2) != (mode == SkinTemplate::DualAlbedo)
             || slots.iter().any(|&(_, h)| h == NORMAL) != (mode == SkinTemplate::Normal)
         {
             continue;
@@ -113,7 +121,7 @@ fn templates(src: &[u8], mode: SkinTemplate) -> Result<[Option<Template<'_>>; 2]
         if slots.iter().any(|&(_, h)| h == ALBEDO)
             && slots
                 .iter()
-                .all(|&(_, h)| matches!(h, ALBEDO | SPECULAR | SPHERE | NORMAL))
+                .all(|&(_, h)| matches!(h, ALBEDO | ALBEDO2 | SPECULAR | SPHERE | NORMAL))
         {
             let cut = ((word(row, 28)? >> 24) & 1) as usize;
             variants[cut].get_or_insert(Template {
@@ -213,7 +221,11 @@ impl UnlitSkin {
 /// Native shader variants and texture indices for each skinned draw material.
 pub struct SkinMaps<'a> {
     pub template: &'a [u8],
-    pub sphere: BTreeMap<u32, usize>,
+    /// A present entry selects the sphere permutation. A null initial
+    /// binding is valid when the animation supplies the texture later.
+    pub sphere: BTreeMap<u32, Option<usize>>,
+    pub secondary_template: Option<&'a [u8]>,
+    pub secondary_albedo: BTreeMap<u32, usize>,
     pub normal: BTreeMap<u32, NormalMappedSkin>,
     pub unlit: BTreeMap<u32, UnlitSkin>,
     pub specular: BTreeMap<u32, usize>,
@@ -225,6 +237,8 @@ impl<'a> SkinMaps<'a> {
         Self {
             template,
             sphere: BTreeMap::new(),
+            secondary_template: None,
+            secondary_albedo: BTreeMap::new(),
             normal: BTreeMap::new(),
             unlit: BTreeMap::new(),
             specular: BTreeMap::new(),
@@ -248,6 +262,10 @@ pub fn encode_skin_with_maps(
         .transpose()?;
     let sphere = maps
         .map(|m| templates(m.template, SkinTemplate::Sphere))
+        .transpose()?;
+    let dual = maps
+        .and_then(|m| m.secondary_template)
+        .map(|src| templates(src, SkinTemplate::DualAlbedo))
         .transpose()?;
     let normal = maps
         .filter(|m| !m.normal.is_empty())
@@ -295,12 +313,18 @@ pub fn encode_skin_with_maps(
         let blend = blends.get(&(i as u32));
         let index = i as u32;
         let env = maps.and_then(|maps| maps.sphere.get(&index).copied());
+        let second = maps.and_then(|maps| maps.secondary_albedo.get(&index).copied());
         let surface = maps.and_then(|maps| maps.normal.get(&index));
         let overlay = maps.and_then(|maps| maps.unlit.get(&index));
         let spec = surface
             .map(|s| s.specular)
             .or_else(|| maps.and_then(|maps| maps.specular.get(&index).copied()))
             .unwrap_or(specular);
+        ensure!(
+            second.is_none() || (env.is_none() && surface.is_none() && overlay.is_none()),
+            "incompatible secondary albedo for {}",
+            m.name
+        );
         ensure!(
             surface.is_none() || (env.is_none() && blend.is_none()),
             "incompatible skin maps for {}",
@@ -316,7 +340,10 @@ pub fn encode_skin_with_maps(
             None if surface.is_some() => {
                 normal.as_ref().and_then(|v| v[m.cutout as usize].as_ref())
             }
-            None if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
+            // GU uses the alpha-enabled dual layer for both additive and
+            // overlay draws. Its second sampler follows the UV1 matrix.
+            _ if second.is_some() => dual.as_ref().and_then(|v| v[1].as_ref()),
+            _ if env.is_some() => sphere.as_ref().and_then(|v| v[m.cutout as usize].as_ref()),
             None if maps.is_some_and(|maps| maps.constant_fog.contains(&index)) => constant
                 .as_ref()
                 .and_then(|v| v[m.cutout as usize].as_ref()),
@@ -348,6 +375,7 @@ pub fn encode_skin_with_maps(
             out.patch(row + 16, DS_ZTEST);
             let (raster, flags) = match overlay {
                 Some(layer) => layer.raster()?,
+                None if second.is_some() => (word(t.row, 20)?, word(t.row, 28)?),
                 None => (RS_MESH, 0x8f90_0000),
             };
             out.patch(row + 20, raster);
@@ -387,8 +415,20 @@ pub fn encode_skin_with_maps(
         for &(off, h) in &t.slots {
             let idx = match h {
                 ALBEDO => m.albedo,
+                ALBEDO2 => second.context("missing secondary albedo")?,
+                SPECULAR if second.is_some() => {
+                    // This variant uses the two albedos and a null specular map.
+                    out.patch(pos + off, 0);
+                    continue;
+                }
                 NORMAL => surface.context("missing skin normal map")?.normal,
-                SPHERE => env.context("missing skin sphere map")?,
+                SPHERE => match env.context("missing skin sphere map")? {
+                    Some(texture) => texture,
+                    None => {
+                        out.patch(pos + off, 0);
+                        continue;
+                    }
+                },
                 _ => spec,
             };
             ensure!(idx < paths.len(), "invalid map for {}", m.name);

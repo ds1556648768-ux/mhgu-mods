@@ -107,6 +107,7 @@ pub struct BreakRow {
 
 #[derive(Clone, Debug)]
 pub struct EmdFile {
+    pub tracking: Vec<mhgu_resource::dtp::LookJoint>,
     pub breaks: Vec<BreakRow>,
     pub scale: f32,
     pub area_priority: u8,
@@ -634,6 +635,67 @@ fn break_table_ends_before_draw_groups() {
     assert!(break_rows(&data).is_err());
 }
 
+/// 94C590 points to EMD+8C after skipping the eight-byte prefix. Only
+/// kind 1 contributes to 9342B8. Other kinds describe separate callbacks.
+fn look_joints(data: &[u8]) -> Result<Vec<mhgu_resource::dtp::LookJoint>> {
+    let mut offset = u32_le(data, 0x8c)? as usize;
+    if offset == 0 {
+        return Ok(Vec::new());
+    }
+    ensure!(
+        offset >= 0xc0 && offset.is_multiple_of(4),
+        "invalid EMD tracking offset"
+    );
+    let next = u32_le(data, 0x90)? as usize;
+    let data = if next == 0 {
+        data
+    } else {
+        data.get(..next).context("invalid EMD tracking table end")?
+    };
+    let mut rows = Vec::new();
+    loop {
+        let row = record::<24>(data, offset)?;
+        let joint = u32_le(&row, 0)?;
+        if joint == u32::MAX {
+            break;
+        }
+        if row[4] == 1 {
+            rows.push(mhgu_resource::dtp::LookJoint {
+                joint: u8::try_from(joint)?,
+                index: u8::try_from(u32_le(&row, 8)?)?,
+                limit: u16::try_from(u32_le(&row, 12)?)?,
+            });
+            ensure!(rows.len() <= 6, "too many tracking slots");
+        }
+        offset += 24;
+    }
+    Ok(rows)
+}
+
+#[test]
+fn tracking_requires_a_terminator_and_kind_one() -> Result<()> {
+    let mut b = vec![0u8; 0xc0 + 3 * 24];
+    assert!(look_joints(&b)?.is_empty());
+    b[0x8c] = 0x40;
+    assert!(look_joints(&b).is_err());
+    b[0x8c] = 0xc0;
+    b[0xc0 + 24..0xc0 + 28].fill(255);
+    assert!(look_joints(&b)?.is_empty());
+    b[0xc0 + 24..0xc0 + 28].copy_from_slice(&103u32.to_le_bytes());
+    b[0xc0 + 28] = 1;
+    b[0xc0 + 36..0xc0 + 40].copy_from_slice(&364u32.to_le_bytes());
+    assert!(look_joints(&b).is_err());
+    b[0xc0 + 48..0xc0 + 52].fill(255);
+    // The following table cannot supply a missing terminator.
+    b[0x90] = 0xc0 + 48;
+    assert!(look_joints(&b).is_err());
+    b[0x90] = 0;
+    let rows = look_joints(&b)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].joint, rows[0].index, rows[0].limit), (103, 0, 364));
+    Ok(())
+}
+
 impl EmdFile {
     pub fn parse(data: &[u8]) -> Result<Self> {
         ensure!(
@@ -690,6 +752,7 @@ impl EmdFile {
         let surface_sets = parse_surface_sets(data, surf_off)?;
         Ok(Self {
             breaks: break_rows(data)?,
+            tracking: look_joints(data)?,
             push_priority: data[0x10],
             push_sphere: sphere(0x54)?,
             wall_sphere: sphere(0x50)?,

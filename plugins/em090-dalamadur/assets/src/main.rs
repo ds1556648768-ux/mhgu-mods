@@ -2,6 +2,7 @@
 //! Their HDE and EFL indices remain local to each actor.
 mod common;
 mod dalamadur;
+mod intro;
 mod shah;
 
 fn main() -> anyhow::Result<()> {
@@ -9,7 +10,7 @@ fn main() -> anyhow::Result<()> {
         "body" => Ok(dalamadur::body()),
         "tail" => Ok(common::tail([3, 10])),
         "shah" => Ok(shah::body()),
-        "shah_tail" => Ok(shah::tail()),
+        "shah_tail" => Ok(common::tail([9, 3])),
         _ => anyhow::bail!("unexpected actor {role}"),
     })
 }

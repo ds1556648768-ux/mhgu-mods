@@ -37,6 +37,28 @@ pub(super) fn write(
         writeln!(out, "    ],")?;
     }
     writeln!(out, "];")?;
+    // Unlike ordinary stage SBCs, a rideable monster can provide a
+    // separate hunter-only floor, using the original EMD strip order.
+    if !entity.strips.is_empty() {
+        writeln!(out, "pub const STRIPS_{key}: &[&[(u8,&[[f32;3]])]] = &[")?;
+        for set in &entity.strips {
+            writeln!(out, "    &[")?;
+            for strip in set {
+                ensure!(
+                    strip.vertices.iter().flatten().all(|f| f.is_finite()),
+                    "invalid EMD vertex"
+                );
+                writeln!(
+                    out,
+                    "        ({}, &{:?}),",
+                    u8::try_from(strip.bone_id)?,
+                    strip.vertices
+                )?;
+            }
+            writeln!(out, "    ],")?;
+        }
+        writeln!(out, "];")?;
+    }
     // All actors implement the same MEF event layout. A pair can play events
     // through one handler and still choose an independent particle bank.
     if role == "body" {

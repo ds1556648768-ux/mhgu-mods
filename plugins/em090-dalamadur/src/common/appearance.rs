@@ -5,6 +5,48 @@
 //! `0x772B44` (`0x772C60`), `0x77320C`, `0x8A1FEC` (`0x8A2088`), and `0x948378`.
 use mhgu_sdk::monster::context::MonsterContext;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MaterialState {
+    Calm,
+    Angry,
+    Dead,
+}
+
+// 76D5A0 initializes both materials. 7746F0 changes the glow only on
+// transitions into or out of anger, so calm -> death retains its clock.
+pub(super) fn sync_materials(ctx: &MonsterContext<'_>) {
+    use MaterialState::*;
+    let pair = crate::pair(ctx);
+    let action = ctx.current_action();
+    let next = if matches!((action.group, action.slot), (11 | 14, _) | (12, 255)) {
+        Dead
+    } else if pair.encounter.with(|e| e.synced.enraged) {
+        Angry
+    } else {
+        Calm
+    };
+    let old = pair.body.with(|s| s.materials);
+    if old == Some(next) {
+        return;
+    }
+    let model = ctx.character();
+    let eye = match next {
+        Calm => c"breath",
+        Angry => c"anger",
+        Dead => c"death",
+    };
+    let eyes_ready = model.select_material_animation(1, eye);
+    let glow_ready = if old.is_none() || old == Some(Angry) || next == Angry {
+        model.select_material_animation(2, if next == Angry { c"anger" } else { c"usually" })
+    } else {
+        true
+    };
+    // During model initialization either set can still be missing.
+    if eyes_ready && glow_ready {
+        pair.body.with(|s| s.materials = Some(next));
+    }
+}
+
 /// All 34 sparse draw groups present in `em024.mod`.
 const ALL_GROUPS: &[u16] = &[
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 100,

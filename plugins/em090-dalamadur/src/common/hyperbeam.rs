@@ -1,4 +1,4 @@
-//! Dalamadur sweeping hyperbeam (`uShell016` subtype 21, MH4U `0xC6AC64` / `0xC6C050`).
+//! Dalamadur sweeping hyperbeam (`uShell016` subtypes 21/39, MH4U `0xC6AC64` / `0xC6C050`).
 //!
 //! - Fires at LMT `576` frame `248` from logical bone `5`, local origin `(0, -273, 751)`.
 //! - Length `12000`, radius `800`, lifetime `320` frames.
@@ -6,12 +6,10 @@
 //!   at action frame `>= 380` via GU's native swept `WorldAttack` capsule (`sustain_world_attack`
 //!   + `sustain_world_attack_swept`).
 //! - Emits spatial beam sound cues `208` and `212` re-submitted every `48` frames plus beam VFX.
-use super::{
-    effects::Effect,
-    encounter::{transform_dir, transform_point},
-};
+use super::{effects::Effect, encounter::transform_point};
 use mhgu_sdk::{
-    geometry::Bearing,
+    geometry::{Angle, Bearing},
+    hunter::Hunter,
     monster::{context::MonsterContext, world::WorldAttack},
     particle::Anchor,
 };
@@ -70,33 +68,43 @@ pub fn stop(ctx: &MonsterContext<'_>) {
     }
 }
 
-fn sqrtf(x: f32) -> f32 {
-    if x <= 0.0 || !x.is_finite() {
-        return 0.0;
-    }
-    let mut g = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..4 {
-        g = 0.5 * (g + x / g);
-    }
-    g
-}
-
+// C6C0A4..C6C27C rotates only the extended local endpoint. Rotating
+// a direction about the muzzle also rotates the wrong pivot.
 fn beam_endpoints(ctx: &MonsterContext<'_>) -> Option<([f32; 3], [f32; 3])> {
     let mat = ctx.character().joint_transform(BEAM_LOGICAL_BONE)?;
     let near = transform_point(&mat, BEAM_ORIGIN_LOCAL);
-    let forward = transform_dir(&mat, [0.0, 0.0, 1.0]);
-    let len = sqrtf(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
-    let dir = if len > 1e-4 {
-        [forward[0] / len, forward[1] / len, forward[2] / len]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-    let far = [
-        near[0] + dir[0] * BEAM_LENGTH,
-        near[1] + dir[1] * BEAM_LENGTH,
-        near[2] + dir[2] * BEAM_LENGTH,
-    ];
-    Some((near, far))
+    let [x, y, z] = BEAM_ORIGIN_LOCAL;
+    let z = z + BEAM_LENGTH;
+    // 568BF0 / 568BB8 interpolate the high-byte sine and cosine
+    // samples with the low eight bits. A continuous sine misses by 0.62.
+    let angle = ctx.pitch().wrapping_add(0xe39);
+    let base = Angle::from_units(angle & 0xff00);
+    let t = f32::from(angle as u8) / 256.;
+    let (s, c) = base.sin_cos();
+    let (s1, c1) = base.offset(256).sin_cos();
+    let (sin, cos) = (s + t * (s1 - s), c + t * (c1 - c));
+    Some((
+        near,
+        transform_point(&mat, [x, cos * y - sin * z, sin * y + cos * z]),
+    ))
+}
+
+// C6F0AC projects the local listener onto the actual beam segment.
+fn sound(ctx: &MonsterContext<'_>, near: [f32; 3], far: [f32; 3]) {
+    let listener = unsafe { Hunter::local() }.map_or(near, |h| h.character().position());
+    let delta: [f32; 3] = core::array::from_fn(|i| far[i] - near[i]);
+    let dot = (0..3)
+        .map(|i| delta[i] * (listener[i] - near[i]))
+        .sum::<f32>();
+    let length = delta.iter().map(|d| d * d).sum::<f32>();
+    let t = (dot / length.max(f32::EPSILON)).clamp(0., 1.);
+    let point = core::array::from_fn(|i| near[i] + delta[i] * t);
+    for cue in [CUE_BEAM_SPATIAL, CUE_BEAM_LOOP] {
+        crate::pair(ctx)
+            .assets
+            .body_sound
+            .play_monster_cue_at(ctx, cue, point);
+    }
 }
 
 pub fn fire(ctx: &mut MonsterContext<'_>) {
@@ -118,12 +126,7 @@ pub fn fire(ctx: &mut MonsterContext<'_>) {
         ctx.sustain_world_attack(id, near);
         ctx.sustain_world_attack_swept(id, far);
     }
-    pair.assets
-        .body_sound
-        .play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, near);
-    pair.assets
-        .body_sound
-        .play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
+    sound(ctx, near, far);
     let beam = spawn_beam(ctx, near, beam_angles(near, far));
     pair.beam.with(|b| {
         b.beam = beam;
@@ -202,17 +205,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, clip: u16, sample: f32, dt: f32) {
     }
 
     if do_sound {
-        let mid = [
-            (near[0] + far[0]) * 0.5,
-            (near[1] + far[1]) * 0.5,
-            (near[2] + far[2]) * 0.5,
-        ];
-        pair.assets
-            .body_sound
-            .play_monster_cue_at(ctx, CUE_BEAM_SPATIAL, mid);
-        pair.assets
-            .body_sound
-            .play_monster_cue_at(ctx, CUE_BEAM_LOOP, near);
+        sound(ctx, near, far);
     }
 
     if !visible {

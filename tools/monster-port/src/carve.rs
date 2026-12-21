@@ -26,6 +26,17 @@ impl CarveGeometry {
         breaks: &[PartBreak],
         assets: &mut Vec<Asset>,
     ) -> Result<()> {
+        self.assets_with_look(em, drops, breaks, &[], assets)
+    }
+
+    pub fn assets_with_look(
+        self,
+        em: &str,
+        drops: &Gathering,
+        breaks: &[PartBreak],
+        look: &[dtp::LookJoint],
+        assets: &mut Vec<Asset>,
+    ) -> Result<()> {
         ensure!(
             drops.has_body() == self.body.is_some(),
             "{em}: body drops and placement must match"
@@ -53,7 +64,7 @@ impl CarveGeometry {
         assets.push(Asset {
             kind: arc::PARTS,
             name: format!(r"enemy\dt_base\{em}_dtbparts"),
-            data: dtp::encode(breaks, body, tail)?,
+            data: dtp::encode_with_look(breaks, body, tail, look)?,
         });
         for bank in 0..5 {
             assets.push(Asset {

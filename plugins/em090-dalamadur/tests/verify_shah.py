@@ -4,41 +4,8 @@ from contextlib import contextmanager
 
 from unicorn import UC_HOOK_CODE, arm_const as arm
 
-from frontier_quest import MESSAGE, quest_messages
 from monster_network import MonsterLink
-
-
-def verify_quest(arc, ext, qdl):
-    # m11030 has two independent REM lanes. Its subquest repeats lane 1.
-    for offset in (100, 113):
-        assert tuple(ext[offset + 5:offset + 8]) == (65, 109, 79)
-    links = [qdl[12 + 20*i:28 + 20*i].split(b"\0")[0].decode() for i in range(13)]
-    assert links[8:11] == ["rem_700007", "rem_800007", "rem_900007"] and links[12] == links[8]
-    rewards = {}
-    messages = {}
-    for name, kind, *_, unpack in arc:
-        leaf = name.split("\\")[-1]
-        if leaf in links[8:11]:
-            raw = unpack()
-            assert raw[8] == {8: 1, 9: 2, 10: 0}[links.index(leaf)]
-            rewards[leaf] = list(struct.iter_unpack("<HBB", raw[24:24 + 4 * raw[9]]))
-        if kind == MESSAGE:
-            lang = name.split("\\")[0]
-            fields = quest_messages(unpack())[1]
-            assert all(fields[i] for i in (0, 1, 2, 4, 6)) and r"\n" not in fields[2]
-            messages[lang] = fields
-    assert rewards[links[8]] == [
-        (41377, 1, 27), (41383, 1, 22), (41378, 1, 14), (40685, 1, 15),
-        (40685, 2, 8), (442, 2, 8), (40686, 1, 4), (41376, 1, 2),
-    ]
-    assert rewards[links[9]] == [
-        (1775, 1, 3), (419, 1, 20), (442, 1, 15), (350, 2, 12),
-        (351, 1, 15), (355, 1, 10), (356, 1, 15), (344, 1, 10),
-    ]
-    assert not rewards[links[10]]
-    assert set(messages) == {"chS", "chT", "eng", "fre", "ger", "ita", "spa"}
-    assert messages["chS"][6] == "破坏蛇帝龙的背部"
-    assert messages["eng"][0] == "Advanced: Eternal Emperor"
+from verify_surfaces import arena_floor
 
 
 def verify_coexistence(g, make_actor, base_pair, shah, shah_tail, surfaces):
@@ -56,7 +23,7 @@ def verify_coexistence(g, make_actor, base_pair, shah, shah_tail, surfaces):
         return g.run(g.get(g.get(actor) + 133 * 4), actor, selector)
 
     assert g.get(rear + 23600) == head and g.get(g.get(shah_tail + 5160) + 23600) == shah
-    assert len(surfaces) == 16
+    assert len(surfaces) == 2 * len(old_surfaces)
     g.run(0x9D6F8, tail, 5, 2500, 0)
     assert hp_bucket(head, 2) == hp_bucket(tail, 3) == 2
     assert hp_bucket(shah, 2) == hp_bucket(shah_tail, 3) == 0
@@ -163,7 +130,7 @@ def sample(g, actor, clip, frame, ended=False):
 
 def enter(g, actor, slot, group=7):
     assert g.run(0x76154, actor, group, slot, 0, 0) == 1
-    sample(g, actor, 1 if g.half(actor + 46576) == 352 else 101, 0)
+    sample(g, actor, 1 if g.half(actor + 46576) in (96, 352) else 101, 0)
 
 
 def verify_tail_tremor(g, tail, create):
@@ -199,6 +166,31 @@ def verify_tail_tremor(g, tail, create):
         g.put(0x184D750, camera)
 
 
+def verify_windups(g,body,events):
+    close=(None,None,None)
+    for slot in range(3,12):
+        clip, marker = ((2,168),(22,228),(42,208))[slot%3]
+        events.clear()
+        enter(g,body,slot,1)
+        sample(g,body,clip,0)
+        sample(g,body,clip,marker+2)
+        sample(g,body,clip,marker+2)
+        sample(g,body,clip,marker+22)
+        expected=[(0, (66,46,1)[(slot-3)//3], 1)]
+        if clip==2:
+            expected = [(1,10,0x802)] + expected + [(1,None,None)]
+        if clip==22:
+            expected.insert(0,(0,62,1))
+        assert [x[1:] for x in events]==[close]+expected, (slot,clip,events)
+    enter(g,body,5,2)
+    sample(g,body,42,520,True)
+    sample(g,body,66,1469)
+    events.clear()
+    for frame in (1470,1556,1639,1640,1640):
+        sample(g,body,66,frame)
+    assert [x[1:] for x in events]==[(0,35,0x802),(1,36,0x802),(0,None,None),close],events
+
+
 def verify_contacts(g, body, tail, events, create):
     """Check both channels and discrete sweeps against 76C7B4, 771E60 and 8A1604."""
     close = (None, None, None)
@@ -226,7 +218,8 @@ def verify_contacts(g, body, tail, events, create):
                              (358, 0, None), (380, 1, 45), (420, 1, None)]),
             (body, 42, 557, [(110, 0, 53), (128, 0, None), (180, 0, 5), (290, 0, None)]),
             (body, 62, 564, [(488, 0, 63), (498, 0, None), (688, 0, 63), (704, 0, None)]),
-            (tail, 60, 623, [(1220, 0, 5), (1300, 0, None)])):
+            (tail, 60, 623, [(420, 0, 5), (444, 0, None), (730, 0, 5), (756, 0, None),
+                             (1220, 0, 5), (1300, 0, None)])):
         enter(g, actor, slot)
         if clip == 564:
             sample(g, actor, 563, 1000, True)
@@ -263,16 +256,28 @@ def verify_contacts(g, body, tail, events, create):
     assert g.half(status + 2828) == 0 and g.cpu.mem_read(status + 2461, 1) == b"\0"
     verify_tail_tremor(g, tail, create)
     enter(g, tail, 0, 0)
-    print("Shah front and rear HDE markers, held contacts, tail shock and repeated entries OK")
+    print("Shared front and rear HDE markers, held contacts, tail shock and repeated entries OK")
 
 
 def verify_zones(g, body, tail, hunter, hunter_mgr):
     """Query the real GU 979CC for the same position in different SBC zones."""
     g.put(0x1885B58, hunter_mgr)
     g.stub(0xC2EB4, lambda *_: hunter)
+    points = [(zone, xyz) for _, zone, xyz in arena_floor() if 0 < zone <= 12 and zone != 7]
+    assert len(points) == 1376
+    saved_pos = bytes(g.cpu.mem_read(hunter + 64, 12))
+    saved_manager=g.get(0x1885468)
+    cat,vt,cat_status,live=g.alloc(13200),g.alloc(160),g.alloc(1000),g.alloc(4)
+    g.put(0x1885468,g.alloc(128))
+    g.put(cat,vt)
+    g.put(vt+136,live)
+    g.put(cat+13096,cat_status)
+    g.cpu.mem_write(cat+4197,bytes([7]))
+    g.stub(live,lambda *_:1)
+    g.stub(0xC2F88,lambda *_:cat)
     try:
-        for actor, selector, expected in ((body, 3, [4, 1, 0, 0, 2, 1, 1, 0, 2, 3, 0]),
-                                          (tail, 4, [4, 1, 0, 0, 2, 1, 1, 0, 1, 3, 0])):
+        for actor, selector, expected in ((body, 3, [4, 1, 0, 0, 2, 1, 1, 0, 2, 3, 0, 4, 4]),
+                                          (tail, 4, [4, 1, 0, 0, 2, 1, 1, 0, 1, 3, 0, 4, 4])):
             query = g.get(g.get(actor) + 133 * 4)
             st = g.get(actor + 5160)
             saved = bytes(g.cpu.mem_read(st + 560, 5))
@@ -280,15 +285,28 @@ def verify_zones(g, body, tail, hunter, hunter_mgr):
             for zone, value in enumerate(expected):
                 g.cpu.mem_write(hunter + 4197, bytes([zone]))
                 assert g.run(query, actor, selector) == value, (zone, selector)
+            for zone, xyz in points:
+                g.cpu.mem_write(hunter + 64, struct.pack("<3f", *xyz))
+                g.cpu.mem_write(hunter + 4197, bytes([zone]))
+                assert g.run(query, actor, selector) == expected[zone], (zone, xyz, selector)
             g.cpu.mem_write(hunter + 4197, b"\7")
             g.cpu.mem_write(hunter + 10057, b"\x40")
             assert g.run(query, actor, selector) == (3 if actor == body else 0)
             g.cpu.mem_write(hunter + 10057, bytes(1))
+            g.cpu.mem_write(st+560,bytes([2]))
+            for flags in (0,2,0x802):
+                g.put(cat_status+968,flags)
+                assert g.run(query,actor,selector)==(3 if actor==body and flags==2 else 0)
             g.cpu.mem_write(st + 560, saved)
             assert g.run(query, actor, selector) == 0
     finally:
         g.cpu.hook_del(g.traps.pop(0xC2EB4))
+        g.cpu.hook_del(g.traps.pop(0xC2F88))
+        g.cpu.hook_del(g.traps.pop(live))
+        g.cpu.mem_write(hunter + 64, saved_pos)
+        g.put(0x1885468,saved_manager)
         g.put(0x1885B58, 0)
+    print("Both target selectors: 1376 m60 floor centroids, airborne hunter and Palico OK")
 
 
 class Arena:
@@ -297,6 +315,7 @@ class Arena:
         self.game = g
         self.shot = None
         self.gap = None
+        self.object = 0
         self.floor = 0.
         self.probes = []
         g.stub(0x1838FC, self.trace)
@@ -305,7 +324,10 @@ class Arena:
         g = self.game
         stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
         out, contact, layers, mask = struct.unpack("<4I", g.cpu.mem_read(stack, 16))
-        assert (manager, area, contact, mask) == (g.get(0x21270E0), 1, 0, 64)
+        assert (manager, area, mask) == (g.get(0x21270E0), 1, 64)
+        if contact:
+            assert not contact % 16
+            g.cpu.mem_write(contact + 3, bytes([self.object]))
         a, b = (struct.unpack("<3f", g.cpu.mem_read(ptr, 12)) for ptr in (start, end))
         if self.shot and (layers == 48 or a[1] - b[1] == 1200):
             return self.shot(a, b, layers, out)
@@ -337,17 +359,22 @@ def trace_shots(g, create, sweep, arena):
             assert a[0] == b[0] and a[2] == b[2] and a[1] - b[1] == 1200
             if trace.gap and a[0] == 3600:
                 return 0
-            g.cpu.mem_write(out, struct.pack("<4f", a[0], -263, a[2], 0))
+            if trace.step:
+                assert a[1] == trace.height + 600 and b[1] == trace.height - 600, (a,b)
+                trace.height += trace.step
+            g.cpu.mem_write(out, struct.pack("<4f", a[0], trace.height, a[2], 0))
             return 16
         assert layers == 48
         segments.append((a, b))
-        if len(segments) == 3:
+        if len(segments) == trace.impact:
             g.cpu.mem_write(out, struct.pack("<4f", *((x + y) / 2 for x, y in zip(a, b)), 0))
             return trace.kind
         return 0
 
     trace.gap = False
+    trace.impact = 3
     trace.kind = 32
+    trace.step, trace.height = 0, -263
     hooks = [g.cpu.hook_add(UC_HOOK_CODE, handler, begin=pc, end=pc)
              for handler, pc in ((on_spawn, create), (on_sweep, sweep))]
     arena.shot = trace
@@ -360,17 +387,27 @@ def trace_shots(g, create, sweep, arena):
 
 
 @contextmanager
-def verify_audio(g, body, banks):
+def verify_audio(g, body, banks, tag, shah):
     """GU checks area and cue lookup and populates a real 4EEAA4 request."""
     old = g.get(0x1896F5C)
     audio = g.alloc(2800)
     g.put(0x1896F5C, audio)
     slot = audio + 236
-    bank = next(v for path, v in banks.items() if path.endswith("snd_em096_01"))
+    quest_bank,area_bank=g.alloc(128),g.alloc(128)
+    g.put(audio+216,quest_bank)
+    g.put(audio+220,area_bank)
+    native=[]
+    bank = next(v for path, v in banks.items() if path.endswith("snd_" + tag))
     requests = []
 
     def drain(*_):
         if not g.cpu.mem_read(slot, 1)[0]:
+            return
+        group=g.cpu.mem_read(slot+2,1)[0]
+        if group in (4,5):
+            assert g.get(slot+32)==(area_bank if group==5 else quest_bank)
+            native.append((group,g.get(slot+16)))
+            g.put(slot,0)
             return
         assert g.cpu.mem_read(slot + 2, 2) == bytes([8, 1])
         assert g.get(slot + 20) == g.get(slot + 28) == body
@@ -378,20 +415,25 @@ def verify_audio(g, body, banks):
         requests.append((g.get(slot + 16) - 4096, struct.unpack("<3f", g.cpu.mem_read(slot + 4, 12))))
         g.put(slot, 0)
 
-    hook = g.cpu.hook_add(UC_HOOK_CODE, drain, begin=0x4EEAA4, end=0x4EEAA4)
+    hooks=[g.cpu.hook_add(UC_HOOK_CODE,drain,begin=pc,end=pc) for pc in (0x4eeaa4,0x4ef098,0x4ef334)]
     try:
         yield
         drain()
         codes = {cue for cue, _ in requests}
-        assert {202, 203, 204, 205, 210, 213, 214, 215, 216} <= codes, codes
+        assert {202, 203, 204, 205, 210, 211, 213, 214} <= codes, codes
+        assert (4,59) in native, native
+        if shah:
+            assert {215, 216} <= codes, codes
+            assert (5,36) in native,native
         assert 200 not in codes
         assert (202, (3100., -263., 131.)) in requests
         assert (203, (3100., -263., 431.)) in requests
         for cue in (213, 214):
             assert (cue, (-1646., 0., 3188.)) in requests
-        print("Shah GU audio: converted SRQR bank, actor, mixer group and world positions OK")
+        print("Shared GU audio: converted SRQR bank, actor, mixer group and world positions OK")
     finally:
-        g.cpu.hook_del(hook)
+        for hook in hooks:
+            g.cpu.hook_del(hook)
         g.put(0x1896F5C, old)
 
 
@@ -423,7 +465,7 @@ def verify_breath(g, body, create, sweep, emitted, route, arena, contact):
             assert impact in moves
             fx = [r for r, _ in emitted[before:]]
             assert fx.count(route("BREATH")) == 1, fx
-            assert fx.count(route("BREATH_HIT_88" if expected == 73 else "BREATH_HIT_89")) == 1, fx
+            assert fx.count(route("BREATH_HIT_MULTI" if expected == 73 else "BREATH_HIT_SINGLE")) == 1, fx
             sample(g, body, clip, frame + 4)
             assert len(launched) == 2
         # A floor hit follows 1019A70 rather than 1019C60. Weak shots
@@ -447,9 +489,19 @@ def verify_breath(g, body, create, sweep, emitted, route, arena, contact):
             for elapsed in range(4, 65, 4):
                 sample(g, body, 513, 319 + elapsed)
                 expected = [(78, (x, -263., z)) for time, x, z in pattern
-                            if time < elapsed and not (gap and x == 3600)]
+                            if time < elapsed and (not gap or time == 0)]
                 assert launched[1:] == expected, (elapsed, launched, expected)
-            assert [r for r, _ in emitted[before:]].count(route("BREATH_CHAIN")) == 4 - int(gap)
+            assert [r for r, _ in emitted[before:]].count(route("BREATH_CHAIN")) == (1 if gap else 4)
+        # All four steps are 390 apart. A ray from the initial contact
+        # would miss the upper two ledges completely.
+        trace.step, trace.gap = 390, False
+        enter(g, body, 2)
+        launched.clear()
+        segments.clear()
+        for frame in range(318, 388, 4):
+            sample(g, body, 513, frame)
+        assert [pos[1] for row,pos in launched if row==78] == [127,517,907,1297], launched
+        trace.step, trace.height = 0, -263
         # A diagonal shot locks its original yaw. Change the target
         # immediately after launch and check both side offsets in world space.
         trace.gap = False
@@ -466,26 +518,32 @@ def verify_breath(g, body, create, sweep, emitted, route, arena, contact):
             assert abs(x - 3100 - (300 + dx + dz) * .5 ** .5) < .15, launched
             assert abs(z - 131 - (300 - dx + dz) * .5 ** .5) < .15 and y == -263., launched
 
-        # An actor hit is type 2. There is no terrain query or chain,
-        # even for the strong shot. verify_world_sweep covers MWS1 itself.
-        for slot, row, hit in ((0, 74, "BREATH_HIT_89"), (2, 73, "BREATH_HIT_88")):
+        # Simulate hit feedback on two separate updates before the floor
+        # becomes reachable. Neither a normal nor a saturated count kills it.
+        trace.impact = 10
+        for slot, row, blast in ((0, 74, 76), (2, 73, 78)):
             enter(g, body, slot)
             launched.clear()
             segments.clear()
-            before = len(emitted)
             sample(g, body, 513, 318)
-            g.stub(contact, lambda actor, identity, *_: 2 if actor == body and identity else -1)
-            try:
-                sample(g, body, 513, 322)
-            finally:
-                g.cpu.hook_del(g.traps.pop(contact))
-            sample(g, body, 513, 326)
-            assert not segments and [kind for kind, _ in launched] == [row], (launched, segments)
-            assert [r for r, _ in emitted[before:]].count(route(hit)) == 1
+            for frame, count in ((322, 2), (326, 255)):
+                g.stub(contact, lambda actor, identity, *_: count if actor == body and identity else -1)
+                try:
+                    sample(g, body, 513, frame)
+                finally:
+                    g.cpu.hook_del(g.traps.pop(contact))
+                assert len(segments) == frame - 318 and len(launched) == 1, (launched, segments)
+            sample(g, body, 513, 330)
+            sample(g, body, 513, 334)
+            assert len(segments) == 10 and [kind for kind, _ in launched] == [row, blast]
+            assert launched[1][1] == (3100., -263., 1271.)
+            for frame in range(338, 398, 4):
+                sample(g, body, 513, frame)
+            assert [kind for kind, _ in launched] == [row] + [blast] * (4 if slot else 1)
     g.cpu.mem_write(status + 464, saved)
     g.cpu.mem_write(status + 564, b"\xff")
     enter(g, body, 0, 0)
-    print("Shah breathing attacks, direct and wall hits, floor chains and gaps OK")
+    print("Shared breathing attacks, direct and wall hits, floor chains and gaps OK")
 
 
 def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, kowares, zones, motion_route):
@@ -510,7 +568,7 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
             enter(g, body, 60, 1)
             assert link.sent
             wire = bytearray(link.sent[-1])
-            assert wire[36:39] == bytes(3)
+            assert wire[36:39] == bytes([0,0,128])
         seq = wire[35] | wire[39] << 8
 
         def set_heat(mask, patch=0, remaining=0):
@@ -519,7 +577,7 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
             # stream, even when their network send hook is disconnected.
             seq += 512
             wire[35], wire[39] = seq & 255, seq >> 8
-            wire[36:39] = (mask | patch << 5 | remaining << 7).to_bytes(3, "little")
+            wire[36:39] = (1 << 23 | mask | patch << 5 | remaining << 7).to_bytes(3, "little")
             link.owned(False)
             link.receive(bytes(wire))
             link.owned(True)
@@ -582,7 +640,7 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
             sample(g, body, 536, 274)
             sample(g, body, 536, 276)
             routes = [r for r, _ in fx[before:]]
-            assert not hits and route("200") not in routes
+            assert not hits and route("GROUND_200") not in routes
             assert cold_claw in routes and hot_claw not in routes, routes
         g.cpu.mem_write(kowares[1] + 388, bytes(1))
         before = len(fx)
@@ -591,20 +649,28 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
         enter(g, body, 22)
         sample(g, body, 536, 269)
         assert not hits
+        g.put(hunter + 10320, 0x400)
         g.put(hunter + 10328, 0x100)
         sample(g, body, 536, 271)
+        assert g.get(hunter + 10320) == 0x400
         assert not hits, "GU heat immunity did not block the floor damage"
-        g.put(hunter + 10328, 0)
+        assert route("GROUND_HIT") not in [r for r,_ in fx[before:]]
+        g.put(hunter+10328,0)
+        g.cpu.mem_write(hunter+10376,struct.pack("<f",8.))
+        sample(g,body,536,271)
+        assert not hits, "floor ignored the last aura cooldown"
+        assert g.get(hunter + 10320) == 0x1400 and g.get(hunter + 10376) == 0x40800000
         sample(g, body, 536, 271)
         assert hits == [(hunter, 0xFFFFFFFE)], (hits, zones[body], fx[before:])
         routes = [r for r, _ in fx[before:]]
-        assert routes.count(route("200")) == 1 and hot_claw in routes and cold_claw not in routes
+        assert routes.count(route("GROUND_HIT"))==1
+        assert routes.count(route("GROUND_200")) == 1 and hot_claw in routes and cold_claw not in routes
         assert zones[body] == [(0, 1), (1, 4), (2, 5), (3, 7), (4, 6)]
         with link.snapshots():
             enter(g, body, 60, 1)
             packed = int.from_bytes(link.sent[-1][36:39], "little")
             assert (packed & 127) == (31 | (1 << 5))
-            assert packed >> 7 == 1192, packed
+            assert (packed >> 7) & 2047 == 1188, packed
         enter(g, body, 0, 0)
         air(5)
         idle(10)
@@ -627,7 +693,8 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
             before = len(fx)
             sample(g, body, clip, marker - 1)
             sample(g, body, clip, marker + 1)
-            assert [r for r, _ in fx[before:]].count(route(effect)) == 1
+            assert [r for r, _ in fx[before:]].count(route("GROUND_" + effect)) == 1
+            assert [r for r, _ in fx[before:]].count(route("COOL_200" if effect == "203" else "COOL_203")) == 1
             enter(g, body, 0, 0)
             count = len(hits)
             idle(10)
@@ -641,6 +708,8 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
         idle()
         count = len(hits)
         idle(12)
+        assert [r for r, _ in fx[before:]].count(route("COOL_204")) == 1
+        assert [r for r, _ in fx[before:]].count(route("COOL_203")) == 2
         assert len(hits) == count  # expired after two ticks, no extra damage
         air(0)
         set_heat(0)
@@ -652,7 +721,7 @@ def verify_hot_ground(g, body, tail, hunter, hunter_mgr, hits, fx, route, koware
     print("Shah six heat transitions, three floor volumes, stage gate, snapshots and expiration OK")
 
 
-def verify_mining_shower(g, body, manager, create):
+def verify_mining_shower(g, body, manager, create, arena, kowares):
     """4U 77274C sets a 7200-frame cooldown; only rock 2 is mineable."""
     status = g.get(body + 5160)
     saved = bytes(g.cpu.mem_read(status + 464, 104))
@@ -710,11 +779,21 @@ def verify_mining_shower(g, body, manager, create):
         assert not g.get(manager + 92)
         # Advance precisely to the original cooldown boundary.
         advance(1800 - 104 - 449)
+        arena.object = 2
         assert shower() == (-1646., 10000., 3188.), launches
+        advance(27)
+        remnant = g.get(manager + 92)
+        assert remnant and g.get(remnant + 100) == 18
+        for rock, state in ((0, 3), (1, 2), (1, 3)):
+            g.cpu.mem_write(kowares[rock] + 388, bytes([state]))
+            advance(1)
+            assert g.get(manager + 92) == (0 if rock == 1 and state == 3 else remnant)
+            g.cpu.mem_write(kowares[rock] + 388, bytes(1))
+        arena.object = 0
         enter(g, body, 0, 0)
     finally:
         g.cpu.hook_del(hook)
         g.put(0x188AD90, old)
         g.cpu.mem_write(status + 464, saved)
         g.cpu.mem_write(body + 29672, seed)
-    print("Shah meteor: aim, mining table, native node expiry and mode-3 cooldown OK")
+    print("Shared meteor: aim, mining table, native node expiry and mode-3 cooldown OK")

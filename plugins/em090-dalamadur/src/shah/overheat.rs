@@ -113,6 +113,7 @@ struct Patch {
     center: [f32; 3],
     half_size: [f32; 3],
     route: usize,
+    cool: usize,
 }
 
 // 775844..775864 and 687280. EFL 200, 203, 204 already contain world
@@ -121,17 +122,20 @@ const PATCHES: [Patch; 3] = [
     Patch {
         center: [163., -5., 760.],
         half_size: [2300., 350., 1100.],
-        route: fx::FX_EM110_200,
+        route: fx::FX_GROUND_200,
+        cool: fx::FX_COOL_200,
     },
     Patch {
         center: [-1119., 698., 2950.],
         half_size: [1180., 550., 1000.],
-        route: fx::FX_EM110_203,
+        route: fx::FX_GROUND_203,
+        cool: fx::FX_COOL_203,
     },
     Patch {
         center: [857., 218., 3492.],
         half_size: [1100., 150., 1850.],
-        route: fx::FX_EM110_204,
+        route: fx::FX_GROUND_204,
+        cool: fx::FX_COOL_204,
     },
 ];
 
@@ -185,14 +189,12 @@ pub fn motion_mask(ctx: &MonsterContext<'_>, clip: u16) -> u16 {
 pub struct Ground {
     current: u8,
     effect: Option<Effect>,
-    tick: f32,
 }
 
 impl Ground {
     pub const EMPTY: Self = Self {
         current: 0,
         effect: None,
-        tick: 0.0,
     };
 
     pub fn update(&mut self, ctx: &MonsterContext<'_>, window: Window, dt: f32) {
@@ -250,6 +252,15 @@ impl Ground {
                     .play_monster_cue_at(ctx, cue, pos);
             }
         }
+        if self.current != patch
+            && self.current != 0
+            && ctx.in_active_area()
+            && self.effect.take().is_some()
+        {
+            // 7756D4 switches the old world-space EFL to its cooling mask.
+            let old = &PATCHES[usize::from(self.current - 1)];
+            crate::common::meteors::burst(ctx, old.cool, [0.; 3]);
+        }
         if self.current != patch || !ctx.in_active_area() {
             *self = Self {
                 current: patch,
@@ -269,7 +280,10 @@ impl Ground {
         if !player.is_quest()
             || player.area() != ctx.character().area()
             || unsafe {
-                !player.is_alive() || player.has_heat_immunity() || player.has_food_skill(24)
+                !player.is_alive()
+                    || player.current_action().0 == 6
+                    || player.has_heat_immunity()
+                    || player.has_food_skill(46)
             }
         {
             return;
@@ -292,9 +306,14 @@ impl Ground {
         if !exposed {
             return;
         }
-        self.tick -= dt;
-        if self.tick <= 0. {
-            self.tick = 30.;
+        if unsafe { player.tick_environment_heat(dt, 30.) } {
+            crate::common::heat::feedback(
+                ctx,
+                player,
+                fx::FX_GROUND_HIT,
+                mhgu_sdk::sound::WorldBank::Area,
+                36,
+            );
             unsafe { player.deal_environment_damage(2) };
         }
     }

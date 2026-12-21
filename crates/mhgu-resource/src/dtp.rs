@@ -1,4 +1,4 @@
-//! GU 5575C reads break conditions, carve points and detached objects in that order.
+//! GU 5575C reads break conditions, look joints, carve points and detached objects in that order.
 use anyhow::{Result, ensure};
 
 /// 99F98 groups rows by slot. 3A6F54 only queues break rewards for slots 1..=5.
@@ -25,10 +25,26 @@ pub struct CarvePoint {
     pub joint: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookJoint {
+    pub joint: u8,
+    pub index: u8,
+    pub limit: u16,
+}
+
 pub fn encode(
     breaks: &[PartBreak],
     body: Option<CarvePoint>,
     tail: Option<CarvePoint>,
+) -> Result<Vec<u8>> {
+    encode_with_look(breaks, body, tail, &[])
+}
+
+pub fn encode_with_look(
+    breaks: &[PartBreak],
+    body: Option<CarvePoint>,
+    tail: Option<CarvePoint>,
+    look: &[LookJoint],
 ) -> Result<Vec<u8>> {
     let mut data = vec![0; 77];
     data[..4].copy_from_slice(b"DTP\0");
@@ -66,6 +82,26 @@ pub fn encode(
         // Our source tables specify the same threshold for both quest modes.
         data.extend([part, count, count, slot | flag]);
     }
+    // 55A78 allocates 16 bytes per record but reads 4 + 1 + 4 + 4.
+    data[9] = u8::try_from(look.len())?;
+    for (i, row) in look.iter().enumerate() {
+        ensure!(
+            // A7BAC accepts zero base weight. Mode 3 supplies per-slot limits
+            // at runtime, so the joint must retain its original index.
+            row.index < 6 && row.joint != 255 && row.limit <= i16::MAX as u16,
+            "invalid tracking joint {row:?}"
+        );
+        ensure!(
+            !look[..i]
+                .iter()
+                .any(|r| r.joint == row.joint || r.index == row.index),
+            "duplicate look joint or slot"
+        );
+        data.extend(u32::from(row.joint).to_le_bytes());
+        data.push(1);
+        data.extend(u32::from(row.index).to_le_bytes());
+        data.extend(u32::from(row.limit).to_le_bytes());
+    }
     for (kind, point) in [(1, &tail), (0, &body)] {
         if let Some(p) = point {
             ensure!(p.radius != 0 && p.count != 0, "empty carve point");
@@ -89,6 +125,32 @@ mod tests {
         BreakReward::{All, Any, None as NoItem},
         *,
     };
+
+    #[test]
+    fn look_records_are_packed_before_carves() -> anyhow::Result<()> {
+        let joint = LookJoint {
+            joint: 107,
+            index: 4,
+            limit: 364,
+        };
+        let body = CarvePoint {
+            count: 2,
+            radius: 100,
+            joint: 7,
+        };
+        let data = encode_with_look(&[], Some(body), None, &[joint])?;
+        assert_eq!(&data[8..11], &[0, 1, 1]);
+        assert_eq!(
+            &data[77..92],
+            &[107, 0, 0, 0, 1, 4, 0, 0, 0, 108, 1, 0, 0, 0, 2]
+        );
+        let zero = encode_with_look(&[], None, None, &[LookJoint { limit: 0, ..joint }])?;
+        assert_eq!(zero[9], 1);
+        assert_eq!(&zero[86..90], &[0; 4]);
+        assert!(encode_with_look(&[], None, None, &[joint, joint]).is_err());
+        assert!(encode_with_look(&[], None, None, &[LookJoint { index: 6, ..joint }]).is_err());
+        Ok(())
+    }
 
     fn row(part: u8, count: u8, reward: BreakReward) -> PartBreak {
         PartBreak {

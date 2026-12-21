@@ -28,10 +28,13 @@ pub(super) struct BodyState {
     dive: Dive,
     recovery: Recovery,
     fx: effects::SpanTracker,
+    blur: Option<effects::Roar>,
+    pub(super) carve: Option<mhgu_sdk::gather::BodyCarve>,
     playback: Playback,
     held_primary: Option<u16>,
     heat_rolled: bool,
     ground: overheat::Ground,
+    pub(super) materials: Option<appearance::MaterialState>,
 }
 
 impl BodyState {
@@ -45,10 +48,13 @@ impl BodyState {
             dive: Dive::Start,
             recovery: Recovery::Start,
             fx: effects::SpanTracker::new_const(),
+            blur: None,
+            carve: None,
             playback: Playback::EMPTY,
             held_primary: None,
             heat_rolled: false,
             ground: overheat::Ground::EMPTY,
+            materials: None,
         }
     }
 
@@ -65,9 +71,8 @@ impl BodyState {
 }
 
 pub fn reset_state(pair: &super::Pair) {
-    if pair.is_shah() {
-        crate::shah::breath::reset();
-    }
+    pair.shots
+        .with(|shots| *shots = super::breath::Shots::EMPTY);
     pair.body.with(|s| *s = BodyState::new());
 }
 
@@ -144,6 +149,7 @@ unsafe extern "C" fn on_spawn(ctx: &mut MonsterContext<'_>) {
     });
     // Re-apply full draw-group mask after GU's post-create model reset (decompiled.c:210516).
     appearance::init_draw_groups(ctx, true);
+    appearance::sync_materials(ctx);
     for (slot, pos) in ctx.hunters_in_area().iter().enumerate() {
         if pos.is_some() {
             ctx.engage_hunter(slot as u8);
@@ -173,14 +179,6 @@ fn behavior_clip_for_stance(stance: u8) -> u16 {
         0 => 2,
         1 => 22,
         _ => 42,
-    }
-}
-
-fn schedule_meteors_for_action(ctx: &MonsterContext<'_>, action: ActionId) {
-    if crate::pair(ctx).is_shah() {
-        crate::shah::schedule_meteors(ctx, action);
-    } else {
-        crate::dalamadur::schedule_meteors(ctx, action);
     }
 }
 
@@ -320,6 +318,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             if !is_local {
                 return;
             }
+            e.clear_rage_on_entry(action, ctx.break_reaction_part());
             if action.group == 1 && (50..=92).contains(&action.slot) {
                 e.synced.sync_seq = e.synced.sync_seq.wrapping_add(1) & 0x1F;
                 e.synced.body_sync_ready = true;
@@ -333,7 +332,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                 e.stream.body_dirty = true;
             }
         });
-        schedule_meteors_for_action(ctx, action);
+        meteors::schedule(ctx, action);
     }
 
     let stance = pair.encounter.with(|e| {
@@ -349,6 +348,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
     });
 
     encounter::sync_actor_hp_and_rage(ctx, true);
+    appearance::sync_materials(ctx);
     appearance::sync_body(ctx);
 
     let live_clip = ctx.character().packed_motion();
@@ -356,9 +356,11 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
         .body
         .with(|s| s.playback.sample(live_clip, sample, action_changed));
     update_body_markers(ctx, action, window);
+    pair.body
+        .with(|s| effects::Roar::update(&mut s.blur, ctx, action, window, dt));
+    super::breath::update(ctx, dt);
+    super::attacks::apply(ctx, action, window);
     if pair.is_shah() {
-        crate::shah::breath::update(ctx, dt);
-        crate::shah::attacks::apply(ctx, action, window);
         pair.body.with(|s| s.ground.update(ctx, window, dt));
     }
     network::publish_body(ctx, dt);
@@ -368,8 +370,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
             .update_beam(ctx, action.slot, sample);
     }
     surfaces::update_body(ctx, cur_clip);
-    mining::update(ctx, cur_clip);
-    heat::update(ctx, cur_clip, sample, dt);
+    mining::update(ctx);
+    heat::update(ctx, window.clip, window.sample, dt);
     hyperbeam::update(ctx, cur_clip, sample, dt);
     meteors::update(ctx, dt);
     pair.body.with(|s| s.fx.update(ctx, cur_clip, sample));
@@ -540,7 +542,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
         // Death (`11:*`, LMT `829`, 749 frames -> body 4× carve point via `finish_slain_motion`).
         (11, _) => {
-            ctx.tick_motion_sequence_with(
+            let terminal = ctx.tick_motion_sequence_local(
                 0,
                 SEG_DEATH,
                 |_, c| {
@@ -553,8 +555,8 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
                     surfaces::teardown_body(pair);
                     mining::teardown(pair);
                 },
-                MonsterContext::finish_slain_motion,
             );
+            super::mining::corpse(ctx, terminal);
         }
 
         // Fallback for any other EMC slot -> stance idle & resume.

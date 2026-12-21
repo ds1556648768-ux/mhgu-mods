@@ -176,6 +176,14 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 物种可通过 `MonsterEntity::directions` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 
+### 受击与承载
+
+- 独立 CommonLarge 物种在 [MonsterEntity](../src/monster/registration.rs) 中声明回调，由 `monster::register` 统一预检并绑定。`combat` 接收 [CombatHooks](../src/monster/hit.rs)，控制同击记录、第二部位、破坏硬直、死亡许可、染色、异常累计前处理和受击反应。阈值和伙伴关系由物种决定。
+- `behavior_ext` 接收 [BehaviorExt](../src/monster/behavior.rs)，控制收招、追踪前处理和地图骨。`Completion::Native` 保留 GU 收招，`Resume` 请求指定动作，拒绝时允许重试。两组都按完整物种号匹配，未填的回调保留原生处理。
+- [`hunter::ground::register`](../src/hunter/ground.rs) 在猎人主接触前采样。提供者返回移动量与可选高度、向上法向及是否随面下降。第一个有效提供者接收 `resolved` 通知。没有匹配时走 GU 地形。不要再把同一支撑面作为通用动态碰撞重复提交。
+- `MonsterContext::finish_slain_motion_tracked` 保留原生剥取点所有权，返回的 `BodyCarve` 可随末帧更新圆柱。节点释放或复用后旧句柄失效。`gather::extra_carve` 读取 GU 的额外剥取次数。
+- `Character::select_material_animation` 按材质分组与名称选择轨道。`sound::WorldBank` 向当前区域或任务库提交定位声音。`stage::trace_with_object` 返回地形命中和地貌编号，`koware_is_disappearing` 可检查地貌是否正在消失。
+
 ### 动态碰撞面与动态采集点
 
 `MonsterContext::drop_material(position)` 由主控在 DTB 和五张 rHagi 表就绪后请求普通掉落物。与碰撞回调中的 `Monster::drop_material` 共用 GU `AC0EC`，由原生入口决定地形、拾取池和剩余次数。返回 `false` 表示本次没有生成拾取点。
@@ -186,13 +194,21 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ## 怪物异常与受制反应
 
-`MonsterEntity::ailments` 通过 `MonsterCombatV1` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
+`MonsterEntity::ailments` 通过 `MonsterCombatV2` 按完整物种编号登记 `AilmentRules`。配置可调整单次命中蓄积、异常难度倍率、中毒计时、捕获与地面束缚资格。`on_reaction_enter` 在 GU 初始化第 10 组动作及其 DT 计时后调用，内容可通过 `MonsterContext` 读写当前反应或陷阱的剩余帧数。未登记的物种走 GU 原生路径。
 
 GU `C8DDC` 在各端通过 `72128` 递减 `status + 24076`。若完整持续时间从趴地开始，在对应片段切换时调用 `restart_ailment_timer()`。它按当前睡眠、麻痹或气绝标志读取 GU `A28BC`、`A2C04`、`A2F0C` 所用的 DT 行，只恢复计时。未置标志的束缚或缺失的时长行保留原计时。物种自行指定时长时可用 `set_ailment_frames()`。自定义麻痹、气绝动作在转入恢复片段时用 `finish_timed_ailment()` 清理本机仍有效的异常标志。该方法按标志调用原生清理函数，重复调用时不会再次提高已清理异常的耐性。请求下一动作和续行 EMC 交给 SDK 检查控制权。
 
 原生麻痹和扩展地面束缚都可使用动作 `10:31` 与 `ailment_frames()`。`MonsterContext::is_paralyzed()` 读取 GU `A2C04` 写入的麻痹标志。需要区分两者时，在动作更新中查询该标志。要保留受击方向，在 `on_reaction_enter` 中读取 `damage_reaction_yaw()`，后续的 `9D67C` 会重置它。
 
+## 世界坐标径向模糊
+
+[`particle::RadialBlur::world`](../src/particle/radial.rs) 在游戏线程向 GU 的第 17 层登记 `uRadialBlurFilter`。调用方指定中心、距离、透明度、采样次数和优先级，按自身的时间轴调用 `set_width`。宽度按 GU 的带符号 UV 方向填写。场景不可用时创建返回 `None`，已离场的单元不再更新。丢弃句柄时只请求移除仍由该句柄持有的单元。
+
 ## 任务与解锁
+
+调用 [QuestManager::register_intro](../src/quest/mod.rs) 为每项自定义任务登记静态 [Intro](../src/quest/intro.rs)，并检查返回值。旧版任务服务返回 `ServiceUnavailable`，无效任务号返回 `InvalidQuestId`，资源描述不合法或登记冲突返回 `IntroRejected`。填写地图、区域、无扩展名的 ARC、SDL、STQR、猎人动作槽和四个演员动作库。音频库提供按人数连续排列的四个类型 10 请求及类型 11 请求 1000。`multiplayer` 控制是否使用集体出发流程。单人每场首次进入指定区域时播放，资源失败时清理已取得的引用。未登记的任务沿用 GU。
+
+在 `player_slot = 15` 时，可用 `player_sounds` 为四个预览槽提供独立 MSS，`voices` 仅在猎人的 GU 声库路径匹配时给预览对象替换槽 1。无替换填 `&[]`。`player_effects` 可指定含第 2 组的 PEL，供 `uPlayerActor` 的 `EffectUniqueID` 和 `EffectCreateFlag` 触发。两种可选资源不需要时填 `None`。
 
 在游戏线程用 [QuestManager::current()](../src/quest/mod.rs) 获取句柄。`is_unlocked` 查询 GU 原生状态。`register_unlock` 登记 `UnlockCallback`，无注册或全部回调返回 `Native` 时由 GU 判定。
 

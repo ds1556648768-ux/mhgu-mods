@@ -3,14 +3,17 @@
 use super::{
     MonsterKind, MonsterSelector,
     ailments::{self, AilmentRules},
-    behavior::{self, BehaviorHooks, BehaviorRegistry, EmcQueryFn, MonsterDestroyFn},
+    behavior::{self, BehaviorExt, BehaviorHooks, BehaviorRegistry, EmcQueryFn, MonsterDestroyFn},
     direction::{self, AttackDirection},
     emc::EmcOverlay,
-    hit::{self, AttackRateBonusFn, DamageCreditFn, DamageQueuedFn, HunterHitFn},
+    hit::{self, AttackRateBonusFn, CombatHooks, DamageCreditFn, DamageQueuedFn, HunterHitFn},
     network::{self, CheckedCodec, Codec},
     policy::BehaviorProfile,
     program::BehaviorProgram,
-    services::{MonsterBehaviorV2, MonsterCombatV1, MonsterNetworkV1, MonsterRegistryV1},
+    services::{
+        MonsterBehaviorV2, MonsterBehaviorV3, MonsterCombatV1, MonsterCombatV2, MonsterNetworkV1,
+        MonsterRegistryV1,
+    },
     species::{self, MonsterBase, SpeciesDefinition, SpeciesManager, notes::MonsterNote},
 };
 use crate::service;
@@ -35,6 +38,9 @@ pub struct MonsterEntity {
     pub note: Option<&'static MonsterNote>,
     pub selector: MonsterSelector,
     pub hooks: Option<&'static BehaviorHooks>,
+    /// Per-actor-class extensions are scoped to the exact CommonLarge species.
+    pub behavior_ext: Option<&'static BehaviorExt>,
+    pub combat: Option<&'static CombatHooks>,
     pub profile: Option<&'static BehaviorProfile>,
     pub program: Option<&'static BehaviorProgram>,
     pub emc: Option<&'static EmcOverlay>,
@@ -55,6 +61,8 @@ impl MonsterEntity {
             selector: MonsterSelector::for_species(species.id),
             note: None,
             hooks: None,
+            behavior_ext: None,
+            combat: None,
             profile: None,
             program: None,
             emc: None,
@@ -84,7 +92,10 @@ impl MonsterEntity {
                 && s.sub_kind.get().is_none_or(|sub| sub == id.sub_id())
         };
         if !id.is_valid_large()
-            || (self.replication.is_some() && matches!(self.species.base, MonsterBase::Native(_)))
+            || (matches!(self.species.base, MonsterBase::Native(_))
+                && (self.replication.is_some()
+                    || self.combat.is_some()
+                    || self.behavior_ext.is_some()))
             || (self.hooks.is_some() && !matches(self.selector))
             || self.profile.is_some_and(|p| !matches(p.selector))
             || self.program.is_some_and(|p| p.kind != id)
@@ -98,6 +109,12 @@ impl MonsterEntity {
         }
         if self.needs_behavior() && MonsterBehaviorV2::behavior().is_none() {
             return Err(RegisterError::Unavailable("behavior"));
+        }
+        if self.behavior_ext.is_some() && MonsterBehaviorV3::current().is_none() {
+            return Err(RegisterError::Unavailable("behavior_ext"));
+        }
+        if self.combat.is_some() && MonsterCombatV2::current().is_none() {
+            return Err(RegisterError::Unavailable("combat"));
         }
         if self.emc_query.is_some() && MonsterBehaviorV2::query().is_none() {
             return Err(RegisterError::Unavailable("emc_query"));
@@ -159,6 +176,15 @@ impl MonsterEntity {
                 Err(RegisterError::Rejected(id, name))
             }
         };
+        if let Some(callbacks) = self.behavior_ext {
+            let api =
+                MonsterBehaviorV3::current().ok_or(RegisterError::Unavailable("behavior_ext"))?;
+            check("behavior_ext", (api.register)(id, callbacks))?;
+        }
+        if let Some(callbacks) = self.combat {
+            let api = MonsterCombatV2::current().ok_or(RegisterError::Unavailable("combat"))?;
+            check("combat", (api.register)(id, callbacks))?;
+        }
         if let Some(query) = self.emc_query {
             check("emc_query", behavior::bind_emc_query(id, query))?;
         }

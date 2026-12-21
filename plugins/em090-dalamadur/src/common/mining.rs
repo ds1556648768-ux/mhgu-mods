@@ -1,4 +1,4 @@
-//! Dalamadur head mining node (`FDC924`: logical bone `5`, local `(0, 350, 400)`, radius `400`,
+//! Dalamadur live head carve (`FDC924`: logical bone `5`, local `(0, 350, 400)`, radius `400`,
 //! height `600`, count `2`).
 //!
 //! GU `0x3189B0` follow mode 1 ignores local offsets, so this spawns a world-space `GatherNodeHandle`
@@ -6,7 +6,7 @@
 //!
 use super::encounter::transform_point;
 use mhgu_sdk::{
-    gather::{GatherKind, GatherNodeHandle, GatherNodeSpec},
+    gather::{self, GatherKind, GatherNodeHandle, GatherNodeSpec},
     monster::context::MonsterContext,
     scene::{QuestRank, Scene},
 };
@@ -42,10 +42,9 @@ pub fn teardown(pair: &super::Pair) {
     });
 }
 
-pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
+pub fn update(ctx: &MonsterContext<'_>) {
     let pair = crate::pair(ctx);
-    let (stance, dead) = pair.encounter.with(|e| (e.synced.stance, e.is_dead()));
-    let head_broken = ctx.part_break_state(0) >= 1;
+    let dead = pair.encounter.with(|e| e.is_dead());
     if dead {
         teardown(pair);
         return;
@@ -56,8 +55,6 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
         .character()
         .joint_transform(HEAD_LOGICAL_BONE)
         .map(|mat| transform_point(&mat, HEAD_LOCAL_OFFSET));
-    let head_accessible =
-        head_broken && (stance == 0 || matches!(clip, 769..=772 | 789..=791 | 809..=811));
 
     pair.mining.with(|s| {
         if s.owner != 0 && s.owner != actor {
@@ -69,7 +66,6 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
         s.owner = actor;
 
         if !s.spawned_once
-            && head_accessible
             && let Some(pos) = head_world_pos
         {
             let drops = pair.assets.head_drops[usize::from(is_g_rank())];
@@ -78,9 +74,9 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
                 position: pos,
                 radius: 400.0,
                 height: 600.0,
-                count: 2,
+                count: 2 + u16::from(gather::extra_carve()),
                 lifetime_frames: -1.0,
-                kind: GatherKind::Mining,
+                kind: GatherKind::Carve,
                 drops,
             };
             s.node = GatherNodeHandle::spawn(&spec);
@@ -90,7 +86,7 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
         if let Some(handle) = s.node {
             if !handle.is_active() {
                 s.node = None;
-            } else if head_accessible && let Some(pos) = head_world_pos {
+            } else if let Some(pos) = head_world_pos {
                 handle.set_position(pos);
                 handle.set_enabled(true);
             } else {
@@ -98,4 +94,49 @@ pub fn update(ctx: &MonsterContext<'_>, clip: u16) {
             }
         }
     });
+}
+
+/// 926044 initially projects both nodes to the actor's floor. 773CC8
+/// and 8A2A68 then overwrite the *whole* cylinder from the front skeleton.
+/// The rear actor's joint 101 remains in its bind pose.
+pub(super) fn corpse(ctx: &mut MonsterContext<'_>, terminal: bool) {
+    let pair = crate::pair(ctx);
+    let front = ctx.kind() == pair.assets.body;
+    if terminal {
+        // Each peer runs its own GU gather manager, including a guest
+        // which is not simulating either monster.
+        let point = ctx.finish_slain_motion_tracked();
+        if front {
+            pair.body.with(|s| s.carve = point);
+        } else {
+            pair.tail.with(|s| s.carve = point);
+        }
+    }
+    let point = if front {
+        pair.body.with(|s| s.carve)
+    } else {
+        pair.tail.with(|s| s.carve)
+    };
+    let Some(point) = point else {
+        return;
+    };
+    let (matrix, offset, height) = if front {
+        (ctx.character().joint_transform(5), [80., 150., 200.], 880.)
+    } else {
+        let owner = pair.encounter.with(|e| e.body_actor);
+        let Some(body) = (unsafe { MonsterContext::from_raw(owner) }) else {
+            return;
+        };
+        if body.kind() != pair.assets.body || body.character().area() != ctx.character().area() {
+            return;
+        }
+        (
+            body.character().joint_transform(101),
+            [-860., -930., -630.],
+            1400.,
+        )
+    };
+    if let Some(m) = matrix {
+        point.set_volume(transform_point(&m, offset), height);
+    }
 }

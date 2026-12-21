@@ -63,6 +63,18 @@ pub enum GatherKind {
     Mining = 18,
 }
 
+/// Run GU's extra-carve roll for the local hunter, including food skills.
+/// Call once when allocating a carve point, never as a per-frame predicate.
+pub fn extra_carve() -> bool {
+    if !service::on_game_thread()
+        || unsafe { singleton(0x1885b58).is_none() || singleton(0x188ca48).is_none() }
+    {
+        return false;
+    }
+    let roll: unsafe extern "C" fn() -> u32 = unsafe { core::mem::transmute(entry(0x69bfc)) };
+    unsafe { roll() != 0 }
+}
+
 /// Parameters for spawning a dynamic GU gather node.
 #[derive(Clone, Copy)]
 pub struct GatherNodeSpec {
@@ -91,6 +103,62 @@ pub struct GatherNodeHandle {
     max_count: u16,
     area: u8,
     kind: u32,
+}
+
+pub(crate) fn track_allocations() -> bool {
+    unsafe { SERVICE.find_on_game_thread() }.is_some_and(|service| (service.enable)())
+}
+
+/// A borrowed GU corpse point. The monster retains responsibility for
+/// unregistering it. A reused native ID cannot be used to move a new node.
+#[derive(Clone, Copy)]
+pub struct BodyCarve(GatherNodeHandle);
+
+impl BodyCarve {
+    pub(crate) fn capture(id: i32, area: u8) -> Option<Self> {
+        let handle = i16::try_from(id).ok().filter(|&v| v >= 0)?;
+        let service = unsafe { SERVICE.find_on_game_thread() }?;
+        let manager = unsafe { singleton(0x1889ec0) }?;
+        let find: unsafe extern "C" fn(u32, i32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x31b16c)) };
+        let node = unsafe { Object::at(find(manager.addr(), id)) }?;
+        let generation = (service.generation)(manager.addr(), node.addr());
+        let kind: u32 = node.get(Field::at(100));
+        if generation == 0 || !matches!(kind, 1 | 17) || node.get::<u8>(Field::at(85)) != area {
+            return None;
+        }
+        Some(Self(GatherNodeHandle {
+            handle,
+            manager: manager.addr(),
+            node: node.addr(),
+            generation,
+            area,
+            kind,
+            drops: node.get(Field::at(56)),
+            max_count: node.get(Field::at(80)),
+        }))
+    }
+
+    /// Set the centre and full vertical extent of GU's 319278 cylinder.
+    pub fn set_volume(self, position: [f32; 3], height: f32) -> bool {
+        if !height.is_finite() || height <= 0. || !position.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Some(node) = self.0.resolve() else {
+            return false;
+        };
+        node.set(Field::at(72), height);
+        set_position(node, position);
+        true
+    }
+}
+
+fn set_position(node: Object<'_>, position: [f32; 3]) {
+    node.set(Field::at(4), position);
+    if let Some(effect) = unsafe { Object::at(node.get::<u32>(Field::at(52))) } {
+        effect.set(Field::at(64), position);
+        effect.set(Field::at(76), 0.0f32);
+    }
 }
 
 impl GatherNodeHandle {
@@ -212,15 +280,7 @@ impl GatherNodeHandle {
         let Some(node) = self.resolve() else {
             return false;
         };
-        node.set(Field::<f32>::at(4), position[0]);
-        node.set(Field::<f32>::at(8), position[1]);
-        node.set(Field::<f32>::at(12), position[2]);
-        if let Some(effect) = unsafe { Object::at(node.get::<u32>(Field::at(52))) } {
-            effect.set(Field::<f32>::at(64), position[0]);
-            effect.set(Field::<f32>::at(68), position[1]);
-            effect.set(Field::<f32>::at(72), position[2]);
-            effect.set(Field::<f32>::at(76), 0.0f32);
-        }
+        set_position(node, position);
         true
     }
 

@@ -83,7 +83,7 @@ pub unsafe fn set_activation(activate: fn()) {
 /// # Safety
 /// Install once on the serialized Forge init thread.
 #[doc(hidden)]
-#[deprecated(note = "use set_activation and publish MonsterCombatV1")]
+#[deprecated(note = "use set_activation and publish MonsterCombatV2")]
 pub unsafe fn publish(activate: fn()) {
     if unsafe { SERVICE.publish(&API) } {
         unsafe { set_activation(activate) };

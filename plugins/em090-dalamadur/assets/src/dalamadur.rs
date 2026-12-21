@@ -1,45 +1,24 @@
 use super::common::{self, route};
-use mh4u_monster_port::{AttackRow, Extensions, WorldAttack};
-
-fn shell(
-    name: &'static str,
-    radius: f32,
-    power: u16,
-    reaction: u8,
-    guard_flags: u8,
-    extra: [u8; 2],
-) -> WorldAttack {
-    WorldAttack {
-        name,
-        radius,
-        row: AttackRow {
-            duration: 180,
-            power,
-            reaction,
-            guard_flags,
-            guard_knockback: 2,
-            unk28: extra[0],
-            raw_30_32: [0, extra[1]],
-            ..Default::default()
-        },
-    }
-}
+use mh4u_monster_port::Extensions;
 
 pub fn body() -> Extensions {
-    Extensions {
-        effect_routes: const {
+    common::body(
+        [2, 10],
+        false,
+        const {
             &[
                 route("hyperbeam", "em024_009", [13., 13., 12.], u32::MAX),
                 route("heat_enraged", "em024_016", [1.; 3], 8),
+                route("aura_hit", "qe008_020", [1.; 3], 0x8000_0000),
                 route("heat_coiled", "em024_016", [1.; 3], 16),
+                // C4C54C, C4EB80, 101B214. Bank 35/81, EFL 0 (all) and 1 (layer 2).
+                route("breath", "em024_000", [3.5; 3], u32::MAX),
+                route("breath_hit_multi", "em024_001", [1.; 3], 2),
+                route("breath_floor", "em024_001", [1.2; 3], 1),
+                route("breath_chain", "em024_001", [1.5; 3], 1),
+                route("breath_hit_single", "em024_001", [1.2; 3], 2),
+                route("meteor_hit", "em024_005", [1.2; 3], u32::MAX),
             ]
         },
-        world_attacks: vec![
-            shell("shell_beam_normal", 800., 120, 3, 32, [17, 6]),
-            shell("shell_beam_surge", 800., 150, 3, 32, [20, 6]),
-            shell("shell_meteor_heavy", 270., 60, 2, 0, [8, 4]),
-            shell("shell_meteor_light", 270., 45, 2, 0, [6, 3]),
-        ],
-        ..common::body([2, 10])
-    }
+    )
 }

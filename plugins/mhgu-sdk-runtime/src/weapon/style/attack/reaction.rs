@@ -68,6 +68,8 @@ unsafe fn react(actor: u32) -> u32 {
             unsafe { prepare_ground_topple(actor) };
         }
     }
+    // Both extensions use GU's one post-damage dispatch, in this order.
+    unsafe { crate::species::response::prepare_reaction(actor) };
     original!(actor)
 }
 

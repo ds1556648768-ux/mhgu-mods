@@ -149,6 +149,49 @@ impl<'a> Character<'a> {
         self.0.get(MOTION_FLAGS) & 4 != 0
     }
 
+    /// Select a named animation on slot zero of each matching GU material.
+    /// A missing model, animation set, or clip is a no-op. Selecting an
+    /// already playing clip leaves its frame alone. No model pointers escape.
+    pub fn select_material_animation(self, group: u8, name: &core::ffi::CStr) -> bool {
+        let count = self.0.get::<u32>(Field::at(252));
+        if count == 0 || self.0.get::<u32>(Field::at(248)) == 0 {
+            return false;
+        }
+        unsafe {
+            let get: unsafe extern "C" fn(u32, u32) -> u32 = core::mem::transmute(entry(0x890adc));
+            let find: unsafe extern "C" fn(u32, *const core::ffi::c_char) -> i32 =
+                core::mem::transmute(entry(0xb0bb0c));
+            let play: unsafe extern "C" fn(u32, u32, u16) -> u32 =
+                core::mem::transmute(entry(0xb0cab0));
+            let mut found = false;
+            for i in 0..count {
+                let Some(mat) = Object::at(get(self.0.addr(), i)) else {
+                    continue;
+                };
+                if (mat.get::<u32>(Field::at(24)) >> 22) as u8 != group {
+                    continue;
+                }
+                let Some(set) = Object::at(mat.get(Field::at(116))) else {
+                    continue;
+                };
+                if set.get::<u32>(Field::at(16)) == 0 {
+                    continue;
+                }
+                let Ok(index) = u16::try_from(find(set.addr(), name.as_ptr())) else {
+                    continue;
+                };
+                if index == u16::MAX {
+                    continue;
+                }
+                if mat.get::<u16>(Field::at(80)) != index {
+                    play(mat.addr(), 0, index);
+                }
+                found = true;
+            }
+            found
+        }
+    }
+
     /// Read one bit from GU's 512-bit model draw-group visibility mask (`actor + 272`, GU `890770`).
     pub fn draw_group_visible(self, group: u16) -> bool {
         if group >= 512 {

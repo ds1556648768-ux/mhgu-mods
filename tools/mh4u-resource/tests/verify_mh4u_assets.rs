@@ -610,6 +610,19 @@ fn converts_area_schedules_and_materials_across_maps() {
             let word = |b: &[u8], at: usize| {
                 u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
             };
+            // Type 11 in v21 is type 13 in v22. Offset zero clears the
+            // active resource. It is not a path at the start of the pool.
+            let source_end = word(&src, 20);
+            let mut keys = Vec::new();
+            for i in 0..u16::from_le_bytes(src[6..8].try_into().unwrap()) as usize {
+                let at = 24 + i * 24;
+                if src[at] == 11 {
+                    let count = u16::from_le_bytes(src[at + 2..at + 4].try_into().unwrap());
+                    let data = word(&src, at + 20);
+                    keys.extend((0..usize::from(count)).map(|j| word(&src, data + 4 * j)));
+                }
+            }
+            let mut keys = keys.into_iter();
             let rows = u16::from_le_bytes(gu[6..8].try_into().unwrap()) as usize;
             let end = word(&gu, 20);
             let label = |i: usize| {
@@ -640,13 +653,23 @@ fn converts_area_schedules_and_materials_across_maps() {
                     }
                     13 => {
                         for j in 0..n {
-                            let path = end + word(&gu, data + 4 * j) + 4;
-                            assert!(gu[path..].starts_with(b"renamed/"));
+                            let from = keys.next().expect("extra resource key");
+                            let to = word(&gu, data + 4 * j);
+                            assert_eq!(to == 0, from == 0, "{}", entry.name);
+                            if from != 0 {
+                                let input = source_end + from;
+                                let output = end + to;
+                                assert_eq!(word(&src, input), word(&gu, output));
+                                let original = src[input + 4..].split(|&v| v == 0).next().unwrap();
+                                let renamed = gu[output + 4..].split(|&v| v == 0).next().unwrap();
+                                assert_eq!(renamed.strip_prefix(b"renamed/"), Some(original));
+                            }
                         }
                     }
                     _ => {}
                 }
             }
+            assert_eq!(keys.next(), None, "{}", entry.name);
             schedules += 1;
             rigs += usize::from(entry.name.ends_with("-f"));
         }

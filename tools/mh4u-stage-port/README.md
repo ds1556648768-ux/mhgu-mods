@@ -6,6 +6,8 @@
 
 [场景材质转换器](../mh4u-resource/src/mrl/stage.rs)从 MRL 绘制状态、材质常量和关联的 MOD 顶点生成 GU 材质，按源字段处理高光遮罩、混合、深度测试与写入、剔除和透明测试。模型保留 UV 平铺，带法线贴图的岩壁、可破坏地貌和风暴云使用 GU 的双 UV 顶点格式和法线采样器。光照及场景材质无需 GU 地图模板，音频、公共物件和小地图界面仍需 GU RomFS。详见[千剑山场景](../../plugins/mh4u-maps/docs/speartip-crag.md)。
 
+[区域音效转换](src/area_sound.rs)直接读取原版区域 ARC 的 SNDB、SREQ、MADP 和 SES，按 GU 的区域路径和音源布局写入。静态场景模型与演出模型共用[场景转换](../mh4u-resource/src/scene.rs)。
+
 ## 用法
 
 ```sh

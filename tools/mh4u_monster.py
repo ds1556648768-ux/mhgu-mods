@@ -98,14 +98,20 @@ def _quest(entry, icon, map_id, ids, shared):
                 or any(type(v) is not int or not 0 <= v <= 0x7fffffff for v in payout.values())):
             raise ValueError(f"invalid quest payout for {target}")
         payout = Payout(**payout)
-    second = reward_table(entry.pop("second_rewards"), ids, lane=2) if "second_rewards" in entry else None
+    condition = entry.pop("second_condition", 2)
+    if type(condition) is not int or condition not in (1, 2):
+        raise ValueError(f"invalid secondary draw condition for {target}")
+
+    second = reward_table(entry.pop("second_rewards"), ids, lane=condition) if "second_rewards" in entry else None
     main = (
         reward_table(entry.pop("main_rewards"), ids)
         if "main_rewards" in entry
         else shared
     )
-    quest = ArenaQuest(source, target, increase, hp_rank, main, q_titles, objective,
-                       ranks, second, slot, payout)
+    quest = ArenaQuest(
+        source, target, increase, hp_rank, main, q_titles, objective, ranks, second,
+        slot, payout, supplies=entry.pop("supplies", None),
+    )
     return quest, entry
 
 
@@ -174,7 +180,8 @@ def encounters(roster, config, parties, map_id, ids):
     return [(actors_by_id[key], quests) for key, quests in groups.items()], manifest
 
 
-def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_percent=None, parties=None):
+def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_percent=None,
+                    parties=None, prepare_quests=None):
     parser = argparse.ArgumentParser(description=f"Build the {root.name} overlay")
     parser.add_argument("romfs", type=Path, help="MHGU romfs directory (containing nativeNX/)")
     parser.add_argument(
@@ -216,9 +223,10 @@ def package_monster(root, titles, *, map_id, spawn, client="MH4U", fixed_size_pe
             raw = rewards.read_bytes()
             reward_manifest(raw, targets, ids)
             emit(native, f"table/monster_reward/{name}.json", raw)
-        groups, manifest = encounters(
-            roster, json.loads((root / "quest.json").read_bytes()), parties, map_id, ids
-        )
+        config = json.loads((root / "quest.json").read_bytes())
+        if prepare_quests is not None:
+            config = prepare_quests(config, dat)
+        groups, manifest = encounters(roster, config, parties, map_id, ids)
         for party, quests in groups:
             primary = party[0]
             build_arena_quests(

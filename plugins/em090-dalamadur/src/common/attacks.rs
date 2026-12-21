@@ -14,6 +14,7 @@ enum Event {
     Timed(u16),
     Hold(u16),
     Close,
+    CloseAll,
 }
 use Event::{Close, Hold, Timed};
 
@@ -80,6 +81,7 @@ fn events(group: u8, clip: u16) -> &'static [(u16, AttackChannel, Event)] {
             (1470, A, Hold(35)),
             (1470, B, Hold(36)),
             (1556, A, Close),
+            (1640, A, Event::CloseAll),
         ],
         (7, 513) => &[(0, A, Timed(47)), (250, B, Hold(10)), (320, B, Close)],
         (7, 516) => &[
@@ -143,7 +145,14 @@ fn events(group: u8, clip: u16) -> &'static [(u16, AttackChannel, Event)] {
         (7, 614) => &[(0, A, Timed(2))],
         (7, 616) => &[(0, A, Timed(21))],
         (7, 617) => &[(0, A, Timed(8))],
-        (7, 623) => &[(1220, A, Hold(5)), (1300, A, Close)],
+        (7, 623) => &[
+            (420, A, Hold(5)),
+            (444, A, Close),
+            (730, A, Hold(5)),
+            (756, A, Close),
+            (1220, A, Hold(5)),
+            (1300, A, Close),
+        ],
         (7, 624) => &[(0, A, Timed(6))],
         (7, 633) => &[(0, A, Timed(3))],
         (7, 634) => &[(0, A, Timed(9))],
@@ -162,11 +171,36 @@ pub(crate) fn apply(ctx: &mut MonsterContext<'_>, action: ActionId, window: Wind
         ctx.close_attacks();
         return;
     }
+    // 76E374 -> 76E050: the same wind-up has three different reactions.
+    // Select by the command, not just by the clip (also used by group 2).
+    if action.group == 1 && (3..=11).contains(&action.slot) && matches!(clip, 2 | 22 | 42) {
+        let crossed = |frame: f32| previous < frame && frame <= sample;
+        if clip == 22 && crossed(0.) {
+            ctx.open_attack(62);
+        }
+        if clip == 2 && crossed(135.) {
+            ctx.open_sustained_attack_channel(B, 10);
+        }
+        if crossed(match clip {
+            2 => 168.,
+            22 => 228.,
+            _ => 208.,
+        }) {
+            ctx.open_attack(match action.slot {
+                3..=5 => 66,
+                6..=8 => 46,
+                _ => 1,
+            });
+        }
+        if clip == 2 && crossed(185.) {
+            ctx.close_attack_channel(B);
+        }
+    }
     if action.group == 7 {
         super::breath::fire_if_crossed(ctx, action.slot, clip, previous, sample);
         if clip == 613 && previous < 218. && sample >= 218. {
             ctx.world_attack_at(
-                crate::port::entity_shah_tail::HDE_TAIL_TREMOR,
+                crate::pair(ctx).assets.tremor_row,
                 [-805., 489., -1105.],
                 1.,
                 0.,
@@ -182,6 +216,7 @@ pub(crate) fn apply(ctx: &mut MonsterContext<'_>, action: ActionId, window: Wind
                 Timed(row) => ctx.open_attack_channel(channel, row, 0),
                 Hold(row) => ctx.open_sustained_attack_channel(channel, row),
                 Close => ctx.close_attack_channel(channel),
+                Event::CloseAll => ctx.close_attacks(),
             }
         }
     }

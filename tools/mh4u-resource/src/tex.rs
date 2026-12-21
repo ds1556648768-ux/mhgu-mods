@@ -14,6 +14,7 @@ pub const FMT_ETC1A4: u8 = 0x0c;
 pub const FMT_A4: u8 = 0x0e;
 pub const FMT_L4: u8 = 0x0f;
 pub const FMT_LA4: u8 = 0x10;
+pub const FMT_RGB888: u8 = 0x11;
 
 const PICA_MORTON_8X8: [usize; 64] = [
     0, 1, 4, 5, 16, 17, 20, 21,
@@ -205,6 +206,7 @@ fn decode_pica_tiled_plane(
         FMT_A4 | FMT_L4 => total_px / 2,
         FMT_A8 | FMT_L8 | FMT_LA4 => total_px,
         FMT_RGBA4444 | FMT_RGBA5551 | FMT_RGB565 | FMT_LA8 => total_px * 2,
+        FMT_RGB888 => total_px * 3,
         FMT_RGBA8888 => total_px * 4,
         other => bail!("unsupported PICA tiled format 0x{other:02x}"),
     };
@@ -257,6 +259,7 @@ fn decode_pica_tiled_plane(
                                 255,
                             ]
                         }
+                        FMT_RGB888 => [src[idx * 3 + 2], src[idx * 3 + 1], src[idx * 3], 255],
                         FMT_RGBA8888 => [
                             src[idx * 4 + 3],
                             src[idx * 4 + 2],
@@ -336,6 +339,7 @@ pub fn decode(data: &[u8]) -> Result<DecodedTexture> {
         FMT_A4 | FMT_L4 | FMT_ETC1 => tiles * 32,
         FMT_A8 | FMT_L8 | FMT_LA4 | FMT_ETC1A4 => tiles * 64,
         FMT_RGBA4444 | FMT_RGBA5551 | FMT_RGB565 | FMT_LA8 => tiles * 128,
+        FMT_RGB888 => tiles * 192,
         FMT_RGBA8888 => tiles * 256,
         other => bail!("unsupported MH4U TEX format 0x{other:02x}"),
     };

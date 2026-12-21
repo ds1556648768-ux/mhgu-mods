@@ -181,6 +181,7 @@ mod tests {
             material_index: 0,
             mesh_id: 0,
             vertex_decl: DECL_STATIC_PNUC,
+            secondary_uv: Vec::new(),
             vertices: vec![
                 vertex(Vec3::ZERO, 255),
                 vertex(Vec3::X, 255),

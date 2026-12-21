@@ -20,7 +20,7 @@ fn string_at(strings: &[u8], offset: usize) -> Result<&str> {
 fn gu_kind(kind: u8, ty: u8) -> Result<u8> {
     Ok(match (kind, ty) {
         (1..=5, _) | (6, 4 | 5 | 6 | 8 | 10) => kind,
-        (7, 15 | 20 | 21 | 22 | 34 | 35) => 8,
+        (7, 15 | 20 | 21 | 22 | 34 | 35 | 64) => 8,
         (8, 12) => 9,
         (9, 3) => 11,
         (10, 2) => 12,
@@ -32,7 +32,7 @@ fn gu_kind(kind: u8, ty: u8) -> Result<u8> {
     })
 }
 
-fn decode(data: &[u8], mut rewrite: impl FnMut(&str) -> String) -> Result<Scene> {
+pub fn decode(data: &[u8], mut rewrite: impl FnMut(&str) -> String) -> Result<Scene> {
     ensure!(
         data.starts_with(b"SDL\0") && u16_le(data, 4)? == MH4U_SDL_VERSION,
         "expected SDL v21"
@@ -67,6 +67,11 @@ fn decode(data: &[u8], mut rewrite: impl FnMut(&str) -> String) -> Result<Scene>
                 let mut values = Vec::with_capacity(keys);
                 for key in bytes.chunks_exact(4) {
                     let offset = u32_le(key, 0)? as usize;
+                    if kind == 13 && offset == 0 {
+                        // A zero rResource key removes the active reference.
+                        values.push(Vec::new());
+                        continue;
+                    }
                     let value = if kind == 13 {
                         let mut path = strings
                             .get(offset..offset + 4)

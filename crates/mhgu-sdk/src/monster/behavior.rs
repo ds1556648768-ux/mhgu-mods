@@ -86,6 +86,32 @@ impl BehaviorHooks {
     };
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub enum Completion {
+    Native,
+    /// Reset GU's movement mode, dispatch this action in event mode, then
+    /// ask the interpreter to continue on its next update.
+    Resume(ActionId),
+}
+
+/// Per-species callbacks for CommonLarge actors. These are distinct from
+/// the selector-based BehaviorHooks, whose ABI remains available unchanged.
+#[repr(C)]
+#[derive(Default)]
+pub struct BehaviorExt {
+    pub complete: Option<extern "C" fn(&MonsterContext<'_>) -> Completion>,
+    /// Between the per-tick reset and native DTP look evaluation.
+    pub before_look: Option<extern "C" fn(&mut MonsterContext<'_>)>,
+    /// Supply the joint for the area map. GU's root is retained if invalid.
+    pub map_joint: Option<extern "C" fn(&MonsterContext<'_>) -> u16>,
+}
+
+/// Return code private to the CommonLarge completion wrapper. GU's
+/// normal slot returns the actor pointer after scheduling the interpreter.
+#[doc(hidden)]
+pub const RETRY: u32 = 0xffff_fffe;
+
 /// Process-lifetime ABI published by `mhgu-sdk-runtime`.
 #[doc(hidden)]
 #[repr(C)]
@@ -112,7 +138,7 @@ pub struct ServiceV1 {
 /// # Safety
 /// Provider only, on the serialized Forge init thread.
 #[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV3 instead")]
 pub unsafe fn publish(api: &'static ServiceV1) -> bool {
     unsafe { SERVICE.publish(api) }
 }
@@ -273,7 +299,7 @@ pub struct QueryServiceV1 {
 /// # Safety
 /// Provider only, published once during Forge initialization.
 #[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV3 instead")]
 pub unsafe fn publish_query(api: &'static QueryServiceV1) -> bool {
     unsafe { QUERY_SERVICE.publish(api) }
 }
@@ -309,7 +335,7 @@ pub struct DestroyServiceV1 {
 /// # Safety
 /// Provider only, published once during Forge initialization.
 #[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterBehaviorV2 instead")]
+#[deprecated(note = "publish monster::services::MonsterBehaviorV3 instead")]
 pub unsafe fn publish_destroy(api: &'static DestroyServiceV1) -> bool {
     unsafe { DESTROY_SERVICE.publish(api) }
 }

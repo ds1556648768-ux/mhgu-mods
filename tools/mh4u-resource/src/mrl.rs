@@ -1,4 +1,5 @@
 //! MH4U 3DS `MRL\0` v0x20 parser.
+pub mod animation;
 mod stage;
 
 use crate::{cstr_at, f32_le, u32_le};
@@ -84,6 +85,9 @@ pub struct MrlUvScroll {
 pub struct MrlMaterial {
     pub class_hash: u32,
     pub name_crc: u32,
+    /// Logical material ID (mNN), distinct from the physical row and draw group.
+    pub group: u8,
+    animation: Vec<u8>,
     pub blend_state: u32,
     pub depth_state: u32,
     pub raster_state: u32,
@@ -246,15 +250,19 @@ impl MrlFile {
                     }
                 }
             }
-            let uv_scroll = if anim_size > 0 && anim_off + anim_size <= data.len() {
-                parse_uv_scroll(&data[anim_off..anim_off + anim_size])
+            let animation = if anim_size == 0 {
+                &[][..]
             } else {
-                None
+                data.get(anim_off..anim_off + anim_size)
+                    .with_context(|| format!("truncated MRL animation {i}"))?
             };
+            let uv_scroll = parse_uv_scroll(animation);
 
             materials.push(MrlMaterial {
                 class_hash,
                 name_crc,
+                group: (u32_le(data, row + 24)? >> 23) as u8,
+                animation: animation.to_vec(),
                 blend_state,
                 depth_state,
                 raster_state,

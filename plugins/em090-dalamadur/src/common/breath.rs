@@ -1,6 +1,5 @@
-//! 77250C and 773E00 aim on the firing pose. uShell001 88/89 travel along
+//! 77250C and 773E00 aim on the firing pose. uShell001 24/25 and 88/89 travel along
 //! that bearing even if an interrupt or the next action moves the head.
-use super::{PAIR, fx};
 use crate::common::{effects::Effect, encounter::transform_point, meteors::burst};
 use alloc::vec::Vec;
 use mhgu_sdk::{
@@ -8,22 +7,35 @@ use mhgu_sdk::{
     monster::{context::MonsterContext, world::WorldAttack},
     particle::Anchor,
     stage::trace_segment,
-    sync::Shared,
 };
 
-static SHOTS: Shared<Shots> = Shared::new(Shots {
-    flying: Vec::new(),
-    chains: Vec::new(),
-});
+pub(crate) struct Resources {
+    pub multi: u16,
+    pub single: u16,
+    pub impact: u16,
+    pub chain: u16,
+    pub flight_fx: usize,
+    pub wall_multi_fx: usize,
+    pub wall_single_fx: usize,
+    pub floor_fx: usize,
+    pub chain_fx: usize,
+}
 
 #[derive(Default)]
-struct Shots {
+pub(super) struct Shots {
     flying: Vec<Shot>,
     chains: Vec<Chain>,
 }
 
-// C4F13C → 661EA0 → C5EE0C. uShell009 no.2 places four uShell003
-// no.159 explosions in the original firing direction (1026A20).
+impl Shots {
+    pub const EMPTY: Self = Self {
+        flying: Vec::new(),
+        chains: Vec::new(),
+    };
+}
+
+// C4F13C -> 661EA0 -> C5EE0C. The two sequences at 10269BC and 1026A20
+// share their timing and offsets after D36828 has initialized the tables.
 struct Chain {
     origin: [f32; 3],
     yaw: u16,
@@ -40,7 +52,8 @@ impl Chain {
             (55., 0., 500.),
         ];
         self.elapsed += dt;
-        let [x, y, z] = self.origin;
+        let [x, _, z] = self.origin;
+        let fx = &crate::pair(ctx).assets.breath;
         let (sin, cos) = Angle::from_units(self.yaw).sin_cos();
         while let Some(&(time, dx, dz)) = PATTERN.get(self.next) {
             if self.elapsed <= time {
@@ -49,7 +62,8 @@ impl Chain {
             self.next += 1;
             let x = x + cos * dx + sin * dz;
             let z = z + cos * dz - sin * dx;
-            // A gap in one of the side platforms skips just that explosion.
+            // Trace from the last actual contact height. A missing floor ends the sequence.
+            let y = self.origin[1];
             let Some(hit) = trace_segment(
                 ctx.character().area(),
                 [x, y + 600., z],
@@ -57,16 +71,11 @@ impl Chain {
                 16,
                 64,
             ) else {
-                continue;
+                return false;
             };
-            burst(ctx, fx::FX_BREATH_CHAIN, hit.position);
-            ctx.world_attack_at(
-                fx::HDE_BREATH_CHAIN,
-                hit.position,
-                1.,
-                0.,
-                self.elapsed - time,
-            );
+            self.origin[1] = hit.position[1];
+            burst(ctx, fx.chain_fx, hit.position);
+            ctx.world_attack_at(fx.chain, hit.position, 1., 0., self.elapsed - time);
         }
         false
     }
@@ -77,13 +86,10 @@ struct Shot {
     velocity: [f32; 3],
     angles: [u16; 3],
     remaining: f32,
+    sound_timer: f32,
     contact: Option<u32>,
     flight: Option<Effect>,
     large: bool,
-}
-
-pub fn reset() {
-    SHOTS.with(|s| *s = Shots::default());
 }
 
 pub fn fire_if_crossed(
@@ -108,18 +114,16 @@ pub fn fire_if_crossed(
     let Some(joint) = ctx.character().joint_transform(5) else {
         return;
     };
-    let (enraged, last) = PAIR
+    let pair = crate::pair(ctx);
+    let fx = &pair.assets.breath;
+    let (enraged, last) = pair
         .encounter
         .with(|e| (e.synced.enraged, e.has_target.then_some(e.target_pos)));
     let Some([x, y, z]) = ctx.primary_target_position().or(last) else {
         return;
     };
     let large = matches!(slot, 2 | 4 | 23 | 26 | 43 | 46) || (slot >= 86 && enraged);
-    let row = if large {
-        fx::HDE_BREATH_88
-    } else {
-        fx::HDE_BREATH_89
-    };
+    let row = if large { fx.multi } else { fx.single };
     // The alternate muzzle in slot 86 affects emission only. 4U always
     // computes the aim from the normal muzzle to a point 100 above the feet.
     let origin = transform_point(&joint, [0., -573., 100.]);
@@ -149,16 +153,17 @@ pub fn fire_if_crossed(
         elapsed: 0.,
         damage_flags: 0,
     });
-    let flight = Effect::spawn(ctx, fx::FX_BREATH, Anchor::RotatedWorld(position, angles));
-    PAIR.assets
+    let flight = Effect::spawn(ctx, fx.flight_fx, Anchor::RotatedWorld(position, angles));
+    pair.assets
         .body_sound
         .play_monster_cue_at(ctx, 202, position);
-    SHOTS.with(|s| {
+    pair.shots.with(|s| {
         s.flying.push(Shot {
             position,
             velocity: [120. * sy * cp, -120. * sp, 120. * cy * cp],
             angles,
             remaining: 300.,
+            sound_timer: 0.,
             contact,
             flight,
             large,
@@ -167,8 +172,10 @@ pub fn fire_if_crossed(
 }
 
 pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
-    let dead = PAIR.encounter.with(|e| e.is_dead());
-    let mut shots = SHOTS.with(core::mem::take);
+    let pair = crate::pair(ctx);
+    let fx = &pair.assets.breath;
+    let dead = pair.encounter.with(|e| e.is_dead());
+    let mut shots = pair.shots.with(core::mem::take);
     shots
         .chains
         .retain_mut(|chain| !dead && chain.update(ctx, dt));
@@ -181,25 +188,8 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
             }
             return false;
         }
-        // C4D940 treats a hit on an actor as impact type 2. It stops
-        // the shell without triggering the terrain explosion table.
-        if let Some(id) = shot.contact
-            && ctx
-                .world_attack_contact(id)
-                .is_some_and(|result| result != 255)
-        {
-            ctx.cancel_world_attack(id);
-            let route = if shot.large {
-                fx::FX_BREATH_HIT_88
-            } else {
-                fx::FX_BREATH_HIT_89
-            };
-            burst(ctx, route, shot.position);
-            PAIR.assets
-                .body_sound
-                .play_monster_cue_at(ctx, 203, shot.position);
-            return false;
-        }
+        // C4D940 -> C4E338: these four subtypes continue past actor hits.
+        // Only the swept terrain test decides wall vs. floor follow-up.
         let mut elapsed = dt.min(shot.remaining);
         while elapsed > 0. {
             let step = elapsed.min(1.);
@@ -220,7 +210,7 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
             if let Some(hit) = hit {
                 shot.flight = None;
                 shot.remaining = 0.;
-                PAIR.assets.body_sound.play_monster_cue_at(ctx, 203, end);
+                pair.assets.body_sound.play_monster_cue_at(ctx, 203, end);
                 ctx.shake_camera_at(1, end);
                 // 0xC4E4AC selects table 1019A70 for floors (r5=1)
                 // and 1019C60 for wall hits (r5=0).
@@ -234,14 +224,23 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
                     });
                 } else {
                     let route = match (floor, shot.large) {
-                        (true, _) => fx::FX_BREATH_FLOOR,
-                        (_, true) => fx::FX_BREATH_HIT_88,
-                        _ => fx::FX_BREATH_HIT_89,
+                        (true, _) => fx.floor_fx,
+                        (_, true) => fx.wall_multi_fx,
+                        _ => fx.wall_single_fx,
                     };
                     burst(ctx, route, end);
-                    ctx.world_attack_at(fx::HDE_BREATH_IMPACT, end, 1., 0., 0.);
+                    ctx.world_attack_at(fx.impact, end, 1., 0., 0.);
                 }
                 return true;
+            }
+            // C4F9BC is reached after a successful movement step, even
+            // when a later step in this GU update meets the wall.
+            shot.sound_timer -= step;
+            if shot.sound_timer <= 0. {
+                shot.sound_timer = 35.;
+                pair.assets
+                    .body_sound
+                    .play_monster_cue_at(ctx, 211, shot.position);
             }
         }
         if !ctx.in_active_area() {
@@ -251,11 +250,11 @@ pub fn update(ctx: &mut MonsterContext<'_>, dt: f32) {
         } else {
             shot.flight = Effect::spawn(
                 ctx,
-                fx::FX_BREATH,
+                fx.flight_fx,
                 Anchor::RotatedWorld(shot.position, shot.angles),
             );
         }
         true
     });
-    SHOTS.with(|s| *s = shots);
+    pair.shots.with(|s| *s = shots);
 }

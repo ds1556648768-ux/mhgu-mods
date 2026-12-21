@@ -1,16 +1,44 @@
 # 蛇王龙与蛇帝龙验收记录
 
+[改动前的对照和本次修复](mh4u-comparison.md)与以下检查配套。先[构建 SDK、双蛇和千剑山](../README.md#构建与安装)。在仓库根目录用本地 `mh4u/main.elf`、`mhgu/main.elf` 和成品执行。默认回放包括任务、登场、攀爬、主控剥取、动作、同步和死亡。独立选项会提前结束，需分别运行。
+
+```sh
+for species in "" "--shah"; do
+    for mode in "" "--responses" "--rain" "--carves" "--tail-kill"; do
+        .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py $species $mode || exit 1
+    done
+    .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py $species --sbc --mechanics || exit 1
+done
+.venv/bin/python plugins/em090-dalamadur/tests/verify_surfaces.py
+.venv/bin/python plugins/mh4u-maps/tests/verify_m60.py
+.venv/bin/python plugins/mhgu-sdk-runtime/tests/verify_monster_services.py
+.venv/bin/python plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
+```
+
+## 原版与成品交叉检查
+
+[服务兼容性回放](../../mhgu-sdk-runtime/tests/verify_monster_services.py)检查新版分组、仅旧分组、仅旧单项服务、启动顺序及单独缺失的服务。双蛇用 [MonsterEntity](../src/common/mod.rs) 登记战斗、收招、地图和追踪回调，需要 `MCB2` 与 `MHB3`。缺少任一版本时，同组两个物种都不登记。登场演出要求 `QST5`，缺少时保留普通任务并记录错误。
+
+- [陨石](../tests/verify_source.py)用 `--rain` 直接运行 4U `0xD25968 / 0x773F34 / 0x76DA88`。固定种子 127，两种各 41 个调度入口、343 次发射，逐颗核对时间、坐标与攻击行。`2:0` 第一颗在 960 帧从 `(-2307,10000,2689)` 开始，第 12 颗为 `(1506,10000,-138)`。另外改变目标及后续动作种子检查是否误改旧落点。
+- [受击](../tests/verify_response.py)用 `--responses` 检查同击、染色、地图骨、破坏次数、怒气、收招拒绝与重试、[材质轨道](../tests/verify_materials.py)和头颈追踪。两个重叠防御球走 GU `0x16B15C → 0x16C0C0 → 0x170968 → 0x9D6F8 → 0x97DDC`，两种遍历次序都只扣一次。尾部输入经 `0x9DBF8 → 0x97DDC → 0x9A34C → 0xA3300 → 0x9A828`，分别在 6 和 162 达到门槛，两段下一轮请求 `10:148`。控制端分离时，丢失首包、重复末包再迟收首包，合计两次 1 点伤害、20 点怒气、3 点骑乘累积和一次硬直。动作请求和无关引擎服务由夹具记录。
+- [任务](../tests/verify_quests.py)逐项检查三份 EXT、七种语言、40 格补给和追加触发条件。GU `0x39C8F4` 加载成品 REM，`0x381D30 / 0x381FEC` 检查 A 表 4–8 格与 B 表 2–8 格，`0x382C18` 检查副表 1–4 格。每张表在最少格数时枚举实际总权重的每个余数，另在最后一个余数检查所有格数。A、B 按各自标志保底。副表即使共用 A 表也从首格起按权重抽取。`14000001` 完全破头才完成副目标，`14000002` 没有副目标，`14000007` 要求完全破背。后半身的破坏和断尾均不能代替破背。双爪仍需两边都破坏才给一组部位报酬。[打包测试](../../../tools/tests/test_mh4u_monster.py)检查三组任务编号、拒绝非清单来源，并核对两种端材和活动票券的登记范围。
+- 本地安装后，另用[任务登记回放](../../mhgu-sdk-runtime/tests/verify_quest_registry.py)的加载器读取安装目录中的五份任务清单。GU `0x39BB30` 追加的 15 条任务里，双蛇仅占上述三条。`0x3B9CCC / 0x3B9E50 / 0x3B8090` 将两场蛇王龙归到上位、一场蛇帝龙归到 G 级。先加载双蛇、后加载千剑山，`0x3D7E90` 在地图缺席时锁定三场，加载地图后分别跟随 `10701 / 11408` 的开关。
+- [演出](../tests/verify_intro.py)用 `--intro` 单跑，确认旧活动任务号不会触发或加载演出。4U 以对应物种和任务号回放首入条件，GU `0xB4F0B0 / 0xB3AE60 / 0xB6CAE0` 加载 SDL、LCM 和音轨表。检查 `0x69F4D8` 的正常退出、单人跳过、1–4 个演员、缺少资源、音频或模型迟迟未就绪、提前退出、迟到通知和取消联机后单人重进。比较战斗猎人内存、原声库、通道、观看标志和资源引用计数。GU `0x4D9BEC / 0x322FD4` 读取 10 份动作音轨和 2 份演员粒子表，`0x9662A4` 用属性名绑定选定轨道。`0x4D5E90 → 0x4D74F8` 核对全部 277 条装备声、语音和怪物声，`0x279F84 → 0x3267D0` 检查 104 个演员粒子触发点。另查 9 套补充声库、匹配与失败回退。在原种 17 个、亚种 21 个阴影关键帧分别执行 4U `0x3865F8` 和 GU `0x9788B4`，核对两个投影轴的倍率和 17 个干地选择键。演员最终分配、渲染与音频硬件用桩，时间由夹具推进。
+- [战斗滤镜](../tests/verify_blur.py)逐刻对照 4U `0x3E3B14` 的强度。GU 执行 `0x8B8A9C` 创建、`0xC067EC` 登记和 `0x8B8FD0` 析构。检查跨帧、重复采样、离区和场景先行销毁。显存分配与最终出图由夹具替代。
+- [攀爬](../tests/verify_walk.py)用 `--walk` 单跑。经 GU `0x2E846C → 0x18192C` 检查同一 XZ 的前后身槽位优先级、骨骼随动、客机下降、破头前后、185/186 帧和 BDD。`--sbc --mechanics` 另测缺少新服务时的旧动态 SBC 回退。两种对 `m60` 的 1376 个可站三角形重心分别核对本体 3 和尾部 4 的选择器，区 7 独立测试猎人和随从猫。
+- [剥取](../tests/verify_carves.py)用 `--carves` 测客机，用 `--tail-kill` 测姿态 2、第三次破岩前尾部受致命伤。GU `0xAFE6D4` 采样 829/929 的末帧，`0xAC6C4 → 0xABA9C → 0x319278` 创建两处尸体剥取点，枚举掉落余数和可交互位置。三处地形全破时，前后两点范围内分别有 119、103 个区号非零的可站三角形重心。活体点另测技能加一次、耗尽、离场与槽位复用。
+
 ## 任务体型与动态接缝
 
 - 旧包对照使用 GU `resident.arc` 的体型表 15、16。两表各有 38 种倍率，范围为 88% 至 125%。盘柱时给两段分别输入 0、99，按 GU 模式 4 合成矩阵后，14 个接缝顶点的最大偏差约为 335 个单位。本体为 110% 时，极光 576 第 81 帧的根骨比 100% 时高约 1764 个单位。实际截图中的随机数未知。
-- [成品回放](../tests/verify_dalamadur.py)分别用默认参数与 `--shah` 逐项比对四份任务 ARC 内的 EXT 和独立 EXT，执行 GU `0x37539C → 0x3AA104` 及出生初始化至 `0x6FC98` 的倍率写入。前后身各遍历随机数余数 0 至 99，共 800 次，要求倍率始终为 1.0。另核对四份 DTB 的模型基础倍率。
+- [成品回放](../tests/verify_dalamadur.py)分别用默认参数与 `--shah` 逐项比对三份任务 ARC 内的 EXT 和独立 EXT，执行 GU `0x37539C → 0x3AA104` 及出生初始化至 `0x6FC98` 的倍率写入。前后身各遍历随机数余数 0 至 99，共 600 次，要求倍率始终为 1.0。另核对四份 DTB 的模型基础倍率。
 - [骨骼采样](../tests/verify_surfaces.py)在盘柱待机错帧、两次姿态转场、俯冲、极光及回场各取一组前后身采样，按权重蒙皮后检查 14 个共用顶点。实机复测需重复接取上位与 G 级任务，在 1 区入口观察盘柱时两段身体之间是否露出背景，再观察俯冲和极光回场后蛇身与岩台的相对高度。
 
 ## 蛇帝龙专项回放
 
 [成品回放](../tests/verify_dalamadur.py)加 `--shah` 运行全部流程。`--shah --mechanics` 在[专属机制](../tests/verify_shah.py)验证完毕后结束，不含后续的全部双实体动作、联机重发和死亡回收。
 
-- 在同一台 GU 虚拟机登记四个物种，同时创建两对怪物。分别伤害本体和后半身，检查血量分档、父子链接及 16 个攀爬面。销毁其中一对后，另一对继续活动。
+- 在同一台 GU 虚拟机登记四个物种，同时创建两对怪物。分别伤害本体和后半身，检查血量分档、父子链接及两套攀爬面的独立性。销毁其中一对后，另一对继续活动。
 - 执行 GU 的 EMC 解释器，核对本体 58 个、后半身 16 个动作，检查确认、等待和三次坍塌。在最大体力 20,000 下验证 3,400 与 3,399 两种入招值、双实体受击、解除保血和第 6 档的选招。固定动作种子，让全部六条转场走完，逐项比对重选前后的赤热位和重复结束帧。检查主控发包、接收快照、肉质及破坏后绘制组。
 - 在千剑山成品 `m60a01d-a-g00` 取区域 2、6、5 各一处三角形重心，向回放猎人提供该位置和碰撞区域。覆盖冷爪、赤热爪、`k02` 后的平台、腾空、次接触、防暑、替换及到期。检查冷、热 MEF 选择和三份地面 EFL。地形射线以受控命中值模拟。
 - 回放两条攻击通道，核对保持与关闭帧、断尾硬直的主通道开关与中断、摆尾震地的竖直胶囊及镜头请求。测试 15 个吐息动作入口，覆盖直击、撞墙、落地和一处平台缺失的连爆。另在斜射后改变目标位置，核对四次爆炸的旋转偏移。[SDK 独立回放](../../mhgu-sdk-runtime/tests/verify_world_sweep.py)用 GU 原生扫描单测中间段命中、下一轮落空和撤销。陨石模式 4 等待 960 帧后从 Y=10000 开始，检查落地保留一轮判定及缺少地面时的回收。模式 3 对照第二颗的绝对坐标、G 级采矿表、1,800 帧节点回收以及 7,200 帧冷却前后的差异。
@@ -22,52 +50,21 @@
 
 千剑山的踩地特效使用通用层和干地层（PEL `+76 = 0x03`）。用 GU `0x31CC6C → 0x9BE8C4` 对照四份成品，蛇王龙本体 `e25` 与蛇帝龙本体 `e34` 均从发射器 0–8 收窄到 0–2，后半身 `e02` 同样处理。招式自身的生成器掩码 `+72` 保持原值。
 
-[通用资源回放](../../../tools/tests/verify_mh4u_ports.py)使用不含插件扩展的配置，按 4U 原生目录核对参数归属，再执行 GU 的 DTB、DTT 加载和初始索敌。蛇王龙成品回放另验本体两套非空攀爬面（5、4 个骨）、后半身一套（3 个骨）、剥取逻辑骨和追加的四条世界攻击。普通怪物不附带这些攻击。
+[通用资源回放](../../../tools/tests/verify_mh4u_ports.py)使用不含插件扩展的配置，按 4U 原生目录核对参数归属，再执行 GU 的 DTB、DTT 加载和初始索敌。蛇王龙成品回放另验本体两套非空攀爬面（5、4 个骨）、后半身一套（3 个骨）、剥取逻辑骨和追加的十条世界攻击和尾震胶囊。普通怪物不附带这些攻击。
 
 [同区互推回放](../tests/verify_dalamadur.py)启用低地址读写检查，用 GU `0x538BC` 解析两份成品 DTB。旧资源在同区双实体检查 `0x17CBF0 → 0x17E26C` 中因 `0x712E8` 返回空指针而在 `0x17E35C` 读零地址。回放交换本体和尾部的槽位，分别验证优先级和逐帧标志可以跳过互推，再临时取消两项限制，确认原生路径能读取双方的推挤球。创建和更新回调由测试驱动，未覆盖完整的实机任务加载流程。
 
-[成品回放](../tests/verify_dalamadur.py)遍历蛇王龙本体 32 份、蛇帝龙本体 41 份 EFL 的模型、材质、纹理和动画引用，并通过 GU `0x31CC6C` 合并成品 PEL 记录，核对实际遮罩和三轴缩放。回放检查两段蓄力、极光第 248 帧发射、头部转向 90° 和上抬 30°、中断与退场。另覆盖陨石从空中落地后切换撞击特效、热焰保持、跨帧单次事件和首次场地破坏后的特效筛选。
+[成品回放](../tests/verify_dalamadur.py)遍历两种本体 EFL 的模型、材质、纹理和动画引用，并通过 GU `0x31CC6C` 合并成品 PEL 记录，核对实际遮罩和三轴缩放。回放检查两段蓄力、极光第 248 帧发射、头部转向 90° 和上抬 30°、中断与退场。另覆盖陨石从空中落地后切换撞击特效、热焰保持、跨帧单次事件和首次场地破坏后的特效筛选。
 
 跨区回放在 `sScene` 模式 0、5、6、8 下切换营地和 1 区，核对本体及后半身特效、热焰的停止与恢复。另检查极光跨区回收、营地不出现落石和撞击、1 区判定继续落地，返回后不补播。
 
-客机回放经 R1 编解码接收 `7:65`、`7:79` 和 `7:20`，检查俯冲坐标、极光跨帧转向与抬升，以及中断时恢复原点。本机在营地时极光正常进入发射阶段，回到 1 区显示当前光束。客机在陨石下落时往返营地，返场时陨石高度已降低，触地后切换撞击特效。另测蛇王龙模式 4，在目标与地面 Y 均为 0 时，每次推进 4 帧。首颗从 9000 下落 100 帧触地，下一次更新撤销判定。第二颗在首颗落地前从 10000 开始下落，回营后继续推进至第 112 帧触地，返场不补播撞击。回放使用单个虚拟机，未比较双机的实际落点与命中时刻。
+客机回放经 R1 编解码接收 `7:65`、`7:79` 和 `7:20`，检查俯冲坐标、极光跨帧转向与抬升，以及中断时恢复原点。本机在营地时极光正常进入发射阶段，回到 1 区显示当前光束。客机在陨石下落时往返营地，返场时陨石高度已降低，触地后切换撞击特效。两种的模式 4 都以每刻 4 帧检查。从世界高度 10000 开始每刻下降 280，落点从 0 改为 187 时按新高度触地。地形缺失时飞行到期回收。回放使用单个虚拟机，未比较双机的实际落点与命中时刻。
 
 两种本体动作 21、41 覆盖八段接触以及循环回绕，3、769、770 核对主副通道。GU `0x19148 → 0x1CE9C` 接收转场与破岩震动，检查姿态转换不受距离衰减、营地过滤及两次破岩各三处尾骨坐标。相机类型和设备预设由测试提供。音效回放用成品 SRQR 经 `0xB68280` 查找声音，`0x4EEAA4` 写入原生队列。蛇帝龙的吐息、赤热预警、落石和矿点声音检查归属、混音组和位置。
 
 粒子的发射、平移、旋转和停止使用记录桩。实机需观察极光的连续性与亮度、陨石落地前后的画面和连续攻击后是否残留。
 
-```text
-对象与版本    em090-dalamadur (em090/091_00, em090/091_01) + mh4u-maps (m60), MH4U 3DS -> MHGU 1.4
-原版依据      MH4U main.elf (uEm024 0xE66C20 / uEm083 0xE69FAC / 0x76D5A0..0x8A3140 / 0x30E16C / 0xD25968)
-              & game_resources/mh4u/{data/em024.arc, data/em083.arc, data/em110.arc, data/em111.arc, data/em_data.arc, loc/data/m08.arc, sound/bgm/stage/wav/bgm_em024*.mca}
-构建          python3 plugins/mhgu-sdk-runtime/package.py
-              python3 plugins/mh4u-maps/package.py game_resources/mhgu --dat game_resources/mh4u
-              python3 plugins/em090-dalamadur/package.py game_resources/mhgu --dat game_resources/mh4u
-离线          cargo test --release --manifest-path tools/mh4u-resource/Cargo.toml
-              cargo test --release --manifest-path tools/mh4u-stage-port/Cargo.toml
-              cargo test --release --manifest-path tools/mh4u-monster-port/Cargo.toml
-              cargo test --release --manifest-path crates/mhgu-sdk/Cargo.toml
-              python3 -m unittest tools/tests/test_mh4u_monster.py tools/tests/test_monster_rewards.py tools/tests/test_package_release.py
-              .venv/bin/python3 tools/tests/verify_mh4u_ports.py --all
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_monster_services.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_bgm_and_query.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_species_variants.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_monster_rewards.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_quest_registry.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
-              .venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
-              .venv/bin/python3 plugins/mh4u-maps/tests/verify_m60.py
-              .venv/bin/python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
-              .venv/bin/python3 plugins/em090-dalamadur/tests/verify_dalamadur.py --shah
-              .venv/bin/python3 plugins/em090-dalamadur/tests/verify_surfaces.py
-安装          此次蛇帝龙移植未更新本地游戏目录。
-实机          未执行（仅完成离线构建、资源核查与 ARM32 Unicorn 回放）
-双机          未执行（联机状态下双实体同步、动态 SBC 攀爬承载、过热材质视觉与陨石采矿需实机复核）
-差异与遗留    1. MH4U 陨石普通矿石（Yoldspar/Gossamite/Cosmicite Ore）在 GU 中映射为等价原生矿石（Carbalite/Fucium/Eltalite），凶星的碎片与 Novacrystal/Purecrystal 保持原样。
-              2. 蛇王龙与蛇帝龙都从姿态 0 盘柱待机入场，未接入各自的独立登场演出 d0801.arc、d0802.arc。
-              3. 动态 SBC 攀爬承载手感、过热发光层 XfB__m00_ang / XfB__m00_add 的 Switch 着色器亮度及双实体联机同步需实机验收。
-```
+## 动作、交接与接缝
 
 [成品回放](../tests/verify_dalamadur.py)覆盖原生采集点完整复用、拒绝初始 `1:61` 后尾部保持等待且 `k02` 完好、俯冲中拒绝或接受硬直、双端连续 `7:79`、重复动作包和 `1 → 2 → 1` 交接。三次伤害为 1000、200、100，重放首轮包和末轮包后共享 HP 保持 13700。
 
@@ -85,4 +82,13 @@
 
 ARM32 回放覆盖两种生成顺序、用 GU 原生挂接、局部矩阵构建和父子矩阵合成检查动作 1、21、41 的参考姿势，要求后半身世界矩阵与父骨逐项误差小于 0.01。本体先销毁时同时检查模型和状态记录解绑。读取成品 BDD，按参考姿势展开接缝两侧四段胶囊，用 GU `0x1680D8` 检查两侧边界内外各 10 单位的接触与分离。该检查没有模拟完整的猎人移动和推回。
 
-ARM32 回放保留 GU 的 `0xC47DEC`、`0xC473C0` 和 `0xC18038`，核对破头、无效骨骼恢复及俯冲回到盘柱后首帧的矩阵队列。实机需另外验证沿后半身走到前半身、破头后登头、俯冲后重新上背和侧面接触，观察是否穿模或跌落。
+旧接口回退的 ARM32 回放保留 GU 的 `0xC47DEC`、`0xC473C0` 和 `0xC18038`，核对破头、无效骨骼恢复及俯冲回到盘柱后首帧的矩阵队列。实机需另外验证沿后半身走到前半身、破头后登头、俯冲后重新上背和侧面接触，观察是否穿模或跌落。
+
+## 实机与双机待验
+
+离线环境没有执行实际游戏或双机任务。联机双方应同时更新 SDK、怪物包和地图包。
+
+1. 首次进区播放，检查镜头、蜕壳、猎人动作和混音，单人跳过再重接，联机出发后回营。3DS 立体深度、地面属性、径向模糊、阴影与猎人语音的处理见[演出说明](research.md#登场演出与战斗开场)。
+2. 横向移动观察头颈、吐息落点、极光扫地与音源，检查怒态、死亡、灼热换区时的材质亮度和消散。
+3. 从尾部上背，检查接缝、相机遮挡、破头后落脚、剥取加成、坍塌后的矿点和两处尸体。普通矿石 Yoldspar、Gossamite、Cosmicite 对应 GU Carbalite、Fucium、Eltalite。
+4. 在攻击接缝、倒地和三次破岩前后切换主控，核对怒气、部位、赤热时钟、陨石、断尾、破头与破背副目标和双方结算。
