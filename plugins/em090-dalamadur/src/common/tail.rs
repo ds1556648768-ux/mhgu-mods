@@ -315,7 +315,7 @@ unsafe extern "C" fn on_action_tick(ctx: &mut MonsterContext<'_>, action: Action
 
     encounter::sync_actor_hp_and_rage(ctx, false);
 
-    // Trigger severed tail prop (`em091_00_tail`, logical bone 157) when cut threshold is met.
+    // Trigger severed tail prop (`em097_00_tail`, logical bone 157) when cut threshold is met.
     let part7_cut = (action == ActionId::new(10, 114) && ctx.break_reaction_part() == 7)
         || ctx.part_break_stage(7).is_some_and(|stage| stage >= 1);
     if part7_cut {

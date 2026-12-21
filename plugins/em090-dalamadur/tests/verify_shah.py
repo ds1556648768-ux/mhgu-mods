@@ -44,9 +44,9 @@ def verify_quest(arc, ext, qdl):
 def verify_coexistence(g, make_actor, base_pair, shah, shah_tail, surfaces):
     """A second pair must not replace the live encounter or steal its tail."""
     old_surfaces = dict(surfaces)
-    head, status = make_actor(base_pair[0], 90)
-    tail, rear = make_actor(base_pair[1], 91)
-    for actor, st, kind in ((head, status, 90), (tail, rear, 91)):
+    head, status = make_actor(base_pair[0], 96)
+    tail, rear = make_actor(base_pair[1], 97)
+    for actor, st, kind in ((head, status, 96), (tail, rear, 97)):
         g.run(0x6FB14, actor, kind)
         g.put(st + 880, 10000)
         g.put(st + 884, 10000)
@@ -75,7 +75,7 @@ def verify_emc(g, body, tail, kowares, folder):
     from monster_replay import verify_mh4u_emc
     from verify_monster_emc import directories
 
-    for actor, tag, num in ((body, "em090_01", 58), (tail, "em091_01", 16)):
+    for actor, tag, num in ((body, "em096_01", 58), (tail, "em097_01", 16)):
         image = (folder / tag / "main.emc").read_bytes()
         assert len(verify_mh4u_emc(g, image)) == num
         blob = g.alloc(len(image))
@@ -163,7 +163,7 @@ def sample(g, actor, clip, frame, ended=False):
 
 def enter(g, actor, slot, group=7):
     assert g.run(0x76154, actor, group, slot, 0, 0) == 1
-    sample(g, actor, 1 if g.half(actor + 46576) == 346 else 101, 0)
+    sample(g, actor, 1 if g.half(actor + 46576) == 352 else 101, 0)
 
 
 def verify_tail_tremor(g, tail, create):
@@ -366,7 +366,7 @@ def verify_audio(g, body, banks):
     audio = g.alloc(2800)
     g.put(0x1896F5C, audio)
     slot = audio + 236
-    bank = next(v for path, v in banks.items() if path.endswith("snd_em090_01"))
+    bank = next(v for path, v in banks.items() if path.endswith("snd_em096_01"))
     requests = []
 
     def drain(*_):

@@ -1,5 +1,5 @@
 //! Draw-group visibility, part-break masks and dynamic hitzone switching
-//! for Dalamadur body (`em090_00`) and tail (`em091_00`).
+//! for Dalamadur body (`em096_00`) and tail (`em097_00`).
 //!
 //! Verified against MH4U `em_data.arc` EMD `+0x80/+0x88`, `0x76D5A0`, `0x89FE4C`,
 //! `0x772B44` (`0x772C60`), `0x77320C`, `0x8A1FEC` (`0x8A2088`), and `0x948378`.
@@ -11,12 +11,12 @@ const ALL_GROUPS: &[u16] = &[
     101, 102, 103, 104, 105, 106, 107, 108,
 ];
 
-/// Draw groups belonging exclusively to the front body (`em090_00`) plus unused group `23`.
+/// Draw groups belonging exclusively to the front body (`em096_00`) plus unused group `23`.
 const BODY_ONLY_GROUPS: &[u16] = &[
     0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 23, 24, 25, 100, 101, 102, 103, 104, 105,
 ];
 
-/// Draw groups belonging exclusively to the rear/tail (`em091_00`) plus unused group `23`.
+/// Draw groups belonging exclusively to the rear/tail (`em097_00`) plus unused group `23`.
 const TAIL_ONLY_GROUPS: &[u16] = &[1, 16, 17, 18, 19, 20, 21, 22, 23, 106, 107, 108];
 
 /// Hide every draw group, then turn on the exact initial set for body or tail.
@@ -39,7 +39,7 @@ pub fn init_draw_groups(ctx: &mut MonsterContext<'_>, is_body: bool) {
 }
 
 /// Apply part-break draw-group swaps, rage glow, persistent masks
-/// and dynamic hitzone rows for Dalamadur front body (`em090_00`).
+/// and dynamic hitzone rows for Dalamadur front body (`em096_00`).
 pub fn sync_body(ctx: &mut MonsterContext<'_>) {
     let pair = crate::pair(ctx);
     let (enraged, hot) = pair
@@ -120,7 +120,7 @@ pub fn sync_body(ctx: &mut MonsterContext<'_>) {
 }
 
 /// Apply part-break draw-group swaps, tail sever and dynamic hitzones
-/// for Dalamadur rear/tail (`em091_00`).
+/// for Dalamadur rear/tail (`em097_00`).
 pub fn sync_tail(ctx: &mut MonsterContext<'_>) {
     let pair = crate::pair(ctx);
     let (enraged, severed) = pair

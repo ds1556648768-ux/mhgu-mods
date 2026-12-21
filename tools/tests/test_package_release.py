@@ -111,13 +111,13 @@ class ReleaseSelection(unittest.TestCase):
         monster = self.overlay(release.DALAMADUR)
         quest = monster / "table/quest/dalamadur.json"
         quest.parent.mkdir(parents=True)
-        quest.write_text('[{"quest_id":14000001,"required_species":[90,91],"required_map":60}]')
+        quest.write_text('[{"quest_id":14000001,"required_species":[96,97],"required_map":60}]')
         materials = '{"items":[{"id":40677},{"id":41376}]}\n'
         (release.PLUGINS / release.DALAMADUR / "materials.json").write_text(materials)
         item = monster / "table/item/dalamadur.json"
         item.parent.mkdir(parents=True)
         item.write_text(materials)
-        rewards = '{"rewards":[{"species":90,"rank":2,"groups":[]}]}\n'
+        rewards = '{"rewards":[{"species":96,"rank":2,"groups":[]}]}\n'
         (release.PLUGINS / release.DALAMADUR / "rewards.json").write_text(rewards)
         rew = monster / "table/monster_reward/dalamadur.json"
         rew.parent.mkdir(parents=True)

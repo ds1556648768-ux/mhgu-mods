@@ -1,4 +1,4 @@
-//! MH4U EMC `0x6F` species query handlers (`0x774888` for `em090_00`, `0x8A2864` for `em091_00`).
+//! MH4U EMC `0x6F` species query handlers (`0x774888` for `em096_00`, `0x8A2864` for `em097_00`).
 use mhgu_sdk::monster::context::MonsterContext;
 
 /// Classify a hunter target's position on Speartip Crag (`m60a01`) into MH4U's
@@ -42,7 +42,7 @@ fn classify_target_zone(ctx: &MonsterContext<'_>, is_body: bool) -> i32 {
     }
 }
 
-/// EMC `0x6F` handler for Dalamadur front body (`em090_00`, MH4U `0x774888`).
+/// EMC `0x6F` handler for Dalamadur front body (`em096_00`, MH4U `0x774888`).
 pub extern "C" fn body_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
     let pair = crate::pair(ctx);
     match selector {
@@ -57,7 +57,7 @@ pub extern "C" fn body_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
     }
 }
 
-/// EMC `0x6F` handler for Dalamadur rear/tail (`em091_00`, MH4U `0x8A2864`).
+/// EMC `0x6F` handler for Dalamadur rear/tail (`em097_00`, MH4U `0x8A2864`).
 pub extern "C" fn tail_query(ctx: &MonsterContext<'_>, selector: u8) -> i32 {
     let pair = crate::pair(ctx);
     match selector {
