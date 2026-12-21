@@ -60,11 +60,11 @@ const NAME: NoteText = note_text(
 );
 const BODY_ICON: SpeciesIcon = SpeciesIcon::Texture {
     code: 14110,
-    path: c"GUI\\mh4u\\species\\em090_01",
+    path: c"GUI\\mh4u\\species\\em096_01",
 };
 const TAIL_ICON: SpeciesIcon = SpeciesIcon::Texture {
     code: 14111,
-    path: c"GUI\\mh4u\\species\\em091_01",
+    path: c"GUI\\mh4u\\species\\em097_01",
 };
 
 static NOTE: MonsterNote = MonsterNote {

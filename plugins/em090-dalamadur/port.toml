@@ -1,16 +1,16 @@
 source = "em024"
-target = 90
+target = 96
 
 [entities.tail]
 source = "em083"
-target = 91
+target = 97
 
 [entities.shah]
 source = "em110"
-target = 90
+target = 96
 target_variant = 1
 
 [entities.shah_tail]
 source = "em111"
-target = 91
+target = 97
 target_variant = 1
