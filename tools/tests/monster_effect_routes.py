@@ -5,7 +5,13 @@ import struct
 
 
 def effect_routes(bindings):
-    encoded = re.search(r"particle::Bank::new\(.*?,&\[([0-9, ]+)\]", bindings)[1]
+    source = re.search(
+        r'pub const EFFECTS: [^(]+\((c"[^"]+"),\s*&\[([0-9, ]+)\]\);',
+        bindings,
+    )
+    assert source, "missing constant EFFECTS in monster bindings, rerun the plugin's package.py"
+    path, encoded = source.groups()
+    assert f"ResourceSlot::EffectUnique, path: {path}" in bindings, path
     rows = list(struct.iter_unpack("<HH", bytes(map(int, encoded.split(",")))))
     ranges = []
     end = 0

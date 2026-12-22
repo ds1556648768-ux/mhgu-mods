@@ -1,7 +1,7 @@
 //! GU particle resources, anchors, unit lifecycle tracking, and model particle renderers.
 use crate::{
     memory::{Field, Object, entry, singleton},
-    resource::CachedResource,
+    resource::{CachedResource, Resource, ResourcePath, ResourceRef},
     service,
 };
 use core::{
@@ -198,7 +198,7 @@ impl<const N: usize> TrackedUnits<N> {
     /// returned here so an accepted unit always keeps its tracking slot.
     pub unsafe fn emit_layers(
         &self,
-        bank: &Bank,
+        bank: &Emitter<impl Resource>,
         route: usize,
         anchor: Anchor,
         pending: u32,
@@ -261,16 +261,47 @@ pub fn transform_offset(m: &[f32; 16], offset: [f32; 3]) -> [f32; 3] {
     })
 }
 
-pub struct Bank {
+const DTI_PEL: u32 = 0x1889fdc;
+
+/// A persistent PEL cache for callers that explicitly preload or borrow the resource.
+pub type Bank = Emitter<CachedResource>;
+/// Immutable path and routes. Each submission acquires a temporary GU reference.
+pub type BankSource = Emitter<ResourcePath>;
+/// A ready PEL shared across submissions on the game thread. Each clone owns one GU reference.
+pub type BankRef = Emitter<ResourceRef>;
+
+/// Route operations shared by [Bank], [BankSource] and [BankRef].
+#[derive(Clone, Copy)]
+pub struct Emitter<R> {
     routes: &'static [u8],
-    resource: CachedResource,
+    resource: R,
+}
+
+impl BankSource {
+    pub const fn new(path: &'static CStr, routes: &'static [u8]) -> Self {
+        Self {
+            routes,
+            resource: ResourcePath::new(DTI_PEL, path),
+        }
+    }
+
+    /// Share a single lookup across several routes. Each live particle retains its own PEL.
+    ///
+    /// # Safety
+    /// Open, clone and drop all references on the game thread while the GU resource manager is live.
+    pub unsafe fn open(&self) -> Option<BankRef> {
+        Some(BankRef {
+            routes: self.routes,
+            resource: unsafe { self.resource.open() }?,
+        })
+    }
 }
 
 impl Bank {
     pub const fn new(path: &'static CStr, routes: &'static [u8]) -> Self {
         Self {
             routes,
-            resource: CachedResource::new(0x1889fdc, path),
+            resource: CachedResource::new(DTI_PEL, path),
         }
     }
 
@@ -289,7 +320,41 @@ impl Bank {
     pub unsafe fn resource(&self) -> u32 {
         unsafe { self.resource.get() }.unwrap_or(0)
     }
+}
 
+/// Each valid 3268D8 handle owns a registration until its selector batch ends.
+struct ManagerHandle {
+    manager: u32,
+    handle: u32,
+    id: u32,
+}
+
+impl ManagerHandle {
+    unsafe fn acquire(manager: u32, pel: u32) -> Option<Self> {
+        let acquire: unsafe extern "C" fn(u32, u32, u32) -> u32 =
+            unsafe { core::mem::transmute(entry(0x3268d8)) };
+        let handle = unsafe { Object::at(acquire(manager, pel, 0)) }?;
+        let id = handle.get(Field::<u32>::at(4));
+        if id == u32::MAX {
+            return None;
+        }
+        Some(Self {
+            manager,
+            handle: handle.addr(),
+            id,
+        })
+    }
+}
+
+impl Drop for ManagerHandle {
+    fn drop(&mut self) {
+        let release: unsafe extern "C" fn(u32, u32, u32) =
+            unsafe { core::mem::transmute(entry(0x326c78)) };
+        unsafe { release(self.manager, self.handle, 0) };
+    }
+}
+
+impl<R: Resource> Emitter<R> {
     /// Spawn the selectors in this route using a world or joint anchor.
     ///
     /// # Safety
@@ -306,9 +371,7 @@ impl Bank {
         let Some((first, count)) = self.route(route) else {
             return;
         };
-        unsafe {
-            self.emit_selectors(first..first + count, |_| anchor, |_, unit| accepted(unit))
-        };
+        unsafe { self.emit_selectors(first..first + count, |_| anchor, |_, unit| accepted(unit)) };
     }
 
     /// Submit a route with a separate anchor for each layer, indexed from zero.
@@ -367,11 +430,15 @@ impl Bank {
             .filter(|&i| pending & (1 << i) != 0)
             .map(|i| first + i);
         unsafe {
-            self.emit_selectors(requested, |_| anchor, |selector, unit| {
-                let layer = usize::from(selector - first);
-                remaining &= !(1 << layer);
-                accepted(layer, unit);
-            });
+            self.emit_selectors(
+                requested,
+                |_| anchor,
+                |selector, unit| {
+                    let layer = usize::from(selector - first);
+                    remaining &= !(1 << layer);
+                    accepted(layer, unit);
+                },
+            );
         }
         remaining
     }
@@ -389,19 +456,14 @@ impl Bank {
             if singleton(0x2126f48).is_none() {
                 return;
             }
-            let pel = self.resource();
-            if pel == 0 {
-                return;
-            }
-            let acquire: unsafe extern "C" fn(u32, u32, u32) -> u32 =
-                core::mem::transmute(entry(0x3268d8));
-            let Some(handle) = Object::at(acquire(manager.addr(), pel, 0)) else {
+            // 326990 retains the PEL on first registration, before the lookup expires.
+            let Some(handle) = self
+                .resource
+                .with_ready(|pel| ManagerHandle::acquire(manager.addr(), pel))
+            else {
                 return;
             };
-            let id = handle.get(Field::<u32>::at(4));
-            if id == u32::MAX {
-                return;
-            }
+            let id = handle.id;
             let allocate: unsafe extern "C" fn(u32, u32) -> u32 =
                 core::mem::transmute(entry(0x3288c4));
             let init: unsafe extern "C" fn(u32) = core::mem::transmute(entry(0x328900));
@@ -496,9 +558,6 @@ impl Bank {
                     accepted(selector, unit.addr());
                 }
             }
-            let release: unsafe extern "C" fn(u32, u32, u32) =
-                core::mem::transmute(entry(0x326c78));
-            release(manager.addr(), handle.addr(), 0);
         }
     }
 }
@@ -510,7 +569,9 @@ impl Bank {
 pub unsafe fn model_path_starts_with(params: u32, prefix: &[u8]) -> bool {
     params != 0
         && prefix.len() <= 48
-        && unsafe { core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix }
+        && unsafe {
+            core::slice::from_raw_parts((params + 80) as *const u8, prefix.len()) == prefix
+        }
 }
 
 /// Draw from GU's particle RNG (`0xAECE50` / `0xB91E68`), independently of combat/scene rolls.

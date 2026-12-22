@@ -275,7 +275,7 @@ let origin = scene.hunter().character().position();
    - 动作播放与倍速设置（猎人 `action::play_motion` / `set_motion_rate`、怪物 `MonsterContext::play_clip*` / `set_motion_speed`）底层机制差异大，刻意不在 `Character` 上合并。
 
 4. **重新生成本地怪物资源绑定**
-   - 怪物打包器 [tools/mhfz-monster-port/src/effects.rs](../../../tools/mhfz-monster-port/src/effects.rs) 已更新为生成 `mhgu_sdk::particle::Bank`。若本地缓存的 `plugins/em*/target/assets/bindings.rs` 是旧版本生成，请重新运行对应怪物的 `package.py` 以消除旧路径引用。
+   - [边境怪物转换器](../../../tools/mhfz-monster-port/src/effects.rs) 为[私有粒子库](monsters.md#私有粒子库)生成 `const EFFECTS: mhgu_sdk::particle::BankSource`。移除创建回调中的 `EFFECTS.preload()`，重新运行怪物的 `package.py` 生成绑定和 NRO。沿用旧的 `target/assets/bindings.rs` 会在首次发射时继续缓存 PEL。
 
 ---
 

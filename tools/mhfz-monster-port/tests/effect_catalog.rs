@@ -1,4 +1,4 @@
-//! Compare the built bindings with the local game data used by the two port profiles.
+//! Compare the built bindings with the local game data used by the monster plugins.
 use anyhow::{Context, Result, ensure};
 use mhfz_resource::pac;
 use mhgu_resource::arc;
@@ -17,13 +17,14 @@ fn word(row: &[u8], i: usize) -> usize {
 }
 
 #[test]
-#[ignore = "requires MHFZ_DAT and both packaged monster plugins"]
+#[ignore = "requires MHFZ_DAT and the three packaged monster plugins"]
 fn packed_selectors_match_pac() -> Result<()> {
     let dat = env::var_os("MHFZ_DAT").context("set MHFZ_DAT to the Frontier dat directory")?;
     let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for (plugin, tag, delayed_depth) in [
-        ("em057_11-howling-zinogre", "em057_11", 0),
-        ("em110-supremacy-doragyurosu", "em110_09", 14),
+    for (plugin, tag, delayed_depth, motion_events) in [
+        ("em057_11-howling-zinogre", "em057_11", 0, 32),
+        ("em110-supremacy-doragyurosu", "em110_09", 14, 69),
+        ("em111-voljang", "em111_00", 0, 99),
     ] {
         let root = plugins.join(plugin);
         let profile: toml::Table = toml::from_str(&fs::read_to_string(root.join("port.toml"))?)?;
@@ -72,6 +73,8 @@ fn packed_selectors_match_pac() -> Result<()> {
                         let used = match tag {
                             "em057_11" => matches!(motion, 1156 | 1174 | 1177 | 1178 | 1193),
                             "em110_09" => matches!(motion, 1136 | 1137 | 1143 | 1165..=1167),
+                            // Voljang exports all main-channel clips (1000 + clip).
+                            "em111_00" => (1000..2000).contains(&motion),
                             _ => unreachable!(),
                         };
                         if used {
@@ -85,7 +88,7 @@ fn packed_selectors_match_pac() -> Result<()> {
         let bindings = fs::read_to_string(root.join("target/assets/bindings.rs"))?;
         {
             events.sort_by_key(|(clip, frame, _)| (*clip, *frame));
-            assert_eq!(events.len(), if tag == "em057_11" { 32 } else { 69 });
+            assert_eq!(events.len(), motion_events, "{plugin}");
             let mut clip = 0;
             let mut actual = Vec::new();
             for line in bindings
@@ -151,16 +154,20 @@ fn packed_selectors_match_pac() -> Result<()> {
             assert!(waits.insert(layer, wait).is_none());
         }
         assert_eq!(depth_curves, delayed_depth);
-        let routes = bindings
+        let source = bindings
             .lines()
-            .find(|l| l.contains("particle::Bank::new"))
-            .unwrap()
-            .split_once(",&[")
-            .unwrap()
-            .1
-            .split_once("]")
-            .unwrap()
-            .0
+            .find(|line| line.starts_with("pub const EFFECTS:"))
+            .and_then(|line| line.split_once("particle::BankSource::new("))
+            .context("expected a constant particle bank source")?
+            .1;
+        let (path, routes) = source.split_once(", &[").context("missing PEL routes")?;
+        ensure!(
+            bindings.contains(&format!("ResourceSlot::EffectUnique, path: {path}")),
+            "{plugin} has no EffectUnique slot for {path}"
+        );
+        let routes = routes
+            .strip_suffix("]);")
+            .context("unterminated PEL routes")?
             .split(", ")
             .map(str::parse)
             .collect::<Result<Vec<u8>, _>>()?;

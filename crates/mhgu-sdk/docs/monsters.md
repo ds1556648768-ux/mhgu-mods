@@ -50,6 +50,14 @@
 
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em057_11-howling-zinogre/README.md)。
 
+### 私有粒子库
+
+将 PEL 登记到 `ResourceSlot::EffectUnique`，让 GU 随物种加载。用同一路径和路由表声明 `const EFFECTS: particle::BankSource`。直接调用 `emit`、`emit_tracked` 或 `emit_layers` 时，每批只查找一次 PEL。粒子管理器取得句柄后，SDK 归还临时引用。未就绪、加载失败和句柄不足时也会归还查找所得的引用。
+
+同一回调需要连续发射多条路由时，可以调用一次 `BankSource::open()`，在游戏线程借用返回的 `BankRef`。每次 `clone()` 增加一个 GU 引用，每个副本离开作用域时释放自己的引用。所有副本都应在资源管理器关闭前释放。每个已生成的粒子独立持有 PEL，可在怪物离场后继续播放至自身结束。
+
+需要进程常驻缓存的调用方继续使用 `particle::Bank::new`。只有该类型提供 `preload()` 和 `resource()`。参见[粒子接口](../src/particle.rs)和[引用计数回放](../../../plugins/mhgu-sdk-runtime/tests/verify_particle_bank.py)。
+
 ## 怪物行为扩展
 
 [monster](../src/monster/mod.rs) 提供宿主机可编译的值类型（`MonsterKind`、`MonsterSelector`、`ActionId`、`TransitionMode`、`ActionDecision`）与纯 Rust 声明式规则引擎 [policy](../src/monster/policy.rs)（`BehaviorProfile`、`ActionRule`、`Condition`、`RuleOutcome`、`const` 链式构造器 `ActionRule::replace` / `replace_group` / `block` / `custom`、`validate_rules`、`evaluate_rules`），以及 Switch ARM32 运行时接口：

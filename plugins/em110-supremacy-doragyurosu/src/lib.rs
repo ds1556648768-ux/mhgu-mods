@@ -901,7 +901,6 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     // Rebind on first use, after GU supplies HP for the cart/re-entry check.
     destroyed(ctx.actor_address());
     appearance::apply(ctx, 1, 0);
-    unsafe { port::EFFECTS.preload() };
 }
 
 extern "C" fn bind() {
