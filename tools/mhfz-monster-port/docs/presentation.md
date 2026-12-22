@@ -4,6 +4,10 @@
 
 ## 粒子与原生回调
 
+怪物的私有 PEL 由 GU 的 `EffectUnique` 槽随怪物加载。生成的 `EFFECTS` 使用 `particle::Bank::new_scoped`，每批发射只在取得粒子管理器句柄时持有临时引用。请重新生成 `target/assets/bindings.rs`，并避免在怪物创建时调用 `EFFECTS.preload()` 或直接调用 `EFFECTS.resource()`。这两个接口会把特效库及其依赖保留到进程退出。
+
+回归时可依次进入霸种冥雷龙、红莲狮子和极吼雷狼龙任务。看到特效后中止或结算，检查酒馆装备、NPC 和场景材质，再进入相同任务确认特效重新出现。
+
 | 输入 | 产物与约束 |
 | --- | --- |
 | PAC 成员 5 | 自动遍历类型 1 粒子库，成员缺省或为空时跳过。每个有绘制定义的 `bank:selector` 生成 `FX_<bank>_<selector>` 和 PEL 路由。行 +80 为 selector，+76 为短定义或宽定义编号。源库 1 从怪物 PAC 成员 3、4 取模型与纹理，源库 0 从 `dat/effect.bin` 取共用模型与纹理。挂点编号来自 FSKL。 |

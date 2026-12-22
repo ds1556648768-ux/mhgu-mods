@@ -153,8 +153,8 @@ fn packed_selectors_match_pac() -> Result<()> {
         assert_eq!(depth_curves, delayed_depth);
         let routes = bindings
             .lines()
-            .find(|l| l.contains("particle::Bank::new"))
-            .unwrap()
+            .find(|l| l.contains("particle::Bank::new_scoped("))
+            .context("expected a scoped monster particle bank")?
             .split_once(",&[")
             .unwrap()
             .1

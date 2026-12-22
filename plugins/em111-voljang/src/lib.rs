@@ -776,7 +776,6 @@ extern "C" fn created(ctx: &mut MonsterContext<'_>) {
         STATES.with(|states| states.remove(&ctx.spawn().set_id));
     }
     appearance::apply(ctx, 0);
-    unsafe { port::EFFECTS.preload() };
 }
 
 extern "C" fn bind() {

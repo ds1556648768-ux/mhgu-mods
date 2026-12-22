@@ -264,6 +264,7 @@ pub fn transform_offset(m: &[f32; 16], offset: [f32; 3]) -> [f32; 3] {
 pub struct Bank {
     routes: &'static [u8],
     resource: CachedResource,
+    scoped_emission: bool,
 }
 
 impl Bank {
@@ -271,6 +272,17 @@ impl Bank {
         Self {
             routes,
             resource: CachedResource::new(0x1889fdc, path),
+            scoped_emission: false,
+        }
+    }
+
+    /// Emit from a PEL already loaded by GU for the lifetime of its owner.
+    /// Each submission borrows the resource until the particle manager takes
+    /// its own reference. Explicit preload() and resource() still cache it.
+    pub const fn new_scoped(path: &'static CStr, routes: &'static [u8]) -> Self {
+        Self {
+            scoped_emission: true,
+            ..Self::new(path, routes)
         }
     }
 
@@ -389,13 +401,17 @@ impl Bank {
             if singleton(0x2126f48).is_none() {
                 return;
             }
-            let pel = self.resource();
-            if pel == 0 {
-                return;
-            }
             let acquire: unsafe extern "C" fn(u32, u32, u32) -> u32 =
                 core::mem::transmute(entry(0x3268d8));
-            let Some(handle) = Object::at(acquire(manager.addr(), pel, 0)) else {
+            // 326990 retains the PEL on first registration. The handle below
+            // is released separately by 326C78 after the whole selector batch.
+            let submit = |pel| acquire(manager.addr(), pel, 0);
+            let handle = if self.scoped_emission {
+                self.resource.with_temporary(submit)
+            } else {
+                self.resource.get().map(submit)
+            };
+            let Some(handle) = handle.and_then(|address| Object::at(address)) else {
                 return;
             };
             let id = handle.get(Field::<u32>::at(4));

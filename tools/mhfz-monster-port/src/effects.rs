@@ -315,7 +315,7 @@ pub(super) fn convert(
     let path = format!(r"effect\{ns}\particles");
     writeln!(
         names,
-        "pub static EFFECTS: mhgu_sdk::particle::Bank=mhgu_sdk::particle::Bank::new(c{path:?},&{routes:?});"
+        "pub static EFFECTS: mhgu_sdk::particle::Bank=mhgu_sdk::particle::Bank::new_scoped(c{path:?},&{routes:?});"
     )?;
     Ok(names)
 }

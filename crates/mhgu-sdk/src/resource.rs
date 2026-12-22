@@ -53,13 +53,7 @@ impl CachedResource {
         unsafe { self.request(ASYNC) }
     }
 
-    unsafe fn request(&self, mode: u32) -> Option<u32> {
-        if let Some(cached) = self
-            .pointer
-            .with(|pointer| (*pointer != 0).then(|| unsafe { ready(*pointer) }))
-        {
-            return cached;
-        }
+    unsafe fn load_native(&self, mode: u32) -> Option<u32> {
         let manager = unsafe { singleton(0x2126a64) }?;
         let vtable: *const usize = manager.get(Field::at(0));
         let load: unsafe extern "C" fn(u32, usize, *const c_char, u32) -> u32 =
@@ -67,9 +61,27 @@ impl CachedResource {
         // BCAD18 dispatches flag 2 to BCB6BC (native Resource Loader queue).
         // Even a synchronous cache lookup can return a pending resource.
         let resource = unsafe { load(manager.addr(), entry(self.kind), self.path.as_ptr(), mode) };
-        if resource == 0 {
-            return None;
+        (resource != 0).then_some(resource)
+    }
+
+    /// Limit the native load reference to one call. The callback must acquire
+    /// its own reference if it needs the resource after returning.
+    pub(crate) unsafe fn with_temporary<T>(&self, use_ready: impl FnOnce(u32) -> T) -> Option<T> {
+        let resource = unsafe { self.load_native(SYNC) }?;
+        let result = unsafe { ready(resource) }.map(use_ready);
+        // Pending and failed non-null loads also own a reference.
+        unsafe { release(resource) };
+        result
+    }
+
+    unsafe fn request(&self, mode: u32) -> Option<u32> {
+        if let Some(cached) = self
+            .pointer
+            .with(|pointer| (*pointer != 0).then(|| unsafe { ready(*pointer) }))
+        {
+            return cached;
         }
+        let resource = unsafe { self.load_native(mode) }?;
         let (kept, ready) = self.pointer.with(|pointer| {
             let kept = *pointer == 0;
             if kept {
