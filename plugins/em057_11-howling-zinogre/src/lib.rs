@@ -190,7 +190,6 @@ unsafe extern "C" fn tick(ctx: &mut MonsterContext<'_>, action: ActionId) {
 
 extern "C" fn created(ctx: &mut MonsterContext<'_>) {
     lightning::created(ctx);
-    unsafe { port::EFFECTS.preload() };
     breaks::apply(ctx, false);
 }
 

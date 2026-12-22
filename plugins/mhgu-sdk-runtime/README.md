@@ -70,5 +70,6 @@ V1 角色存档会在首次成功保存时自动备份并升级。旧存档中�
 - [武器装备 ID 回放](tests/verify_weapon_ids.py)检查原生和独立装备的全局编号、确认期间母级变化、旧版读档与房间同步。
 - [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败、强化等级重载、跨页镶拆和商店出售。[装备箱回放](tests/verify_equipment_box.py)检查同款武器跨页强化、原生武器与溢出防具写回、占位显示和整理顺序。
 - [怪物服务兼容回放](tests/verify_monster_services.py)检查新旧函数表、注册顺序、重复实体与缺失能力。可用 `--sdk` 指定要验证的运行时 NRO。
+- [粒子库引用回放](tests/verify_particle_bank.py)构建独立 ARM32 调用方，检查临时加载、克隆、发射失败、最后一个粒子退场和常驻预载。
 - [采集点和物种回放](tests/verify_bgm_and_query.py)用独立 ARM32 调用方检查采集槽位复用、动作包过滤、战斗 BGM、查询和析构。
 - [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。怪物回放用 `StrictGame` 检查 ARM 低地址读写，见[边界测试](tests/verify_low_memory.py)和[成品验收](../../docs/porting/monsters.md#按功能验收)。
