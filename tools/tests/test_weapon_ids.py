@@ -26,8 +26,10 @@ class WeaponIds(unittest.TestCase):
     def test_published_routes_and_sdk_example(self):
         files = [(p.parent.name, p) for p in PLUGINS.glob("*/equipment.json")]
         files.extend((p.parents[1].name, p) for p in PLUGINS.glob("*/weapon/w*.json"))
-        self.assertEqual(check_weapons(files + files), 132)
+        self.assertEqual(check_weapons(files + files), 26)
         ledger = json.loads(LEDGER.read_text())
+        retired = {row["id"] for row in ledger if row.get("retired")}
+        self.assertEqual(retired, set(range(10000, 10106)))
         ids = {row["id"]: row["weapon"] for row in ledger}
         names = {row["id"]: row["route"] for row in ledger}
         for _, path in files:
@@ -42,6 +44,14 @@ class WeaponIds(unittest.TestCase):
             (11, [], range(10119, 10122)),
         ]:
             self.assertTrue(all(ids[i] == kind for i in [*fixed, *allocated]))
+        for plugin, expected in [("magnet-spike", [(4097, 8), (4098, 3)]),
+                                 ("tonfa", [(4353, 8), (4354, 4)])]:
+            data = json.loads((PLUGINS / plugin / "equipment.json").read_text())
+            rows = data["equipments"]
+            self.assertEqual([(row["id"], len(row["levels"])) for row in rows], expected)
+            self.assertFalse(data.get("derivations"))
+            for row in rows:
+                self.assertFalse(any(row.get(k) for k in ("derived_from", "derivations", "derive_id")))
         example = PLUGINS / "mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json"
         for choices in (files + [("example", example)], [("example", example)] + files):
             with self.assertRaisesRegex(ValueError, r"Duplicate weapon ID 4609") as error:

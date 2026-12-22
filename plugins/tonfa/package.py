@@ -13,10 +13,7 @@ sys.path.insert(0, str(ROOT.parents[1] / "tools"))
 from frontier_package import CONVERTER, build_forge, stage_overlay
 
 
-def package(dat, romfs, wh989=None):
-    source = wh989 if wh989 is not None else ROOT / "models/wh989.bin"
-    if not source.is_file():
-        raise FileNotFoundError(f"Missing Tonfa 10059 model: {source}. Pass --wh989 PATH.")
+def package(dat, romfs):
     assets = ROOT / "target/assets"
     assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -31,8 +28,6 @@ def package(dat, romfs, wh989=None):
                 "--",
                 "tonfa",
                 dat,
-                "--wh989",
-                source,
                 "--material-template",
                 romfs / "nativeNX/arc/enemy/em030_00.arc",
                 "--gu-weapon",
@@ -70,6 +65,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dat", type=Path)
     parser.add_argument("romfs", type=Path)
-    parser.add_argument("--wh989", type=Path, help="Tonfa 10059 model (default: bundled models/wh989.bin)")
     args = parser.parse_args()
-    print(package(args.dat.resolve(), args.romfs.resolve(), args.wh989))
+    print(package(args.dat.resolve(), args.romfs.resolve()))

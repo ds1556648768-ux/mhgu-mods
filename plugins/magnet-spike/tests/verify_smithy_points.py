@@ -41,17 +41,21 @@ def native_candidates():
     assert snapshots[0] == snapshots[1]
 
 
-def smithy(weapon, level, stock, *, points=None):
-    save = character_save({}, equipment=weapon, upgrade=level-1)
+def smithy(level, stock, *, points=(4, 2), materials=((318, 2),), branch=False):
+    save = character_save({}, equipment=4097, upgrade=level-1)
     g = boot((REPO / "mhgu/main.elf").read_bytes(), save, order=())
+    # Exercise optional SDK recipes only in the replay's virtual RomFS.
     manifest = json.loads(MANIFEST.read_bytes())
-    row = next(x for x in manifest["equipments"] if x["id"] == weapon)
-    current = row["levels"][level-1]
-    if points:
-        current["upgrade_points"] = points
-        manifest["equipments"] = [row]
-        key = "app:/nativeNX/table/equipment/weapon/w16/magnet_spike.json"
-        g.romfs[key] = json.dumps(manifest, ensure_ascii=False).encode()
+    trial, phantom = manifest["equipments"]
+    current = trial["levels"][level-1]
+    current["upgrade_recipe"] = {"materials": materials}
+    current["upgrade_points"] = points
+    if branch:
+        phantom["derived_from"] = {
+            "from": 4097, "level": level, "recipe": {"materials": [[872, 2], [1239, 1]]},
+        }
+    key = "app:/nativeNX/table/equipment/weapon/w16/magnet_spike.json"
+    g.romfs[key] = json.dumps(manifest, ensure_ascii=False).encode()
     for path, base in [(PROVIDER, 0x9000000), (PLUGIN, 0x9200000)]:
         exports = g.load(path, base)
         for callback in ("forge_onLoad", "forge_onInit"):
@@ -112,7 +116,7 @@ def many_materials():
     ids = [i for i in members(13) if ITEMS[44*i+27] > 0][:33]
     score = sum(ITEMS[44*i+27] for i in ids)
     stock = [(318, 2)] + [(i, 6) for i in ids]
-    g, s, wallet, _ = smithy(4097, 1, stock, points=[13, score])
+    g, s, wallet, _ = smithy(1, stock, points=[13, score])
     o = s.owner
     s.press(A)
     assert g.get(o + 136) == len(ids)
@@ -144,12 +148,12 @@ def many_materials():
     assert g.get(wallet + 36) == before
     assert all(g.run(0x54FE8C, k) == qty for k, qty in stock)
     # Even all 33 single pieces together cannot be selected in this menu.
-    g, s, _, _ = smithy(4097, 1, [(318, 2)] + [(i, 1) for i in ids], points=[13, score])
+    g, s, _, _ = smithy(1, [(318, 2)] + [(i, 1) for i in ids], points=[13, score])
     assert g.half(s.owner + 10452) == 8
 
 
 def large_stock():
-    g, s, _, _ = smithy(4097, 1, [(318, 9999)] * 3 + [(318, 2770)])
+    g, s, _, _ = smithy(1, [(318, 9999)] * 3 + [(318, 2770)])
     box = g.get(0x1858438)
     for total in (32767, 32768, 39996):
         g.put(box + 26 + 12, 318 | (total - 3*9999) << 16)
@@ -161,7 +165,7 @@ def large_stock():
 
 
 def changed_score():
-    g, s, wallet, api = smithy(4097, 1, [(318, 12)], points=[4, 1])
+    g, s, wallet, api = smithy(1, [(318, 12)], points=[4, 1])
     before = g.get(wallet + 36)
     for key in (A, A, A, A):
         s.press(key)
@@ -176,14 +180,15 @@ def changed_score():
 
 
 def derivation():
-    g, s, wallet, api = smithy(10033, 3, [(1239, 3), (1242, 2), (872, 2)])
+    g, s, wallet, api = smithy(3, [(1239, 3), (1242, 2), (872, 2)], points=(216, 10),
+                                materials=((1239, 3), (1242, 2)), branch=True)
     o = s.owner
     assert g.cpu.mem_read(o + 10460, 1)[0] == g.get(o + 11884) == 1
     s.press(DOWN)
     s.press(UP)
     assert g.get(o + 11884) == 1
     s.press(DOWN)
-    assert s.rows[1] == "海龙磁斩锤"
+    assert s.rows[1] == "幻影神威"
     s.press(A)
     assert g.cpu.mem_read(o+6, 1)[0] == 5
     assert g.run(g.get(api+12), 1) == 1  # WPN9 upgrade while the prompt is open.
@@ -192,13 +197,13 @@ def derivation():
     s.press()
     out = g.alloc(8)
     assert g.run(g.get(api+16), 1, out)
-    assert (g.half(out + 4), g.half(out + 6)) == (10033, 3)
+    assert (g.half(out + 4), g.half(out + 6)) == (4097, 3)
     assert g.get(wallet + 36) == before
     assert [g.run(0x54FE8C, k) for k in (1239, 1242, 872)] == [3, 2, 2]
 
 
 def empty_category():
-    g, s, _, _ = smithy(10050, 2, [(457, 2), (364, 1)])
+    g, s, _, _ = smithy(2, [(457, 2), (364, 1)], points=(20, 8), materials=((457, 2), (364, 1)))
     o = s.owner
     assert g.half(o + 10452) == 8
     s.press(A)

@@ -25,7 +25,7 @@ python3 plugins/frontier-equipment/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/frontier-equipment/tests/verify_relics.py
 ```
 
-[打包脚本](package.py)检查编号和派生，再从本地客户端[转换模型](../../tools/mhfz-weapon-port/README.md#名剑与烤肉斩锤)。`dist/frontier-equipment/romfs/nativeNX/` 下有 `arc/frontier/relics.arc` 和 `table/equipment/weapon/` 下的三份清单。每条路线按 GU 类型放入 `w00`、`w01` 或 `w11`，清单名为 `frontier_relics.json`。
+[打包脚本](package.py)检查编号和派生，再从本地客户端[转换模型](../../tools/mhfz-weapon-port/README.md#边境名剑)。`dist/frontier-equipment/romfs/nativeNX/` 下有 `arc/frontier/relics.arc` 和 `table/equipment/weapon/` 下的三份清单。每条路线按 GU 类型放入 `w00`、`w01` 或 `w11`，清单名为 `frontier_relics.json`。
 
 [离线回放](tests/verify_relics.py)只加载 SDK 和本包清单，核对模型登记、关键素材、商店余额边界、生产、25 次强化与派生、终强斩味和存档回读。模型显示效果需在游戏内确认。
 

@@ -10,7 +10,6 @@
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
-| Node.js 20 及以上 | 运行 `node --version` 确认版本。[磁斩锤](../plugins/magnet-spike/README.md)仅重新生成三款模型时需要 Node.js，使用内置模块 |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
 | `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
 | `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
@@ -87,9 +86,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 [边境装备](../plugins/frontier-equipment/README.md)独立生成三份名剑清单和 `relics.arc`，只需 SDK 即可加载。合包时用 `--include-frontier-equipment` 选入。
 
-[烤肉斩锤](../plugins/magnet-spike/README.md#烤肉斩锤)随 `--include-magnet-spike` 选入。若客户端替换了烤肉斩锤，可在磁斩锤打包命令后追加 `--wk476 "$WK476_BIN"`。
-
-磁斩锤打包时需要 Node.js 20+，默认从本地 MHF-Z 数据生成 M05、M06、M10 三份临时 GLB。可用 `--designs DIR` 直接读取已有的三份文件。穿龙棍默认读取原创模型 `plugins/tonfa/models/wh989.bin`，可用 `--wh989 FILE` 另选输入。详见[模型输入和验收](../tools/mhfz-weapon-port/README.md#批量武器外观)。
+[磁斩锤](../plugins/magnet-spike/README.md)和[穿龙棍](../plugins/tonfa/README.md)分别用 `--include-magnet-spike` 和 `--include-tonfa` 选入。两包各含试作型和一把可独立生产的武器。
 
 ```sh
 (

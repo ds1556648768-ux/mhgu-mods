@@ -418,6 +418,11 @@ def verify_payloads(
                          "table/equipment/weapon/w17/tonfa.json"):
             assert (destination / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(destination / "arc/frontier/tonfa.arc")
+        table = json.loads((destination / "table/equipment/weapon/w17/tonfa.json").read_bytes())
+        assert [r["id"] for r in table["equipments"]] == [4353, 4354]
+        assert {name for name, kind in resources if kind == KINDS[".mod"] and name.startswith("weapon")} == {
+            row[key] for row in table["equipments"] for key in ("model", "offhand_model")
+        }
         routes = (PLUGINS / TONFA / "target/assets/routes.bin").read_bytes()
         # Each route is one contiguous range in the package's PEL.
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
@@ -435,16 +440,12 @@ def verify_payloads(
         resources = assets(magnet / arc)
         ordered = list(resources)
         table = json.loads((magnet / native / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
-        hammer = next(r for r in table["equipments"] if r["id"] == 10009)
-        assert hammer.get("archive", table["archive"]) == r"arc\frontier\magnet_spike"
-        assert hammer["model"] == r"weapon\frontier\magnet_spike\wk476"
-        assert (hammer["derived_from"]["from"], hammer["derived_from"]["level"]) == (10007, 3)
-        assert [level["attack"] for level in hammer["levels"]] == [285, 295, 330]
-        end = hammer["levels"][-1]
-        assert (hammer["element"], end["element_value"], end["affinity"], end["slots"]) == (9, 40, 0, 3)
-        assert end["sharpness"][-2:] == [410, 450]
+        assert [r["id"] for r in table["equipments"]] == [4097, 4098]
+        assert {name for name, kind in resources if kind == KINDS[".mod"] and name.startswith("weapon")} == {
+            r"weapon\frontier\magnet_spike\wk400", r"weapon\frontier\magnet_spike\wk451",
+        }
         assert not any(name.startswith("weapon\\frontier\\relics\\") for name, _ in resources)
-        for name in ("wk400", "wk451", "wk476"):
+        for name in ("wk400", "wk451"):
             model = rf"weapon\frontier\magnet_spike\{name}"
             mesh = resources[model, KINDS[".mod"]]
             assert mesh[:5] == b"MOD\0\xd4" and all(struct.unpack_from("<3H", mesh, 6))

@@ -20,7 +20,7 @@ NO_MOTION = 0xFFFF
 
 
 def verify(name, equipment, namespace, clips, action, carrier=None):
-    save = character_save({}, equipment=equipment, upgrade=2 if carrier else 0,
+    save = character_save({}, equipment=equipment, upgrade=7 if carrier else 0,
                           jewels=[2638] if carrier else None, equipped=not carrier)
     g = boot((REPO / "mhgu/main.elf").read_bytes(), save, ("registry",))
     path = REPO / f"plugins/{name}/dist/{name}/romfs/nativeNX/plugins/{name.replace('-', '_')}.nro"
@@ -315,7 +315,7 @@ def verify_skills(g, actor, equipment, vtable):
     g.put(tables + 252, curves)
     g.put(curves + 100, 130)
     g.put(curves + 108, curve_rows)
-    g.cpu.mem_write(curve_rows + 20 * 127 + 4, struct.pack("<7H", 50, 100, 150, 200, 300, 380, 450))
+    g.cpu.mem_write(curve_rows + 20 * 129 + 4, struct.pack("<7H", 50, 100, 150, 200, 300, 380, 450))
     g.run(0x26FC24, equipment)
     assert g.get(equipment + 332) == g.run(0xDAEA4, 7)
     assert g.run(0xE173C, equipment + 4, 14) == 12, (g.half(equipment + 828), g.run(0xE0DA0, equipment + 4, 83), g.half(equipment + 340))
@@ -369,8 +369,6 @@ def verify_skills(g, actor, equipment, vtable):
 if __name__ == "__main__":
     verify("tonfa", 0x1101, "tf", (1002, 1211, 1401), 14)
     verify("magnet-spike", 0x1001, "ms", (1002, 1201, 1440), 78)
-    # Both Lv.3 Stygian Zinogre weapons have two slots and curve 127 at
-    # sharpness level 10. The trial weapons no longer reach purple with Handicraft.
     for carrier in ((10, 0x174E9E0), (4, 0x174C694), (6, 0x174CF64)):
-        verify("tonfa", 10095, "tf", (1002, 1211, 1401), 14, carrier)
-        verify("magnet-spike", 10042, "ms", (1002, 1201, 1440), 78, carrier)
+        verify("tonfa", 0x1101, "tf", (1002, 1211, 1401), 14, carrier)
+        verify("magnet-spike", 0x1001, "ms", (1002, 1201, 1440), 78, carrier)

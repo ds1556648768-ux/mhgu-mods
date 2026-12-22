@@ -1,4 +1,5 @@
 """Inspect the GU detail bar and combat colour transitions on the built Tonfa."""
+import json
 import struct
 import sys
 from pathlib import Path
@@ -10,8 +11,13 @@ from verify_port import (REPO, PROVIDER, PLUGIN, MANAGER, GUARD_EFFECT, HIT_SOUN
 
 
 def verify():
-    # The saved Lv.6 predates the shorter upgrade route.
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({}, equipment=10103, upgrade=5), order=())
+    # Test an over-level save and custom curve in the replay only.
+    g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({}, equipment=4354, upgrade=5), order=())
+    path = "table/equipment/weapon/w17/tonfa.json"
+    manifest = json.loads((PLUGIN.parents[1] / path).read_bytes())
+    level = manifest["equipments"][1]["levels"][-1]
+    level.update(sharpness_type=144, sharpness_level=10, sharpness=[30] * 5 + [390, 450])
+    g.romfs["app:/nativeNX/" + path] = json.dumps(manifest, ensure_ascii=False).encode()
     g.inline_hooks |= {GUARD_EFFECT, HIT_SOUND}
     g.grid_hooks |= {GUARD_EFFECT, HIT_SOUND}
     for path, base in ((PROVIDER, 0x9000000), (PLUGIN, 0x9200000)):

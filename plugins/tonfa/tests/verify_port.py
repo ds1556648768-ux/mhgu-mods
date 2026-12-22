@@ -1,6 +1,5 @@
 """Exercise the built Tonfa through the GU registry and hunter dispatcher."""
 
-import json
 import math
 from pathlib import Path
 import struct
@@ -23,7 +22,6 @@ from verify_style import (
     select_character,
     setup_controller,
 )
-from frontier_weapon_trees import confirm_upgrade, supply_points, verify_grimclaw
 from verify_packed_release import assets, sound_refs
 
 sys.path.append(str(REPO / "plugins/magnet-spike/tests"))
@@ -327,69 +325,14 @@ def verify_guide(g):
     g.run(g.hooks[0x5CB780], panel)
 
 
-def verify_iron_branches(g, smith, api, records, pouch, wallet):
-    from verify_trade import A, B, DOWN, LEFT, RIGHT
-
-    weapons = {w["id"]: w for w in json.loads((ROOT / "equipment.json").read_bytes())["equipments"]}
-    out = g.alloc(8)
-
-    def check(instance, key, level):
-        assert g.run(g.get(api + 16), instance, out)
-        assert struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (instance, key, level), (instance, key, level)
-
-    smith.press(B)
-    smith.press(B)
-    smith.open_upgrades()
-    for instance, path in ((1, [10051, 10070]), (2, [10051, 10057])):
-        check(instance, 10051, 0)
-        for key in path:
-            weapon = weapons[key]
-            for level, _ in enumerate(weapon["levels"]):
-                if key == 10051 and not level:
-                    continue
-                recipe = (weapon["levels"][level - 1]["upgrade_recipe"] if level
-                          else weapon["derived_from"]["recipe"])
-                materials = recipe["materials"]
-                for i, (item, count) in enumerate(materials):
-                    g.cpu.mem_write(records + 56 * item + 14, bytes([99]))
-                    g.put(pouch + 26 + 4 * i, item | count << 16)
-                source = weapon["levels"][level - 1] if level else {}
-                supply_points(g, records, pouch, source)
-                g.put(wallet + 36, 9000000)
-                if g.cpu.mem_read(smith.owner + 5, 1) == bytes([25]):
-                    smith.press(B)
-                smith.press(A)
-                if key in (10070, 10057) and not level:
-                    assert set(smith.rows.values()) == {"迅龙穿龙棍", "轰龙穿龙棍"}, smith.rows
-                    if smith.rows[0] != weapon["name"]:
-                        smith.press(DOWN)
-                assert [g.half(smith.owner + 11820 + 20 * i) for i in range(len(materials))] == [
-                    n for _, n in materials
-                ], (key, level, smith.rows)
-                confirm_upgrade(g, smith, pouch, source)
-                check(instance, key, level)
-                assert g.get(wallet + 36) < 9000000
-                assert all(g.half(pouch + 28 + 4 * i) == 0 for i in range(len(materials)))
-                if g.cpu.mem_read(smith.owner + 6, 1) == bytes([10]):
-                    smith.press(LEFT)
-                    smith.press(A)
-                smith.press()
-        if instance == 1:
-            if g.cpu.mem_read(smith.owner + 5, 1) == bytes([25]):
-                smith.press(B)
-            smith.press(RIGHT)
-    check(1, 10070, 3)
-    check(2, 10057, 3)
-
-
-def verify_smithy(g, api, *, forge_trial=False, branches=False):
+def verify_smithy(g, api):
     from verify_trade import A, B, DOWN, LEFT, Facility, preview_meshes, setup_items, verify_save
 
     equipment = 0x1102
     base, level = (g.get(api + offset) for offset in (24, 28))
     assert g.half(g.run(base, equipment) + 2) == 17
     for i, (attack, affinity, sharpness) in enumerate(
-        [(280, -15, 10), (300, -15, 10), (320, -15, 10), (375, -15, 12)]
+        [(280, -15, 10), (300, -15, 10), (320, -15, 10), (340, -15, 12)]
     ):
         row = g.run(level, equipment, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(row, 12)) == (
@@ -404,7 +347,10 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
         )
     assert not g.run(level, equipment, 4)
 
-    trial = [(atk, slots, 12, 0) for atk, slots in zip((60, 61, 62, 63, 65, 70, 75, 80), (0, 0, 1, 1, 1, 2, 2, 3))]
+    trial = [
+        (100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
+        (210, 1, 18, 9), (245, 2, 68, 9), (280, 2, 14, 10), (320, 3, 129, 10),
+    ]
     for i, (attack, slots, curve, rank) in enumerate(trial):
         row = g.run(level, 0x1101, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(row, 12)) == (
@@ -417,21 +363,13 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
     g.put(0x188C670, g.alloc(27704))
     pouch, _, _ = setup_items(g)
     entries = g.get(g.get(0x18583A8) + 28)
-    records = g.alloc(56 * 2100)
-    g.put(entries + 100, 2100)
+    records = g.alloc(56 * 1400)
+    g.put(entries + 100, 1400)
     g.put(entries + 108, records)
-    materials = [(318, 3), (319, 2)] if forge_trial else [(1380, 3), (1385, 2), (1377, 4)]
-    for i, (item, required) in enumerate(materials):
+    for i, (item, required) in enumerate([(1380, 3), (1385, 2), (1377, 4)]):
         g.cpu.mem_write(records + 56 * item + 14, bytes([99]))
         g.put(pouch + 26 + 4 * i, item | required << 16)
     g.stub(0xB84114, lambda *_: 0)
-    # GU checks the preview hunter's armour before confirming an equipment change.
-    manager = g.alloc(40032)
-    pose = manager + 124
-    g.put(0x1885B58, manager)
-    g.put(pose + 28, 7 | (1 << 16))
-    g.stub(0x275A30, lambda owner, *_: pose if owner == manager else 0)
-    g.stub(0x276278, lambda *_: 0)
     smith = Facility(g, True)
     smith.connect()
     viewer = g.alloc(160)
@@ -444,23 +382,7 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
         16,
         17,
     ]
-    assert (smith.rows[0], smith.rows[1]) == ("试作型穿龙棍", "死兆･加利"), smith.rows
-    if branches:
-        return verify_iron_branches(g, smith, api, records, pouch, wallet)
-    if forge_trial:
-        smith.press(A)
-        for i, (_, count) in enumerate(materials):
-            row = smith.owner + 11820 + 20 * i
-            assert (g.half(row), g.half(row + 2)) == (count, count)
-        smith.press(A)
-        assert g.get(wallet + 36) == 850000 - 150
-        assert g.half(pouch + 28) == g.half(pouch + 32) == 0
-        smith.answer_equip(True)
-        out = g.alloc(8)
-        assert g.run(g.get(api + 16), 1, out) and g.half(out + 6) == 7
-        assert g.run(g.get(api + 16), 0, out)
-        assert struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (2, 0x1101, 0)
-        return
+    assert smith.rows == {0: "试作型穿龙棍", 1: "死兆･加利"}, smith.rows
     with preview_meshes(g, g.alloc(40032)) as check_preview:
         check_preview(r"weapon\frontier\tonfa\wi010", r"weapon\frontier\tonfa\wi010_off")
         g.put(viewer + 44, 2)
@@ -483,8 +405,31 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
     smith.press(B)
     smith.press(B)
     smith.open_upgrades()
+    # GU refreshes the equipped preview after each upgrade. No hunter is spawned yet.
+    g.put(0x1885B58, g.alloc(40032))
     g.stub(0x3F8398, lambda *_: 0)
-    verify_grimclaw(g, smith, api, records, wallet, pouch, out, ROOT / "equipment.json")
+    # Upgrade the trial already present in the original save, using only potions.
+    g.cpu.mem_write(records + 56 * 9 + 14, bytes([10]))
+    g.put(pouch + 26, 9 | 7 << 16)
+    smith.press(A)
+    trial_funds = 100000
+    for upgrade in range(1, len(trial)):
+        assert g.half(smith.owner + 10464) == 1
+        assert g.half(smith.owner + 11820) == 1
+        smith.press(A)
+        smith.press(A)
+        smith.press()
+        assert g.run(g.get(api + 16), 1, out) and g.half(out + 6) == upgrade, (
+            upgrade, g.half(out + 6), bytes(g.cpu.mem_read(smith.owner + 4, 4)),
+            g.half(smith.owner + 11822), g.half(pouch + 28),
+        )
+        trial_funds -= 100 * (upgrade + 1)
+        assert g.half(pouch + 28) == 7 - upgrade and g.get(wallet + 36) == trial_funds
+        if g.cpu.mem_read(smith.owner + 6, 1) == bytes([10]):
+            smith.press(LEFT)
+            smith.press(A)
+        smith.press()
+    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
     # The existing trial occupies slot 0. The newly forged Tigrex is in slot 1.
     smith.press(0x20)
     upgrades = [
@@ -516,9 +461,8 @@ def verify_smithy(g, api, *, forge_trial=False, branches=False):
             smith.press(LEFT)
             smith.press(A)
         smith.press()
-    verify_save(g, g.get(api + 16), out, expected_upgrade=14, last_instance=2)
+    verify_save(g, g.get(api + 16), out, expected_upgrade=7, last_instance=2)
     assert g.half(out + 4) == equipment and g.half(out + 6) == 3
-    assert g.run(g.get(api + 16), 1, out) and g.half(out + 4) == 10071
 
 
 def replay():
@@ -550,16 +494,8 @@ def replay():
     first, peak, last = (outside_icon(frame) for frame in (338, 354, 446))
     assert any(first) and sum(peak) > sum(first) > sum(last)
 
-    table = json.loads((NX / "table/equipment/weapon/w17/tonfa.json").read_bytes())
-    curse, = [row for row in table["equipments"] if row["id"] == 10059]
-    base = r"weapon\frontier\tonfa\wh989"
-    assert (curse["model"], curse["offhand_model"]) == (base, base + "_off")
-    for suffix in ("_BM000", "_spec"):
-        assert archive[base + suffix, 0x241F5DEB].startswith(b"TEX\0")
-    for weapon, counts in (("wi010", (590, 590)), ("wk007", (501, 501)),
-                           ("wh989", (466, 466)),
-                           ("wh681", (690, 692)), ("wh669", (716, 718))):
-        for suffix, vertices in zip(("", "_off"), counts):
+    for weapon, vertices in (("wi010", 590), ("wk007", 501)):
+        for suffix in ("", "_off"):
             model = archive[rf"weapon\frontier\tonfa\{weapon}{suffix}", 0x58A15856]
             assert model[:4] == b"MOD\x00" and struct.unpack_from("<I", model, 12)[0] == vertices
             material = archive[rf"weapon\frontier\tonfa\{weapon}{suffix}", 0x2749C8A8]
@@ -573,17 +509,8 @@ def replay():
     saved = character_save({}, equipment=0x1101)
     elf = (REPO / "mhgu/main.elf").read_bytes()
     callbacks = {}
-    # Keep both smithy sessions separate from the combat controller replay.
-    for scenario, order in (("branches", (PLUGIN, PROVIDER)), ("upgrade", (PLUGIN, PROVIDER)), ("forge", (PROVIDER, PLUGIN)),
-                            ("battle", (PROVIDER, PLUGIN))):
-        initial = character_save({}, equipment=0x1101, upgrade=7) if scenario == "forge" else saved
-        if scenario == "branches":
-            state = json.loads(character_save({}, equipment=10051))
-            box = state["data"]["equipment_box"]
-            box["instances"]["2"] = {"equipment": 10051}
-            box["next_id"] = 3
-            initial = json.dumps(state).encode()
-        g = boot(elf, initial, order=())
+    for order in ((PLUGIN, PROVIDER), (PROVIDER, PLUGIN)):
+        g = boot(elf, saved, order=())
         g.inline_hooks |= {GUARD_EFFECT, HIT_SOUND}
         g.grid_hooks |= {GUARD_EFFECT, HIT_SOUND}
         for path in order:
@@ -648,16 +575,12 @@ def replay():
         select_character(g, 0)
         api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
         assert g.half(g.run(g.get(api + 24), 0x1101) + 2) == 17
-        if scenario == "branches":
-            verify_smithy(g, api, branches=True)
-        elif scenario == "upgrade":
+        if order[0] == PLUGIN:
             verify_guide(g)
             verify_smithy(g, api)
             g.cpu.hook_del(g.traps.pop(0x3F8398))
             g.put(0x1885B58, 0)
             verify_guard_assets(g, archive)
-        elif scenario == "forge":
-            verify_smithy(g, api, forge_trial=True)
     manager, actor = g.alloc(40032), g.alloc(14000)
     g.put(0x1885B58, manager)
     g.put(manager + 28, actor)

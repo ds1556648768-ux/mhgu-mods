@@ -9,23 +9,14 @@ use mhgu_resource::{
 };
 use std::{fs, path::Path};
 
-// Keep the black undercoat and red accents, lifting cool fur to silver-blue.
-pub(crate) fn silverwind(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
-        let [r, g, b, _] = [px[0], px[1], px[2], px[3]];
-        if r > b.saturating_add(8) || b < 24 {
-            continue;
-        }
-        let y = (u16::from(r) + 2 * u16::from(g) + u16::from(b)) / 4;
-        let lift = (y.saturating_sub(20) * 3).min(116);
-        px[0] = (y + lift * 4 / 5).min(255) as u8;
-        px[1] = (y + lift).min(255) as u8;
-        px[2] = (y + lift * 7 / 6).min(255) as u8;
-    }
-}
-
-fn weapon_parts(source: Vec<u8>, material: &Path, name: &str) -> Result<(Vec<Asset>, Rig)> {
-    let model = pac::decode(source)?;
+fn weapon_parts(
+    dat: &Path,
+    material: &Path,
+    archive: &str,
+    name: &str,
+) -> Result<(Vec<Asset>, Rig)> {
+    let archive = read(&dat.join("extend").join(archive))?;
+    let model = pac::decode(pac::mha_member(&archive, &format!("{name}.bin"))?.to_vec())?;
     let rig = Rig::parse(&pac::member(&model, 1)?)?;
     let mesh = pac::member(&model, 0)?;
     ensure!(
@@ -39,7 +30,7 @@ fn weapon_parts(source: Vec<u8>, material: &Path, name: &str) -> Result<(Vec<Ass
         .iter_mut()
         .find(|a| a.kind == arc::MATERIAL)
         .context("missing tonfa material")?;
-    if matches!(name, "wk007" | "wk007_claw") {
+    if name == "wk007" {
         // Its open surfaces disappear from behind with the stock em030 RSMesh.
         mhgu_resource::mrl::show_backfaces(&mut mrl.data)?;
     }
@@ -64,68 +55,11 @@ fn weapon_parts(source: Vec<u8>, material: &Path, name: &str) -> Result<(Vec<Ass
     Ok((assets, rig))
 }
 
-pub fn build(
-    dat: &Path,
-    material: &Path,
-    gu_weapon: &Path,
-    output: &Path,
-    wh989: &Path,
-) -> Result<()> {
-    let curse = read(wh989).context("missing Tonfa 10059 model, supply --wh989 PATH")?;
+pub fn build(dat: &Path, material: &Path, gu_weapon: &Path, output: &Path) -> Result<()> {
     fs::create_dir_all(output)?;
-    // Share motion tracks, but split each pair using its own bind pose.
-    let mut assets = Vec::new();
-    let mut template = None;
-    for (pack, models) in [
-        (
-            "wi000.abn",
-            &[
-                "wi010", "wi007", "wi351", "wi008", "wi473", "wi428", "wi454",
-            ][..],
-        ),
-        (
-            "wk000.abn",
-            &["wk007", "wk000", "wk039", "wk480", "wk233", "wk391"][..],
-        ),
-        (
-            "wh500.abn",
-            &[
-                "wh681", "wh657", "wh663", "wh804", "wh658", "wh666", "wh659", "wh683", "wh667",
-                "wh674", "wh661", "wh669", "wh660", "wh662", "wh670", "wh673", "wh682", "wh687",
-            ][..],
-        ),
-        (
-            "wi500.abn",
-            &[
-                "wi602", "wi989", "wi842", "wi529", "wi855", "wi537", "wi950", "wi737", "wi549",
-            ][..],
-        ),
-    ] {
-        let archive = read(&dat.join("extend").join(pack))?;
-        for &name in models {
-            let bytes = pac::mha_member(&archive, &format!("{name}.bin"))?;
-            let (parts, rig) = weapon_parts(bytes.to_vec(), material, name)
-                .with_context(|| format!("{pack}: {name}"))?;
-            for suffix in crate::package::variants(name) {
-                let variant = format!("{name}_{suffix}");
-                assets.extend(weapon_parts(bytes.to_vec(), material, &variant)?.0);
-            }
-            if name == "wi737" {
-                // Separate material paths let both variants appear in a comparison.
-                assets.extend(weapon_parts(bytes.to_vec(), material, "wi737_sw")?.0);
-            }
-            if name == "wi010" {
-                template = Some(rig);
-            }
-            assets.extend(parts);
-        }
-    }
-    let rig = template.context("missing wi010 motion template")?;
-    assets.extend(
-        weapon_parts(curse, material, "wh989")
-            .context("invalid wh989 pair")?
-            .0,
-    );
+    // wi010 and wk007 have byte-identical FSKL records and share w11 part motions.
+    let (mut assets, rig) = weapon_parts(dat, material, "wi000.abn", "wi010")?;
+    assets.extend(weapon_parts(dat, material, "wk000.abn", "wk007")?.0);
     assets.extend(hunter::motion_assets(dat, hunter::Weapon::Tonfa)?);
     // Both forearms have their own root, grip tracks (tags 0/2) and piston
     // tracks (tags 1/3). Preserve the source slot numbers and sparse tracks.
