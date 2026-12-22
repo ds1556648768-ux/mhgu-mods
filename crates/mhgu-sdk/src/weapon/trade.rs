@@ -21,7 +21,7 @@ impl Material {
 }
 
 /// Maximum number of forward derivation branches per weapon.
-pub const MAX_DERIVATIONS: usize = 5;
+pub const MAX_DERIVATIONS: usize = 7;
 
 /// Up to four distinct materials. Fill unused slots with `Material::EMPTY`.
 /// GU takes materials from the pouch first, then the item box. Zenny costs are

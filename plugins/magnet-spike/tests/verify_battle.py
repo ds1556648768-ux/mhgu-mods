@@ -1381,7 +1381,16 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     assert g.half(actor + 9482) == 0x8000 + 78 and motions[-1][0] == 1049
     tick(frame=39.)
     assert byte(hit + 5) == 0
+    # Exercise both live stat slots through the normal GU hunter virtual.
+    stats = g.get(actor + 5060) + 800
+    saved_elements = [bytes(g.cpu.mem_read(stats + offset, 4)) for offset in (4, 34)]
+    g.cpu.mem_write(stats + 4, struct.pack('<hh', 42, 26))
+    g.cpu.mem_write(stats + 34, struct.pack('<hh', 3, 4))
     tick(frame=42.)
+    assert (g.get(hit + 72), g.half(hit + 80)) == (0xc0, 42), (g.get(hit+72),g.half(hit+80))
+    for offset, saved_value in zip((4, 34), saved_elements):
+        g.cpu.mem_write(stats + offset, saved_value)
+    print("Magnet Spike native thunder + dragon contact passed", flush=True)
     assert byte(hit + 5) == 1 and g.get(hit + 12) == g.get(hit + 112) == actor
     actual = g.half(hit + 56), byte(hit + 86), byte(hit + 108)
     assert actual == (43, 0, 0x92), actual

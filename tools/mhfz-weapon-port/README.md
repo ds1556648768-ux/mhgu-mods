@@ -32,3 +32,34 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 - [穿龙棍的循环与握把](../../plugins/tonfa/docs/implementation.md#动画转换)
 - [穿龙棍的格挡粒子与音库](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)
 - [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)
+
+## 批量武器外观
+
+磁斩锤的 `magnet-spike-battle` 在传入 `--material-template` 时写入原版外观。再传入 `--designs DIR` 会导入目录中的 `M05.glb`、`M06.glb`、`M10.glb`，生成共用 w13w 骨架的三套外观。导入器针对这三份刚性绑定模型，使用 wk407 的绑定姿态。M10 的横向跨度保持不变，厚度方向离中轴超过 8 的部分缩至原来 65%，按逆转置变换法线。预览器的金属度和自发光效果不保证在 GU 中还原。
+
+[打包脚本](../../plugins/magnet-spike/package.py)默认在临时目录执行以下两步，传入 `--designs DIR` 时直接读取该目录的三份 GLB。单独检查模型时，在仓库根目录运行下列命令。需要 Node.js 20+，无需安装 npm 依赖。
+
+```sh
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- magnet-spike-inputs "$MHFZ_DAT" -o target/magnet-designs
+node plugins/magnet-spike/designs/generate.cjs target/magnet-designs
+```
+
+程序化建模和原作部件组合共用 wk407 的绑定姿态。M05 为狱狼龙双翼造型，M06 组合 wk407 与 wk405 的翼部，M10 使用 wk391 的拳面。转换器从客户端 `extend/wk000.abn` 和 `extend/wi500.abn` 读取模型和贴图。中间 JSON 和 RGBA 仅用于本地构建。
+
+咒具【缚杀】（10059）使用单独设计的双根模型。打包脚本默认读取 `plugins/tonfa/models/wh989.bin`。直接运行转换器的 `tonfa` 子命令时，传入 `--wh989 plugins/tonfa/models/wh989.bin` 可替代默认的 `$MHFZ_DAT/weapon/wh989.bin`。已验证的输入为 32,972 字节，SHA-256 为 `59987ada5b4d6a78d8202b1b306f33ab26a59f91bbcdb67a8715adac4f3d1dbb`。
+
+```sh
+python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS" --wh989 plugins/tonfa/models/wh989.bin
+python3 plugins/tonfa/tests/verify_port.py
+```
+
+打包后核对 `wh989` 和 `wh989_off` 各 466 个顶点、各自的材质和共用贴图。清单可分别引用不同来源的主手和 `_off` 副手。另一个模型 wi989 中没有纹理绑定的灰色小面使用纯色材质。
+
+穿龙棍转换器从 wi500.abn 的 wi737.bin 同时生成迅龙与白疾风两套双手资源。白疾风使用独立路径 wi737_sw，在生成各级贴图前调整冷色区域，沿用原骨架、网格和透明度。
+
+
+## 路线配色与双手导出
+
+按 package.rs 的 variants 为同一边境来源生成独立材质、贴图和模型路径。穿龙棍同时导出主副手，wk007_claw 沿用 wk007 的双面设置，wi989_pale 保留 wi989 无纹理小面的处理。尾晶蝎棍从 wh500.abn 的 wh669.bin 提取。核对时以两个插件的 equipment.json 为准。
+
+磁斩锤的迅龙和白疾风使用 wk419.bin（炼华之斩锤）的网格，分别生成 wk419_night 和 wk419_wind。保留原版 wk419 供赤甲兽使用。单件 `weapon-model` 和整包 `magnet-spike-battle` 共用同一份原模清单，均保留这些磁斩锤的贴图 V 坐标。

@@ -15,8 +15,7 @@ impl DisplayEquipment {
     }
 
     pub fn sharpness(self) -> Option<[u16; 7]> {
-        self.definition.native
-            .and_then(|n| n.sharpness.get(usize::from(self.upgrade)).copied().flatten())
+        self.definition.sharpness.get(usize::from(self.upgrade)).copied().flatten()
             .or_else(|| super::stats::sharpness_curve(self.level().sharpness_type))
     }
 

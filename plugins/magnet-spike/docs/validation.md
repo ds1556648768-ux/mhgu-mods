@@ -6,6 +6,7 @@
 
 ```sh
 python3 plugins/magnet-spike/tests/verify_lobby_model.py
+python3 plugins/magnet-spike/tests/verify_smithy_points.py
 python3 plugins/magnet-spike/tests/verify_battle.py
 python3 plugins/magnet-spike/tests/verify_inputs.py
 python3 plugins/magnet-spike/tests/verify_swing_frames.py
@@ -14,6 +15,10 @@ python3 plugins/magnet-spike/tests/verify_fx.py
 ```
 
 ## 预读、装备与姿势
+
+工房选料回放需要 `MHGU_ROMFS`。先在单独加载 SDK 时对照 GU 原生候选表，再用磁斩锤清单和内存测试档检查类别缺料、固定素材预留、库存超过 32767、已选 32 种素材、点数不一致及确认期间母级变化。33 种素材的用例使用临时配方。
+
+当前 `magnet_trajectory` 的两个额外检查仍有已知差异。`every_motion_frame` 在女性动作 1435 第 90 帧的挂点 18、男性动作 1430 第 96 帧的判定端点超过容差，`every_motion_media_row` 的粒子表逐字节比较失败。引入新武器树前也能复现。战斗回放与这两项逐帧检查分别记录结果。
 
 检查本地猎人预绑定与缺片段时的退出路径，见[扩展动作库预读](../../../docs/reference/weapon-runtime.md#扩展动作库预读)。
 

@@ -34,7 +34,6 @@ pub(crate) struct Native {
     pub final_text: [Option<&'static CStr>; 2],
     pub limit_text: [Option<&'static CStr>; 2],
     pub pwl: Option<NativePlayerWeaponListEntry>,
-    pub sharpness: Vec<Option<[u16; 7]>>,
     pub signature: u32,
     pub trait_count: usize,
     // A stable GU-owned address. Only equip initialization writes the model ID.
@@ -246,7 +245,6 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
         trait_count: w.traits.len(),
         offhand: w.secondary_model.map(keep),
         pwl: w.pwl,
-        sharpness: w.sharpness,
         signature,
     }));
     let registered = RegisteredEquipment {
@@ -259,6 +257,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
         },
         equipment: Box::leak(Box::new(equipment)),
         levels: Box::leak(levels.into_boxed_slice()),
+        sharpness: Box::leak(w.sharpness.into_boxed_slice()),
         name,
         details,
         model,
@@ -292,6 +291,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
             b.index,
             p.lv - 2,
             manifest::process_recipe(&p).map_err(|_| 2)?,
+            None,
         );
     }
     let target = EquipmentTarget::extended_weapon(id);

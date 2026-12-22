@@ -25,7 +25,14 @@ class WeaponIds(unittest.TestCase):
 
     def test_published_routes_and_sdk_example(self):
         files = [(p.parent.name, p) for p in PLUGINS.glob("*/equipment.json")]
-        self.assertEqual(check_weapons(files + files), 10)
+        self.assertEqual(check_weapons(files + files), 116)
+        ids = {row["id"]: row["weapon"] for row in json.loads(LEDGER.read_text())}
+        for kind, fixed, allocated in [
+            (16, [4097, 4098], range(10000, 10051)),
+            (17, [4353, 4354], range(10051, 10106)),
+            (18, [4609, 4610, 4611, 4865, 4866, 4867], ()),
+        ]:
+            self.assertTrue(all(ids[i] == kind for i in [*fixed, *allocated]))
         example = PLUGINS / "mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json"
         for choices in (files + [("example", example)], [("example", example)] + files):
             with self.assertRaisesRegex(ValueError, r"Duplicate weapon ID 4609") as error:
@@ -62,6 +69,38 @@ class WeaponIds(unittest.TestCase):
         self.ledger.write_text(json.dumps(rows))
         with self.assertRaisesRegex(ValueError, "reserved"):
             check([])
+
+    def test_branch_capacity(self):
+        for kind, first, limit in [(0, 200, 5), (0, 10000, 7), (16, 10000, 7)]:
+            ids = range(first, first + limit + 2)
+            self.ledger.write_text(json.dumps([
+                dict(id=i, weapon=kind, plugin="a", series="frontier") for i in ids if i >= 256]))
+            for n in (limit, limit + 1):
+                manifest = self.manifest("a", kind, *ids, edges=[(first, i) for i in ids[1:n+1]])
+                if n == limit:
+                    self.assertEqual(check_weapons([manifest], ledger=self.ledger), len(ids))
+                else:
+                    with self.assertRaisesRegex(ValueError, "invalid branch"):
+                        check_weapons([manifest], ledger=self.ledger)
+
+    def test_reverse_steps_across_manifests(self):
+        self.ledger.write_text(json.dumps([
+            dict(id=i, weapon=16, plugin=p, series="frontier") for i, p in [(10000, "a"), (10001, "b")]]))
+        files = [self.manifest("a", 16, 10000), self.manifest("b", 16, 10001)]
+        for _, path in files:
+            data = json.loads(path.read_text())
+            data["equipments"][0]["levels"] *= 3
+            path.write_text(json.dumps(data))
+        edge = {"from": 10000, "level": 1, "target_level": 2}
+        data["equipments"][0]["derived_from"] = edge
+        for level, target in [(3, 3), (4, 3), (3, 4), (1, 3), (2, 2)]:
+            edge["steps"] = [dict(level=level, target_level=target)]
+            path.write_text(json.dumps(data))
+            if (level, target) == (3, 3):
+                self.assertEqual(check_weapons(files, ledger=self.ledger), 2)
+            else:
+                with self.assertRaisesRegex(ValueError, "invalid branch"):
+                    check_weapons(files, ledger=self.ledger)
 
 
 if __name__ == "__main__":

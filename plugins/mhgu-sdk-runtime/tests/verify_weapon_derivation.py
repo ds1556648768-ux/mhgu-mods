@@ -142,7 +142,7 @@ def register_derivation_weapons(g):
     return equip_fn, grant, upgrade_fn, instance_fn
 
 
-def verify():
+def verify(tiered=False):
     save = json.loads(character_save({}))
     save["data"]["equipment_box"] = {
         "instances": {
@@ -167,11 +167,15 @@ def verify():
                     "model": "weapon\\custom\\w18\\eclipse",
                     "derived_from": {
                         "from": 0x1211,
-                        "level": 2,
+                        "level": 1 if tiered else 2,
                         "recipe": {"materials": [[100, 1]]},
+                        **({"steps": [{
+                            "level": 2, "target_level": 2, "recipe": {"materials": [[100, 2]]},
+                        }]} if tiered else {}),
                     },
                     "levels": [
-                        {"attack": 360, "sharpness_type": 68, "sharpness_level": 10, "slots": 3}
+                        {"attack": 360, "sharpness_type": 68, "sharpness_level": 10, "slots": 3},
+                        {"attack": 380, "sharpness_type": 68, "sharpness_level": 11, "slots": 3},
                     ],
                 }
             ],
@@ -245,6 +249,8 @@ def verify():
     assert g.half(b0 + 10) == 3 and g.half(b0 + 12) == 0x1211 and g.half(b0 + 14) == 0
     assert g.string(g.get(b0 + 20)) == "要求等级：Lv.3"
 
+    # Switch from the unpadded grid fixture to GU's chS recipe template (14/54).
+    g.cpu.mem_write(msg_req, "？？（LV%2d开放）\0".encode("utf-8"))
     # Open recipe list for Instance 1: row 0 = LevelUp, row 1 = locked Derive -> Furious Edge.
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
@@ -253,7 +259,7 @@ def verify():
     rec1 = smith.owner + 10452 + 48
     assert g.half(rec0) == 0 and g.half(rec0 + 12) == 1
     assert g.half(rec1) == 0x210 and g.half(rec1 + 2) == 0x1211 and g.half(rec1 + 12) == 2
-    assert "要求等级：Lv.3" in smith.rows[1]
+    assert smith.rows[1] == "？？（LV 3开放）", smith.rows
 
     # Moving to locked row 1 hides preview and pressing A buzzes without changing instance.
     smith.press(DOWN)
@@ -374,7 +380,7 @@ def verify():
     assert g.run(instance_fn, 0, out) and g.get(out) == 2
 
     # Scenario D: Reverse-declared JSON child 0x1213 (derived_from 0x1211 Lv.2) projects onto parent 0x1211 in smithy!
-    g.put(pouch + 26, (1 << 16) | 100)
+    g.put(pouch + 26, ((2 if tiered else 1) << 16) | 100)
     smith.press()  # finish state 12 from Scenario C upgrade/equip
     while g.cpu.mem_read(smith.owner + 4, 1) != b"\x01":
         smith.press(B)
@@ -397,7 +403,8 @@ def verify():
     smith.press(LEFT)
     smith.press(A)
     assert g.get(wallet + 36) == wallet_before_eclipse - 600
-    assert g.run(instance_fn, 1, out) and struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 0x1213, 0)
+    assert g.run(instance_fn, 1, out) and struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 0x1213, int(tiered))
+    assert g.half(pouch + 28) == 0
     assert g.run(instance_fn, 0, out) and g.get(out) == 1
 
     print("Extended weapon derivation (forward + reverse derived_from, locked, unlocked, preview, compare, overflow return, max-level, equip) passed")
@@ -405,3 +412,4 @@ def verify():
 
 if __name__ == "__main__":
     verify()
+    verify(tiered=True)

@@ -7,7 +7,7 @@ use mhgu_resource::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-fn template(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn template(path: &Path) -> Result<Vec<u8>> {
     let data = read(path)?;
     if data.starts_with(b"MRL\0") {
         return Ok(data);
@@ -106,6 +106,28 @@ pub(crate) fn material_assets(
     let mut by_id = BTreeMap::new();
     let mut materials = vec![];
     for (i, mat) in f.materials().enumerate() {
+        // wi989 has a four-index strip with a constant colour and no texture.
+        if matches!(
+            model_path,
+            r"weapon\frontier\tonfa\wi989" | r"weapon\frontier\tonfa\wi989_pale"
+        ) && i == 2
+            && mat.texture_indices.is_empty()
+        {
+            let path = format!("{model_path}_flat");
+            let rgba = mat.color_10.map(|v| (v * 255.0).round() as u8);
+            materials.push(mrl::Material {
+                name: model::material_name(i),
+                albedo: paths.len(),
+                cutout: false,
+            });
+            paths.push(path.clone());
+            assets.push(Asset {
+                name: path,
+                kind: arc::TEXTURE,
+                data: tex::rgba8(1, 1, &rgba)?,
+            });
+            continue;
+        }
         let [ordinal] = mat.texture_indices.as_slice() else {
             anyhow::bail!(
                 "material {i}: expected one diffuse texture, found {}",
@@ -119,8 +141,12 @@ pub(crate) fn material_assets(
         let (idx, cutout, w, h) = if let Some(&record) = by_id.get(&id) {
             record
         } else {
-            let img = image::decode(&pac::member(images, id as usize)?)
+            let mut img = image::decode(&pac::member(images, id as usize)?)
                 .with_context(|| format!("decode PAC image {id} as PNG"))?;
+            if model_path == r"weapon\frontier\tonfa\wi737_sw" {
+                crate::tonfa::silverwind(&mut img.rgba);
+            }
+            recolor_variant(model_path, &mut img.rgba);
             let cutout = img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
             let path = format!("{model_path}_BM{id:03}");
             let record = (paths.len(), cutout, img.width, img.height);
@@ -159,25 +185,52 @@ pub(crate) fn material_assets(
     Ok(assets)
 }
 
-pub fn weapon(path: &Path, member: &str, material: &Path, name: &str) -> Result<Vec<u8>> {
-    arc::encode(&weapon_assets(path, member, material, name)?)
-}
+pub(crate) const MAGNET_MODELS: &[(&str, &[&str])] = &[
+    (
+        "wk000.abn",
+        &[
+            "wk400", "wk451", "wk401", "wk409", "wk410", "wk404", "wk415", "wk411", "wk414",
+            "wk403", "wk407", "wk405", "wk466", "wk408", "wk419", "wk418", "wk412", "wk413",
+            "wk417", "wk402",
+        ],
+    ),
+    (
+        "wk500.abn",
+        &[
+            "wk517", "wk594", "wk606", "wk556", "wk565", "wk597", "wk531", "wk580", "wk595",
+            "wk596", "wk598", "wk607",
+        ],
+    ),
+];
 
-pub(crate) fn weapon_assets(
-    path: &Path,
-    member: &str,
-    material: &Path,
-    name: &str,
-) -> Result<Vec<Asset>> {
-    let source = read(path)?;
-    let pac = pac::decode(pac::mha_member(&source, member)?.to_vec())?;
-    let model = pac::member(&pac, 0)?;
-    let rig = mhfz_resource::rig::Rig::parse(&pac::member(&pac, 1)?)?;
-    let texture_v = if matches!(member, "wk400.bin" | "wk451.bin") {
+pub fn weapon(path: &Path, member: &str, material: &Path, name: &str) -> Result<Vec<u8>> {
+    let magnet = member
+        .strip_suffix(".bin")
+        .is_some_and(|id| MAGNET_MODELS.iter().any(|(_, models)| models.contains(&id)));
+    let texture_v = if magnet {
         TextureV::Source
     } else {
         TextureV::Flip
     };
+    arc::encode(&weapon_assets(
+        &read(path)?,
+        member,
+        material,
+        name,
+        texture_v,
+    )?)
+}
+
+pub(crate) fn weapon_assets(
+    source: &[u8],
+    member: &str,
+    material: &Path,
+    name: &str,
+    texture_v: TextureV,
+) -> Result<Vec<Asset>> {
+    let pac = pac::decode(pac::mha_member(source, member)?.to_vec())?;
+    let model = pac::member(&pac, 0)?;
+    let rig = mhfz_resource::rig::Rig::parse(&pac::member(&pac, 1)?)?;
     appearance(
         &model,
         &pac::member(&pac, 2)?,
@@ -186,4 +239,79 @@ pub(crate) fn weapon_assets(
         material,
         texture_v,
     )
+}
+
+// Separate paths keep the original materials available in smithy comparisons.
+pub(crate) fn variants(name: &str) -> &'static [&'static str] {
+    match name {
+        "wk409" | "wk007" => &["claw"],
+        "wk419" => &["night", "wind"],
+        "wk596" | "wh687" => &["eye"],
+        "wk411" | "wi602" => &["snow"],
+        "wk413" | "wh661" => &["mist"],
+        "wk414" | "wh670" => &["bolt"],
+        "wk565" | "wi529" => &["thunder"],
+        "wk403" | "wh682" => &["ancestor"],
+        "wk531" | "wk233" => &["frost"],
+        "wk417" | "wi989" => &["pale"],
+        "wk410" => &["blue", "venom"],
+        "wh657" => &["blue"],
+        "wk594" => &["silver", "pair", "twin"],
+        "wk408" | "wh667" => &["gold"],
+        "wh663" => &["silver", "king"],
+        _ => &[],
+    }
+}
+
+fn recolor_variant(path: &str, rgba: &mut [u8]) {
+    let Some((base, variant)) = path
+        .rsplit('\\')
+        .next()
+        .unwrap_or_default()
+        .rsplit_once('_')
+    else {
+        return;
+    };
+    if !variants(base).contains(&variant) {
+        return;
+    }
+    for p in rgba.chunks_exact_mut(4) {
+        let [r, g, b] = [p[0] as u32, p[1] as u32, p[2] as u32];
+        let light = (3 * r + 5 * g + 2 * b) / 10;
+        let warm = r > b + 12 && r > g + 8;
+        let tint: [u32; 3] = match variant {
+            // Retain bright cutting edges against brushed dark and pale metal.
+            "night" if warm => [188, 40, 48],
+            "night" if light > 150 => [163, 184, 205],
+            "night" => [52, 64, 86],
+            "wind" if warm => [76, 151, 190],
+            "wind" if light > 150 => [204, 220, 230],
+            "wind" => [137, 172, 194],
+            "claw" if warm => [234, 144, 49],
+            "claw" => [46, 97, 179],
+            "eye" if warm => [239, 74, 114],
+            "eye" => [92, 135, 205],
+            "snow" | "pale" => [235, 220, 236],
+            "mist" => [130, 87, 174],
+            "bolt" if warm => [96, 237, 131],
+            "bolt" => [47, 145, 238],
+            "thunder" => [254, 193, 45],
+            "ancestor" if warm => [249, 86, 90],
+            "ancestor" => [230, 225, 214],
+            "frost" => [102, 224, 247],
+            "blue" if r > g && g > b + 35 => [255, 192, 93],
+            "blue" => [73, 175, 255],
+            "venom" => [188, 119, 237],
+            "gold" => [255, 194, 58],
+            "pair" if warm => [255, 183, 45],
+            "pair" | "silver" => [196, 223, 255],
+            "king" | "twin" if warm => [255, 54, 22],
+            "king" => [79, 65, 76],
+            "twin" => [148, 61, 196],
+            _ => continue,
+        };
+        for (channel, color) in p[..3].iter_mut().zip(tint) {
+            *channel = (light * color / 185).min(255) as u8;
+        }
+    }
 }

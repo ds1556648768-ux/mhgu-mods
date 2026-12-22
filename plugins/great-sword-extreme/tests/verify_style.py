@@ -365,6 +365,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             0x1FED90, 0x1FF308,
             0x9FC3D8, 0x1FFFF4, 0x1F51F4,
             0x1748A8, 0x178030,  # Both GU melee hitzone resolvers.
+            0x17708C,  # Per-element hitzone terms for independent strikes.
             0x17885C,  # Native affinity multiplier.
             0x16DB68, 0x29CEC4,  # Optional attacker stop at settlement and hunter tick.
             0x169548,
@@ -393,7 +394,7 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
             0x13C630, 0x19355C,  # Convention-directory equipment scan entry (sEquipData::init) and item registry.
             0x3E6434, 0x6E8558, 0x6F1AE8, 0x592FE0, 0x593514,
             0x56E6A8, 0x5C7638, 0x5C82B4, 0xA42430,
-            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x7045DC,
+            0x6EB9FC, 0x6EB6C0, 0x6EC2CC, 0x6ECE8C, 0x6ED128, 0x6ED200, 0x6F53E4, 0x6F8648, 0x6F9B18, 0x6FCABC, 0x6FB224, 0x6FB364, 0x6ED344, 0x6FBF4C, 0x54F260, 0x6ED600, 0x6FC2C8, 0x6F9438, 0x6FF02C, 0x6FFD40, 0x702D9C, 0x6FCBCC, 0x7045DC,
         }
         if "registry" in order
         else set()

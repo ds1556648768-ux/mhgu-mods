@@ -377,7 +377,7 @@ mod runtime {
             let p = parsed.process.filter(|p| p.lv == 1).ok_or(2)?;
             let recipe = super::manifest::process_recipe(&p).map_err(|_| 2)?;
             return match crate::weapon::trade::register_derivation_parsed(
-                parsed.from, u16::from(parsed.level - 1), parsed.target, recipe,
+                parsed.from, u16::from(parsed.level - 1), parsed.target, 0, recipe, Vec::new(),
             ) {
                 0 => Ok(()),
                 2 => Err(1),

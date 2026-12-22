@@ -59,7 +59,7 @@ class Game:
                      0x72AA48, 0x72AB38, 0x56EA38, 0x5B973C, 0x5B91E0, 0x5B6C78,
                      0x62A408, 0x62A7DC, 0x2ACFA4}
     equipment_hooks = {
-        0x6F2B30, 0x6F7220, 0x6F2FD8, 0x6F5940, 0x6E9388, 0x6EAE68, 0x144E6C, 0x6FE2DC,
+        0x6FCBCC, 0x6F2B30, 0x6F7220, 0x6F2FD8, 0x6F5940, 0x6E9388, 0x6EAE68, 0x144E6C, 0x6FE2DC,
         0x26EAA8, 0x3E0EA4, 0x142938, 0x142A38, 0x1436C0, 0x146408, 0x146424, 0x146BA0, 0x1474FC, 0x147E10,
         0x147ED8, 0x147F94, 0x148044, 0x7182F4,
     }
@@ -98,6 +98,7 @@ class Game:
         self.next, self.allocs, self.hooks = HEAP, {}, {}
         self.trampolines = {}
         self.traps, self.files, self.romfs, self.opened = {}, {}, {}, {}
+        self._init_callbacks = set()
         self.dirs, self.open_dirs = set(), {}
         self.logs = []
         self.write_success, self.io_mount = True, False
@@ -250,7 +251,11 @@ class Game:
         self._fault = f"low-address {op} at {address:#x} ({size} bytes), "
         cpu.emu_stop()
 
-    def run(self, pc, *args, until=STOP, count=4500000):
+    def run(self, pc, *args, until=STOP, count=None):
+        if count is None:
+            # On reverse load the SDK can register multiple complete equipment
+            # trees in one forge_onInit. Keep every other guest call bounded as before.
+            count = 45_000_000 if pc in self._init_callbacks else 4_500_000
         c = self.cpu
         self._fault = ""
         c.reg_write(arm.UC_ARM_REG_SP, STACK)
@@ -602,6 +607,8 @@ class Game:
                             ),
                         )
                     self.put(base + dest, imports[name])
+        if "forge_onInit" in ex:
+            self._init_callbacks.add(ex["forge_onInit"])
         return ex
 
 

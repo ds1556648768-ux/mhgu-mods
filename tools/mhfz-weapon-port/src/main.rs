@@ -1,6 +1,8 @@
 mod hunter;
 mod hunter_fx;
 mod hunter_hud;
+mod magnet_design;
+mod magnet_inputs;
 mod package;
 mod sound;
 mod tonfa;
@@ -96,6 +98,9 @@ enum Command {
     /// Build the Extreme Tonfa equipment and private battle resources.
     Tonfa {
         dat: PathBuf,
+        /// Separate paired model for Tonfa 10059 (default: DAT/weapon/wh989.bin).
+        #[arg(long)]
+        wh989: Option<PathBuf>,
         #[arg(long)]
         gu_weapon: PathBuf,
         #[arg(long)]
@@ -103,10 +108,19 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Prepare local mesh and texture inputs for the Magnet Spike model generator.
+    MagnetSpikeInputs {
+        dat: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Convert the local Frontier Magnet Spike motions, sound, effects and battle tables.
     MagnetSpikeBattle {
         dat: PathBuf,
-        /// Also include the trial weapon model in magnet_spike.arc.
+        /// Include the three rigid w13w GLB designs in the model package.
+        #[arg(long, requires = "material_template")]
+        designs: Option<PathBuf>,
+        /// Include the weapon models in magnet_spike.arc.
         #[arg(long)]
         material_template: Option<PathBuf>,
         /// Include effects using the PEL proof and EFL layout from the GU great sword archive.
@@ -343,12 +357,18 @@ fn main() -> Result<()> {
         }
         Command::Tonfa {
             dat,
+            wh989,
             material_template,
             gu_weapon,
             output,
-        } => tonfa::build(&dat, &material_template, &gu_weapon, &output),
+        } => {
+            let source = wh989.unwrap_or_else(|| dat.join("weapon/wh989.bin"));
+            tonfa::build(&dat, &material_template, &gu_weapon, &output, &source)
+        }
+        Command::MagnetSpikeInputs { dat, output } => magnet_inputs::export(&dat, &output),
         Command::MagnetSpikeBattle {
             dat,
+            designs,
             material_template,
             gu_weapon,
             output,
@@ -358,13 +378,32 @@ fn main() -> Result<()> {
             let motions = hunter::motion_assets(&dat, weapon)?;
             let (archive, mut assets) = if let Some(template) = material_template {
                 let mut appearance = Vec::new();
-                for name in ["wk400", "wk451"] {
-                    appearance.extend(package::weapon_assets(
-                        &dat.join("extend/wk000.abn"),
-                        &format!("{name}.bin"),
-                        &template,
-                        &format!(r"weapon\frontier\magnet_spike\{name}"),
-                    )?);
+                for &(pack, models) in package::MAGNET_MODELS {
+                    let source = read(&dat.join("extend").join(pack))?;
+                    for name in models {
+                        for suffix in package::variants(name) {
+                            appearance.extend(package::weapon_assets(
+                                &source,
+                                &format!("{name}.bin"),
+                                &template,
+                                &format!(r"weapon\frontier\magnet_spike\{name}_{suffix}"),
+                                model::TextureV::Source,
+                            )?);
+                        }
+                        appearance.extend(
+                            package::weapon_assets(
+                                &source,
+                                &format!("{name}.bin"),
+                                &template,
+                                &format!(r"weapon\frontier\magnet_spike\{name}"),
+                                model::TextureV::Source,
+                            )
+                            .with_context(|| format!("{pack}: {name}"))?,
+                        );
+                    }
+                }
+                if let Some(dir) = designs {
+                    appearance.extend(magnet_design::assets(&dat, &dir, &template)?);
                 }
                 appearance.extend(motions);
                 ("magnet_spike.arc", appearance)

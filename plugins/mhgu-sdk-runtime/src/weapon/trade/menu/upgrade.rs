@@ -1,9 +1,9 @@
 //! Project SDK-owned instances into GU's phase 7 equipment upgrade controller.
 use super::super::{
-    Blocked, Derivation, Offer, balance, decoration_overflow, derivation_offer, derivation_zenny,
-    derivations, upgrade_offer,
+    Blocked, CANDIDATES, CONTRIBUTIONS, Derivation, MAX_CANDIDATES, MAX_CONTRIBUTIONS, Offer,
+    balance, decoration_overflow, derivation_offer, derivation_zenny, derivations, upgrade_offer,
 };
-use super::{global, inventory, native, put, read};
+use super::{ACCEPT, BACK, global, inventory, native, put, read};
 use crate::equipment::grid;
 use crate::save::CHARACTER;
 use crate::weapon::{decorations::installed, icon, menu::details as display, model};
@@ -38,7 +38,7 @@ fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
     if let Some(offer) = upgrade_offer(item) {
         rows.push(UpgradeRow::LevelUp(offer));
     }
-    let valid: Vec<Derivation> = derivations(item.equipment.get())
+    let valid: Vec<Derivation> = derivations(item)
         .into_iter()
         .filter(|d| inventory::definition(d.target).is_some())
         .collect();
@@ -80,15 +80,36 @@ unsafe fn write_locked_label(owner: u32, slot: usize, req_lv: u16) -> u32 {
     } else {
         b""
     };
-    let lv_text = format!("{req_lv}");
+    // GU uses a space-padded level in e.g. chS "？？（LV%2d开放）".
+    let field = fmt.iter().enumerate().find_map(|(pos, byte)| {
+        if *byte != b'%' {
+            return None;
+        }
+        match &fmt[pos + 1..] {
+            [b'd' | b'u', ..] => Some((pos, 2, format!("{req_lv}"))),
+            [b'2', b'd' | b'u', ..] => Some((pos, 3, format!("{req_lv:2}"))),
+            _ => None,
+        }
+    });
     let mut out = Vec::with_capacity(64);
-    if let Some(pos) = fmt.windows(2).position(|w| w == b"%d" || w == b"%u") {
+    if let Some((pos, size, lv_text)) = field {
         out.extend_from_slice(&fmt[..pos]);
         out.extend_from_slice(lv_text.as_bytes());
-        out.extend_from_slice(&fmt[pos + 2..]);
+        out.extend_from_slice(&fmt[pos + size..]);
     } else {
-        out.extend_from_slice(b"Lv.");
-        out.extend_from_slice(lv_text.as_bytes());
+        let title = if messages != 0 {
+            unsafe { gu!(0x55bc7c, messages, 14, 51) }
+        } else {
+            0
+        };
+        if title != 0
+            && unsafe { CStr::from_ptr(title as *const core::ffi::c_char) }.to_bytes()
+                == "提升等级".as_bytes()
+        {
+            out.extend_from_slice(format!("？？（LV{req_lv:2}开放）").as_bytes());
+        } else {
+            out.extend_from_slice(format!("Lv.{req_lv}").as_bytes());
+        }
     }
     let len = out.len().min(63);
     unsafe {
@@ -159,7 +180,7 @@ unsafe fn box_details(
             put(owner + 11952 + branch_slot * 24 + 14, 0x7FFFu16);
         }
         let mut written = 0usize;
-        for d in derivations(item.equipment.get()).into_iter().take(5) {
+        for d in derivations(item) {
             let Some(target_entry) = inventory::definition(d.target) else {
                 continue;
             };
@@ -179,7 +200,7 @@ unsafe fn box_details(
             put(branch + 14, written as u16);
             put(branch + 16, offer.zenny);
             let label = if unlocked {
-                target_entry.at_upgrade(0).name.as_ptr() as u32
+                target_entry.at_upgrade(d.target_upgrade).name.as_ptr() as u32
             } else {
                 write_locked_label(owner, written, d.min_upgrade + 1)
             };
@@ -228,8 +249,9 @@ pub(super) unsafe fn details(owner: u32, item: WeaponInstance) -> u32 {
                 ..
             }) => (
                 derivation.target,
-                1,
-                if decoration_overflow(item, derivation.target).is_some() {
+                u32::from(derivation.target_upgrade) + 1,
+                if decoration_overflow(item, derivation.target, derivation.target_upgrade).is_some()
+                {
                     [0; 3]
                 } else {
                     src.2
@@ -325,7 +347,10 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
             if let Some(entry) = inventory::definition(item.equipment.get()) {
                 put(row, icon::equipment_color(entry));
                 put(row + 4, u16::from(entry.kind.icon));
-                put(row + 20, entry.at_upgrade(item.upgrade).name.as_ptr() as u32);
+                put(
+                    row + 20,
+                    entry.at_upgrade(item.upgrade).name.as_ptr() as u32,
+                );
                 let msg = if messages != 0 {
                     gu!(0x55bc7c, messages, 14, 197)
                 } else {
@@ -349,6 +374,19 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         });
                         put(rec, status);
                         put(rec + 2, offer.equipment);
+                        // GU 6FCBCC subtracts fixed costs from selectable stock.
+                        // +36..48 are separate extra items, not category points.
+                        if let Some([category, points]) = offer.points {
+                            let table = global(0x18583a8);
+                            let info = if table != 0 && read::<u32>(table + 40) != 0 {
+                                gu!(0x194fbc, table, u32::from(category))
+                            } else {
+                                0
+                            };
+                            put(rec + 6, category);
+                            put(rec + 8, if info != 0 { read::<u8>(info + 10) } else { 0 });
+                            put(rec + 10, points as u8);
+                        }
                         put(rec + 12, 1u16);
                         put(rec + 16, offer.zenny);
                         for (i, mat) in offer.materials.iter().enumerate() {
@@ -358,7 +396,10 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         if let Some(entry) = inventory::definition(offer.equipment) {
                             put(rw, icon::equipment_color(entry));
                             put(rw + 4, u16::from(entry.kind.icon));
-                            put(rw + 20, entry.at_upgrade(item.upgrade + 1).name.as_ptr() as u32);
+                            put(
+                                rw + 20,
+                                entry.at_upgrade(item.upgrade + 1).name.as_ptr() as u32,
+                            );
                         }
                         put(rw + 6, if status == 0 { 1u8 } else { 2u8 });
                         put(rw + 8, offer.zenny);
@@ -392,7 +433,8 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         if let Some(entry) = inventory::definition(derivation.target) {
                             put(rw, icon::equipment_color(entry));
                             put(rw + 4, u16::from(entry.kind.icon));
-                            let name_ptr = entry.at_upgrade(0).name.as_ptr() as u32;
+                            let name_ptr =
+                                entry.at_upgrade(derivation.target_upgrade).name.as_ptr() as u32;
                             put(rw + 16, name_ptr);
                             put(rw + 20, name_ptr);
                         }
@@ -435,6 +477,9 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
             gu!(0x54edec, owner + 8108, 10, 1, 0);
             gu!(0x54edec, owner + 8144, 1, 3, 0);
         }
+        // 6FFD40 also seeds the rank used by 6FA3D8 before any cursor movement.
+        let selected = u32::from(read::<u8>(owner + 8049));
+        put(owner + 75, read::<u8>(record + 48 * selected.min(7) + 8));
         details(owner, item)
     }
 }
@@ -456,7 +501,8 @@ unsafe fn finish(owner: u32) -> u32 {
     };
     unsafe {
         let row_idx = usize::from(read::<u8>(owner + 68));
-        let checked = preview.filter(|p| p.owner == owner && p.item == item)
+        let checked = preview
+            .filter(|p| p.owner == owner && p.item == item)
             .and_then(|p| p.rows.get(row_idx).copied())
             .filter(|row| upgrade_rows(item).get(row_idx) == Some(row));
         let chosen = match checked {
@@ -469,7 +515,7 @@ unsafe fn finish(owner: u32) -> u32 {
             _ => None,
         };
         if let Some((offer, is_derive)) = chosen
-            && let Ok(id) = offer.complete(|| {
+            && let Ok(id) = offer.complete_at(owner, || {
                 gu!(0x6fbcfc, owner);
             })
         {
@@ -498,11 +544,62 @@ unsafe fn finish(owner: u32) -> u32 {
     0
 }
 
+fn point_offer(owner: u32) -> Option<(Offer, u16)> {
+    let index = usize::from(unsafe { read::<u8>(owner + 68) });
+    let (item, offer) = PREVIEW.with(|p| {
+        let preview = p.as_ref().filter(|p| p.owner == owner)?;
+        let UpgradeRow::LevelUp(offer) = *preview.rows.get(index)? else {
+            return None;
+        };
+        Some((preview.item, offer))
+    })?;
+    let [_, required] = offer.points?;
+    (selection(owner) == Some(item)).then_some((offer, required))
+}
+
+// GU narrows stock to i16 before reserving fixed costs. Correct the freshly
+// built list before GU draws it, without restoring stock on later input frames.
+#[forge::hook(offset = 0x6fcbcc)]
+unsafe fn point_candidates(owner: u32) -> u32 {
+    let result = original!(owner);
+    if let Some((offer, _)) = point_offer(owner) {
+        unsafe {
+            for i in 0..read::<u32>(owner + 136).min(MAX_CANDIDATES) {
+                let entry = owner + CANDIDATES + 4 * i;
+                put(entry + 2, offer.selectable(read::<u16>(entry)) as i16);
+            }
+        }
+    }
+    result
+}
+
 // Selecting an SDK instance uses the same yes/no widget and messages as
 // 7045DC state 10, without passing an expansion slot to the retail save.
 #[forge::hook(offset = 0x7045dc)]
 unsafe fn upgrade_input(owner: u32) -> u32 {
-    if unsafe { read::<u8>(owner + 6) } != 10 {
+    let state = unsafe { read::<u8>(owner + 6) };
+    // 6FD448 appends a new item without checking the end of the selected
+    // list. At capacity still allow another unit of a selected item, B, or OK.
+    if state == 2
+        && unsafe { read::<u32>(owner + 108) } & (ACCEPT | BACK) == ACCEPT
+        && unsafe { read::<u32>(owner + 132) } >= MAX_CONTRIBUTIONS
+        && let Some((_, required)) = point_offer(owner)
+        && unsafe { read::<u32>(owner + 140) } < u32::from(required)
+    {
+        unsafe {
+            let pos = u32::from(read::<u8>(owner + 8193))
+                + u32::from(read::<u8>(owner + 8194)) * u32::from(read::<u16>(owner + 8196));
+            if pos >= read::<u32>(owner + 136).min(MAX_CANDIDATES) {
+                return 0;
+            }
+            let item = read::<u16>(owner + CANDIDATES + 4 * pos);
+            if !(0..MAX_CONTRIBUTIONS).any(|i| read::<u16>(owner + CONTRIBUTIONS + 4 * i) == item) {
+                gu!(0x54f260, 0, 3);
+                return 0;
+            }
+        }
+    }
+    if state != 10 {
         return original!(owner);
     }
     let Some(item) = selection(owner) else {
@@ -534,5 +631,6 @@ pub(super) fn install(base: u32) {
     forge::install_hook!(base, box_details);
     forge::install_hook!(base, recipes);
     forge::install_hook!(base, finish);
+    forge::install_hook!(base, point_candidates);
     forge::install_hook!(base, upgrade_input);
 }

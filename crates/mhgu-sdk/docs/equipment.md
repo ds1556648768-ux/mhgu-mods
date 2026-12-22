@@ -43,13 +43,13 @@ GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能
 
 ### 商店、生产与派生
 
-在同一次初始化回调中，给已注册的装备登记商店上架与纯材料配方。四类登记相互独立，每把武器可登记一条商店上架项（`trade::register_shop` 或带 GU 解锁标志的 `trade::register_shop_with_flags(id, open_flag, open_flag2)`）、一条制造配方、每个起始等级一条强化配方，以及最多 `trade::MAX_DERIVATIONS`（5）条正向派生配方。
+在同一次初始化回调中，给已注册的装备登记商店上架与纯材料配方。四类登记相互独立，每把武器可登记一条商店上架项（`trade::register_shop` 或带 GU 解锁标志的 `trade::register_shop_with_flags(id, open_flag, open_flag2)`）、一条制造配方、每个起始等级一条强化配方，以及最多 `trade::MAX_DERIVATIONS`（7）条正向派生配方。
 
 商店购买价（`3 * price`）、工房制造费（`price + price / 2`）、各等级强化费（GU `calcLevelPrice(next_upgrade)`）、派生费（`target.price`）及出售基础价（`calcLevelPrice(cur_upgrade)`，再叠加已镶嵌装饰珠卖价）均按 GU 原生公式由 `WeaponEquipment` 的基准价值字段自动推导；SDK 亦提供 `trade::{level_price, shop_price, forge_price, upgrade_price, derivation_price, base_sale_price}` 供查询。
 
 商店购买与工房制造会生成一个未强化实例。强化配方的起始等级与派生的最低要求等级 `min_upgrade` 均从 0 计，对应游戏显示的 Lv.1。
 
-派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明。工房「装备强化」与「装备管理」共用格位和整理顺序。选中独立扩展武器后，按实例显示当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览）。确认派生后将当前实例替换为目标装备的 Lv.1 并返还超槽装饰珠。新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
+派生既可以从父武器通过 `trade::register_derivation` 正向登记，也可从子武器通过 `trade::register_derived_from` 反向声明。工房「装备强化」与「装备管理」共用格位和整理顺序。选中独立扩展武器后，按实例显示当前等级的升级配方与全部派生分支（包括尚未达到等级门槛的锁定预览）。确认派生后将当前实例替换为目标装备的指定等级（默认 Lv.1）并返还超槽装饰珠。新增原版武器之间的派生可通过 `weapon::native::NativeWeaponRegistry::register_derivation` 或 JSON 的 `derivations` / `derived_from` 登记（不可修改原版已有武器行）。
 
 ```rust
 use mhgu_sdk::weapon::trade::{self, Material, Recipe};
@@ -92,6 +92,8 @@ trade::register_derived_from(TARGET_EQUIPMENT.id, EQUIPMENT.id, 2, Recipe {
     ],
 })?;
 ```
+
+SDK 实例的工房列表预留一行同名强化，另有七个派生目标。原生旧行保持五个派生槽。独立武器清单还可用 [`derived_from.steps`](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#同一派生的分段配方) 和 [`upgrade_points`](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#商店与工房)，Rust 服务签名不变。
 
 材料填写 GU 道具编号，每项数量为 1–255，同一配方内编号不重复。`WeaponEquipment::price` 范围为 0–9,999,999z（超出上限、`price_change_level == 1` 或 `limit_level >= levels.len()` 均会被拒绝）。运行时在确认页用游戏的道具表检查编号，同时检查角色的余额、持有量和装备箱容量。
 

@@ -52,7 +52,7 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
         if "code_levels" in row and row["plugin"] in active and not row.get("retired"):
             define(row["weapon"], ident, row["code_levels"], row["plugin"], where)
             for d in row.get("derivations", []):
-                edges.append((row["weapon"], ident, d["target"], d["level"], where))
+                edges.append((row["weapon"], ident, d["target"], d, where))
 
     for plugin, path in manifests:
         path = Path(path).resolve()
@@ -72,16 +72,16 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
             ident = row.get("id")
             define(kind, ident, len(row.get("levels", [])), plugin, where)
             for d in row.get("derivations", []):
-                edges.append((kind, ident, d["target"], d["level"], where))
+                edges.append((kind, ident, d["target"], d, where))
             parents = row.get("derived_from", [])
             for d in [parents] if isinstance(parents, dict) else parents:
-                edges.append((kind, d["from"], ident, d["level"], where))
+                edges.append((kind, d["from"], ident, d, where))
             ids, levels = row.get("derive_id", []), row.get("derive_level", [])
             for j, target in enumerate(ids):
                 if target:
-                    edges.append((kind, ident, target, levels[j] if j < len(levels) else 0, where))
+                    edges.append((kind, ident, target, {"level": levels[j] if j < len(levels) else 0}, where))
         for d in data.get("derivations", []):
-            edges.append((kind, d["from"], d["target"], d["level"], path))
+            edges.append((kind, d["from"], d["target"], d, path))
 
     for (_, ident), (owner, kind, _, where) in definitions.items():
         if ident < 256:
@@ -94,10 +94,9 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
 
     graph = TopologicalSorter()
     branches = {}
-    for kind, parent, target, level, where in edges:
+    for kind, parent, target, edge, where in edges:
         number(parent, where)
         number(target, where)
-        number(level, where)
         a, b = key(kind, parent), key(kind, target)
         child_is_stock = kind < 15 and target < COUNTS[kind]
         if (parent < 256) != (target < 256):
@@ -105,9 +104,22 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
         if (a not in definitions or definitions[a][1] != kind or
                 not child_is_stock and (b not in definitions or definitions[b][1] != kind)):
             raise ValueError(f"{where}: unresolved w{kind:02} derivation {parent} -> {target}")
+        if ("steps" in edge or "target_level" in edge) and (kind < 16 or "target" in edge):
+            raise ValueError(f"{where}: target levels require extended derived_from")
+        stages = [(number(edge["level"], where), number(edge.get("target_level", 1), where))]
+        stages.extend((number(s.get("level"), where), number(s.get("target_level"), where))
+                      for s in edge.get("steps", []))
+        previous = (0, 0)
+        for level, dest in stages:
+            if (not previous[0] < level <= definitions[a][2] or dest <= previous[1]
+                    or not child_is_stock and dest > definitions[b][2]):
+                raise ValueError(f"{where}: invalid branch {parent} Lv.{level} -> {target} Lv.{dest}")
+            previous = level, dest
         children = branches.setdefault(a, {})
-        if level > definitions[a][2] or children.setdefault(b, level) != level or len(children) > 5:
-            raise ValueError(f"{where}: invalid branch {parent} Lv.{level} -> {target}")
+        # GU base rows have five byte-sized slots. SDK instances use the
+        # eight-row upgrade menu, reserving one row for a same-weapon upgrade.
+        if children.setdefault(b, stages) != stages or len(children) > (5 if parent < 256 else 7):
+            raise ValueError(f"{where}: invalid branch {parent} -> {target}")
         graph.add(b, a)
     try:
         graph.prepare()

@@ -76,7 +76,12 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
     let levels: &'static [EquipmentLevel] = Box::leak(item.levels.into_boxed_slice());
 
     let rc = crate::weapon::inventory::register_equipment_parsed(
-        equipment, levels, name, details, model,
+        equipment,
+        levels,
+        name,
+        details,
+        model,
+        Box::leak(item.sharpness.into_boxed_slice()),
     );
     if rc == 2 {
         // Already registered (idempotent re-scan / duplicate manifest entry).
@@ -106,8 +111,8 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
     if let Some(forge_recipe) = item.forge_recipe {
         let _ = crate::weapon::trade::register_forge_parsed(equip_id.get(), forge_recipe);
     }
-    for (lvl, recipe) in item.upgrades {
-        let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe);
+    for (lvl, recipe, points) in item.upgrades {
+        let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe, points);
     }
     let target = mhgu_sdk::equipment_effect::EquipmentTarget::extended_weapon(equip_id);
     for binding in item.effects {
@@ -217,7 +222,11 @@ fn process_manifest(rel_subpath: &str, bytes: &[u8]) {
                 .iter()
                 .find(|existing| existing.from == ed.from && existing.target == ed.target)
             {
-                if existing.min_upgrade != ed.min_upgrade || existing.recipe != ed.recipe {
+                if existing.min_upgrade != ed.min_upgrade
+                    || existing.target_upgrade != ed.target_upgrade
+                    || existing.steps != ed.steps
+                    || existing.recipe != ed.recipe
+                {
                     forge::log::prelude::warn!(
                         "Conflicting pending extended derivation {} -> {} in {rel_subpath}",
                         ed.from.get(),
@@ -269,7 +278,9 @@ fn flush_pending_derivations(weapon_filter: Option<u16>) {
             d.from.get(),
             d.min_upgrade,
             d.target.get(),
+            d.target_upgrade,
             d.recipe,
+            d.steps,
         );
         if rc != 0 {
             forge::log::prelude::warn!(

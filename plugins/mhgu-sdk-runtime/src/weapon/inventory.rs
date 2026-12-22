@@ -73,6 +73,7 @@ pub(crate) struct RegisteredEquipment {
     pub native: Option<&'static crate::equipment::wide::Native>,
     pub kind: Presentation,
     pub levels: &'static [EquipmentLevel],
+    pub sharpness: &'static [Option<[u16; 7]>],
     pub name: &'static CStr,
     pub details: &'static CStr,
     pub model: Option<mhgu_sdk::weapon::EquipmentModel>,
@@ -90,11 +91,12 @@ pub(crate) fn register_equipment_parsed(
     name: &'static CStr,
     details: &'static CStr,
     model: Option<EquipmentModel>,
+    sharpness: &'static [Option<[u16; 7]>],
 ) -> u32 {
     let archive = model.map_or(core::ptr::null(), |m| m.archive.as_ptr());
     let mesh = model.map_or(core::ptr::null(), |m| m.model.as_ptr());
     unsafe {
-        register_equipment(
+        register_with_curves(
             equipment,
             levels.as_ptr(),
             levels.len() as u32,
@@ -102,6 +104,7 @@ pub(crate) fn register_equipment_parsed(
             details.as_ptr(),
             archive,
             mesh,
+            sharpness,
         )
     }
 }
@@ -114,6 +117,19 @@ unsafe extern "C" fn register_equipment(
     details: *const c_char,
     archive: *const c_char,
     mesh: *const c_char,
+) -> u32 {
+    unsafe { register_with_curves(raw, levels, count, name, details, archive, mesh, &[]) }
+}
+
+unsafe fn register_with_curves(
+    raw: *const WeaponEquipment,
+    levels: *const EquipmentLevel,
+    count: u32,
+    name: *const c_char,
+    details: *const c_char,
+    archive: *const c_char,
+    mesh: *const c_char,
+    sharpness: &'static [Option<[u16; 7]>],
 ) -> u32 {
     let Some(equipment) = (unsafe { raw.as_ref() }) else {
         return 1;
@@ -190,6 +206,7 @@ unsafe extern "C" fn register_equipment(
                 native: None,
                 kind: Presentation { ranged: kind.ranged, icon: kind.icon },
                 levels,
+                sharpness,
                 model,
                 offhand: None,
                 name: unsafe { CStr::from_ptr(name) },

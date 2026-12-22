@@ -17,6 +17,7 @@ use mhgu_sdk::{
     weapon::style::action::{self, Attack},
 };
 
+mod attributes;
 mod reaction;
 pub(super) mod stop;
 pub(super) mod stun;
@@ -31,6 +32,7 @@ static HIT_DATA: AtomicPtr<HitData> = AtomicPtr::new(ptr::null_mut());
 
 #[derive(Clone, Copy)]
 struct RegisteredStrike {
+    correction: Option<attributes::Correction>,
     actor: u32,
     style: u32,
     slot: u16,
@@ -584,6 +586,7 @@ unsafe fn submit_row(
             }
         });
         let recorded = registered.map(|melee| RegisteredStrike {
+            correction: attributes::combine(actor, hit),
             actor,
             style: style.id,
             slot,
@@ -607,6 +610,7 @@ unsafe fn submit_row(
 
 pub(super) fn install(base: u32) {
     self::stun::install();
+    attributes::install(base);
     reaction::install(base);
     forge::install_hook!(base, intersect_monster);
     use mhgu_sdk::weapon::style::action::stun;
