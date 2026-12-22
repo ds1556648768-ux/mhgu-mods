@@ -122,7 +122,7 @@ pub(super) fn registered(
     if index != 0 {
         return equipment.offhand.map(|part| part.motions);
     }
-    let entry = equipment.entry;
+    let entry = equipment.entry?;
     unsafe { entry.part_motion.load(Acquire).as_ref() }
 }
 

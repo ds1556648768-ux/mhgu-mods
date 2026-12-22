@@ -288,7 +288,7 @@ extern "C" fn selected(weapon: u32) -> u32 {
 unsafe fn actor_entry(actor: u32) -> Option<&'static Entry> {
     let equipment = unsafe { inventory::actor_equipment(actor) };
     if let Some(weapon) = unsafe { crate::weapon::records::display(equipment) } {
-        return Some(weapon.definition.entry);
+        return weapon.definition.entry.or_else(|| active(u32::from(weapon.definition.equipment.weapon.get())));
     }
     unsafe { active_equipment(equipment) }
 }
@@ -417,7 +417,7 @@ unsafe fn init_hunter(actor: u32) -> u32 {
         if !callback.is_null() {
             if entry.kind.is_some()
                 && let Some((item, _)) = inventory::selected()
-                && let Some((_, equipment)) = inventory::definition(item.equipment.get())
+                && let Some(equipment) = inventory::definition(item.equipment.get())
                 && let Some(model) = equipment.model
             {
                 // Expanded equipment can carry its private motions alongside
@@ -755,9 +755,10 @@ unsafe fn art_capacity(manager: u32, style: u32) -> u32 {
 unsafe fn art_compatible(manager: u32, weapon: u32, art: u32) -> u32 {
     if NATIVE_MENU.load(Ordering::Acquire) == ARTS_MENU
         && mhgu_sdk::service::on_game_thread()
-        && let Some((_, entry)) = inventory::selected()
+        && let Some((_, definition)) = inventory::selected_item()
     {
-        return original!(manager, entry.style.weapon, art);
+        let weapon = definition.entry.map_or(u32::from(definition.equipment.weapon.get()), |entry| entry.style.weapon);
+        return original!(manager, weapon, art);
     }
     original!(manager, weapon, art)
 }

@@ -166,6 +166,48 @@ impl<'a> Original<'a> {
             })
             .collect()
     }
+
+    // FZ 8173208A holds the final pose for a full tick. The two extra GU
+    // samples bridge that pose to the restart, independently for each rig.
+    fn reference_pose(&self, frame: usize, loop_point: i32, hunter: bool) -> Vec<Pose> {
+        if frame < self.frames || loop_point < 0 {
+            return self.sample(frame);
+        }
+        let restart = loop_point as usize;
+        assert!(restart < self.frames && frame <= self.frames + 1);
+        let mut end = self.sample(self.frames - 1);
+        let mut next = self.sample(restart);
+        let halfway = frame == self.frames;
+        if halfway {
+            if hunter {
+                // GU interpolates the hips after folding in the motion carrier.
+                for pose in [&mut end, &mut next] {
+                    let carrier = pose[1].rot;
+                    pose[2].pos = carrier * pose[2].pos;
+                    pose[2].rot = carrier * pose[2].rot;
+                    pose[1].rot = Quat::IDENTITY;
+                }
+            }
+            for (a, b) in end.iter().zip(&mut next) {
+                b.pos = a.pos.lerp(b.pos, 0.5);
+                b.rot = a.rot.slerp(b.rot, 0.5);
+                b.scale = a.scale.lerp(b.scale, 0.5);
+            }
+        }
+        if hunter {
+            // FZ 81732754 integrates a full restart delta. GU 53A5BC takes
+            // the last half of that delta when it wraps to the loop point.
+            let delta = |step: usize| {
+                self.sample(restart.max(step))[1].pos
+                    - self.sample(restart.saturating_sub(step))[1].pos
+            };
+            next[1].pos = end[1].pos + delta(2);
+            if halfway {
+                next[1].pos -= delta(1);
+            }
+        }
+        next
+    }
 }
 struct Clip<'a> {
     bank: &'a [u8],
@@ -412,14 +454,17 @@ fn every_motion_frame() -> Result<()> {
                     weapon.frames + 2 * usize::from(part_loop >= 0)
                 );
                 clips += 1;
-                // Compare every authored frame, including any longer part tail.
+                // Check both complete files, including unequal loop tails (1435).
                 let samples = clip.frames().max(part_clip.frames());
                 for f in 0..samples {
-                    let src = globals(&original.sample(f), &parents, Mat4::IDENTITY);
-                    let (dst, root) = clip.sample(&body, f);
+                    let hf = f.min(clip.frames() - 1);
+                    let hunter_pose = original.reference_pose(hf, loop_point, true);
+                    let src = globals(&hunter_pose, &parents, Mat4::IDENTITY);
+                    let (dst, root) = clip.sample(&body, hf);
                     let dst = globals(&dst, &body.parents, Mat4::from_translation(root));
                     let pf = f.min(part_clip.frames() - 1);
-                    let sw = globals(&weapon.sample(pf), &part_parents, Mat4::IDENTITY);
+                    let part_pose = weapon.reference_pose(pf, part_loop, false);
+                    let sw = globals(&part_pose, &part_parents, Mat4::IDENTITY);
                     let (wp, wr) = part_clip.sample(&part_gu, pf);
                     let dw = globals(&wp, &part_gu.parents, Mat4::from_translation(wr));
                     let back = Mat4::from_scale_rotation_translation(
@@ -465,12 +510,13 @@ fn every_motion_frame() -> Result<()> {
         "{clips} sex/clip pairs, {frames} frames. Worst socket {:?}, hit endpoint {:?}",
         socket_error, worst
     );
+    assert_eq!((clips, frames), (318, 25086));
     assert!(worst.0 < 0.65 && socket_error.0 < 0.10);
     Ok(())
 }
 
-/// Independently decode both 8-byte w13 directories and compare the shipped rows,
-/// including same-frame ordering, silence, and all four weighted alternatives.
+/// Independently decode w13 and the common whetstone replacement, including
+/// same-frame ordering, silence, and all four weighted alternatives.
 #[test]
 #[ignore = "requires MHFZ_DAT and the packaged magnetic media tracks"]
 fn every_motion_media_row() -> Result<()> {
@@ -509,7 +555,20 @@ fn every_motion_media_row() -> Result<()> {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/magnet-spike/target/assets");
     let sounds = fs::read(assets.join("frontier_ms_sound.flse"))?;
     let particles = fs::read(assets.join("frontier_ms_motion_fx.bin"))?;
+
+    // Slot 1018 plays plcom 413. Its sole FX row is a type-8 no-op.
+    const SHARPEN: usize = 1018;
+    let common = word(&source, 0x618);
+    let first = word(&source, common + 4);
+    let whetstone = (0..word(&source, common))
+        .map(|i| first + 8 * i)
+        .find(|&entry| half(&source, entry) == 413)
+        .context("missing plcom 413 FX")?;
+    assert_eq!(half(&source, whetstone + 2), 1);
+    assert_eq!(half(&source, word(&source, whetstone + 4) + 2), 8);
+
     let mut source_fx = Vec::new();
+    let mut replaced_fx = 0;
     let mut native_se = vec![Vec::<[u8; 12]>::new(); 500];
     let mut suppressed = [0; 2];
     for (tab, descriptor, stride) in [(0, 0x618, 16), (1, 0x61c, 22)] {
@@ -525,6 +584,10 @@ fn every_motion_media_row() -> Result<()> {
                 if tab == 0 {
                     if half(row, 2) == 8 {
                         suppressed[0] += 1;
+                        continue;
+                    }
+                    if clip == SHARPEN {
+                        replaced_fx += 1;
                         continue;
                     }
                     source_fx.extend_from_slice(&(clip as u16).to_le_bytes());
@@ -566,17 +629,55 @@ fn every_motion_media_row() -> Result<()> {
         }
     }
     assert_eq!(suppressed, [304, 1]);
-    assert_eq!(source_fx.len(), 962 * 18);
-    assert_eq!(particles, source_fx);
+    assert_eq!(replaced_fx, 15);
+    assert_eq!(source_fx.len(), 947 * 18);
+    assert_eq!(particles.len(), source_fx.len());
+    for (actual, expected) in particles.chunks_exact(18).zip(source_fx.chunks_exact(18)) {
+        assert_eq!(
+            actual,
+            expected,
+            "FX clip {} frame {}",
+            half(expected, 0),
+            half(expected, 2)
+        );
+    }
+
     assert_eq!(native_se.iter().map(Vec::len).sum::<usize>(), 1313);
+    // FZ 81758440 dispatches these common 413 cues outside the w13 directory.
+    // Keep the native frame, bank and cue order independent of the packer.
+    let sharpening = &mut native_se[SHARPEN - 1000];
+    assert!(sharpening.is_empty());
+    for (frame, bank, cue) in [
+        (30u16, 2, 10),
+        (50, 3, 0),
+        (52, 4, 0),
+        (100, 1, 72),
+        (100, 4, 4),
+        (146, 1, 72),
+        (192, 1, 72),
+        (192, 4, 4),
+        (240, 1, 72),
+        (274, 1, 54),
+        (324, 2, 11),
+        (346, 3, 0),
+    ] {
+        let [lo, hi] = frame.to_le_bytes();
+        sharpening.push([lo, hi, bank, 1, cue, 8, 0, 0, 0, 0, 0, 0]);
+    }
+    assert_eq!(sounds.len(), 500 * 4 + 1325 * 12);
     for (clip, expected) in native_se.iter_mut().enumerate() {
         expected.sort_by_key(|r| half(r, 0));
         let offset = half(&sounds, 4 * clip);
-        assert_eq!(half(&sounds, 4 * clip + 2), expected.len());
+        assert_eq!(
+            half(&sounds, 4 * clip + 2),
+            expected.len(),
+            "SE clip {}",
+            clip + 1000
+        );
         assert_eq!(
             &sounds[offset..offset + 12 * expected.len()],
             expected.concat(),
-            "clip {}",
+            "SE clip {}",
             clip + 1000
         );
     }

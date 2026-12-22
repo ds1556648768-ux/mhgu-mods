@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import argparse
+import json
 import struct
 import sys
 import zlib
@@ -10,7 +11,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
-    ACCEL_AXE, DALAMADUR, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
+    ACCEL_AXE, DALAMADUR, FRONTIER_EQUIPMENT, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
     PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
     VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
@@ -20,7 +21,7 @@ sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
 sys.path.insert(0, str(PLUGINS / "mhgu-sdk-runtime/tests"))
 from gu_replay import SDK_NRO
 from verify_item_registry import verify_item_manifests
-from verify_style import MANAGER, boot
+from verify_style import MANAGER, PROVIDER_BASE, boot, select_character
 
 
 def verify_particle_material(name, data):
@@ -186,8 +187,52 @@ def verify_monster_effects(native, plugin, species, banks):
     verify_model_effects(resources, list(resources), f"frontier_{species}", sum(map(len, routes.values())))
 
 
+def verify_relics(nx):
+    source = PLUGINS / FRONTIER_EQUIPMENT / "dist" / FRONTIER_EQUIPMENT / "romfs/nativeNX"
+    arc = "arc/frontier/relics.arc"
+    assert (nx / arc).read_bytes() == (source / arc).read_bytes()
+    bank = assets(nx / arc)
+    seen = set()
+    for kind, first, count, final, attack, element, value, affinity, white in (
+        (0, 10106, 10, "wk321", 340, 8, 45, 25, 380),
+        (1, 10116, 3, "wk478", 330, 7, 32, 20, 370),
+        (11, 10119, 3, "wk477", 320, 4, 38, 15, 360),
+    ):
+        path = f"table/equipment/weapon/w{kind:02}/frontier_relics.json"
+        assert (nx / path).read_bytes() == (source / path).read_bytes()
+        table = json.loads((nx / path).read_bytes())
+        assert table["weapon"] == kind
+        rows = table["equipments"]
+        assert [r["id"] for r in rows] == list(range(first, first + count))
+        assert rows[1]["forge_recipe"]["keys"] == [2, 0, 0, 0]
+        assert rows[0]["shop"] and rows[0]["price"] * 3 == 90000
+        for parent, child in zip(rows[1:], rows[2:] + rows[:1]):
+            edge = child["derived_from"]
+            assert (edge["from"], edge["level"]) == (parent["id"], len(parent["levels"]))
+            assert edge["recipe"]["materials"]
+        assert len(rows) == count and rows[0]["model"].endswith("\\" + final)
+        end = rows[0]["levels"][-1]
+        assert (end["attack"], end["affinity"], end["slots"]) == (attack, affinity, 3)
+        assert (rows[0]["element"], end["element_value"]) == (element, value)
+        assert end["sharpness"][-2:] == [white, 450]
+        if kind == 11:
+            assert (rows[0]["element2"], end["element_value2"]) == (6, 25)
+        for row in rows:
+            assert row.get("archive", table["archive"]) == r"arc\frontier\relics"
+            for field in (("model", "offhand_model") if kind in (1, 11) else ("model",)):
+                model = row[field]
+                seen.add(model)
+                mesh = bank[model, KINDS[".mod"]]
+                assert mesh.startswith(b"MOD\0") and struct.unpack_from("<I", mesh, 12)[0]
+                refs = material_refs(bank[model, KINDS[".mrl"]])
+                assert refs and all(bank[ref, KINDS[".tex"]].startswith(b"TEX\0") for ref in refs)
+    assert len(seen) == 16 and seen == {name for name, kind in bank if kind == KINDS[".mod"]}
+    print("Frontier equipment: three native weapon trees, recipes, stats and 16 meshes passed")
+
+
 def verify_payloads(
-    release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
+    release, *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False,
+    include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
@@ -212,7 +257,7 @@ def verify_payloads(
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 4 * (int(include_magnet_spike) + int(include_tonfa))
+    expected_files = 14 + 4 * sum((include_frontier_equipment, include_magnet_spike, include_tonfa))
     native = Path("romfs/nativeNX")
     if include_utilities:
         nro = native / "plugins/mhgu-utilities.nro"
@@ -371,6 +416,8 @@ def verify_payloads(
         # Each route is one contiguous range in the package's PEL.
         last_start, last_count = struct.unpack_from("<HH", routes, len(routes) - 4)
         verify_model_effects(resources, list(resources), "frontier_tf", last_start + last_count)
+    if include_frontier_equipment:
+        verify_relics(release / WEAPONS_FOLDER / native)
     if include_magnet_spike:
         magnet = release / WEAPONS_FOLDER
         source = PLUGINS / MAGNET_SPIKE / "dist" / MAGNET_SPIKE
@@ -381,10 +428,21 @@ def verify_payloads(
             assert (magnet / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(magnet / arc)
         ordered = list(resources)
-        for name in ("wk400", "wk451"):
+        table = json.loads((magnet / native / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
+        hammer = next(r for r in table["equipments"] if r["id"] == 10009)
+        assert hammer.get("archive", table["archive"]) == r"arc\frontier\magnet_spike"
+        assert hammer["model"] == r"weapon\frontier\magnet_spike\wk476"
+        assert (hammer["derived_from"]["from"], hammer["derived_from"]["level"]) == (10007, 3)
+        assert [level["attack"] for level in hammer["levels"]] == [285, 295, 330]
+        end = hammer["levels"][-1]
+        assert (hammer["element"], end["element_value"], end["affinity"], end["slots"]) == (9, 40, 0, 3)
+        assert end["sharpness"][-2:] == [410, 450]
+        assert not any(name.startswith("weapon\\frontier\\relics\\") for name, _ in resources)
+        for name in ("wk400", "wk451", "wk476"):
             model = rf"weapon\frontier\magnet_spike\{name}"
             mesh = resources[model, KINDS[".mod"]]
             assert mesh[:5] == b"MOD\0\xd4" and all(struct.unpack_from("<3H", mesh, 6))
+            assert struct.unpack_from("<H", mesh, 6)[0] == 11
             refs = material_refs(resources[model, KINDS[".mrl"]])
             assert len(refs) >= 2 and all((ref, KINDS[".tex"]) in resources for ref in refs)
             assert ordered.index((model, KINDS[".mrl"])) < ordered.index((model, KINDS[".mod"]))
@@ -568,15 +626,26 @@ def verify_hooks(release):
     print("GU registry NRO mounts common before the requested weapon, once per archive")
 
 
-def verify_native_directory(release, *, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False):
+def verify_native_directory(
+    release, *, include_frontier_equipment=False, include_magnet_spike=False,
+    include_tonfa=False, include_accel_axe=False,
+):
     # Run GU's actual rArchive parser for both the common bundle and the
     # largest private bundle. The child-loading callback substitutes resource
     # creation and GPU/audio services, retaining the native directory order.
     elf = (REPO / "mhgu/main.elf").read_bytes()
-    g = boot(elf, None, ("registry",))
+    # RomFS is already visible when the SDK starts, even with no custom weapon types.
+    g = boot(elf, None, order=())
+    g.mount_equipment(release / WEAPONS_FOLDER / "romfs/nativeNX")
+    sdk = g.load(release / SDK_FOLDER / "romfs/nativeNX/plugins/mhgu-sdk.nro", PROVIDER_BASE)
+    for callback in ("forge_onLoad", "forge_onInit"):
+        g.run(sdk[callback], MANAGER)
+    select_character(g, 0)
     bundles = ["common", "sa", "gl"]
     load_weapon(g, release, "switch-axe-extreme", 0x9200000)
     load_weapon(g, release, "gunlance-extreme", 0x9500000)
+    if include_frontier_equipment:
+        bundles.append("relics")
     if include_magnet_spike:
         bundles.append("magnet_spike")
         # Register the actual equipment archive so the runtime selects sequential loading.
@@ -659,6 +728,7 @@ def verify_native_directory(release, *, include_magnet_spike=False, include_tonf
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-frontier-equipment", action="store_true")
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
@@ -673,5 +743,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     verify_payloads(RELEASE_DIR, **vars(args))
     verify_hooks(RELEASE_DIR)
-    verify_native_directory(RELEASE_DIR, include_magnet_spike=args.include_magnet_spike,
+    verify_native_directory(RELEASE_DIR, include_frontier_equipment=args.include_frontier_equipment,
+                            include_magnet_spike=args.include_magnet_spike,
                             include_tonfa=args.include_tonfa, include_accel_axe=args.include_accel_axe)

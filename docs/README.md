@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 第一次运行 | [准备环境](build.md#本地输入和构建) → [构建一个插件](build.md#单插件构建) | 能加载的一份 SDK 和匹配的内容目录 |
 | 确认实现放在哪里 | [职责边界](development.md#sdk-职责边界) → [编号与清单](content-ids.md) | 源数据、转换器、插件和 SDK 各自负责的部分 |
+| 分配武器装备编号 | [现行号段](content-ids.md) → [武器装备 ID 扩容方案](design/weapon-equipment-ids.md) | 保留历史身份，核对全局 ID、旧存档和混合房间回退 |
 | 移植新内容 | [武器](porting/weapons.md) · [怪物](porting/monsters.md) · [地图与任务](porting/maps-and-quests.md) · [装备与道具](porting/equipment.md) | 每阶段的源证据、构建产物和验收记录 |
 | 排查故障 | [通用定位](validation.md#定位失败阶段) → [武器与共享入口](troubleshooting.md) 或 [具体插件](../plugins/README.md) | 可复现的输入、首次出现偏差的步骤和回归用例 |
 | 准备交付 | [选择回归](validation.md) → [组装整合包](build.md#整合包与归档) → [安装和确认](build.md#安装和确认) → [文档同步](development.md#文档同步) | 可追溯到同一批文件的成品、安装核对与实测范围 |

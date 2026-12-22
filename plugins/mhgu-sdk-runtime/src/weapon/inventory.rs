@@ -1,4 +1,4 @@
-//! Independent weapon catalogue, ownership and current weapon selection.
+//! Shared equipment catalogue, ownership and current weapon selection.
 use super::{
     gu, local_hunter, profile,
     style::{Entry, register_entry, registered_entries},
@@ -10,7 +10,7 @@ use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
 use alloc::boxed::Box;
 use mhgu_sdk::weapon::{
-    EquipmentId, EquipmentLevel, EquipmentModel, Weapon, WeaponEquipment, WeaponId, WeaponInstance,
+    EquipmentId, EquipmentLevel, EquipmentModel, EquippedWeapon, Weapon, WeaponEquipment, WeaponId, WeaponInstance,
     registry,
     style::{Style, part_motion::{Offhand, OffhandTemplate}},
 };
@@ -59,18 +59,28 @@ pub(super) fn weapon_type(id: u16) -> Option<(&'static Entry, Weapon)> {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct Presentation {
+    pub ranged: bool,
+    pub icon: u8,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct RegisteredEquipment {
-    pub entry: &'static Entry,
-    pub equipment: &'static WeaponEquipment,
-    pub kind: Weapon,
+    pub entry: Option<&'static Entry>,
+    pub equipment: &'static WeaponEquipment<EquippedWeapon>,
+    // WPN9 exposes only independent definitions, whose ABI requires a WeaponId.
+    pub custom: Option<&'static WeaponEquipment>,
+    pub native: Option<&'static crate::equipment::wide::Native>,
+    pub kind: Presentation,
     pub levels: &'static [EquipmentLevel],
+    pub sharpness: &'static [Option<[u16; 7]>],
     pub name: &'static CStr,
     pub details: &'static CStr,
     pub model: Option<mhgu_sdk::weapon::EquipmentModel>,
     pub offhand: Option<&'static mhgu_sdk::weapon::style::part_motion::Offhand>,
 }
 
-static EQUIPMENT: Shared<BTreeMap<u16, RegisteredEquipment>> = Shared::new(BTreeMap::new());
+pub(crate) static EQUIPMENT: Shared<BTreeMap<u16, RegisteredEquipment>> = Shared::new(BTreeMap::new());
 static OFFHAND_TEMPLATES: Shared<BTreeMap<u16, &'static OffhandTemplate>> =
     Shared::new(BTreeMap::new());
 static OFFHAND_MODELS: Shared<BTreeMap<u16, (u16, &'static CStr)>> = Shared::new(BTreeMap::new());
@@ -81,11 +91,12 @@ pub(crate) fn register_equipment_parsed(
     name: &'static CStr,
     details: &'static CStr,
     model: Option<EquipmentModel>,
+    sharpness: &'static [Option<[u16; 7]>],
 ) -> u32 {
     let archive = model.map_or(core::ptr::null(), |m| m.archive.as_ptr());
     let mesh = model.map_or(core::ptr::null(), |m| m.model.as_ptr());
     unsafe {
-        register_equipment(
+        register_with_curves(
             equipment,
             levels.as_ptr(),
             levels.len() as u32,
@@ -93,6 +104,7 @@ pub(crate) fn register_equipment_parsed(
             details.as_ptr(),
             archive,
             mesh,
+            sharpness,
         )
     }
 }
@@ -105,6 +117,19 @@ unsafe extern "C" fn register_equipment(
     details: *const c_char,
     archive: *const c_char,
     mesh: *const c_char,
+) -> u32 {
+    unsafe { register_with_curves(raw, levels, count, name, details, archive, mesh, &[]) }
+}
+
+unsafe fn register_with_curves(
+    raw: *const WeaponEquipment,
+    levels: *const EquipmentLevel,
+    count: u32,
+    name: *const c_char,
+    details: *const c_char,
+    archive: *const c_char,
+    mesh: *const c_char,
+    sharpness: &'static [Option<[u16; 7]>],
 ) -> u32 {
     let Some(equipment) = (unsafe { raw.as_ref() }) else {
         return 1;
@@ -158,13 +183,30 @@ unsafe extern "C" fn register_equipment(
         }
         _ => return 1,
     };
+    if crate::equipment::scanner::pending_id(equipment.id.get()) {
+        return 2;
+    }
     let result = EQUIPMENT.with(|models| match models.entry(equipment.id.get()) {
         alloc::collections::btree_map::Entry::Vacant(slot) => {
             slot.insert(RegisteredEquipment {
-                entry,
-                equipment,
-                kind,
+                entry: Some(entry),
+                equipment: Box::leak(Box::new(WeaponEquipment {
+                    weapon: EquippedWeapon::Custom(equipment.weapon),
+                    id: equipment.id,
+                    rarity: equipment.rarity,
+                    elements: equipment.elements,
+                    special_skill: equipment.special_skill,
+                    sound_material: equipment.sound_material,
+                    sound_request: equipment.sound_request,
+                    price: equipment.price,
+                    price_change_level: equipment.price_change_level,
+                    limit_level: equipment.limit_level,
+                })),
+                custom: Some(equipment),
+                native: None,
+                kind: Presentation { ranged: kind.ranged, icon: kind.icon },
                 levels,
+                sharpness,
                 model,
                 offhand: None,
                 name: unsafe { CStr::from_ptr(name) },
@@ -262,9 +304,23 @@ impl RegisteredEquipment {
         let primary = self.model?;
         match index {
             0 => Some(primary),
-            1 => Some(mhgu_sdk::weapon::EquipmentModel { model: self.offhand?.model, ..primary }),
+            1 => Some(mhgu_sdk::weapon::EquipmentModel { model: self.native.and_then(|n| n.offhand).or_else(|| self.offhand.map(|o| o.model))?, ..primary }),
             _ => None,
         }
+    }
+
+    pub fn at_upgrade(mut self, upgrade: u16) -> Self {
+        let Some(n) = self.native else { return self };
+        let level = usize::from(upgrade) + 1;
+        if level >= self.levels.len() - usize::from(self.equipment.limit_level) {
+            self.name = n.final_text[0].unwrap_or(self.name);
+            self.details = n.final_text[1].unwrap_or(self.details);
+        }
+        if level == self.levels.len() && self.equipment.limit_level != 0 {
+            self.name = n.limit_text[0].unwrap_or(self.name);
+            self.details = n.limit_text[1].unwrap_or(self.details);
+        }
+        self
     }
 
     pub fn max_upgrade(self) -> u16 {
@@ -272,7 +328,7 @@ impl RegisteredEquipment {
     }
 }
 extern "C" fn base(id: u16) -> *const WeaponEquipment {
-    EQUIPMENT.with(|m| m.get(&id).map_or(core::ptr::null(), |r| r.equipment))
+    EQUIPMENT.with(|m| m.get(&id).and_then(|r| r.custom).map_or(core::ptr::null(), core::ptr::from_ref))
 }
 extern "C" fn level(id: u16, upgrade: u16) -> *const EquipmentLevel {
     EQUIPMENT.with(|m| {
@@ -299,12 +355,11 @@ pub(crate) fn is_equipment_registered(id: u16) -> bool {
 }
 
 pub(crate) fn is_ranged_equipment(id: u16) -> Option<bool> {
-    definition(id).map(|(_, reg)| reg.kind.ranged)
+    definition(id).map(|reg| reg.kind.ranged)
 }
 
-pub(crate) fn definition(id: u16) -> Option<(&'static Entry, RegisteredEquipment)> {
-    let model = EQUIPMENT.with(|m| m.get(&id).copied())?;
-    Some((model.entry, model))
+pub(crate) fn definition(id: u16) -> Option<RegisteredEquipment> {
+    EQUIPMENT.with(|m| m.get(&id).copied())
 }
 
 extern "C" fn grant(weapon: u16) -> u32 {
@@ -333,7 +388,7 @@ extern "C" fn upgrade(id: u32) -> bool {
         let Some(item) = prefs.equipment_box.weapon_mut(id) else {
             return false;
         };
-        let Some((_, kind)) = definition(item.equipment) else {
+        let Some(kind) = definition(item.equipment) else {
             return false;
         };
         if item.upgrade >= kind.max_upgrade() {
@@ -364,8 +419,8 @@ pub(super) fn notify_equipped_upgrade(id: u32, derived: bool) {
     }
 }
 
-fn owned(id: u32, item: OwnedWeapon) -> Option<(WeaponInstance, &'static Entry)> {
-    let (entry, kind) = definition(item.equipment)?;
+fn owned(id: u32, item: OwnedWeapon) -> Option<(WeaponInstance, RegisteredEquipment)> {
+    let kind = definition(item.equipment)?;
     let upgrade = item.upgrade.min(kind.max_upgrade());
     Some((
         WeaponInstance {
@@ -373,16 +428,16 @@ fn owned(id: u32, item: OwnedWeapon) -> Option<(WeaponInstance, &'static Entry)>
             equipment: kind.equipment.id,
             upgrade,
         },
-        entry,
+        kind.at_upgrade(upgrade),
     ))
 }
 
-pub(crate) fn owned_equipment(id: u32) -> Option<(WeaponInstance, &'static Entry)> {
+pub(crate) fn owned_equipment(id: u32) -> Option<(WeaponInstance, RegisteredEquipment)> {
     let item = CHARACTER.with(|prefs| prefs.equipment_box.weapon(id).copied().map(Into::into))?;
     owned(id, item)
 }
 
-pub(crate) fn inventory() -> alloc::vec::Vec<(WeaponInstance, &'static Entry)> {
+pub(crate) fn inventory() -> alloc::vec::Vec<(WeaponInstance, RegisteredEquipment)> {
     CHARACTER.with(|prefs| {
         prefs
             .equipment_box
@@ -404,7 +459,7 @@ pub(crate) fn select(id: Option<u32>) -> bool {
 // My Sets supply their own arts. Native equip resolves the new weapon type
 // only after GU has installed the record.
 pub(crate) fn set_selection(id: Option<u32>) -> bool {
-    let kind = id.and_then(owned_equipment).and_then(|(_, entry)| entry.kind);
+    let kind = id.and_then(owned_equipment).map(|(_, entry)| entry.kind);
     let fallback_equipment = if let Some(id) = id && kind.is_none() {
         let Some(eq) = hunter_equipment().filter(|_| fallback::missing_instance(id)) else {
             return false;
@@ -537,6 +592,15 @@ pub(crate) fn selection() -> Option<u32> {
 }
 
 pub(crate) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
+    let (item, definition) = selected_item()?;
+    Some((item, definition.entry?))
+}
+
+pub(crate) fn selected_native() -> Option<u8> {
+    Some(selected_item()?.1.native?.kind)
+}
+
+pub(crate) fn selected_item() -> Option<(WeaponInstance, RegisteredEquipment)> {
     hunter_equipment()?;
     owned_equipment(selection()?)
 }
@@ -545,17 +609,15 @@ pub(crate) fn selected() -> Option<(WeaponInstance, &'static Entry)> {
 /// to match the active custom weapon's blademaster/gunner class for GU queries
 /// that inspect the native field directly.
 pub(crate) unsafe fn with_effective_weapon_kind<T>(f: impl FnOnce() -> T) -> T {
-    let Some((_, entry)) = selected() else {
+    let Some((_, definition)) = selected_item() else {
         return f();
     };
-    let Some(kind) = entry.kind else {
-        return f();
-    };
+    let kind = definition.kind;
     let equipment = unsafe { current_equipment() };
     if equipment == 0 {
         return f();
     }
-    let projected = if kind.ranged { 10u8 } else { 0u8 };
+    let projected = definition.native.map_or(if kind.ranged { 10 } else { 0 }, |n| n.kind);
     let native_kind = unsafe { read::<u8>(equipment + 1236) };
     unsafe { super::set(equipment, 1236, projected) };
     let result = f();
@@ -569,8 +631,8 @@ extern "C" fn equipped() -> u32 {
         if equipment == 0 {
             return u32::MAX;
         }
-        if let Some((_, entry)) = selected() {
-            return entry.style.weapon;
+        if let Some((_, definition)) = selected_item() {
+            return definition.entry.map_or(u32::from(definition.equipment.weapon.get()), |e| e.style.weapon);
         }
         profile::equipment_weapon(equipment)
     }
@@ -578,7 +640,7 @@ extern "C" fn equipped() -> u32 {
 
 unsafe extern "C" fn instance(id: u32, out: *mut WeaponInstance) -> bool {
     let item = if id == 0 {
-        selected().map(|(item, _)| item)
+        selected_item().map(|(item, _)| item)
     } else {
         CHARACTER
             .with(|prefs| prefs.equipment_box.weapon(id).copied().map(Into::into))

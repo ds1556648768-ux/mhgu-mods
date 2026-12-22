@@ -7,7 +7,7 @@ use super::{
 use crate::{
     gu::{gu, read, set},
     save::CHARACTER,
-    weapon::{inventory, menu::ranged, style::arts},
+    weapon::{inventory, style::arts},
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
@@ -193,23 +193,24 @@ fn draw_slot(slot: u32) -> u32 {
 fn populate(owner: u32, panel: u32, view: View) {
     let rows: Vec<Row> = inventory::inventory()
         .into_iter()
-        .filter_map(|(instance, entry)| {
-            let (_, equipment) = inventory::definition(instance.equipment.get())?;
+        .map(|(instance, equipment)| {
             let mut record = [0; 11];
             // DADF0 copies bytes 4..40 into the native comparison and socket panels.
-            record[1] = WEAPON_RECORD_TAG | (0xffff << 16);
+            record[1] = equipment.native.map_or(WEAPON_RECORD_TAG | (0xffff << 16), |n| {
+                (7 + u32::from(n.kind)) | (1 << 16)
+            });
             record[9] = u32::from_le_bytes(*b"FZBX");
             record[7] = u32::from(instance.equipment.get());
             record[8] = u32::from(instance.upgrade);
             let [a, b, c] = crate::weapon::decorations::installed(instance.id);
             record[2] = u32::from(a) << 16;
             record[3] = u32::from(b) | u32::from(c) << 16;
-            Some(Row {
+            Row {
                 record,
                 instance,
                 equipment,
-                ranged: ranged(entry.style.weapon),
-            })
+                ranged: equipment.kind.ranged,
+            }
         })
         .collect();
     let save = reserve::save();
@@ -236,6 +237,16 @@ fn populate(owner: u32, panel: u32, view: View) {
     GRID.with(|g| *g = Some(grid));
 }
 
+fn equipped_sdk_slot() -> Option<usize> {
+    let equipped = inventory::selection()?;
+    GRID.with(|g| {
+        g.as_ref()?
+            .slots
+            .iter()
+            .position(|&cell| cell == Cell::Sdk(equipped))
+    })
+}
+
 // GU enters the equipment grid from the third stock smithy row (6F1AE8).
 #[forge::hook(offset = 0x6f2b30)]
 unsafe fn open_smith(owner: u32) -> u32 {
@@ -243,7 +254,22 @@ unsafe fn open_smith(owner: u32) -> u32 {
         return original!(owner);
     }
     populate(owner, unsafe { gu!(0x65cb3c, owner, 8) }, View::Smith);
-    with_scope(owner, Phase::Smith, || original!(owner))
+    with_scope(owner, Phase::Smith, || {
+        let result = original!(owner);
+        // 6FE108 starts at cell zero. Refresh the same panels as a cursor move.
+        if let Some(slot) = equipped_sdk_slot().map(|i| i as u32)
+            && slot != smith_slot(owner)
+            && row(slot, |_| ()).is_some()
+        {
+            set_smith_slot(owner, slot);
+            unsafe {
+                gu!(0x6ff02c, owner, slot / 100, slot % 100, 1, 0, 0, 0, 0);
+                gu!(0x7026b8, owner);
+                gu!(0x702784, owner);
+            }
+        }
+        result
+    })
 }
 
 fn smith_open(owner: u32) -> bool {
@@ -328,8 +354,8 @@ pub(crate) fn upgraded(item: WeaponInstance) {
             .and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id))
         {
             row.instance = item;
-            if let Some((_, equipment)) = inventory::definition(item.equipment.get()) {
-                row.equipment = equipment;
+            if let Some(equipment) = inventory::definition(item.equipment.get()) {
+                row.equipment = equipment.at_upgrade(item.upgrade);
             }
             let [a, b, c] = crate::weapon::decorations::installed(item.id);
             row.record[2] = u32::from(a) << 16;
@@ -383,13 +409,7 @@ unsafe fn update_child(owner: u32) -> u32 {
         close();
     } else if opening
         && kind == 0
-        && let Some(equipped) = inventory::selection()
-        && let Some(slot) = GRID.with(|g| {
-            g.as_ref()?
-                .slots
-                .iter()
-                .position(|&cell| cell == Cell::Sdk(equipped))
-        })
+        && let Some(slot) = equipped_sdk_slot()
     {
         unsafe {
             set(owner, 392, (slot % 10) as u8);
@@ -407,7 +427,8 @@ pub(crate) unsafe fn projected(record: u32) -> Option<crate::weapon::records::Di
         return None;
     }
     unsafe {
-        if read::<u16>(record, 4) & 31 != WEAPON_RECORD_TAG as u16
+        let category = read::<u16>(record, 4) & 31;
+        if !(7..=21).contains(&category)
             || read::<u32>(record, 36) != u32::from_le_bytes(*b"FZBX")
         {
             return None;
@@ -416,6 +437,7 @@ pub(crate) unsafe fn projected(record: u32) -> Option<crate::weapon::records::Di
             read(record, 28),
             read(record, 32),
         )?;
+        if category != w.carrier() as u16 { return None; }
         w.jewels = read(record, 10);
         Some(w)
     }
@@ -615,7 +637,7 @@ unsafe extern "C" fn equipped_at(save: u32, slot: u32, caller: u32) -> u32 {
         if let Some((cell, _)) = missing::at(slot) {
             return u32::from(missing::worn(save, cell));
         }
-        let equipped = inventory::selected().map(|(item, _)| item.id);
+        let equipped = inventory::selection();
         return u32::from(row(slot, |r| Some(r.instance.id) == equipped) == Some(true));
     }
     // 144594 uses the same literal-load pattern to reach the hunter manager.
@@ -677,10 +699,9 @@ unsafe extern "C" fn fusion_preview_compatible(_save: u32, record: u32) -> u32 {
         if gu!(0xdae68, category) == 0 {
             return 1;
         }
-        let kind = if let Some((_, entry)) = inventory::selected()
-            && let Some(weapon_kind) = entry.kind
+        let kind = if let Some((_, entry)) = inventory::selected_item()
         {
-            if weapon_kind.ranged { 10u8 } else { 0u8 }
+            if entry.kind.ranged { 10u8 } else { 0u8 }
         } else {
             read::<u8>(equipment, 1236)
         };
@@ -735,8 +756,8 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
             return row(slot, |r| u32::from(r.ranged)).unwrap_or(255);
         }
         SCOPE.with(|scope| scope.as_mut().unwrap().compared_current = true);
-        if let Some((_, entry)) = inventory::selected() {
-            return u32::from(ranged(entry.style.weapon));
+        if let Some((_, entry)) = inventory::selected_item() {
+            return u32::from(entry.kind.ranged);
         }
         if fallback::selected_missing()
             || (slot < u32::from(NATIVE_SLOTS)
@@ -745,12 +766,10 @@ unsafe fn weapon_class(save: u32, slot: u32) -> u32 {
             return 0;
         }
     }
-    if let Some((_, entry)) = inventory::selected()
-        && let Some(kind) = entry.kind
-    {
+    if let Some((_, entry)) = inventory::selected_item() {
         let current = unsafe { inventory::current_equipment() };
         if current != 0 && unsafe { gu!(0xe100c, current + 4, 0) } == slot {
-            return u32::from(kind.ranged);
+            return u32::from(entry.kind.ranged);
         }
     }
     original!(save, slot)
@@ -922,8 +941,8 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         let current_panel = gu!(0x65cbe8, owner, 3);
         let panel = gu!(0x65cbe8, owner, 4);
         if current_panel != 0 && panel != 0 {
-            if let Some((item, _)) = inventory::selected()
-                && let Some((_, equipment)) = inventory::definition(item.equipment.get())
+            if let Some((item, _)) = inventory::selected_item()
+                && let Some(equipment) = inventory::definition(item.equipment.get())
             {
                 crate::weapon::menu::details_for_equipment(
                     current_panel,

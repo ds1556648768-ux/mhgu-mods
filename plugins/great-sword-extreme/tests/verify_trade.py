@@ -244,7 +244,12 @@ class Facility:
 
 def setup_items(g):
     item_box, pouch = g.alloc(30000), g.alloc(256)
-    table, entries, record = g.alloc(32), g.alloc(112), g.alloc(56 * 300)
+    # GU reads material categories even when only previewing the next level.
+    table, entries, record = g.alloc(4096), g.alloc(112), g.alloc(56 * 300)
+    categories = g.alloc(112)
+    g.put(table + 40, categories)
+    g.put(categories + 100, 338)
+    g.put(categories + 108, g.alloc(12 * 338))
     g.put(0x1858438, item_box)
     g.put(0x18584B8, pouch)
     g.put(0x18583A8, table)

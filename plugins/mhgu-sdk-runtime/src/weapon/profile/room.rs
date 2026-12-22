@@ -37,7 +37,7 @@ unsafe fn live_peer(actor: u32, slot: u32) -> bool {
             && read::<u8>(actor + 5068) & 8 == 0
             && inventory::actor_equipment(actor) == equipment
             && gu!(0x27617c, manager, slot) == equipment
-            && (inventory::selected().is_some() || status_entry(equipment).is_some())
+            && (inventory::selected_item().is_some() || status_entry(equipment).is_some())
     }
 }
 

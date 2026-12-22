@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import sys
+import zlib
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
@@ -14,8 +15,11 @@ from unicorn.arm_const import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
+sys.path.insert(0, str(REPO / "tools/tests"))
+from frontier_weapon_trees import setup_smithy, supply_recipe, verify_grimclaw, verify_steps
 from verify_style import MANAGER, PROVIDER, SAVE, api_for, boot, character_save, select_character
 from verify_trade import A, B, DOWN, LEFT, UP, Facility, setup_items, verify_save
 
@@ -23,8 +27,36 @@ PLUGIN = ROOT / "dist/magnet-spike/romfs/nativeNX/plugins/magnet_spike.nro"
 ICON = 255
 NAME = "试作型磁斩锤－α"
 PHANTOM = "幻影神威"
-POTION = 9
-FINAL_CURVE = 129
+FINAL_CURVE = 127
+
+
+def verify_designs():
+    """Check that the generated models and all their materials reached the overlay."""
+    nx = PLUGIN.parents[1]
+    manifest = json.loads((nx / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
+    models = {row["id"]: row["model"] for row in manifest["equipments"]}
+    archive = (nx / "arc/frontier/magnet_spike.arc").read_bytes()
+    magic, version, count = struct.unpack_from("<4sHH", archive)
+    assert (magic, version) == (b"ARC\0", 17)
+    entries = {}
+    for i in range(count):
+        name, kind, length, _, offset = struct.unpack_from("<64s4I", archive, 12 + 80 * i)
+        path = name.rstrip(b"\0").decode()
+        if path.startswith("weapon\\frontier\\magnet_spike\\m"):
+            assert (path, kind) not in entries
+            entries[path, kind] = zlib.decompress(archive[offset:offset + length])
+    for key, design in ((10042, "m05"), (10046, "m06"), (10007, "m10")):
+        path = models[key]
+        assert path == rf"weapon\frontier\magnet_spike\{design}"
+        model = entries[path, 0x58A15856]
+        material = entries[path, 0x2749C8A8]
+        bones, groups, materials = struct.unpack_from("<3H", model, 6)
+        assert model.startswith(b"MOD\0") and bones == 11 and groups > 0
+        assert material.startswith(b"MRL\0") and materials > 0
+        assert struct.unpack_from("<II", material, 8) == (materials, materials + 1)
+        for suffix in ["_spec"] + [f"_BM{i:03}" for i in range(materials)]:
+            assert entries[path + suffix, 0x241F5DEB].startswith(b"TEX\0")
+    print("Magnet Spike M05, M06 and M10: packaged models, materials and textures passed")
 
 
 def attach_details(g, facility):
@@ -139,22 +171,72 @@ def verify_notes(g):
     assert g.run(0x5B132C,panel) and g.cpu.mem_read(state+1,1)==bytes([15])
 
 
-def verify(sdk_last, preview_only=False):
+def boot_spike(sdk_last):
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
         exports = g.load(path, 0x9200000 if path == PLUGIN else 0x9000000)
         for callback in ("forge_onLoad", "forge_onInit"):
             g.run(exports[callback], MANAGER)
-    select_character(g, 0)
+    return g, api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
 
-    api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
+
+def verify_bbq():
+    table = json.loads((PLUGIN.parents[1] / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
+    target = next(row for row in table["equipments"] if row["id"] == 10009)
+    g, api = boot_spike(sdk_last=False)
+    _, money, pouch, records = setup_smithy(g)
+    g.files[SAVE] = character_save({}, equipment=10007, upgrade=2)
+    select_character(g, 0)
+    supply_recipe(g, pouch, records, target["derived_from"]["recipe"], target["price"])
+    smith = Facility(g, True, stock_total=7)
+    smith.connect()
+    g.put(smith.owner + 4, 1)
+    g.run(0x54EDEC, smith.cursor, 4, 1, 0)
+    smith.open_upgrades()
+    smith.press(A)
+    assert smith.rows[0] == "烤肉斩锤" and not g.half(smith.owner + 10452)
+    for key in (A, A, 0):
+        smith.press(key)
+    out = g.alloc(8)
+    assert g.run(g.get(api + 16), 1, out) and (g.half(out + 4), g.half(out + 6)) == (10009, 0)
+    assert not g.get(money) and not g.half(pouch + 28) and not g.half(pouch + 32)
+    smith.press()
+    verify_steps(g, smith, api, records, g.get(0x1897F78), pouch, out, target)
+
+    # An existing Lv.3 instance must still bind the replacement model and curve.
+    g, api = boot_spike(sdk_last=True)
+    eq, _, _, _ = setup_smithy(g)
+    g.files[SAVE] = character_save({}, equipment=10009, upgrade=2)
+    select_character(g, 0)
+    out = g.alloc(8)
+    assert g.run(g.get(api + 16), 0, out)
+    assert struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 10009, 2)
+    actor = g.alloc(16000)
+    model = g.get(api + 32)
+    assert target["model"] == r"weapon\frontier\magnet_spike\wk476"
+    assert table["archive"] == r"arc\frontier\magnet_spike"
+    for row in table["equipments"]:
+        assert g.string(g.run(model, row["id"], 0)) == row["model"]
+        assert g.string(g.run(model, row["id"], 1)) == table["archive"]
+    level = g.run(g.get(api + 28), 10009, 2)
+    assert struct.unpack("<hhhBbBBB", g.cpu.mem_read(level, 11)) == (330, 40, 0, 0, 0, 3, 149, 10)
+    g.put(actor + 5060, eq)
+    g.put(actor + 5068, 1)
+    g.put(g.get(0x1885B58) + 28, actor)
+    for remaining, colour in ((450, 6), (411, 6), (410, 5), (400, 5), (331, 5), (330, 4)):
+        assert g.run(0x29CDFC, actor, remaining) == colour, remaining
+    print("10007 -> 10009, Lv.3 save, blast, slots, sharpness and all Magnet Spike archive bindings passed")
+
+
+def verify(sdk_last, preview_only=False):
+    g, api = boot_spike(sdk_last)
+    select_character(g, 0)
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
-    assert g.half(g.run(base, 0x1001) + 2) == 16
+    assert g.half(g.run(base, 0x1001) + 2) == 16, g.logs[-6:]
     assert g.get(g.run(base, 0x1001) + 12) == 100
     assert g.get(g.run(base, 0x1002) + 12) == 20000
-    progression = [(100, 0, 12, 0), (110, 0, 17, 5), (140, 1, 13, 7), (170, 1, 16, 9),
-                   (210, 1, 18, 9), (240, 2, 68, 9), (270, 2, 14, 10), (300, 3, FINAL_CURVE, 10)]
+    progression = [(atk, slots, 12, 0) for atk, slots in zip((60, 61, 62, 63, 65, 70, 75, 80), (0, 0, 1, 1, 1, 2, 2, 3))]
     for i, (attack, slots, curve, sharpness) in enumerate(progression):
         record = g.run(level, 0x1001, i)
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(record, 12)) == (
@@ -163,7 +245,7 @@ def verify(sdk_last, preview_only=False):
     assert g.string(g.run(model, 0x1001, 1)) == r"arc\frontier\magnet_spike"
     assert g.string(g.run(model, 0x1001, 0)) == r"weapon\frontier\magnet_spike\wk400"
     assert g.string(g.run(model, 0x1002, 0)) == r"weapon\frontier\magnet_spike\wk451"
-    for i, (attack, sharpness) in enumerate(((300, 9), (320, 10), (335, 10))):
+    for i, (attack, sharpness) in enumerate(((300, 9), (320, 10), (375, 10))):
         assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(g.run(level, 0x1002, i), 12)) == (
             attack, 0, 0, 0, 0, 3, 68, sharpness)
     assert not g.run(level, 0x1002, 3)
@@ -176,15 +258,21 @@ def verify(sdk_last, preview_only=False):
     wallet = g.get(0x1897F78)
     g.put(wallet + 36, 4050)
     pouch, _, _ = setup_items(g)
-    records = g.get(g.get(g.get(0x18583A8) + 28) + 108)
-    potion_record = records + 56 * POTION
-    g.put(potion_record + 8, POTION)
-    g.cpu.mem_write(potion_record + 12, b"\x01\0\x0a")
-    names, potion_name = g.alloc(4), g.alloc(16)
-    g.cpu.mem_write(potion_name, "回复药\0".encode())
+    entries = g.get(g.get(0x18583A8) + 28)
+    records = g.alloc(56 * 2008)
+    g.put(entries + 100, 2008)
+    g.put(entries + 108, records)
+    names, labels = g.alloc(4), {}
+    for item, label in [(320, "燕雀石"), (318, "铁矿石"), (319, "大地结晶")]:
+        record = records + 56 * item
+        g.put(record + 8, item)
+        g.cpu.mem_write(record + 12, b"\x01\0\x0a")
+        labels[2 * item] = g.alloc(16)
+        g.cpu.mem_write(labels[2 * item], label.encode() + b"\0")
     g.put(0x18583AC, names)
-    g.stub(0xB84114, lambda table, index, *_: potion_name if table == names and index == 2 * POTION else 0)
-    g.put(pouch + 26, (2 << 16) | POTION)
+    g.stub(0xB84114, lambda table, index, *_: labels.get(index, 0) if table == names else 0)
+    g.put(pouch + 26, (5 << 16) | 318)
+    g.put(pouch + 30, (1 << 16) | 319)
 
     preview_manager = g.alloc(40032)
     # The purchase confirmation also passes the hunter's equipment to GU's
@@ -215,12 +303,12 @@ def verify(sdk_last, preview_only=False):
     shop.press()
     assert g.get(shop_viewer + 88) == 1
     assert badges[-1] == (0, 0)
-    assert values[2, 2] == 100 and values[2, 28] == 0
+    assert values[2, 2] == 60 and values[2, 28] == 0
     assert NAME in shop.rows[0] and g.get(shop.header+24)==300
     assert g.get(shop.header + 16) == rarity_color and g.half(shop.header + 20) == ICON
     shop.press(A)
     shop.press(A)
-    assert g.get(wallet + 36) == 3750 and g.half(pouch + 28) == 2
+    assert g.get(wallet + 36) == 3750 and g.half(pouch + 28) == 5
     assert (0, 10) in shop.sounds
     shop.answer_equip(True)
     assert g.run(instance, 0, out) and g.get(out) == 1
@@ -238,7 +326,7 @@ def verify(sdk_last, preview_only=False):
     smith.press()
     assert g.get(smith_viewer + 88) == 1
     assert set(preview_calls) == {0x6ED600, 0x6FC2C8}
-    assert smith.rows == {0: NAME, 1: PHANTOM} and g.get(smith.header+24)==150
+    assert (smith.rows[0], smith.rows[1]) == (NAME, PHANTOM) and g.get(smith.header+24)==150
     assert g.get(smith.header + 16) == rarity_color and g.half(smith.header + 20) == ICON
     if preview_only:
         from verify_trade import preview_meshes
@@ -254,10 +342,11 @@ def verify(sdk_last, preview_only=False):
         smith.press(direction)
         assert g.get(smith_viewer + 44) == 0
     smith.press(A)
-    assert g.string(g.get(smith.owner+11828))=="回复药"
-    assert g.half(smith.owner+11820)==1 and g.half(smith.owner+11822)==2
+    assert g.string(g.get(smith.owner + 11828)) == "铁矿石"
+    assert g.string(g.get(smith.owner + 11848)) == "大地结晶"
+    assert [(g.half(smith.owner + i), g.half(smith.owner + i + 2)) for i in (11820, 11840)] == [(4, 5), (1, 1)]
     smith.press(A)
-    assert g.get(wallet + 36) == 3600 and g.half(pouch + 28) == 1, (
+    assert g.get(wallet + 36) == 3600 and g.half(pouch + 28) == 1 and g.half(pouch + 32) == 0, (
         g.get(wallet + 36), g.half(pouch + 28), g.cpu.mem_read(smith.owner + 4, 2)
     )
     assert (1, 117) in smith.sounds
@@ -277,37 +366,10 @@ def verify(sdk_last, preview_only=False):
     assert g.cpu.mem_read(smith.owner + 4, 1) == bytes([1])
     assert len(smith.render_category()) == 4 and smith.highlights[2] == 4
     smith.open_upgrades()
-    g.put(pouch + 26, (1 << 16) | POTION)
-    smith.press(A)
-    assert g.cpu.mem_read(smith.owner + 4, 3) == bytes((7, 25, 0))
-    funds = 3600
-    for target in range(2, 9):
-        assert badges[-1] == (0, 0), (target, badges[-3:])
-        assert g.half(smith.owner + 10464) == 1
-        assert g.string(g.get(smith.owner + 11828)) == "回复药"
-        assert g.half(smith.owner + 11820) == 1
-        smith.press(A)
-        assert g.cpu.mem_read(smith.owner + 6, 1) == bytes([5])
-        if target == 2:
-            smith.press(B)  # GU first moves Yes/No to No.
-            smith.press(A)
-            assert g.run(instance, 1, out) and g.half(out + 6) == 0
-            smith.press(A)
-        smith.press(A)
-        smith.press()
-        assert g.run(instance, 1, out) and g.half(out + 6) == target - 1, (target, g.half(out + 6), bytes(g.cpu.mem_read(smith.owner + 4, 4)), g.half(smith.owner + 10452), g.half(pouch + 28))
-        if target == 2:
-            assert g.cpu.mem_read(smith.owner + 6, 1) == bytes([10])
-            smith.press(LEFT)
-            smith.press(A)
-            assert g.run(instance, 0, out) and g.get(out) == 1
-        assert (1, 118) in smith.sounds
-        funds -= 100 * target
-        assert g.get(wallet + 36) == funds and g.half(pouch + 28) == 0
-        assert g.run(instance, 2, out) and g.half(out + 6) == 0
-        g.put(pouch + 26, (1 << 16) | POTION)
-        smith.press()
-    assert g.cpu.mem_read(smith.owner + 4, 2) == bytes((7, 1))
+    # GU focuses the equipped second copy. Explicitly choose the first for this test.
+    smith.press(LEFT)
+    assert g.half(smith.owner + 8380) == 0 and g.half(smith.owner + 8384) == 0
+    verify_grimclaw(g, smith, api, records, wallet, pouch, out, ROOT / "equipment.json")
     # Reuse the very same details panel after painting a final-level weapon.
     smith.press(0x20)
     assert badges[-1] == (0, 0)
@@ -321,11 +383,12 @@ def verify(sdk_last, preview_only=False):
     smith.press(A)
     assert g.cpu.mem_read(smith.owner + 4, 1) == b"\2" and g.cpu.mem_read(smith.owner + 76, 1) == b"\3"
 
-    # Exercise saving and reloading a real upgraded instance, then restore the
+    # Exercise saving and reloading a derived instance, then restore the
     # fixture's files for the independent equipment-stat scenarios below.
     if sdk_last:
         files_before_save = g.files.copy()
-        verify_save(g, instance, out, expected_upgrade=7, last_instance=2)
+        verify_save(g, instance, out, expected_upgrade=14, last_instance=2)
+        assert g.run(instance, 1, out) and g.half(out + 4) == 10017
         assert g.run(instance, 2, out) and g.half(out + 6) == 0
         g.files.clear()
         g.files.update(files_before_save)
@@ -695,7 +758,7 @@ def verify_status_panels():
     g.put(tables + 252, curves)
     g.put(curves + 100, FINAL_CURVE + 1)
     g.put(curves + 108, entries)
-    g.cpu.mem_write(entries + 20 * FINAL_CURVE + 4, struct.pack("<7H", 60, 100, 146, 306, 356, 410, 450))
+    g.cpu.mem_write(entries + 20 * 12 + 4, struct.pack("<7H", 60, 100, 146, 306, 356, 410, 450))
     layout, groups, group, parts = (g.alloc(n) for n in (668, 12, 220, 84))
     g.put(detail + 36, layout)
     g.put(layout + 248, groups)
@@ -720,9 +783,9 @@ def verify_status_panels():
     g.stub(0x546AFC, lambda _, group, part, __: widths.update({(group, part): struct.unpack("<f", struct.pack("<I", g.cpu.reg_read(UC_ARM_REG_S0)))[0]}))
     g.stub(0x56FFAC, lambda *_: bonuses.append(g.get(g.cpu.reg_read(UC_ARM_REG_SP))))
     skill_words = g.get(equipment + 396) + 988
-    for skill, bonus, bar_end in ((83, 2, 180), (84, 1, 170), (0, 0, 160)):
+    for skill, bonus, bar_end in ((83, 2, 80), (84, 1, 70), (0, 0, 60)):
         g.put(skill_words + 8, 1 << (skill % 32) if skill else 0)
-        g.run(0xE174C, equipment + 4, 14, 10 + bonus)
+        g.run(0xE174C, equipment + 4, 14, bonus)
         g.run(0x5859F4, detail, weapon)
         assert widths[2, 18] == bar_end
         assert [visible[2, part] for part in (9, 10, 20)] == [bonus == 2, bonus == 1, bonus != 0]
@@ -757,9 +820,9 @@ def verify_status_panels():
     g.put(preview_skills + 996, 1 << (83 % 32))
     g.run(0x57F468, detail, weapon, 0, preview, 0, 0x8000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
-    assert visible[2, 9] and bonuses[-1] == 2 and widths[2, 18] == 180
-    assert struct.unpack("<f", g.cpu.mem_read(sprites[9] + 128, 4))[0] == 198
+    assert (numbers[2, 2], numbers[2, 28]) == (80, 0), numbers
+    assert visible[2, 9] and bonuses[-1] == 2 and widths[2, 18] == 80
+    assert struct.unpack("<f", g.cpu.mem_read(sprites[9] + 128, 4))[0] == 98
 
     # A second Lv.8 instance uses the same SDK definition but has its own
     # native comparison cEquip. A fallback base must not carry over.
@@ -770,9 +833,9 @@ def verify_status_panels():
     g.put(candidate + 832, 30)
     g.run(0x57F468, detail, candidate + 24, weapon, candidate, preview, 0xc000, 0, 0)
     assert labels[detail, 17, 3] == NAME
-    assert (numbers[2, 2], numbers[2, 28]) == (300, 0), numbers
+    assert (numbers[2, 2], numbers[2, 28]) == (80, 0), numbers
     assert not visible[2, 5] and not visible[2, 6]
-    assert not visible[2, 9] and not visible[2, 10] and widths[2, 18] == 160
+    assert not visible[2, 9] and not visible[2, 10] and widths[2, 18] == 60
 
     g.put(candidate + 338, 0)
     g.run(0x57F468, detail, candidate + 24, weapon, candidate, preview, 0xc000, 0, 0)
@@ -782,7 +845,7 @@ def verify_status_panels():
 
 
 def verify_combat_sharpness(g, actor, eq, curves):
-    # Use the Lv.8 curve with GU's quest initialization, wear and HUD widget.
+    # Use the fully upgraded curve with GU's quest initialization, wear and HUD widget.
     table = (Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table/kireajiData.kad").read_bytes()
     entries = g.alloc(20 * (FINAL_CURVE + 1))
     saved_curves = g.get(curves + 100), g.get(curves + 108)
@@ -812,7 +875,7 @@ def verify_combat_sharpness(g, actor, eq, curves):
             g.run(0x62BB0C, panel)
             assert g.get(panel + 80) == 1000023, (fallback, g.get(panel + 80))  # Purple.
             assert g.run(g.get(vtable + 508), actor) == 6
-            for cost, remaining, grade in ((-19, 381, 6), (-1, 380, 5), (-50, 330, 4), (-40, 290, 3), (450, 400, 6)):
+            for cost, remaining, grade in ((-19, 381, 6), (-1, 380, 5), (-10, 370, 4), (-70, 300, 3), (450, 400, 6)):
                 g.run(0x2AD288, actor, cost & 0xffffffff, 1)
                 assert g.get(actor + 10100) == remaining
                 assert g.run(g.get(vtable + 508), actor) == grade
@@ -925,7 +988,7 @@ def verify_equipment(g, api):
     assert g.run(register, other, rows, 2, name, name, 0, 0) == 0
     assert g.run(register, other, rows, 2, name, name, 0, 0) == 2
     assert not g.run(level, 0x10ff, 2)
-    assert g.half(g.run(level, 0x10ff, 1)) == 150 and g.half(g.run(level, 0x1001, 0)) == 100
+    assert g.half(g.run(level, 0x10ff, 1)) == 150 and g.half(g.run(level, 0x1001, 0)) == 60
 
     manager, actor, part = g.alloc(40032), g.alloc(14000), g.alloc(5152)
     eq = manager + 124
@@ -966,7 +1029,7 @@ def verify_equipment(g, api):
 
     equip(0x1001, 7)  # Load a saved Lv.8 trial instance through the equipment hook.
     g.run(0xDEE34, eq + 4)
-    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (300, 0, 10, 0, 0, 0, 0, 0)
+    assert struct.unpack("<8h", g.cpu.mem_read(eq + 336, 16)) == (80, 0, 0, 0, 0, 0, 0, 0)
     # Run GU's DDD48 skill tally on the transient weapon row with two installed
     # jewels. The native fallback has a different jewel and must keep it.
     equip(0x1001,7,[2638,2639,0])
@@ -1011,6 +1074,9 @@ def verify_equipment(g, api):
         assert g.half(eq + 28) == retail_category and g.half(eq + 34) == 2640
     g.cpu.mem_write(eq + 28, original_record[4:6])
     g.cpu.hook_del(g.traps.pop(0x13EFF20))
+    # Keep the purple-sharpness regression on a real endgame weapon.
+    equip(10042, 2)
+    g.run(0xDEE34, eq + 4)
     verify_combat_sharpness(g, actor, eq, curves)
     # GU E1EEC applies Handicraft to the level derived by DEE34, then caps at 12.
     for skill, expected in ((0, 10), (84, 11), (83, 12)):
@@ -1020,7 +1086,9 @@ def verify_equipment(g, api):
             g.put(words + 4 * (skill // 32), 1 << (skill % 32))
         g.run(0xE1EEC, eq + 4)
         assert g.run(0xE173C, eq + 4, 14) == expected
-    assert g.run(0xDB7E0, eq + 24) == 300
+    equip(0x1001, 7, [2638, 2639, 0])
+    g.run(0xDEE34, eq + 4)
+    assert g.run(0xDB7E0, eq + 24) == 80
     assert g.run(0xDB028, eq + 24) == 8
     saved_slot = json.loads(g.files[SAVE])
     saved_slot["slot"] = 1
@@ -1039,7 +1107,7 @@ def verify_equipment(g, api):
     candidate_points = g.alloc(44)
     g.put(manager + 12508 + 64, candidate_points)
     # A real title slot read, its aggregate copy, and the native weapon getters.
-    for slot, level, power in ((1, 4, 170), (0, 8, 300), (2, 1, 0)):
+    for slot, level, power in ((1, 4, 63), (0, 8, 80), (2, 1, 0)):
         assert g.run(0x3E1208, select_manager, slot, preview_eq)
         g.run(0x274488, manager, preview_eq)
         target = manager + 12508
@@ -1059,7 +1127,7 @@ def verify_equipment(g, api):
     nested = g.alloc(1376)
     g.run(0x26E600, nested, preview_eq)
     g.run(0xDADF0, nested + 68, file_data + 440)
-    assert g.run(0xDB028, nested + 24) == 4 and g.run(0xDB7E0, nested + 24) == 170
+    assert g.run(0xDB028, nested + 24) == 4 and g.run(0xDB7E0, nested + 24) == 63
     g.run(0xDADF0, preview_eq + 24, file_data + 396)
     assert g.run(0xDB7E0, preview_eq + 24) == 0
     assert g.run(0xDB028, nested + 24) == 4
@@ -1462,6 +1530,8 @@ def verify_turn_table():
 
 
 if __name__ == "__main__":
+    verify_designs()
+    verify_bbq()
     verify_cold_title(late_registration=False)
     verify_cold_title(late_registration=True)
     verify_room_icons()

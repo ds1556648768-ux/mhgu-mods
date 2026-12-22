@@ -6,7 +6,7 @@
 
 [装备清单](../equipment.json)指定类型 17 和双手模型，输出为 `nativeNX/table/equipment/weapon/w17/tonfa.json`。`part_motion::bind_offhand_template`（`WOFT`）一次登记副手动作模板和活塞层。
 
-试作型使用日版装备行 11767 的 `wi010` 模型。`EEF1` 模板 `frontier_tf:sound_bank` 和预设 `frontier_tf:trial_sound` 绑定独立音库，其余装备默认使用 `frontier_tf/weapon`。「死兆･加利」使用 `wk007` 模型，薄片使用 GU 双面材质。
+转换器按清单生成穿龙棍资源。咒具使用 wh989 的两棵独立骨架树，王牙与狼牙、混沌款等按清单混持。铁制 wh681 与 wi010 共用骨架，分别导出主手和 `_off` 副手。试作型使用日版装备行 11767 的 `wi010` 模型。`EEF1` 模板 `frontier_tf:sound_bank` 和预设 `frontier_tf:trial_sound` 绑定独立音库，其余装备默认使用 `frontier_tf/weapon`。「死兆･加利」使用 `wk007` 模型，薄片使用 GU 双面材质。
 
 ## 初始化与龙气
 
@@ -97,3 +97,11 @@ MHGURecomp 使用临时存档副本进任务，已核对双手模型、站立拔
 - **专用动作与 EX 槽**：EX 扫光在 Vita `81ED4194` 临时切换混合模式，GU 图集以白色遮罩透明度保留亮度变化；拳舞最高档环光使用普通透明图元。地面回避使用 `Step`（`movement::record_drawn_evade`），防御移动沿用 MHF-Z 派生并清除 GU 已缓冲翻滚。EX 回避和收刀翻滚都可通过无敌时间与怪物攻击的接触增加 C 和 EX。详细招式、龙气与挂点时钟见[穿龙棍说明](../README.md)、[穿龙棍成品回放](../tests/verify_port.py)与[挂点回放](../tests/verify_sockets.py)。
 
 [按现象排查](troubleshooting.md)
+
+### 铁棍的两条纯物理派生
+
+铁棍 10051 在 Lv.2 开放迅龙 10057，在 Lv.3 开放轰龙 10070。迅龙使用 wi737，走高会心纯物理路线。白疾风 10064 独立使用 wi737_sw 与 wi737_sw_off，逐证强化。毒怪鸟 10053 Lv.3 直接派生雌火龙 10058。工房选料和开放等级提示由[标准 SDK](../../mhgu-sdk-runtime/docs/equipment.md#商店与工房)提供。
+
+## 火龙双入口
+
+雄火龙 10055 或雌火龙 10058 达到 Lv.5 后可派生金银火龙 10056。金银火龙达到 Lv.4 后可派生双王劫火 10069，起始等级为 Lv.11。10069 主手 wi473、副手 wh663_king_off。金银节点的 `derived_from` 数组包含两条使用相同配方的来源。两阶段每级均登记毒和火，独立近战使用标准 SDK 同击双属性。双二名每级收两种同号证各一张。打包器按独立路径生成配色，保留原模型与透明度。

@@ -1,0 +1,180 @@
+{
+  "weapon": 0,
+  "archive": "arc\\frontier\\relics",
+  "equipments": [
+    {
+      "id": 10106,
+      "name": "王剑【誓约胜利】",
+      "details": "剑身凝聚的光芒令人沉眠。\r\n睡眠 45",
+      "rarity": 10,
+      "price": 30000,
+      "shop": true,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wk321",
+      "levels": [
+        {"attack": 340, "affinity": 25, "element_value": 45, "slots": 3, "sharpness_type": 153, "sharpness_level": 10, "sharpness": [60, 110, 170, 250, 320, 380, 450]}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10115, "level": 3, "recipe": {"materials": [[1482, 1], [1474, 2], [459, 5], [1778, 1]]}}
+    },
+    {
+      "id": 10107,
+      "name": "双手剑Ⅰ",
+      "details": "强化至Lv.1可派生为\r\n双手剑Ⅱ。",
+      "rarity": 1,
+      "price": 900,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 80, "affinity": 0, "element_value": 8, "slots": 0, "sharpness_type": 4, "sharpness_level": 3}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "forge_recipe": {"materials": [[318, 4], [319, 2], [364, 2]], "keys": [2, 0, 0, 0]}
+    },
+    {
+      "id": 10108,
+      "name": "双手剑Ⅱ",
+      "details": "强化至Lv.1可派生为\r\n双手剑Ⅲ。",
+      "rarity": 2,
+      "price": 1800,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 100, "affinity": 0, "element_value": 11, "slots": 0, "sharpness_type": 4, "sharpness_level": 4}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10107, "level": 1, "recipe": {"materials": [[320, 3], [457, 1]]}}
+    },
+    {
+      "id": 10109,
+      "name": "双手剑Ⅲ",
+      "details": "强化至Lv.1可派生为\r\n石中剑。",
+      "rarity": 3,
+      "price": 3200,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 125, "affinity": 5, "element_value": 14, "slots": 0, "sharpness_type": 4, "sharpness_level": 5}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10108, "level": 1, "recipe": {"materials": [[325, 3], [457, 2], [324, 1]]}}
+    },
+    {
+      "id": 10110,
+      "name": "石中剑",
+      "details": "强化至Lv.1可派生为\r\n石中剑F。",
+      "rarity": 4,
+      "price": 5800,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 150, "affinity": 10, "element_value": 18, "slots": 1, "sharpness_type": 35, "sharpness_level": 6}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10109, "level": 1, "recipe": {"materials": [[329, 4], [458, 2], [1773, 1]]}}
+    },
+    {
+      "id": 10111,
+      "name": "石中剑F",
+      "details": "强化至Lv.1可派生为\r\n石中剑FX。",
+      "rarity": 5,
+      "price": 8500,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 175, "affinity": 10, "element_value": 21, "slots": 1, "sharpness_type": 35, "sharpness_level": 7}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10110, "level": 1, "recipe": {"materials": [[331, 4], [458, 3], [332, 1]]}}
+    },
+    {
+      "id": 10112,
+      "name": "石中剑FX",
+      "details": "强化至Lv.1可派生为\r\n誓约胜利之剑。",
+      "rarity": 6,
+      "price": 12000,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wf050",
+      "levels": [
+        {"attack": 195, "affinity": 10, "element_value": 24, "slots": 1, "sharpness_type": 35, "sharpness_level": 8}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10111, "level": 1, "recipe": {"materials": [[335, 3], [440, 1], [442, 2]]}}
+    },
+    {
+      "id": 10113,
+      "name": "誓约胜利之剑",
+      "details": "强化至Lv.1可派生为\r\n誓约胜利之剑G。",
+      "rarity": 7,
+      "price": 16000,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wh058",
+      "levels": [
+        {"attack": 215, "affinity": 15, "element_value": 26, "slots": 1, "sharpness_type": 61, "sharpness_level": 9}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10112, "level": 1, "recipe": {"materials": [[1467, 4], [458, 4], [443, 2]]}}
+    },
+    {
+      "id": 10114,
+      "name": "誓约胜利之剑G",
+      "details": "强化至Lv.3可派生为\r\n圣剑【誓约胜利】。",
+      "rarity": 8,
+      "price": 22000,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wh058",
+      "levels": [
+        {"attack": 235, "affinity": 15, "element_value": 28, "slots": 1, "sharpness_type": 61, "sharpness_level": 9, "upgrade_recipe": {"materials": [[333, 2], [459, 3], [441, 1]]}},
+        {"attack": 255, "affinity": 15, "element_value": 30, "slots": 1, "sharpness_type": 61, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1471, 3], [444, 1], [338, 1]]}},
+        {"attack": 275, "affinity": 20, "element_value": 32, "slots": 1, "sharpness_type": 52, "sharpness_level": 10}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10113, "level": 1, "recipe": {"materials": [[334, 4], [459, 2], [1774, 1]]}}
+    },
+    {
+      "id": 10115,
+      "name": "圣剑【誓约胜利】",
+      "details": "强化至Lv.3可派生为\r\n王剑【誓约胜利】。",
+      "rarity": 9,
+      "price": 45000,
+      "shop": false,
+      "sound_request": 130,
+      "sound_material": 1,
+      "element": 8,
+      "model": "weapon\\frontier\\relics\\wi550",
+      "levels": [
+        {"attack": 290, "affinity": 20, "element_value": 35, "slots": 2, "sharpness_type": 52, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1477, 2], [459, 4], [338, 2]]}},
+        {"attack": 305, "affinity": 20, "element_value": 38, "slots": 2, "sharpness_type": 114, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1485, 2], [474, 2], [1775, 1]]}},
+        {"attack": 320, "affinity": 25, "element_value": 41, "slots": 2, "sharpness_type": 126, "sharpness_level": 10}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "derived_from": {"from": 10114, "level": 3, "recipe": {"materials": [[1474, 2], [1481, 1], [444, 2]]}}
+    }
+  ]
+}

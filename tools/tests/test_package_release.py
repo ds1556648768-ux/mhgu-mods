@@ -1,4 +1,4 @@
-"""Check optional monster and map selection without game data."""
+"""Check optional content selection without game data."""
 
 from pathlib import Path
 import sys
@@ -32,6 +32,43 @@ class ReleaseSelection(unittest.TestCase):
         manifest.parent.mkdir(parents=True)
         manifest.write_text('[{"quest_id":11000001,"required_map":70}]')
         return monster
+
+    def test_native_equipment_and_magnet_spike_are_independent(self):
+        sources = Path(__file__).resolve().parents[2] / "plugins"
+        native = Path("romfs/nativeNX")
+        data = release.FRONTIER_EQUIPMENT
+        overlay = release.PLUGINS / data / "dist" / data / native
+        arc = overlay / "arc/frontier/relics.arc"
+        arc.parent.mkdir(parents=True)
+        arc.touch()
+        for kind in ("w00", "w01", "w11"):
+            manifest = overlay / "table/equipment/weapon" / kind / "frontier_relics.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_bytes((sources / data / f"weapon/{kind}.json").read_bytes())
+
+        # A standalone data pack must assemble without any Magnet Spike build.
+        release.package(include_frontier_equipment=True)
+        spike = self.overlay(release.MAGNET_SPIKE)
+        for path in ("arc/frontier/magnet_spike.arc", "GUI/frontier_magnet_spike/icon.tex"):
+            (spike / path).parent.mkdir(parents=True)
+            (spike / path).touch()
+        weapon = spike / "table/equipment/weapon/w16/magnet_spike.json"
+        weapon.parent.mkdir(parents=True)
+        weapon.write_bytes((sources / release.MAGNET_SPIKE / "equipment.json").read_bytes())
+
+        for equipment, magnet in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(equipment=equipment, magnet=magnet):
+                output = release.package(include_frontier_equipment=equipment, include_magnet_spike=magnet)
+                nx = output / release.WEAPONS_FOLDER / native
+                for root, selected in ((overlay, equipment), (spike, magnet)):
+                    for file in root.rglob("*"):
+                        if file.is_file():
+                            self.assertEqual((nx / file.relative_to(root)).is_file(), selected, file)
+                self.assertFalse((nx / "plugins/frontier_equipment.nro").exists())
+
+        (overlay / "table/equipment/weapon/w11/frontier_relics.json").unlink()
+        with self.assertRaisesRegex(ValueError, "w11/frontier_relics.json"):
+            release.package(include_frontier_equipment=True)
 
     def test_howling_keeps_quest_dependency_without_a_map_build(self):
         monster = self.howling_overlay()

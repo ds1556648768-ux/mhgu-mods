@@ -17,7 +17,7 @@ impl BoxMenu {
         unsafe { read(self.0, 4) }
     }
     fn weapon(&self) -> u32 {
-        unsafe { read(self.panel(), 100) }
+        inventory::selected_native().map_or_else(|| unsafe { read(self.panel(), 100) }, u32::from)
     }
     fn entries(&self) -> impl Iterator<Item = &'static Entry> {
         entries(self.weapon()).filter(|entry| entry.kind.is_none())
@@ -206,9 +206,11 @@ pub(in crate::weapon) fn validate_arts(actor: u32, equipment: u32) {
     {
         return;
     }
-    let Some((_, entry)) = inventory::selected() else {
+    if inventory::selected_native().is_some() {
+        unsafe { native_menu(true, || inventory::with_effective_weapon_kind(|| gu!(0x286318, actor))) };
         return;
-    };
+    }
+    let Some((_, entry)) = inventory::selected() else { return; };
     unsafe {
         native_menu(true, || gu!(0x286318, actor));
         let mut equipped = 0;

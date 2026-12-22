@@ -1,0 +1,67 @@
+{
+  "weapon": 11,
+  "archive": "arc\\frontier\\relics",
+  "equipments": [
+    {
+      "id": 10119,
+      "name": "邪剑【戴因斯雷夫】",
+      "details": "暗色双刃，剑锋染毒。\r\n龙 38　毒 25",
+      "rarity": 10,
+      "price": 30000,
+      "shop": true,
+      "sound_request": 120,
+      "sound_material": 1,
+      "element": 4,
+      "model": "weapon\\frontier\\relics\\wk477",
+      "levels": [
+        {"attack": 320, "affinity": 15, "element_value": 38, "slots": 3, "sharpness_type": 145, "sharpness_level": 10, "element_value2": 25, "sharpness": [50, 90, 140, 210, 280, 360, 450]}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wk477_off",
+      "element2": 6,
+      "derived_from": {"from": 10121, "level": 3, "recipe": {"materials": [[1457, 1], [1460, 2], [453, 5], [1778, 1]]}}
+    },
+    {
+      "id": 10120,
+      "name": "戴因斯雷夫",
+      "details": "强化至Lv.3可派生为\r\n魔剑【戴因斯雷夫】。",
+      "rarity": 8,
+      "price": 20000,
+      "shop": false,
+      "sound_request": 120,
+      "sound_material": 1,
+      "element": 4,
+      "model": "weapon\\frontier\\relics\\wi865",
+      "levels": [
+        {"attack": 230, "affinity": 0, "element_value": 18, "slots": 1, "sharpness_type": 61, "sharpness_level": 8, "element_value2": 10, "upgrade_recipe": {"materials": [[1441, 4], [1174, 3], [333, 1]]}},
+        {"attack": 250, "affinity": 0, "element_value": 22, "slots": 1, "sharpness_type": 61, "sharpness_level": 9, "element_value2": 12, "upgrade_recipe": {"materials": [[1447, 2], [1182, 2], [441, 1]]}},
+        {"attack": 265, "affinity": 5, "element_value": 25, "slots": 1, "sharpness_type": 61, "sharpness_level": 10, "element_value2": 14}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wi865_off",
+      "element2": 6,
+      "forge_recipe": {"materials": [[1444, 3], [453, 2], [334, 3]], "keys": [2, 0, 0, 0]}
+    },
+    {
+      "id": 10121,
+      "name": "魔剑【戴因斯雷夫】",
+      "details": "强化至Lv.3可派生为\r\n邪剑【戴因斯雷夫】。",
+      "rarity": 9,
+      "price": 42000,
+      "shop": false,
+      "sound_request": 120,
+      "sound_material": 1,
+      "element": 4,
+      "model": "weapon\\frontier\\relics\\wi867",
+      "levels": [
+        {"attack": 280, "affinity": 5, "element_value": 28, "slots": 2, "sharpness_type": 52, "sharpness_level": 10, "element_value2": 16, "upgrade_recipe": {"materials": [[1460, 2], [453, 4], [338, 1]]}},
+        {"attack": 295, "affinity": 10, "element_value": 32, "slots": 2, "sharpness_type": 114, "sharpness_level": 10, "element_value2": 19, "upgrade_recipe": {"materials": [[1447, 3], [474, 2], [1775, 1]]}},
+        {"attack": 310, "affinity": 10, "element_value": 35, "slots": 2, "sharpness_type": 126, "sharpness_level": 10, "element_value2": 22}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wi867_off",
+      "element2": 6,
+      "derived_from": {"from": 10120, "level": 3, "recipe": {"materials": [[1451, 2], [1456, 1], [444, 2]]}}
+    }
+  ]
+}

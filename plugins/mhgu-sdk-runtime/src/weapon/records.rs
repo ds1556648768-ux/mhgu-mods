@@ -14,13 +14,23 @@ impl DisplayEquipment {
         self.definition.levels[usize::from(self.upgrade)]
     }
 
+    pub fn sharpness(self) -> Option<[u16; 7]> {
+        self.definition.sharpness.get(usize::from(self.upgrade)).copied().flatten()
+            .or_else(|| super::stats::sharpness_curve(self.level().sharpness_type))
+    }
+
+    /// GU can always interpret this carrier even without SDK metadata.
+    pub fn carrier(self) -> u32 {
+        self.definition.native.map_or(7 | (0xffff << 16), |n| 7 + u32::from(n.kind) | (1 << 16))
+    }
+
     pub fn owned(item: mhgu_sdk::weapon::WeaponInstance) -> Option<Self> {
         let mut display = Self::registered(item.equipment.get(), item.upgrade)?;
         display.jewels = super::decorations::installed(item.id);
         Some(display)
     }
     pub fn registered(id: u16, upgrade: u16) -> Option<Self> {
-        let definition = inventory::definition(id)?.1;
+        let definition = inventory::definition(id)?.at_upgrade(upgrade);
         definition.levels.get(usize::from(upgrade))?;
         Some(Self {
             definition,
@@ -180,14 +190,14 @@ unsafe fn destroy_stats(stats: u32) -> u32 {
     original!(stats)
 }
 
-pub(super) fn with_record<T>(record: u32, weapon: DisplayEquipment, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_record<T>(record: u32, weapon: DisplayEquipment, f: impl FnOnce() -> T) -> T {
     let previous = store(record, Some(Identity::Display(weapon)));
     let result = f();
     store(record, previous);
     result
 }
 
-/// Run `f` against a transient Great Sword-shaped copy of `record` so native
+/// Run `f` against a transient copy of `record` so native
 /// callers never observe a carrier weapon's category, row ID or special pages.
 pub(super) unsafe fn with_neutral_record<T>(
     record: u32,
@@ -195,7 +205,7 @@ pub(super) unsafe fn with_neutral_record<T>(
     f: impl FnOnce(u32) -> T,
 ) -> T {
     let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
-    copy[1] = (copy[1] & !31) | 7 | (0xffff << 16);
+    copy[1] = if weapon.definition.native.is_some() { weapon.carrier() } else { (copy[1] & !31) | 7 | (0xffff << 16) };
     copy[2] &= !0xffff;
     let ptr = copy.as_mut_ptr() as u32;
     unsafe {
@@ -235,7 +245,8 @@ pub(crate) unsafe fn extended_equipment_info(
 }
 
 pub(crate) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {
-    unsafe { identity(equipment) }?.resolve()
+    unsafe { super::model::native_preview(equipment) }
+        .or_else(|| unsafe { identity(equipment) }?.resolve())
 }
 
 unsafe fn identity(equipment: u32) -> Option<Identity> {
@@ -243,13 +254,13 @@ unsafe fn identity(equipment: u32) -> Option<Identity> {
         return None;
     }
     if unsafe { inventory::is_native_local(equipment) } {
-        return DisplayEquipment::owned(inventory::selected()?.0).map(Identity::Display);
+        return DisplayEquipment::owned(inventory::selected_item()?.0).map(Identity::Display);
     }
     copied(equipment)
-        .or_else(|| unsafe { profile::room(equipment)?.1.map(Identity::Display) })
+        .or_else(|| unsafe { profile::room_display(equipment).map(Identity::Display) })
         .or_else(|| {
             unsafe { inventory::is_local_room(equipment) }
-                .then(|| DisplayEquipment::owned(inventory::selected()?.0).map(Identity::Display))
+                .then(|| DisplayEquipment::owned(inventory::selected_item()?.0).map(Identity::Display))
                 .flatten()
         })
 }

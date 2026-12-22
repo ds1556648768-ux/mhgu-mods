@@ -384,6 +384,22 @@ def verify_smithy(image):
     names, masks = [], []
     g.stub(0x5B8F38, lambda ui, name, *_: names.append(g.string(name)))
     g.stub(0x5B8E54, lambda *_: masks.append(bytes(g.cpu.mem_read(p + 236028, 6))))
+    # The equipped duplicate is beyond GU's bank. Opening the smithy
+    # must select its page and refresh the recipe without a cursor move.
+    bag["equipped"] = second
+    g.files[FILE] = json.dumps(doc).encode()
+    g.select(0)
+    smith.open_upgrades()
+    assert cursor() == 1001 and g.get(owner + 11808) == 9
+    g.run(0x5B91E0, panel)
+    assert names[-1] == "Custom weapon" and cursor() == 1001
+    smith.press(A)
+    assert g.half(owner + 4) == 0x1907 and g.half(owner + 10472) == 100
+    smith.press(B)
+    smith.press(B)
+    del bag["equipped"]
+    g.files[FILE] = json.dumps(doc).encode()
+    g.select(0)
     smith.open_upgrades()
     assert g.half(owner + 8386) == 11 and native[-1] == record(57)
     smith.press(RIGHT)

@@ -9,6 +9,7 @@
 - 安装整合包时，保留压缩包内各模组目录的 `romfs/nativeNX` 层级，只启用一份 SDK。升级和版本核对见[安装和确认](docs/build.md#安装和确认)。
 - SDK 默认开启[道具箱扩展](plugins/mhgu-sdk-runtime/README.md#道具箱扩展)，每格最多 9999 件，最多 100 页。可单独关闭。
 - [实用插件](plugins/mhgu-utilities/README.md)在任务中显示伤害数字，默认只显示自己的命中。可独立停用 `5-mhgu-utilities`。启用时请关闭其他伤害数字插件，避免重复显示。
+- [边境装备](plugins/frontier-equipment/README.md)提供大剑、片手剑、双剑三条名剑路线，可在工房生产或在商店购买终点武器。
 - 原生武器在装备箱的「切换风格」中选择极之型。游戏内可从「猎人笔记 → 武器操作指南」或暂停菜单「使用说明书」查看按键。扩展武器另见[磁斩锤](plugins/magnet-spike/README.md)、[穿龙棍](plugins/tonfa/README.md)与[爆速斧](plugins/accel-axe/README.md)。
 - [极吼雷狼龙](plugins/em057_11-howling-zinogre/README.md)的任务需要[古迹地图](plugins/frontier-maps/README.md)。[霸种冥雷龙](plugins/em110-supremacy-doragyurosu/README.md)使用禁足地。两者都在集会所接取。
 

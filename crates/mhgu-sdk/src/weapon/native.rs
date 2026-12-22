@@ -42,6 +42,12 @@ pub const fn native_weapon_count(kind: WeaponKind) -> u16 {
     }
 }
 
+/// A low ID appends a per-kind GU row. A full-width ID uses the global
+/// equipment registry shared with independent weapon classes.
+pub const fn is_valid_equipment_id(kind: WeaponKind, index: u16) -> bool {
+    is_supported_native_kind(kind) && index >= native_weapon_count(kind)
+}
+
 /// Whether `index` is a valid explicit appended native weapon `mIndex` (`native_weapon_count(kind)..=MAX_NATIVE_WEAPON_INDEX`).
 pub const fn is_valid_extended_index(kind: WeaponKind, index: u16) -> bool {
     is_supported_native_kind(kind)
@@ -53,7 +59,7 @@ pub const fn is_valid_extended_index(kind: WeaponKind, index: u16) -> bool {
 #[repr(C)]
 pub struct NativeWeaponBase {
     pub kind: WeaponKind,
-    /// Explicit stable `mIndex` in `native_weapon_count(kind)..=MAX_NATIVE_WEAPON_INDEX` (protected built-in rows and `0` are rejected).
+    /// Stable per-kind GU row up to 255 or a global SDK equipment ID from 256.
     pub index: u16,
     pub model_id: u16,
     pub srqr_no: u16,
@@ -260,11 +266,11 @@ pub struct NativeWeaponRegistration {
 #[repr(C)]
 pub struct NativeWeaponDerivationRegistration {
     pub kind: WeaponKind,
-    /// Explicit extended parent row (`is_valid_extended_index(kind, from_index)`) whose derivation slots will be patched.
+    /// Appended GU row or registered SDK parent of this native kind.
     pub from_index: u16,
     /// 1-based required parent level (`1..=255`).
     pub required_level: u8,
-    /// 1-based target row `1..=255` in the same weapon table (must satisfy `is_valid_extended_index` when `process` is non-null).
+    /// Target in the same storage and class. SDK IDs require a fixed Lv.1 recipe.
     pub target_index: u16,
     /// Optional `lv = 1` derivation recipe for `target_index`; null if omitted.
     pub process: *const NativeWeaponProcess,
@@ -302,7 +308,7 @@ mod runtime {
             unsafe { SERVICE.find_on_game_thread() }.map(|api| Self(api, PhantomData))
         }
 
-        /// Append a new native weapon row. Built-in GU weapon rows, models, and PWL rows
+        /// Register a native weapon. Built-in GU weapon rows, models, and PWL rows
         /// are never overwritten or patched.
         pub fn register(&self, entry: &NativeWeaponRegistration) -> Result<u16, Error> {
             let mut out_index = 0u16;
@@ -314,8 +320,8 @@ mod runtime {
             }
         }
 
-        /// Append a derivation between registered extended native weapons (`from_index`
-        /// and `target_index` must both belong to extended appended rows, never built-in GU rows).
+        /// Both endpoints must use the same storage. For global IDs register
+        /// both definitions before the derivation and supply its Lv.1 recipe.
         pub fn register_derivation(
             &self,
             entry: &NativeWeaponDerivationRegistration,
@@ -355,6 +361,7 @@ mod tests {
             let kind = WeaponKind::from_gu(raw).unwrap();
             let count = native_weapon_count(kind);
             if raw == UNUSED_NATIVE_WEAPON_KIND {
+                assert!(!is_valid_equipment_id(kind, 65535));
                 assert!(!is_valid_extended_index(kind, 0));
                 assert!(!is_valid_extended_index(kind, 200));
                 assert!(!is_valid_extended_index(kind, MAX_NATIVE_WEAPON_INDEX));
@@ -363,6 +370,10 @@ mod tests {
             assert!((1..=MAX_NATIVE_WEAPON_INDEX).contains(&count));
             assert!(!is_valid_extended_index(kind, 0));
             assert!(!is_valid_extended_index(kind, count - 1));
+            assert!(!is_valid_equipment_id(kind, count - 1));
+            for id in [count, 255, 256, 4097, 4865, 32768, 65534, 65535] {
+                assert!(is_valid_equipment_id(kind, id));
+            }
             assert!(is_valid_extended_index(kind, count));
             assert!(is_valid_extended_index(kind, MAX_NATIVE_WEAPON_INDEX));
             assert!(!is_valid_extended_index(kind, MAX_NATIVE_WEAPON_INDEX + 1));

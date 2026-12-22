@@ -100,7 +100,7 @@ unsafe fn eligibility(save: u32, kind: u32, slot: u32) -> u32 {
             return info.eligibility(save, cell);
         }
         let Some(item) = item(slot) else { return 3 };
-        if inventory::selected().is_some_and(|(w, _)| w.id == item.id) {
+        if inventory::selection() == Some(item.id) {
             return 1;
         }
         return if trade::sale_price(item).is_some() {
@@ -237,7 +237,7 @@ fn write(item: WeaponInstance, jewels: decorations::Jewels) {
             r.record[3] = u32::from(jewels[1]) | u32::from(jewels[2]) << 16;
         }
     });
-    if inventory::selected().is_some_and(|(w, _)| w.id == item.id) {
+    if inventory::selected_item().is_some_and(|(w, _)| w.id == item.id) {
         decorations::refresh();
         crate::weapon::profile::selection_changed();
     }
@@ -365,10 +365,17 @@ unsafe fn preview_part(dest: u32, part: u32, slot: u32, flags: u32) -> u32 {
         records::remember(dest, Some(w));
         return dest;
     }
-    // My Set preview (72D0F8) copied the original jewels into its own
-    // scratch record. Resolve the part before GU validates that copy.
     if part != 0 && slot == 0xffff && flags == 0 {
         let data = unsafe { read::<crate::equipment::inventory::Record>(part, 4) };
+        if let Some(weapon) = trade::catalogue_preview(dest, data[0]) {
+            // Only the facility's candidate copy carries the selected SDK weapon.
+            // GU builds a separate aggregate for the current equipment.
+            let result = records::with_record(part, weapon, || original!(dest, part, slot, flags));
+            records::remember(dest, Some(weapon));
+            return result;
+        }
+        // My Set preview (72D0F8) copied the original jewels into its own
+        // scratch record. Resolve the part before GU validates that copy.
         let sdk =
             (7..=21).contains(&(data[0] & 31)) && crate::weapon::menu::preview_missing_weapon();
         if let Some(index) = fallback::replacement(data, sdk) {

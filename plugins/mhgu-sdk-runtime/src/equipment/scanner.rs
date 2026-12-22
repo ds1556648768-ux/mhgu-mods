@@ -24,12 +24,14 @@ const MAX_SCAN_DEPTH: usize = 3;
 const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 
 static SCANNED_FILES: Shared<BTreeSet<String>> = Shared::new(BTreeSet::new());
+// A pending declaration owns its ID even before its weapon class is loaded.
+static SOURCES: Shared<BTreeMap<u16, &'static str>> = Shared::new(BTreeMap::new());
 static PENDING_EXTENDED: Shared<BTreeMap<u16, Vec<ParsedExtendedWeapon>>> =
     Shared::new(BTreeMap::new());
 static PENDING_EXTENDED_DERIVATIONS: Shared<BTreeMap<u16, Vec<ParsedExtendedDerivation>>> =
     Shared::new(BTreeMap::new());
 
-fn pick_active_cstr(text: &LocalizedText) -> Option<&'static CStr> {
+pub(super) fn pick_active_cstr(text: &LocalizedText) -> Option<&'static CStr> {
     let sys = unsafe { *((forge::mem::text_addr() + 0x188CA48) as *const u32) };
     let lang = if sys == 0 {
         8
@@ -74,7 +76,12 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
     let levels: &'static [EquipmentLevel] = Box::leak(item.levels.into_boxed_slice());
 
     let rc = crate::weapon::inventory::register_equipment_parsed(
-        equipment, levels, name, details, model,
+        equipment,
+        levels,
+        name,
+        details,
+        model,
+        Box::leak(item.sharpness.into_boxed_slice()),
     );
     if rc == 2 {
         // Already registered (idempotent re-scan / duplicate manifest entry).
@@ -102,10 +109,10 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
         );
     }
     if let Some(forge_recipe) = item.forge_recipe {
-        let _ = crate::weapon::trade::register_forge_parsed(equip_id.get(), forge_recipe);
+        let _ = crate::weapon::trade::register_forge_parsed(equip_id.get(), forge_recipe, [0; 4]);
     }
-    for (lvl, recipe) in item.upgrades {
-        let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe);
+    for (lvl, recipe, points) in item.upgrades {
+        let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe, points);
     }
     let target = mhgu_sdk::equipment_effect::EquipmentTarget::extended_weapon(equip_id);
     for binding in item.effects {
@@ -114,6 +121,12 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
     for binding in item.traits {
         super::traits::queue_binding(target, binding);
     }
+}
+
+pub(crate) fn pending_id(id: u16) -> bool {
+    PENDING_EXTENDED.with(|pending| pending.values().any(|rows| {
+        rows.iter().any(|item| item.equipment.id.get() == id)
+    }))
 }
 
 fn process_manifest(rel_subpath: &str, bytes: &[u8]) {
@@ -125,6 +138,27 @@ fn process_manifest(rel_subpath: &str, bytes: &[u8]) {
             return;
         }
     };
+
+    // Reject the whole conflicting file before binding any recipes, presets or effects.
+    let mut ids = BTreeSet::new();
+    for id in parsed.native_weapons.iter().map(|w| w.base.index).filter(|&i| i >= 256)
+        .chain(parsed.extended_weapons.iter().map(|w| w.equipment.id.get()))
+    {
+        let conflict = if !ids.insert(id) {
+            Some(rel_subpath)
+        } else {
+            SOURCES.with(|map| map.get(&id).copied()).or_else(||
+                crate::weapon::inventory::is_equipment_registered(id).then_some("code registration"))
+        };
+        if let Some(first) = conflict {
+            forge::log::prelude::warn!("Equipment ID {id} conflict: {rel_subpath} and {first}, rejecting {rel_subpath}");
+            return;
+        }
+    }
+    if !ids.is_empty() {
+        let source: &'static str = Box::leak(String::from(rel_subpath).into_boxed_str());
+        SOURCES.with(|map| map.extend(ids.into_iter().map(|id| (id, source))));
+    }
 
     for (name, preset) in parsed.effect_presets {
         super::effects::register_preset(name, preset);
@@ -183,12 +217,16 @@ fn process_manifest(rel_subpath: &str, bytes: &[u8]) {
     }
     for ed in parsed.extended_derivations {
         PENDING_EXTENDED_DERIVATIONS.with(|pending| {
-            let list = pending.entry(ed.weapon.get()).or_default();
+            let list = pending.entry(ed.weapon).or_default();
             if let Some(existing) = list
                 .iter()
                 .find(|existing| existing.from == ed.from && existing.target == ed.target)
             {
-                if existing.min_upgrade != ed.min_upgrade || existing.recipe != ed.recipe {
+                if existing.min_upgrade != ed.min_upgrade
+                    || existing.target_upgrade != ed.target_upgrade
+                    || existing.steps != ed.steps
+                    || existing.recipe != ed.recipe
+                {
                     forge::log::prelude::warn!(
                         "Conflicting pending extended derivation {} -> {} in {rel_subpath}",
                         ed.from.get(),
@@ -230,11 +268,19 @@ fn flush_pending_derivations(weapon_filter: Option<u16>) {
         ready
     });
     for d in candidates {
+        if crate::weapon::inventory::definition(d.from.get())
+            .is_none_or(|w| w.equipment.weapon.get() != d.weapon)
+        {
+            forge::log::prelude::warn!("Wrong class for equipment {}", d.from.get());
+            continue;
+        }
         let rc = crate::weapon::trade::register_derivation_parsed(
             d.from.get(),
             d.min_upgrade,
             d.target.get(),
+            d.target_upgrade,
             d.recipe,
+            d.steps,
         );
         if rc != 0 {
             forge::log::prelude::warn!(

@@ -13,16 +13,36 @@ sys.path.insert(0, str(ROOT.parents[1] / "tools"))
 from frontier_package import CONVERTER, build_forge, stage_overlay
 
 
-def package(dat, romfs):
+def generate_designs(dat, output):
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("Install Node.js 20+ or supply existing GLBs with --designs DIR.")
+    subprocess.run([
+        "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
+        "magnet-spike-inputs", dat, "-o", output,
+    ], check=True)
+    subprocess.run([node, ROOT / "designs/generate.cjs", output], check=True)
+
+
+def package(dat, romfs, designs=None, wk476=None):
     assets = ROOT / "target/assets"
     assets.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as staging:
         stage = Path(staging)
+        names = ("M05.glb", "M06.glb", "M10.glb")
+        if designs is None:
+            designs = stage / "designs"
+            generate_designs(dat, designs)
+        for name in names:
+            if not (designs / name).is_file():
+                raise FileNotFoundError(designs / name)
         arc = stage / "magnet_spike.arc"
         icon = stage / "icon.tex"
         subprocess.run([
             "cargo", "run", "--release", "--manifest-path", CONVERTER / "Cargo.toml", "--",
             "magnet-spike-battle", dat,
+            "--designs", designs,
+            *(["--wk476", wk476] if wk476 else []),
             "--material-template", romfs / "nativeNX/arc/enemy/em030_00.arc",
             "--gu-weapon", romfs / "nativeNX/arc/player/quest/w00.arc",
             "-o", stage,
@@ -57,7 +77,11 @@ def package(dat, romfs):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--designs", type=Path, help="Use existing M05, M06 and M10 GLBs instead of generating them")
+    parser.add_argument("--wk476", type=Path, help="Original wk476.bin if the client's model has been replaced")
     parser.add_argument("dat", type=Path)
     parser.add_argument("romfs", type=Path)
     args = parser.parse_args()
-    print(package(args.dat.resolve(), args.romfs.resolve()))
+    designs = args.designs.resolve() if args.designs else None
+    wk476 = args.wk476.resolve() if args.wk476 else None
+    print(package(args.dat.resolve(), args.romfs.resolve(), designs, wk476))

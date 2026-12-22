@@ -21,7 +21,7 @@ impl Material {
 }
 
 /// Maximum number of forward derivation branches per weapon.
-pub const MAX_DERIVATIONS: usize = 5;
+pub const MAX_DERIVATIONS: usize = 7;
 
 /// Up to four distinct materials. Fill unused slots with `Material::EMPTY`.
 /// GU takes materials from the pouch first, then the item box. Zenny costs are
@@ -41,7 +41,7 @@ impl Recipe {
 
 /// GU `cWeaponBase::calcLevelPrice` (`0x12711C` + `0x1272C4`) for 0-based `upgrade`
 /// (`0` = Lv.1). Returns `0` when `level_count == 0` or `upgrade >= level_count`.
-pub fn level_price(equipment: &WeaponEquipment, level_count: usize, upgrade: u16) -> u32 {
+pub fn level_price<W>(equipment: &WeaponEquipment<W>, level_count: usize, upgrade: u16) -> u32 {
     let upgrade = usize::from(upgrade);
     if level_count == 0 || upgrade >= level_count {
         return 0;
@@ -74,30 +74,30 @@ pub fn level_price(equipment: &WeaponEquipment, level_count: usize, upgrade: u16
 }
 
 /// GU weapon shop purchase price (`3 * price`, clamped to `MAX_ZENNY`).
-pub fn shop_price(equipment: &WeaponEquipment) -> u32 {
+pub fn shop_price<W>(equipment: &WeaponEquipment<W>) -> u32 {
     (u64::from(equipment.price) * 3).min(u64::from(MAX_ZENNY)) as u32
 }
 
 /// GU smithy forge Lv.1 price (`price + price / 2`, clamped to `MAX_ZENNY`).
-pub fn forge_price(equipment: &WeaponEquipment) -> u32 {
+pub fn forge_price<W>(equipment: &WeaponEquipment<W>) -> u32 {
     let p = u64::from(equipment.price);
     (p + (p >> 1)).min(u64::from(MAX_ZENNY)) as u32
 }
 
 /// GU smithy upgrade price when improving from 0-based `from_upgrade` to `from_upgrade + 1`.
-pub fn upgrade_price(equipment: &WeaponEquipment, level_count: usize, from_upgrade: u16) -> u32 {
+pub fn upgrade_price<W>(equipment: &WeaponEquipment<W>, level_count: usize, from_upgrade: u16) -> u32 {
     from_upgrade
         .checked_add(1)
         .map_or(0, |next| level_price(equipment, level_count, next))
 }
 
 /// GU smithy derivation price into `target` at Lv.1 (`target.price`, clamped to `MAX_ZENNY`).
-pub fn derivation_price(target: &WeaponEquipment) -> u32 {
+pub fn derivation_price<W>(target: &WeaponEquipment<W>) -> u32 {
     target.price.min(MAX_ZENNY)
 }
 
 /// GU base resale value (before installed decoration resale values) at 0-based `upgrade`.
-pub fn base_sale_price(equipment: &WeaponEquipment, level_count: usize, upgrade: u16) -> u32 {
+pub fn base_sale_price<W>(equipment: &WeaponEquipment<W>, level_count: usize, upgrade: u16) -> u32 {
     level_price(equipment, level_count, upgrade)
 }
 

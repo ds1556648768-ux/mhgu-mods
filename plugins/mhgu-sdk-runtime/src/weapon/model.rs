@@ -25,6 +25,24 @@ pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16) -> bool {
     true
 }
 
+// 4AD8CC rebuilds a separate cEquip after the facility callback returns.
+// Resolve its carrier only while this trade preview is selected. Do not store
+// an identity on the shared hunter, which also serves other menus.
+pub(super) unsafe fn native_preview(equipment: u32) -> Option<records::DisplayEquipment> {
+    let id = PREVIEW.load(Ordering::Relaxed);
+    if id == 0 {
+        return None;
+    }
+    let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
+    if manager == 0 || equipment != manager + 12508 {
+        return None;
+    }
+    let weapon = records::DisplayEquipment::registered(id, 0)?;
+    weapon.definition.native?;
+    let carrier = unsafe { read(equipment + 28) } & 0xffff001f;
+    (carrier == weapon.carrier()).then_some(weapon)
+}
+
 unsafe fn read(addr: u32) -> u32 {
     unsafe { (addr as *const u32).read_unaligned() }
 }
@@ -50,7 +68,6 @@ unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEqu
             guild::preview_equipment(manager, actor).map(|weapon| weapon.definition)
         } else if equipment == manager + 12508 || actor == read(manager + 44) {
             inventory::definition(PREVIEW.load(Ordering::Relaxed))
-                .map(|(_, e)| e)
                 .or_else(|| records::display(equipment).map(|w| w.definition))
         } else if (manager + 7004..manager + 12508).contains(&equipment)
             && read(actor + 5064) == 1 && read(equipment + 1292) != actor

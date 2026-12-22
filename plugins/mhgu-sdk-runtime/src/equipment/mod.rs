@@ -28,7 +28,9 @@ pub(crate) mod traits;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod model;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-mod scanner;
+pub(crate) mod scanner;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod wide;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod tables;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -136,6 +138,9 @@ mod runtime {
     #[forge::hook(offset = 0xF4724)]
     unsafe fn exact_sharpness(row: u32, colour: u32) -> u32 {
         if colour < 7 {
+            if let Some(value) = crate::equipment::wide::exact_sharpness(row, colour as usize) {
+                return value;
+            }
             let value = EXACT_SHARPNESS.with(|tables| tables.iter().flatten().find_map(|table| {
                 if unsafe { read_u32(table.object + 108) } != table.rows { return None; }
                 table.entries.iter().find(|(ptr, _)| *ptr == row)
@@ -287,6 +292,18 @@ mod runtime {
         parsed: ParsedNativeWeapon,
     ) -> Result<u16, i32> {
         let kind = parsed.base.kind;
+        if parsed.base.index > MAX_NATIVE_WEAPON_INDEX {
+            if !native::is_supported_native_kind(kind) || !(1..=11).contains(&parsed.base.rarity)
+                || parsed.validate_wide().is_err() {
+                return Err(2);
+            }
+            let exact = parsed.sharpness.iter().any(Option::is_some);
+            let id = crate::equipment::wide::register(parsed)?;
+            if exact && !SHARPNESS_HOOK_INSTALLED.swap(true, Ordering::AcqRel) {
+                forge::install_hook!(forge::mem::text_addr(), exact_sharpness);
+            }
+            return Ok(id);
+        }
         if !is_valid_extended_index(kind, parsed.base.index) || parsed.levels.is_empty() {
             return Err(2);
         }
@@ -352,6 +369,21 @@ mod runtime {
     pub(super) fn register_native_derivation_parsed(
         parsed: ParsedNativeDerivation,
     ) -> Result<(), i32> {
+        if parsed.from > MAX_NATIVE_WEAPON_INDEX || parsed.target > MAX_NATIVE_WEAPON_INDEX {
+            let from = crate::weapon::inventory::definition(parsed.from).ok_or(2)?;
+            if from.native.is_none_or(|n| n.kind != parsed.kind.gu_id()) || parsed.level == 0 {
+                return Err(2);
+            }
+            let p = parsed.process.filter(|p| p.lv == 1).ok_or(2)?;
+            let recipe = super::manifest::process_recipe(&p).map_err(|_| 2)?;
+            return match crate::weapon::trade::register_derivation_parsed(
+                parsed.from, u16::from(parsed.level - 1), parsed.target, 0, recipe, Vec::new(),
+            ) {
+                0 => Ok(()),
+                2 => Err(1),
+                _ => Err(2),
+            };
+        }
         if !is_valid_extended_index(parsed.kind, parsed.from) {
             return Err(2);
         }
@@ -1017,7 +1049,7 @@ mod runtime {
             ensure_native_hooks_installed();
         }
         let ret = original!(s_equip);
-        if s_equip == 0 || !NATIVE_HOOKS_INSTALLED.load(Ordering::Acquire) {
+        if s_equip == 0 || (!NATIVE_HOOKS_INSTALLED.load(Ordering::Acquire) && !crate::equipment::wide::enabled()) {
             return ret;
         }
 
@@ -1027,7 +1059,7 @@ mod runtime {
             if pwl_obj == 0 {
                 continue;
             }
-            let (entries, max_model) = STORE.with(|s| {
+            let (mut entries, mut max_model) = STORE.with(|s| {
                 let mut rows = Vec::new();
                 let mut max_m = 0usize;
                 for w in s.native_weapons[desc.s_equip_slot]
@@ -1045,6 +1077,7 @@ mod runtime {
                 (rows, max_m)
             });
             let old_count = unsafe { read_u32(pwl_obj + 100) } as usize;
+            crate::equipment::wide::append_models(desc.kind, old_count, &mut max_model, &mut entries);
             if entries.is_empty() && max_model <= old_count {
                 continue;
             }

@@ -474,7 +474,19 @@ pub(crate) struct ExtendedDerivationJson {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct DerivationStepJson {
+    pub level: u16,
+    pub target_level: u16,
+    pub recipe: RecipeJson,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ExtendedReverseDerivationJson {
+    #[serde(default)]
+    pub steps: Vec<DerivationStepJson>,
+    #[serde(default = "default_one_u16")]
+    pub target_level: u16,
     pub from: u16,
     pub level: u16,
     pub recipe: RecipeJson,
@@ -604,8 +616,8 @@ pub(crate) struct NativeWeaponJson {
     pub sound_request: u16,
     #[serde(default)]
     pub sound_material: u8,
-    #[serde(default = "default_one_u8")]
-    pub limit_level: u8,
+    #[serde(default)]
+    pub limit_level: Option<u8>,
     #[serde(default = "default_one_u8")]
     pub rarity: u8,
     #[serde(default)]
@@ -674,6 +686,8 @@ pub(crate) struct NativeWeaponJson {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExtendedLevelJson {
+    #[serde(default)]
+    pub sharpness: Option<[u16; 7]>,
     pub attack: i16,
     #[serde(default)]
     pub sharpness_type: u8,
@@ -691,6 +705,9 @@ pub(crate) struct ExtendedLevelJson {
     pub element_value2: i16,
     #[serde(default)]
     pub upgrade_recipe: Option<RecipeJson>,
+    /// GU material category and required points, in addition to fixed materials.
+    #[serde(default)]
+    pub upgrade_points: Option<[u16; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -990,7 +1007,9 @@ pub(crate) struct ParsedNativeDerivation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedExtendedDerivation {
-    pub weapon: WeaponId,
+    pub steps: Vec<(u16, u16, Recipe)>,
+    pub target_upgrade: u16,
+    pub weapon: u16,
     pub from: EquipmentId,
     pub min_upgrade: u16,
     pub target: EquipmentId,
@@ -999,6 +1018,7 @@ pub(crate) struct ParsedExtendedDerivation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedExtendedWeapon {
+    pub sharpness: Vec<Option<[u16; 7]>>,
     pub equipment: WeaponEquipment,
     pub levels: Vec<EquipmentLevel>,
     pub name: LocalizedText,
@@ -1008,7 +1028,7 @@ pub(crate) struct ParsedExtendedWeapon {
     pub offhand_model: Option<CString>,
     pub shop: Option<NativeShopEntry>,
     pub forge_recipe: Option<Recipe>,
-    pub upgrades: Vec<(u16, Recipe)>,
+    pub upgrades: Vec<(u16, Recipe, Option<[u16; 2]>)>,
     pub effects: Vec<ParsedEffectBinding>,
     pub traits: Vec<ParsedEffectBinding>,
 }
@@ -1340,6 +1360,75 @@ fn resolve_top_level_weapon(default_weapon_raw: Option<u16>) -> Result<u16, Stri
     Ok(weapon_raw)
 }
 
+// A GU level or derivation row has only one byte for its weapon number.
+// Keep the full definition key through registration, pricing and debit.
+pub(crate) fn fixed_recipe(items: [u16; 4], nums: [u8; 4]) -> Result<Recipe, String> {
+    let mut recipe = Recipe::EMPTY;
+    for (i, (&item, &n)) in items.iter().zip(&nums).enumerate() {
+        if (item == 0) != (n == 0) || item != 0 && items[..i].contains(&item) {
+            return Err(String::from("Invalid or duplicate fixed material"));
+        }
+        recipe.materials[i] = Material { item, quantity: u16::from(n) };
+    }
+    Ok(recipe)
+}
+
+pub(crate) fn process_recipe(p: &NativeWeaponProcess) -> Result<Recipe, String> {
+    if p.category != 0 || p.rank != 0 || p.pieces != [0; 3] || p.piece_nums != [0; 3] {
+        return Err(String::from("SDK weapon transaction requires fixed materials"));
+    }
+    fixed_recipe(p.items, p.nums)
+}
+
+fn wide_derivation(
+    kind: WeaponKind, from: u16, level: u8, target: u16, recipe: Option<&NativeDerivationRecipeJson>,
+) -> Result<ParsedExtendedDerivation, String> {
+    let (Some(from), Some(target)) = (EquipmentId::new(from), EquipmentId::new(target)) else {
+        return Err(String::from("Cannot derive across GU and SDK inventory records"));
+    };
+    if from == target || level == 0 {
+        return Err(String::from("Invalid native SDK derivation"));
+    }
+    let cost = recipe.ok_or_else(|| String::from("Missing SDK derivation recipe"))?.to_native_derivation()?;
+    Ok(ParsedExtendedDerivation {
+        steps: Vec::new(), target_upgrade: 0,
+        weapon: u16::from(kind.gu_id()), from, target, min_upgrade: u16::from(level - 1),
+        recipe: process_recipe(&cost)?,
+    })
+}
+
+impl ParsedNativeWeapon {
+    pub(crate) fn validate_wide(&self) -> Result<(), String> {
+        let id = self.base.index;
+        if self.creates.len() > 1 || self.base.derive_id != [0; 5] || self.base.derive_lv != [0; 5]
+            || usize::from(self.base.max_lv_for_limit) >= self.levels.len()
+            || self.base.price > mhgu_sdk::weapon::trade::MAX_ZENNY || self.base.price_change_lv == 1
+            || self.levels.iter().enumerate().any(|(i, l)| usize::from(l.level) != i + 1) {
+            return Err(format!("Invalid SDK native weapon levels or recipes for {id}"));
+        }
+        if let Some(c) = self.creates.first() {
+            if c.lv != 1 || c.disp_flag != 0 || c.category != 0 ||
+                c.rank != 0 || c.pieces != [0; 3] || c.piece_nums != [0; 3] {
+                return Err(format!("Expected fixed Lv.1 recipe for SDK weapon {id}"));
+            }
+            fixed_recipe(c.items, c.nums)?;
+            for (key, item) in c.keys.into_iter().zip(c.items) {
+                if key != 0 && (key != 2 || item == 0) {
+                    return Err(format!("Invalid forge material key for SDK weapon {id}"));
+                }
+            }
+        }
+        for (i, p) in self.processes.iter().enumerate() {
+            if p.lv < 2 || usize::from(p.lv) > self.levels.len()
+                || self.processes[..i].iter().any(|old| old.lv == p.lv) {
+                return Err(format!("Invalid upgrade for SDK weapon {id}"));
+            }
+            process_recipe(p)?;
+        }
+        Ok(())
+    }
+}
+
 fn parse_native_weapon_entry(
     w: NativeWeaponJson,
     weapon_raw: u16,
@@ -1353,13 +1442,17 @@ fn parse_native_weapon_entry(
         .filter(|&k| is_supported_native_kind(k))
         .ok_or_else(|| format!("Unsupported native weapon kind {kind_raw}"))?;
     let min_id = native_weapon_count(kind);
-    if w.id < min_id || w.id > MAX_NATIVE_WEAPON_INDEX {
+    if w.id < min_id {
         return Err(format!(
-            "Entry targets protected native weapon type {weapon_raw}: id {} must be in {min_id}..={MAX_NATIVE_WEAPON_INDEX} (0..{min_id} reserved for built-in GU weapons)",
+            "Entry targets protected native weapon type {weapon_raw}: id {} must be >= {min_id} (0..{min_id} reserved for built-in GU weapons)",
             w.id
         ));
     }
     let resolved_id = w.id;
+    let wide = EquipmentId::is_custom(resolved_id);
+    if wide && (w.derive_id != [0; 5] || w.derive_level != [0; 5]) {
+        return Err(String::from("High equipment IDs require derivations or derived_from"));
+    }
     if !(1..=10).contains(&w.rarity) && w.rarity != 11 {
         return Err(format!("Invalid rarity {}", w.rarity));
     }
@@ -1473,6 +1566,12 @@ fn parse_native_weapon_entry(
         if d.level == 0 {
             return Err(String::from("Native weapon derivation level must be >= 1"));
         }
+        if wide {
+            out.extended_derivations.push(wide_derivation(
+                kind, resolved_id, d.level, d.target, d.recipe.as_ref(),
+            )?);
+            continue;
+        }
         if d.target == 0 || d.target > MAX_NATIVE_WEAPON_INDEX {
             return Err(format!(
                 "Native weapon derivation target {} out of 1..={MAX_NATIVE_WEAPON_INDEX}",
@@ -1513,6 +1612,12 @@ fn parse_native_weapon_entry(
                 "Native weapon reverse derivation level must be >= 1",
             ));
         }
+        if wide {
+            out.extended_derivations.push(wide_derivation(
+                kind, r.from, r.level, resolved_id, r.recipe.as_ref(),
+            )?);
+            continue;
+        }
         if !is_valid_extended_index(kind, r.from) {
             return Err(format!(
                 "Native weapon reverse derivation source {} out of {min_id}..={MAX_NATIVE_WEAPON_INDEX} (built-in GU rows 0..{min_id} are protected)",
@@ -1545,14 +1650,14 @@ fn parse_native_weapon_entry(
     let effects = compile_effect_bindings(&w.effects)?;
     let traits = compile_trait_bindings(&w.traits)?;
 
-    out.native_weapons.push(ParsedNativeWeapon {
+    let parsed = ParsedNativeWeapon {
         base: NativeWeaponBase {
             kind,
             index: resolved_id,
             model_id,
             srqr_no: w.sound_request,
             snd_material: w.sound_material,
-            max_lv_for_limit: w.limit_level,
+            max_lv_for_limit: w.limit_level.unwrap_or(if wide { 0 } else { 1 }),
             rarity: w.rarity,
             price: w.price,
             price_change_lv: w.price_change_level,
@@ -1610,7 +1715,9 @@ fn parse_native_weapon_entry(
         secondary_model,
         effects,
         traits,
-    });
+    };
+    if wide { parsed.validate_wide()?; }
+    out.native_weapons.push(parsed);
     Ok(())
 }
 
@@ -1689,6 +1796,15 @@ fn parse_extended_weapon_entry(
     let mut upgrades = Vec::new();
     for (i, lvl) in w.levels.iter().enumerate() {
         let element_values = [lvl.element_value, lvl.element_value2];
+        if let Some(bounds) = lvl.sharpness
+            && (bounds[6] != 450 || bounds.windows(2).any(|pair| pair[0] > pair[1]))
+        {
+            return Err(format!(
+                "Invalid extended sharpness on {} at level {}",
+                w.id,
+                i + 1
+            ));
+        }
         if lvl.attack < 0
             || lvl.sharpness_type >= 164
             || lvl.sharpness_level > 12
@@ -1718,7 +1834,25 @@ fn parse_extended_weapon_entry(
                     i + 1
                 ));
             }
-            upgrades.push((i as u16, rec.to_recipe()?));
+            let recipe = rec.to_recipe()?;
+            if let Some([category, points]) = lvl.upgrade_points
+                && (!(1..=337).contains(&category)
+                    || !(1..=255).contains(&points)
+                    || recipe.materials[3].item != 0)
+            {
+                return Err(format!(
+                    "Invalid upgrade points on equipment {} Lv.{}",
+                    w.id,
+                    i + 1
+                ));
+            }
+            upgrades.push((i as u16, recipe, lvl.upgrade_points));
+        } else if lvl.upgrade_points.is_some() {
+            return Err(format!(
+                "Missing upgrade_recipe on equipment {} Lv.{}",
+                w.id,
+                i + 1
+            ));
         }
     }
     let mut seen_targets = Vec::with_capacity(w.derivations.len());
@@ -1748,7 +1882,9 @@ fn parse_extended_weapon_entry(
         }
         seen_targets.push(target);
         out.extended_derivations.push(ParsedExtendedDerivation {
-            weapon,
+            steps: Vec::new(),
+            target_upgrade: 0,
+            weapon: weapon.get(),
             from: eq_id,
             min_upgrade: d.level - 1,
             target,
@@ -1781,9 +1917,36 @@ fn parse_extended_weapon_entry(
                 r.from, w.id
             ));
         }
+        if r.target_level == 0 || usize::from(r.target_level) > levels.len() {
+            return Err(format!(
+                "Invalid derivation target level {} on {}",
+                r.target_level, w.id
+            ));
+        }
+        let mut steps = Vec::with_capacity(r.steps.len());
+        let mut previous = (r.level, r.target_level);
+        for step in &r.steps {
+            if step.level <= previous.0
+                || step.target_level <= previous.1
+                || usize::from(step.target_level) > levels.len()
+            {
+                return Err(format!(
+                    "Invalid derivation step from {} on {}",
+                    r.from, w.id
+                ));
+            }
+            previous = (step.level, step.target_level);
+            steps.push((
+                step.level - 1,
+                step.target_level - 1,
+                step.recipe.to_recipe()?,
+            ));
+        }
         seen_from.push(from);
         out.extended_derivations.push(ParsedExtendedDerivation {
-            weapon,
+            steps,
+            target_upgrade: r.target_level - 1,
+            weapon: weapon.get(),
             from,
             min_upgrade: r.level - 1,
             target: eq_id,
@@ -1793,6 +1956,11 @@ fn parse_extended_weapon_entry(
     let effects = compile_effect_bindings(&w.effects)?;
     let traits = compile_trait_bindings(&w.traits)?;
     out.extended_weapons.push(ParsedExtendedWeapon {
+        sharpness: if w.levels.iter().any(|l| l.sharpness.is_some()) {
+            w.levels.iter().map(|l| l.sharpness).collect()
+        } else {
+            Vec::new()
+        },
         equipment: WeaponEquipment {
             id: eq_id,
             weapon,
@@ -2302,6 +2470,15 @@ pub(crate) fn parse_manifest_bytes(bytes: &[u8], hint: DirHint) -> Result<Parsed
                 .filter(|&k| is_supported_native_kind(k))
                 .ok_or_else(|| format!("Unsupported native weapon kind {kind_raw}"))?;
             let min_id = native_weapon_count(kind);
+            if EquipmentId::is_custom(d.from) || EquipmentId::is_custom(d.target) {
+                let cost = d.recipe.clone().map(serde_json::from_value::<NativeDerivationRecipeJson>)
+                    .transpose().map_err(|e| format!("Invalid derivation recipe: {e}"))?;
+                out.extended_derivations.push(wide_derivation(
+                    kind, d.from, u8::try_from(d.level).map_err(|_| String::from("Invalid parent level"))?,
+                    d.target, cost.as_ref(),
+                )?);
+                continue;
+            }
             if !is_valid_extended_index(kind, d.from) {
                 return Err(format!(
                     "Native derivation parent {} out of {min_id}..={MAX_NATIVE_WEAPON_INDEX} (built-in GU rows 0..{min_id} are protected)",
@@ -2374,7 +2551,9 @@ pub(crate) fn parse_manifest_bytes(bytes: &[u8], hint: DirHint) -> Result<Parsed
                 .map_err(|e| format!("Invalid extended derivation recipe: {e}"))?
                 .to_recipe()?;
             out.extended_derivations.push(ParsedExtendedDerivation {
-                weapon,
+                steps: Vec::new(),
+                target_upgrade: 0,
+                weapon: weapon.get(),
                 from,
                 min_upgrade: d.level - 1,
                 target,
@@ -2434,6 +2613,90 @@ pub(crate) fn parse_manifest_bytes(bytes: &[u8], hint: DirHint) -> Result<Parsed
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_ids_choose_storage_without_truncating_derivations() {
+        let doc = r#"{"weapon":11,"equipments":[
+            {"id":255,"name":"Low","details":"L","levels":[{"attack":1}]},
+            {"id":256,"name":"High","details":"H","element":1,"element2":2,
+             "levels":[{"attack":195,"element_value2":7}]},
+            {"id":65535,"name":"Max","details":"M","levels":[{"attack":209}],
+             "derived_from":{"from":256,"level":1,"recipe":{"materials":[[9,1]]}}}
+        ]}"#;
+        let parse = |s: &str| parse_manifest_bytes(s.as_bytes(), DirHint::Weapon);
+        let result = parse(doc).unwrap();
+        let rows = result.native_weapons;
+        assert_eq!(rows[0].base.max_lv_for_limit, 1);
+        assert_eq!(rows[1].base.max_lv_for_limit, 0);
+        assert_eq!(rows[1].levels[0].element_value2_or_extra, 7);
+        assert_eq!(rows[1].base.derive_id, [0; 5]);
+        assert!(result.native_derivations.is_empty());
+        let edge = &result.extended_derivations[0];
+        assert_eq!((edge.weapon, edge.from.get(), edge.target.get()), (11, 256, 65535));
+        for invalid in [
+            doc.replace("65535", "65536"),
+            doc.replace("65535", "200"),
+            doc.replace("256", "255"),
+            doc.replace("255,", "1,"),
+            doc.replace("11,", "5,"),
+            doc.replace("11,", "15,"),
+            doc.replace("11,", "16,"),
+            doc.replace("[9,1]", "[9,0]"),
+        ] {
+            assert!(parse(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn wide_forge_keys_require_a_populated_slot_and_a_discovery_flag() {
+        let doc = r#"{"weapon":0,"equipments":[{
+            "id":30001,"name":"Test","details":"Test","levels":[{"attack":100}],
+            "forge_recipe":{"materials":[[9,2],[10,1]],"keys":[2,2,0,0]}
+        }]}"#;
+        let parse = |s: &str| parse_manifest_bytes(s.as_bytes(), DirHint::Weapon);
+        let parsed = parse(doc).unwrap();
+        assert_eq!(parsed.native_weapons[0].creates[0].keys, [2, 2, 0, 0]);
+        for invalid in ["[0,0,2,0]", "[1,0,0,0]", "[3,0,0,0]"] {
+            assert!(parse(&doc.replace("[2,2,0,0]", invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn extended_upgrade_points_and_branch_steps_are_checked_before_registration() {
+        let doc = r#"{"weapon":16,"equipments":[{
+            "id":10102,"name":"Child","details":"Test",
+            "derived_from":{"from":10101,"level":2,"target_level":1,
+                "recipe":{"materials":[[9,1]]},
+                "steps":[{"level":4,"target_level":2,"recipe":{"materials":[[10,1]]}}]},
+            "levels":[
+                {"attack":90,"sharpness_type":12,"sharpness_level":3,
+                 "sharpness":[10,20,30,40,50,390,450],
+                 "upgrade_recipe":{"materials":[[9,2]]},"upgrade_points":[337,255]},
+                {"attack":100,"sharpness_type":12,"sharpness_level":4}
+            ]
+        }]}"#;
+        let parse = |text: &str| parse_manifest_bytes(text.as_bytes(), DirHint::Weapon);
+        let parsed = parse(doc).unwrap();
+        let entry = &parsed.extended_weapons[0];
+        assert_eq!(entry.upgrades[0].2, Some([337, 255]));
+        assert_eq!(entry.sharpness[1], None);
+        let branch = &parsed.extended_derivations[0];
+        assert_eq!((branch.min_upgrade, branch.target_upgrade), (1, 0));
+        assert_eq!((branch.steps[0].0, branch.steps[0].1), (3, 1));
+        for invalid in [
+            doc.replace("[337,255]", "[338,1]"),
+            doc.replace("[337,255]", "[1,256]"),
+            doc.replace("[337,255]", "[1,0]"),
+            doc.replace("[9,2]", "[9,2],[10,1],[11,1],[12,1]"),
+            doc.replace("390,450", "390,449"),
+            doc.replace("390,450", "40,450"),
+            doc.replace(r#""level":4"#, r#""level":2"#),
+            doc.replace(r#""target_level":2"#, r#""target_level":1"#),
+            doc.replace(r#""target_level":2"#, r#""target_level":3"#),
+        ] {
+            assert!(parse(&invalid).is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn weapon_type_comes_strictly_from_json_not_directory_names() {
@@ -2565,19 +2828,21 @@ mod tests {
     }
 
     #[test]
-    fn extended_weapon_manifest_rejects_native_weapon_types() {
+    fn native_weapon_uses_full_equipment_key_but_rejects_reserved_types() {
         let json = br#"{
           "weapon": 0,
           "equipments": [{
             "id": 4097,
             "rarity": 1,
-            "name": "Illegal GS",
-            "details": "Should fail",
+            "name": "SDK GS",
+            "details": "Global ID",
             "levels": [{ "attack": 100, "sharpness_type": 12, "sharpness_level": 0 }]
           }]
         }"#;
-        let err = parse_manifest_bytes(json, DirHint::Unified).unwrap_err();
-        assert!(err.contains("protected native weapon"), "{err}");
+        let parsed = parse_manifest_bytes(json, DirHint::Unified).unwrap();
+        assert_eq!(parsed.native_weapons[0].base.index, 4097);
+        assert_eq!(parsed.native_weapons[0].base.kind.gu_id(), 0);
+        assert!(parsed.extended_weapons.is_empty());
 
         let json_15 = br#"{
           "weapon": 15,
@@ -2594,10 +2859,10 @@ mod tests {
         let json_with_bad_id_native = br#"{
           "weapon": 0,
           "equipments": [{
-            "id": 300,
+            "id": 136,
             "model_id": 200,
             "rarity": 1,
-            "name": "Out-of-range native index",
+            "name": "Protected native index",
             "details": "Should fail",
             "levels": [{ "attack": 100, "sharpness_type": 12, "sharpness_level": 0 }]
           }]
@@ -2808,7 +3073,7 @@ mod tests {
           "equipments": [{
             "id": 4097,
             "rarity": 1,
-            "name": "Six branches",
+            "name": "Eight branches",
             "details": "Invalid",
             "levels": [{ "attack": 100, "sharpness_type": 12, "sharpness_level": 0 }],
             "derivations": [
@@ -2817,7 +3082,9 @@ mod tests {
               { "level": 1, "target": 4100, "recipe": {} },
               { "level": 1, "target": 4101, "recipe": {} },
               { "level": 1, "target": 4102, "recipe": {} },
-              { "level": 1, "target": 4103, "recipe": {} }
+              { "level": 1, "target": 4103, "recipe": {} },
+              { "level": 1, "target": 4104, "recipe": {} },
+              { "level": 1, "target": 4105, "recipe": {} }
             ]
           }]
         }"#.as_bytes();
@@ -3847,14 +4114,14 @@ mod tests {
 
         // Omitted / null / 0 / protected built-in `id`s and invalid `model_id: 0` must fail.
         for bad_json in [
-            // Native weapon missing / null / 0 / built-in / >255 id
+            // Native weapon missing / null / 0 / built-in / >65535 id
             r#"{"weapon":0,"equipments":[{"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":0,"equipments":[{"id":null,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":0,"equipments":[{"id":0,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":0,"equipments":[{"id":1,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":0,"equipments":[{"id":136,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":14,"equipments":[{"id":80,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
-            r#"{"weapon":0,"equipments":[{"id":256,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
+            r#"{"weapon":0,"equipments":[{"id":65536,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             // Extended weapon missing / null / protected native equipment range 0..256
             r#"{"weapon":16,"equipments":[{"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
             r#"{"weapon":16,"equipments":[{"id":null,"name":"B","details":"B","levels":[{"attack":100,"sharpness_type":12,"sharpness_level":0}]}]}"#,
