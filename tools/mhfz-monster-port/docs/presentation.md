@@ -4,9 +4,9 @@
 
 ## 粒子与原生回调
 
-怪物的私有 PEL 由 GU 的 `EffectUnique` 槽随怪物加载。生成的 `EFFECTS` 使用 `particle::Bank::new_scoped`，每批发射只在取得粒子管理器句柄时持有临时引用。请重新生成 `target/assets/bindings.rs`，并避免在怪物创建时调用 `EFFECTS.preload()` 或直接调用 `EFFECTS.resource()`。这两个接口会把特效库及其依赖保留到进程退出。
+转换器把私有 PEL 写入敌人 ARC，在 `ResourceSlot::EffectUnique` 登记路径，并生成同一路径的 `const EFFECTS: mhgu_sdk::particle::BankSource`。插件直接调用 `EFFECTS.emit(...)`，由 [SDK 管理引用](../../../crates/mhgu-sdk/docs/monsters.md#私有粒子库)。怪物创建回调无需预载 PEL。修改绑定后用各插件的 `package.py` 重新生成 `target/assets/bindings.rs` 和 NRO。
 
-回归时可依次进入霸种冥雷龙、红莲狮子和极吼雷狼龙任务。看到特效后中止或结算，检查酒馆装备、NPC 和场景材质，再进入相同任务确认特效重新出现。
+实机回归时，在同一进程内依次进入极吼雷狼龙、霸种冥雷龙和红莲狮子任务。触发密集特效后分别中止和正常结算，检查酒馆装备、NPC 和场景材质，再次进入任务确认特效可重新播放。
 
 | 输入 | 产物与约束 |
 | --- | --- |
