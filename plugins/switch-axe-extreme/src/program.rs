@@ -3,6 +3,7 @@ use mhfz_sdk::action::{BranchRules, Cursor, Step, Time};
 use mhgu_sdk::{motion::MotionFrame, weapon::style::action::Actions};
 
 const DATA: &[u8] = include_bytes!("../target/assets/switch_axe.fsaa");
+pub(super) const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
 const COUNT: usize = 178;
 const PARAMS: usize = DATA.len() - 150;
 const BURSTS: usize = PARAMS - 6 * 40;
@@ -85,7 +86,7 @@ const fn word(at: usize) -> usize {
 pub const ACTIONS: Actions = {
     assert!(
         word(0) == u32::from_le_bytes(*b"FSAA") as usize
-            && half(4) == 4
+            && half(4) == 5
             && half(6) as usize == COUNT
     );
     assert!(word(BURSTS - 4) == u32::from_le_bytes(*b"SAFX") as usize && word(8) == 81);

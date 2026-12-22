@@ -3,6 +3,7 @@ use mhfz_sdk::action::{BranchRules, Cursor, Step};
 use mhgu_sdk::weapon::style::action::Actions;
 
 const DATA: &[u8] = include_bytes!("../target/assets/gunlance.fgla");
+pub(super) const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
 const STATES: u8 = 82;
 pub const SPRINT: u8 = 82;
 pub const BRAKE: u8 = 83;
@@ -136,7 +137,7 @@ const fn word(at: usize) -> u32 {
 }
 
 pub const ACTIONS: Actions = {
-    assert!(word(0) == u32::from_le_bytes(*b"FGLA") && half(4) == 2 && half(6) == STATES as u16);
+    assert!(word(0) == u32::from_le_bytes(*b"FGLA") && half(4) == 3 && half(6) == STATES as u16);
     assert!(word(PARAMS) == u32::from_le_bytes(*b"GLP1"));
     let mut actions = Actions::new(0)
         .with(SPRINT).with(BRAKE).with(BACK_HOP).with(LEFT_HOP).with(RIGHT_HOP).with(LONG_BACK_HOP)

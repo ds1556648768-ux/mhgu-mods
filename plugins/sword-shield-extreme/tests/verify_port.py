@@ -18,7 +18,7 @@ def source():
 
     m = Machine(REPO / "mhfz/eboot.bin.elf", True)
     blob = (ROOT / "target/assets/sword_shield.fsns").read_bytes()
-    assert blob[:8] == b"FSNS\x02\0\x35\0"
+    assert blob[:8] == b"FSNS\x03\0\x35\0"
     base, bank, table, actor = [MEM + i for i in (0x1000, 0x2000, 0x4000, 0x20000)]
     m.put(0x82BB48C0, base)
     m.put(base + 0x614, bank)
@@ -619,7 +619,7 @@ def replay():
         assert g.half(a + 1204) == 1448
         assert tick(30, command) == 0x8000 + dest
     print(
-        "GU w01: oil application and stacking, 31+8/16 independent contacts, expiry, buffered slash and shield loop passed"
+        "GU w01: oil application and stacking, 31+16 independent contacts, expiry, buffered slash and shield loop passed"
     )
     round_force(s, waves, load, shape)
 

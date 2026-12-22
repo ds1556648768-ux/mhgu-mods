@@ -111,6 +111,7 @@ fn register_weapon() -> Result<(), RegisterError> {
         c"磁斩锤专属极之型。",
     )?;
     let components = mhfz_sdk::weapon::Components {
+        strike_weights: program::strike_weights,
         rules: &RULES,
         preload: motion::preload,
         playback: &peer::PLAYBACK,

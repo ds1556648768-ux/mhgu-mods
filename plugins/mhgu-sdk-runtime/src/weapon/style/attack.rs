@@ -1,4 +1,4 @@
-use crate::weapon::{read, style::controller};
+use crate::weapon::{party, read, set, style::controller};
 use core::{
     ptr,
     sync::atomic::{AtomicPtr, Ordering},
@@ -12,7 +12,7 @@ use mhgu_sdk::{
             StrikePower, StrikeTarget, TargetContact, WorldStrikePower,
         },
     },
-    hunter::party::HunterStates,
+    hunter::party::{HunterStates, Member},
     service,
     weapon::style::action::{self, Attack},
 };
@@ -21,6 +21,7 @@ mod attributes;
 mod reaction;
 pub(super) mod stop;
 pub(super) mod stun;
+pub(super) mod weights;
 
 struct HitData {
     actor: u32,
@@ -31,12 +32,18 @@ struct HitData {
 static HIT_DATA: AtomicPtr<HitData> = AtomicPtr::new(ptr::null_mut());
 
 #[derive(Clone, Copy)]
-struct RegisteredStrike {
-    correction: Option<attributes::Correction>,
-    actor: u32,
+struct BladeContact {
     style: u32,
     slot: u16,
     serial: u16,
+    weights: Option<weights::Contact>,
+    strike: Option<RegisteredStrike>,
+}
+
+// Template-based Attack contacts keep GU's own attribute and reaction logic.
+#[derive(Clone, Copy)]
+struct RegisteredStrike {
+    correction: Option<attributes::Correction>,
     power: StrikePower,
     reaction: MonsterReaction,
     targeted: bool,
@@ -52,23 +59,26 @@ struct MeleeRow {
     tag: u16,
 }
 
-static STRIKES: HunterStates<[Option<RegisteredStrike>; 2]> = HunterStates::new(|| [None; 2]);
+static BLADES: HunterStates<[Option<BladeContact>; 2]> = HunterStates::new(|| [None; 2]);
 
 pub(super) struct PeerContacts([Option<(u16, u16)>; BLADE_CONTACT_OFFSETS.len()]);
 
 impl PeerContacts {
     pub(super) unsafe fn active(actor: u32, slot: u16) -> Self {
         let mut contacts = Self([None; BLADE_CONTACT_OFFSETS.len()]);
-        STRIKES.with(actor, |strikes| {
-            for (hand, (&offset, strike)) in BLADE_CONTACT_OFFSETS.iter().zip(strikes).enumerate() {
-                let Some(strike) = strike.filter(|strike| strike.targeted && strike.slot == slot)
+        BLADES.with(actor, |blades| {
+            for (hand, (&offset, blade)) in BLADE_CONTACT_OFFSETS.iter().zip(blades).enumerate() {
+                let Some(blade) =
+                    blade.filter(|b| b.slot == slot && b.strike.is_some_and(|s| s.targeted))
                 else {
                     continue;
                 };
                 let hit = actor + offset;
                 let flags = unsafe { read::<u16>(hit, 5) };
-                if flags as u8 != 0 && unsafe { super::deflection::contact_serial(hit) } == strike.serial {
-                    contacts.0[hand] = Some((strike.serial, flags));
+                if flags as u8 != 0
+                    && unsafe { super::deflection::contact_serial(hit) } == blade.serial
+                {
+                    contacts.0[hand] = Some((blade.serial, flags));
                 }
             }
         });
@@ -96,7 +106,7 @@ impl PeerContacts {
 pub(super) fn begin_hunt() {
     stop::reset();
     stun::reset();
-    STRIKES.clear();
+    BLADES.clear();
     for entry in super::registered_entries() {
         if let Some(observer) = unsafe { entry.monster_strikes.load(Ordering::Acquire).as_ref() } {
             (observer.begin_hunt)();
@@ -107,7 +117,7 @@ pub(super) fn begin_hunt() {
 pub(super) fn clear(actor: u32) {
     stop::clear(actor);
     reaction::clear(actor);
-    STRIKES.remove(actor);
+    BLADES.remove(actor);
 }
 
 extern "C" fn bind_contact(id: u32, callback: StrikeContact) -> bool {
@@ -150,26 +160,55 @@ extern "C" fn bind_world(id: u32, callback: WorldStrikePower) -> bool {
     true
 }
 
-unsafe fn recorded_strike(actor: u32, hit: u32, hand: usize) -> Option<RegisteredStrike> {
-    STRIKES.with(actor, |strikes| strikes[hand]).filter(|s| {
-        s.actor == actor && s.serial == unsafe { super::deflection::contact_serial(hit) }
-    })
+unsafe fn recorded_blade(actor: u32, hit: u32, hand: usize) -> Option<BladeContact> {
+    // HunterStates also checks the roster generation when GU reuses an address.
+    BLADES
+        .with(actor, |blades| blades[hand])
+        .filter(|blade| blade.serial == unsafe { super::deflection::contact_serial(hit) })
 }
 
-unsafe fn targeted_owner(hit: u32) -> Option<(u32, bool, u32)> {
-    let actor = unsafe { crate::weapon::read::<u32>(hit, 12) };
-    let hand = BLADE_CONTACT_OFFSETS
+fn world_power(entry: &super::Entry, actor: u32, hit: u32) -> Option<StrikePower> {
+    let lookup = entry.world_strike_power.load(Ordering::Acquire);
+    if lookup.is_null() {
+        return None;
+    }
+    let lookup: WorldStrikePower = unsafe { core::mem::transmute(lookup) };
+    let mut power = StrikePower {
+        motion: 0,
+        bonus: 0,
+    };
+    lookup(actor, hit, &mut power).then_some(power)
+}
+
+fn blade_hand(actor: u32, hit: u32) -> Option<usize> {
+    BLADE_CONTACT_OFFSETS
         .iter()
-        .position(|&n| hit.wrapping_sub(actor) == n)?;
-    let local = crate::weapon::party::controlled(actor).is_some();
-    let strike = unsafe { recorded_strike(actor, hit, hand) }?;
-    strike.targeted.then_some((actor, local, strike.style))
+        .position(|&n| hit.wrapping_sub(actor) == n)
+}
+
+// Match the same playback binding that submitted the contact. A peer action
+// can arrive before its equipment profile. An explicit native profile wins.
+unsafe fn contact_entry(member: Member) -> Option<&'static super::Entry> {
+    if member.role.controlled() {
+        unsafe { super::controlled_entry(member.actor) }
+    } else {
+        unsafe { super::multiplayer::peer_entry(member.actor) }
+    }
+}
+
+unsafe fn targeted_owner(hit: u32) -> Option<(Member, u32)> {
+    let actor = unsafe { read::<u32>(hit, 12) };
+    let hand = blade_hand(actor, hit)?;
+    let blade = unsafe { recorded_blade(actor, hit, hand) }?;
+    if !blade.strike?.targeted {
+        return None;
+    }
+    Some((party::find(actor)?, blade.style))
 }
 
 #[forge::hook(offset = 0x16c0c0)]
 unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
-    use crate::weapon::{read, set};
-    let Some((actor, local, style_id)) = (unsafe { targeted_owner(hit) }) else {
+    let Some((member, style_id)) = (unsafe { targeted_owner(hit) }) else {
         let settle = || {
             let result = original!(manager, hit, target);
             unsafe { stop::finish_contact(hit) };
@@ -177,8 +216,9 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
         };
         return unsafe {
             if crate::weapon::style::world_contact::prioritizes_cut(hit)
-                && let Some(result) =
-                    mhgu_sdk::combat::collision::hurt::with_best_cut_part(manager, hit, target, settle)
+                && let Some(result) = mhgu_sdk::combat::collision::hurt::with_best_cut_part(
+                    manager, hit, target, settle,
+                )
             {
                 return result;
             }
@@ -186,12 +226,8 @@ unsafe fn intersect_monster(manager: u32, hit: u32, target: u32) -> u32 {
         };
     };
     unsafe {
-        let entry = if local {
-            crate::weapon::style::controlled_entry(actor)
-        } else {
-            crate::weapon::style::multiplayer::peer_entry(actor)
-        };
-        let Some(select) = entry
+        let actor = member.actor;
+        let Some(select) = contact_entry(member)
             .filter(|e| e.style.id == style_id)
             .map(|e| e.strike_target.load(Ordering::Acquire))
             .filter(|p| !p.is_null())
@@ -231,29 +267,23 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
     if target == 0 {
         return;
     }
-    let local = crate::weapon::party::controlled(actor).is_some();
-    let entry = unsafe {
-        if local {
-            super::controlled_entry(actor)
-        } else {
-            super::multiplayer::peer_entry(actor)
-        }
-    };
-    let Some(entry) = entry else {
+    let Some(member) = party::find(actor) else {
         return;
     };
+    let Some(entry) = (unsafe { contact_entry(member) }) else {
+        return;
+    };
+    let local = member.role.controlled();
     let callback = if local {
         entry.strike_contact.load(Ordering::Acquire)
     } else {
         ptr::null_mut()
     };
     let observer = unsafe { entry.monster_strikes.load(Ordering::Acquire).as_ref() };
-    let (power, reaction, tag) = if let Some(hand) = BLADE_CONTACT_OFFSETS
-        .iter()
-        .position(|&offset| offset == hit.wrapping_sub(actor))
-    {
-        let Some(strike) =
-            (unsafe { recorded_strike(actor, hit, hand) }).filter(|s| s.style == entry.style.id)
+    let (power, reaction, tag) = if let Some(hand) = blade_hand(actor, hit) {
+        let Some(strike) = (unsafe { recorded_blade(actor, hit, hand) })
+            .filter(|b| b.style == entry.style.id)
+            .and_then(|b| b.strike)
         else {
             return;
         };
@@ -265,18 +295,12 @@ unsafe fn notify_contact(actor: u32, hit: u32, target: u32, part: u32, affinity:
                 unsafe { core::mem::transmute(impact) };
             unsafe { impact(actor, hit, &read(hit, 32)) };
         }
-        let lookup = entry.world_strike_power.load(Ordering::Acquire);
-        if (callback.is_null() && observer.is_none()) || lookup.is_null() {
+        if callback.is_null() && observer.is_none() {
             return;
         }
-        let lookup: WorldStrikePower = unsafe { core::mem::transmute(lookup) };
-        let mut power = StrikePower {
-            motion: 0,
-            bonus: 0,
+        let Some(power) = world_power(entry, actor, hit) else {
+            return;
         };
-        if !lookup(actor, hit, &mut power) {
-            return;
-        }
         (power, MonsterReaction::Native, 0)
     };
     if (observer.is_some() || reaction != MonsterReaction::Native)
@@ -346,14 +370,20 @@ unsafe fn resolve_affinity(
     actor: u32,
     affinity: *mut f32,
 ) -> u32 {
-    let mut result = original!(manager, hit, target, part, actor, affinity);
     unsafe {
+        let (mut result, zone) = weights::resolve(actor, hit, || {
+            let result = original!(manager, hit, target, part, actor, affinity);
+            let zone = crate::monster::damage::observed_zone(actor, hit, target, part);
+            (result, zone)
+        });
         crate::equipment::traits::on_crit_roll(actor, target, hit, part, affinity, &mut result);
         stun::contact(actor, hit, target, part);
         notify_contact(actor, hit, target, part, affinity);
-        crate::monster::damage::resolved(actor, hit, target, part, affinity);
+        if let Some(zone) = zone {
+            crate::monster::damage::resolved(actor, hit, target, part, affinity, zone);
+        }
+        result
     }
-    result
 }
 
 #[forge::hook(offset = 0x2a8a88)]
@@ -463,7 +493,10 @@ unsafe fn submit_row(
             return 0;
         };
         let (group, slot) = action::current(actor);
-        if !action::custom(group, slot) || registered.is_some() && !style.independent {
+        let Some(id) = action::custom_id(group, slot) else {
+            return 0;
+        };
+        if registered.is_some() && !style.independent {
             return 0;
         }
         if registered.as_ref().is_some_and(|melee| melee.targeted)
@@ -585,23 +618,29 @@ unsafe fn submit_row(
                 }
             }
         });
-        let recorded = registered.map(|melee| RegisteredStrike {
+        let strike = registered.map(|melee| RegisteredStrike {
             correction: attributes::combine(actor, hit),
-            actor,
-            style: style.id,
-            slot,
-            serial: super::deflection::contact_serial(hit),
             power: melee.power,
             reaction: melee.reaction,
             targeted: melee.targeted,
             tag: melee.tag,
         });
+        // A later action can reuse the other hand while this hit is still live.
+        // Capture the authored pair once, before GU can change the part flags.
+        let weights = weights::blade(style.id, hit, id, strike.is_some());
+        let serial = super::deflection::contact_serial(hit);
+        let recorded = (strike.is_some() || weights.is_some()).then_some(BladeContact {
+            style: style.id,
+            slot,
+            serial,
+            weights,
+            strike,
+        });
         // Recoil decisions belong to the sender. Peer receipts are only for
         // the console currently simulating the hit monster.
-        STRIKES.with(actor, |strikes| strikes[hand] = recorded);
-        if crate::weapon::party::controlled(actor).is_some() {
-            let serial = (attack.flags & Attack::DEFLECTABLE != 0)
-                .then(|| super::deflection::contact_serial(hit));
+        BLADES.with(actor, |blades| blades[hand] = recorded);
+        if party::controlled(actor).is_some() {
+            let serial = (attack.flags & Attack::DEFLECTABLE != 0).then_some(serial);
             super::deflection::submitted(actor, slot, hand, serial);
         }
         1
@@ -636,6 +675,7 @@ pub(super) fn install(base: u32) {
         submit: submit_tagged,
     };
     unsafe { melee::publish_part(&PART) };
+    weights::install();
     unsafe { stun::publish(&SERVICE) };
     unsafe { melee::publish_strike(&MELEE) };
     forge::install_hook!(base, weapon_row);

@@ -1,6 +1,7 @@
 //! GU contact setup for Frontier long sword attacks.
 use crate::{native, read, write};
 use mhgu_sdk::combat::collision::{CachedHitShape, Contact};
+use mhgu_sdk::combat::melee::{self, StrikePower};
 
 pub(super) const BLADE_TEMPLATE: u16 = 1;
 
@@ -67,6 +68,23 @@ unsafe extern "C" fn collision_pass(manager: u32) {
     }
 }
 
+extern "C" fn world_power(actor: u32, hit: u32, power: &mut StrikePower) -> bool {
+    let Some(slot) = crate::peer::Slot::of(actor) else {
+        return false;
+    };
+    let Some(motion) = crate::instant::power(slot, actor, hit)
+        .or_else(|| crate::discharge::power(slot, actor, hit))
+        .or_else(|| crate::release::power(slot, actor, hit))
+    else {
+        return false;
+    };
+    *power = StrikePower { motion, bonus: 0 };
+    true
+}
+
 pub(super) fn install() {
+    if !melee::bind_world_strike_power(crate::STYLE_ID, world_power) {
+        forge::log::prelude::warn!("Extreme LS: world strike service unavailable");
+    }
     unsafe { mhgu_sdk::weapon::style::world_contact::bind_pass(crate::STYLE_ID, collision_pass) };
 }

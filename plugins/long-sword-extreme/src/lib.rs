@@ -153,6 +153,7 @@ mod entry {
             return;
         }
         let components = mhfz_sdk::weapon::Components {
+            strike_weights: mhfz_sdk::weapon::fixed_weights::<{ super::program::HITZONE_WEIGHTS }>,
             rules: &RULES,
             preload: motion::preload,
             playback: &super::peer::PLAYBACK,

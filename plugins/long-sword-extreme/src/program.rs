@@ -3,6 +3,7 @@ use mhfz_sdk::action::{BranchRules, Cursor, Step};
 use mhgu_sdk::weapon::style::action::Actions;
 
 const DATA: &[u8] = include_bytes!("../target/assets/long_sword.flsa");
+pub(super) const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
 const PARAMETERS: usize = DATA.len() - 64;
 pub(super) const FULL_DURATION: f32 = 2. * half(DATA, PARAMETERS - 6) as f32;
 const WAVE: usize = PARAMETERS - 6 - 16 - 160;
@@ -49,7 +50,7 @@ const fn word(at: usize) -> usize {
 }
 
 pub(super) const ACTIONS: Actions = {
-    assert!(half(DATA, 4) == 2 && half(DATA, 6) == FRONTIER_STATE_COUNT as u16);
+    assert!(half(DATA, 4) == 3 && half(DATA, 6) == FRONTIER_STATE_COUNT as u16);
     assert!(CUT_MAX > 0 && CUT_FACTOR > 0.);
     let mut actions = Actions::new(0).with(SPRINT).with(BRAKE);
     let mut state = 0;

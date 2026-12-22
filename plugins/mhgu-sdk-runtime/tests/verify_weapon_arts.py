@@ -434,36 +434,55 @@ def slash_skills(s):
 def long_sword():
     s = Scene(7, "long-sword", 0x174CF64)
     g, a = s.g, s.actor
-    # Observe the per-hunter value through the same accessor as the HUD.
-    read_gauges, snapshot = s.symbol("hud_state", "t"), g.alloc(16)
-    def cut():
-        g.run(read_gauges, snapshot, a)
-        return g.get(snapshot)
+    g.put(a + 5078, 100)
+    # Ask the packaged controller for its release tier. Declining the
+    # transition keeps the gauge intact, even when hud_state was inlined.
+    requests = []
+
+    def decline(*_):
+        table = g.get(a + 9384)
+        entry = g.get(g.get(table + 20))
+        command = g.get(entry + 8) + 100
+        requests.append((g.half(command), g.half(command + 2)))
+        return 0
+
+    s.stub(0x2E9D54, decline)
+
+    def release_tier():
+        previous = bytes(g.cpu.mem_read(a + 9478, 6))
+        s.action(1, 0)
+        requests.clear()
+        g.put(s.inputs, 1 << 8)
+        s.tick()
+        g.put(s.inputs, 0)
+        g.cpu.mem_write(a + 9478, previous)
+        return list(requests)
+
     hit = a + 12320
     # Bind GU's color virtual to the built detour, preserving its native
     # one-contact latch in 119F574. Other native moves can also request +1.
     g.put(g.get(a) + 2064, g.hooks[0x119ED98])
-    for slot, expected in ((30, 0), (54, 425), (62, 850), (54, 850)):
+    for slot, expected in ((30, []), (54, [(16, 0x8053)]), (62, [(16, 0x8054)]), (54, [(16, 0x8054)])):
         s.action(16, slot)
         g.cpu.mem_write(a + 13116, b"\1\1")
         for flags, kind in ((0, 1), (0x4000, 0), (0x4000, 1), (0x4000, 1)):
             g.put(hit + 48, flags)
-            previous = cut()
+            previous = release_tier()
             g.run(0x119F574, a, hit, 1, kind)
-            assert cut() == (expected if flags and kind else previous)
+            actual = release_tier()
+            assert actual == (expected if flags and kind else previous), (slot, flags, kind, actual)
             assert g.get(a + 13104) == 0
-    g.put(a + 5078, 100)
     g.run(s.suspend, a)
     s.action(1, 0)
     s.tick()
-    assert cut() == 850, "suspension discarded the Long Sword meter"
+    assert release_tier() == [(16, 0x8054)], "suspension discarded the Long Sword meter"
     g.cpu.hook_del(g.traps.pop(0x2A309C))
     for duration, remaining in ((0, 60), (120, 85)):
         g.put(a + 10112, 85)
         g.put(a + 13112, float_bits(duration))
         g.run(0x2A309C, a, (-25) & 0xFFFFFFFF, 0)
         assert g.get(a + 10112) == remaining
-    print("Long Sword: Sakura contact, repeat hit, 425/850 cap, no color and Unhinged Spirit cost passed")
+    print("Long Sword: Sakura contact, repeat hit, release tiers, no color and Unhinged Spirit cost passed")
 
 
 def dual_blades():

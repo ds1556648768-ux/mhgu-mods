@@ -97,7 +97,7 @@ def draw_inputs(states):
 
 
 def source(states):
-    assert states[:8] == b"FGSA\x02\0\x4a\0"
+    assert states[:8] == b"FGSA\x03\0\x4a\0"
     assert states[-84:-80] == b"FX08" and struct.unpack_from(
         "<3H", states, len(states) - 80
     ) == (0, 12, 27)

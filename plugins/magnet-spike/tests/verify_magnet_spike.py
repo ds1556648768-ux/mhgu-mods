@@ -1517,7 +1517,9 @@ def verify_action_tables():
 
 def verify_turn_table():
     data = (ROOT / "target/assets/magnet_spike.fmsa").read_bytes()
-    assert data[:8] == struct.pack("<4sHH", b"FMSA", 7, 165)
+    assert data[:8] == struct.pack("<4sHH", b"FMSA", 8, 165)
+    bank, = struct.unpack_from("<I", data, 12)
+    assert data[bank - 4:bank] == b"HZ\x64\x64"
     assert b"MSBR" not in data
     end = data.index(b"MSTR")
     caps = struct.unpack_from("<165h", data, end + 4)

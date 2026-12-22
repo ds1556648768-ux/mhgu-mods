@@ -48,6 +48,12 @@ GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB
 
 扩展武器可用 [combat::melee::Strike](../src/combat/melee.rs) 提交斩击或打击，提供动作值、命中窗口、眩晕积蓄、命中停顿和一组已加载的 HTS。SDK 通过 GU 构造命中，在可用的两槽中保留重叠窗口。已创建的扩展近战窗口随场景时间到期，跨动作保留剩余时间。同一 HTS 组的多个形状共用一个命中编号。HTS 可以使用 `0x4000 + 关节编号` 锚定猎人的主武器部件，GU 在每次展开时读取对应骨骼矩阵。
 
+`Strike::damage` 指定部位积蓄标记及默认物理通道，`Strike::stun` 独立控制眩晕积蓄。独立风格可用 `bind_strike_weights` 登记斩打权重查询，按提交时的动作编号或独立场景判定返回 `HitzoneWeights`。例如同一切断标记可以按不同动作取斩肉质或打肉质。弱点特效与伤害事件使用相同权重。
+
+登记权重规则后，经 `Attack::submit` 或 `stun::submit` 提交的风格攻击沿用 GU 模板的部位标记、属性、会心和武器修正。模板攻击不会触发独立 `Strike` 的命中通知。两种刀身提交路径都在构造结束时按动作和左右手保存权重，判定结束后恢复猎人原值。
+
+使用 `prepare_world_attack` 或 `prepare_world_strike` 时，通过 `bind_world_strike_power` 在插件自己的接触池内核实归属，只对仍在生效的接触返回动作值。场景判定可多次查询权重和归属，查询回调只读数据，把命中收益放在通知回调中。见[运行时结算](../../../plugins/mhgu-sdk-runtime/docs/combat.md#风格近战的斩打判定)。
+
 攻击默认采用 GU 模板的停顿系数。风格可通过 [combat::hitstop::exact_frames](../src/combat/hitstop.rs) 明确指定全停时长，或用 `profiled_frames` 和 `bind` 登记按有效肉质决定全停或减速的规则。时长均使用 GU 场景帧，倒计时和播放倍率由 GU 更新。
 
 格挡停顿可在 `GuardResult::on_block` 中用 `guard::is_monster_contact` 识别来袭来源，并用 `combat::melee::extend_full_hitstop` 延长格挡者的停顿时钟。该函数返回剩余的 GU 场景帧。

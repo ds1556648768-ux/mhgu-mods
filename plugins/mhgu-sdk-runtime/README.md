@@ -13,7 +13,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [场景与怪物查询](../../crates/mhgu-sdk/docs/scene.md) | `mhgu::SceneV1` 为独立 Mod 提供游戏线程只读快照，见[示例](examples/plugins/scene.rs)和[回放](tests/verify_scene.py) |
 | [任务猎人与多实例](docs/hunter-party.md) | `mhgu::HunterPartyV1` 提供四槽名册、出生前装备与风格绑定、模拟输入和逐人状态管理 |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
-| [战斗与格挡](docs/combat.md) | 碰撞、受制、伤害与接触时序 |
+| [战斗与格挡](docs/combat.md) | [风格近战的斩打判定](docs/combat.md#风格近战的斩打判定)、碰撞、受制、伤害与接触时序 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
 | [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |

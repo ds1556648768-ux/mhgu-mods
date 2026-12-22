@@ -3562,7 +3562,7 @@ def verify_source_tables(path):
 
 def verify_assets():
     data = (ROOT / "target/assets/gunlance.fgla").read_bytes()
-    assert data[:8] == b"FGLA\x02\0R\0"
+    assert data[:8] == b"FGLA\x03\0R\0"
     native = {
         3: (1407, 1418), 37: (1442, 1444), 38: (1441, 1443),
         47: (1437, 1438), 48: (1440,), 49: (1460, 1461), 50: (1463,),

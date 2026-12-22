@@ -240,7 +240,7 @@ impl Battle {
                         }
                     }
                     13 if matches!(c.state, SPIN | VACUUM) => {
-                        collision::launch(a, program::WAVE_POWER);
+                        collision::launch(a);
                     }
                     14 if local => mhfz_sdk::feedback::camera(a, param),
                     15 => self
@@ -758,7 +758,7 @@ unsafe fn round_force(actor: u32, tier: u32) -> u32 {
                         saved.as_ref().is_some_and(|b| b.peer_round_force)
                     }))
             {
-                collision::launch_art(actor, tier, program::WAVE_POWER);
+                collision::launch_art(actor, tier);
             }
         }
         result

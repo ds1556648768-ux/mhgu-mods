@@ -56,7 +56,7 @@ FZ 地面接触类型 12 从标准长度武器在节点上的中点取样，类�
 
 传入 `--material-template` 时，输出包含 32 套边境原模和 17 套配色变体的模型、材质与贴图。插件打包默认用 [generate.cjs](../designs/generate.cjs) 在临时目录生成狱狼龙、混沌黑蚀和碎光三款外观，并用 `--designs` 交给转换器，文件名为 `magnet_spike.arc`。`magnet_spike.fmsa` 包含 `mhfdat.bin` 中的 165 个动作状态及 `mhfsdt.bin` 中判定族 120、121 的记录与形状。`MSHT` 段按选择器保留原始形状列表，`MSCT` 段保存各状态的磁力消耗格数，`MSPR` 段保存武器参数和状态形态分类。
 
-第 7 版在 `MSCT` 前用 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
+FMSA 第 8 版在近战表前用 `HZ` 保存[斩打权重](battle.md#斩打判定)，`MSCT` 前的 `MSTR` 保存各状态的转向上限和禁转标记。GU 运行时使用怪物麻痹参数判定磁缚资格，各任务共用同一条磁缚耐性曲线。
 
 磁斩锤的 `we13.snd`、`common01.snd`、型号音库 `wk416.snd` 和男女猎人默认语音 按用到的请求生成 ADPCM、SBKR 和 SRQR，依次装入同一 ARC。输出的 `frontier_ms_sound.flse` 保存动作帧、音效库与加权请求选项，和动作表一起编入 NRO。
 

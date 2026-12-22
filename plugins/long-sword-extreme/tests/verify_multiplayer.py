@@ -144,7 +144,7 @@ def replay(*, counter_only=False):
         assert g.half(packet + 56) == 0x8000 + state
         g.run(0x1FF308, packet, actor)
 
-    from damage_target import damage_target
+    from damage_target import check_hitzone_weights, damage_target
     monster, status, monster_vt, part, collision, credit = damage_target(g, w07)
     g.put(status + 880, 2000)
     g.put(status + 884, 2000)
@@ -476,6 +476,7 @@ def replay(*, counter_only=False):
         contacts = collect()
     assert {g.get(hit + 12) for hit in contacts} == set(peers) and len(contacts) == 2
     for hit in contacts:
+        check_hitzone_weights(g, hit, (100, 0))
         assert g.cpu.mem_read(hit + 87, 1) == b"\0"
         # Family 108 row 4 carries its own value instead of a blanket override.
         verify_hitstop(hit, 3)  # Three FZ ticks are six GU full-stop frames.
@@ -511,6 +512,7 @@ def replay(*, counter_only=False):
     waves = collect()
     assert sorted(g.get(hit + 12) for hit in waves) == sorted(peers * 2)
     for hit in waves:
+        check_hitzone_weights(g, hit, (100, 0))
         assert g.get(hit + 132) == assets[r"player\hit\frontier_ls\discharge"]
         assert g.cpu.mem_read(hit + 87, 1) == b"\0"
         assert g.cpu.mem_read(hit + 108, 1) == b"\0"
@@ -573,6 +575,7 @@ def replay(*, counter_only=False):
     assert len(followups) == 2
     assert g.cpu.mem_read(hts_row, 48) == original_row
     for h in followups:
+        check_hitzone_weights(g, h, (100, 0))
         assert g.cpu.mem_read(h + 87, 1) == b"\0"
         assert g.cpu.mem_read(h + 108, 1) == b"\0"
         i = peers.index(g.get(h + 12))

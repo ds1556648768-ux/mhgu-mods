@@ -17,6 +17,7 @@ struct Wave {
     travel: f32,
     contacts: ContactPool,
     spirit: u8,
+    power: u16,
 }
 impl Wave {
     fn stop(&mut self) {
@@ -57,6 +58,11 @@ pub unsafe fn hit_gain(slot: Slot, actor: u32, hit: u32) -> u8 {
     }
 }
 
+pub(super) fn power(slot: Slot, actor: u32, hit: u32) -> Option<u16> {
+    let wave = unsafe { &*STATES[slot.0].0.get() }.as_ref()?;
+    wave.contact(actor, hit)?.enabled().then_some(wave.power)
+}
+
 unsafe fn launch(slot: Slot, actor: u32, tier: usize, yaw: u16) {
     unsafe {
         let Some(template) = collision::blade_template(actor) else {
@@ -82,6 +88,7 @@ unsafe fn launch(slot: Slot, actor: u32, tier: usize, yaw: u16) {
             limit: 0.,
             travel: 0.,
             spirit: 0,
+            power: 0,
         });
         w.actor = actor;
         w.area = read(actor, 4180);
@@ -92,6 +99,7 @@ unsafe fn launch(slot: Slot, actor: u32, tier: usize, yaw: u16) {
         w.limit = f32::from(row.start + row.duration);
         w.travel = 50.;
         w.spirit = row.spirit;
+        w.power = row.power;
         for c in w.contacts.iter() {
             collision::setup(
                 actor,

@@ -7,6 +7,14 @@ const fn half(data: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([data[at], data[at + 1]])
 }
 
+/// The little-endian cut/blunt pair directly before the first SDT bank.
+/// Keep the word intact so a fixed selector can use it as a const parameter.
+pub const fn hitzone_weights(program: &[u8]) -> u16 {
+    let bank = u32::from_le_bytes([program[12], program[13], program[14], program[15]]) as usize;
+    assert!(half(program, bank - 4) == u16::from_le_bytes(*b"HZ"));
+    half(program, bank - 2)
+}
+
 // 8183E574 halves the row value. 817315F8 adds the final interpolation
 // tick only when a blend was actually requested.
 pub fn blend_ticks(row: u16) -> f32 {
@@ -303,6 +311,25 @@ impl Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weights_follow_the_sdt_offset_and_keep_the_dat_byte_order() {
+        let mut program = [0u8; 64];
+        program[12..16].copy_from_slice(&44u32.to_le_bytes());
+        for pair in [[125, 0], [0, 100], [100, 100], [100, 72]] {
+            program[40..42].copy_from_slice(b"HZ");
+            program[42..44].copy_from_slice(&pair);
+            assert_eq!(hitzone_weights(&program).to_le_bytes(), pair);
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_missing_weight_header_is_rejected() {
+        let mut program = [0u8; 64];
+        program[12..16].copy_from_slice(&40u32.to_le_bytes());
+        hitzone_weights(&program);
+    }
 
     const fn branch_row(
         priority: u16,

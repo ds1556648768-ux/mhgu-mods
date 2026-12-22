@@ -103,12 +103,7 @@ pub(in crate::weapon::style) unsafe fn record(
         let Some(key) = party::find(actor) else {
             return;
         };
-        let entry = if key.role.controlled() {
-            super::super::controlled_entry(actor)
-        } else {
-            super::super::multiplayer::peer_entry(actor)
-        };
-        let Some(rule) = entry
+        let Some(rule) = super::contact_entry(key)
             .map(|e| e.hitstop_rule.load(Acquire))
             .filter(|p| !p.is_null())
         else {

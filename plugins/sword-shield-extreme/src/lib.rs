@@ -53,6 +53,7 @@ unsafe fn write<T>(address: u32, offset: u32, value: T) {
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 mod entry {
     use super::*;
+    use mhgu_sdk::combat::melee;
     use mhgu_sdk::weapon::controller::HunterController;
     use mhgu_sdk::weapon::style::{Style, StyleRegistry, rules, world_contact};
     static RULES: rules::Rules = rules::Rules {
@@ -101,6 +102,7 @@ mod entry {
             return;
         }
         let components = mhfz_sdk::weapon::Components {
+            strike_weights: super::program::strike_weights,
             rules: &RULES,
             preload: motion::preload,
             playback: &battle::PLAYBACK,
@@ -120,6 +122,7 @@ mod entry {
         unsafe {
             if !world_contact::bind(STYLE_ID, collision::expand)
                 || !world_contact::bind_pass(STYLE_ID, collision::submit_waves)
+                || !melee::bind_world_strike_power(STYLE_ID, collision::wave_power)
             {
                 forge::log::prelude::warn!("Extreme SnS wave service unavailable");
             }

@@ -3,6 +3,7 @@ use mhfz_sdk::action::{BranchRules, Cursor, Step};
 use mhgu_sdk::weapon::style::action::Actions;
 
 const DATA: &[u8] = include_bytes!("../target/assets/dual_blades.fdba");
+pub(super) const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
 const PARAMETERS: usize = DATA.len() - 216;
 const FRONTIER_STATE_COUNT: u8 = 89;
 const AERIAL_MOUNT_FINISH_SPEED: f32 = 6.0;
@@ -21,7 +22,7 @@ const fn word(at: usize) -> usize {
 }
 
 pub(super) const ACTIONS: Actions = {
-    assert!(half(DATA, 4) == 2 && half(DATA, 6) == FRONTIER_STATE_COUNT as u16);
+    assert!(half(DATA, 4) == 3 && half(DATA, 6) == FRONTIER_STATE_COUNT as u16);
     let mut actions = Actions::new(0)
         .with(SPRINT)
         .with(BRAKE)

@@ -235,20 +235,33 @@ unsafe fn physical_zone(actor: u32, hit: u32, target: u32, part: u32) -> u8 {
     }
 }
 
-// Called after the existing 17885C hook has applied any registered affinity changes.
-pub(crate) unsafe fn resolved(actor: u32, hit: u32, target: u32, part: u32, affinity: *const f32) {
+// Read the same weights as 17885C before control returns to any plugin.
+pub(crate) unsafe fn observed_zone(actor: u32, hit: u32, target: u32, part: u32) -> Option<u8> {
     if !ENABLED.load(Ordering::Acquire)
         || !on_game_thread()
         || actor == 0
         || hit == 0
         || part == 0
         || target == 0
-        || affinity.is_null()
     {
+        return None;
+    }
+    Some(unsafe { physical_zone(actor, hit, target, part) })
+}
+
+// Capture the final multiplier after any registered affinity changes.
+pub(crate) unsafe fn resolved(
+    actor: u32,
+    hit: u32,
+    target: u32,
+    part: u32,
+    affinity: *const f32,
+    zone: u8,
+) {
+    if affinity.is_null() {
         return;
     }
     let local = unsafe { hunter::local() } == Some(actor);
-    let zone = unsafe { physical_zone(actor, hit, target, part) };
     CURRENT.with(|slot| {
         let Some(c) = slot else { return };
         if (c.hit, c.target, c.part) != (hit, target, part) {

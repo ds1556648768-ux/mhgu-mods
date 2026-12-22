@@ -34,6 +34,29 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 - [穿龙棍的格挡粒子与音库](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)
 - [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)
 
+## 武器的斩打权重
+
+[动作转换器](src/hunter.rs)读取解码后 `mhfdat.bin` 中 `0x65c` 指向的武器参数表。每行 228 字节，`+2`、`+3` 是斩、打百分比。动作目录后写入 `HZ` 和这两个原始字节，文件头 `+12` 仍指向第一条 40 字节 SDT 判定。保留 `mhfsdt.bin` 行内的部位积蓄标记（`+15`）、形状（`+16`）和眩晕值（`+33`）。
+
+| 武器 | FZ 编号 | 动作文件版本 | 基础斩 / 打 | 结算范围 |
+| --- | ---: | --- | ---: | --- |
+| 大剑 | 0 | FGSA 3 | 100 / 0 | 刀身与蓄力。原版状态 4 的 SDT 第 4 行跳过普通肉质计算，回放单列该行。 |
+| [片手剑](../../plugins/sword-shield-extreme/docs/implementation.md#斩打判定) | 4 | FSNS 3 | 125 / 0 | 剑击和极之型真空波。盾击单独使用 0 / 100。 |
+| 双剑 | 6 | FDBA 3 | 100 / 0 | 左右手各自结算，刃打加成另算。 |
+| 太刀 | 7 | FLSA 3 | 100 / 0 | 刀身、瞬斩、放出波和解放追击。满练气另走攻击力修正。 |
+| 铳枪 | 9 | FGLA 3 | 100 / 0 | 枪刃和点火追加近战。炮击及龙击炮沿用固定伤害。 |
+| [穿龙棍](../../plugins/tonfa/docs/implementation.md#初始化与龙气) | 11 | FTFA 3 | 0 / 100 | 长棍和短棍。 |
+| 斩斧 F | 12 | FSAA 5 | 100 / 0 | 斧、光剑和放出，瓶效果另算。 |
+| [磁斩锤](../../plugins/magnet-spike/docs/battle.md#斩打判定) | 13 | FMSA 8 | 100 / 100 | 按动作形态保留一项，磁缚终结按起手形态选择。 |
+
+Vita `8184722E` 把基础权重写入猎人 `+3149/+3150`。普通分支 `816FD534` 比较斩肉质乘斩权重和打肉质乘打权重，取较高项。两项无需归一化。由动作决定的例外留在武器插件，GU 原生狩技和固定伤害沿用各自的计算路径。
+
+一起重建 SDK 和八个武器 NRO。按[解码原表](../../docs/build.md#解码原表)准备输入后运行以下命令。可省略 `--csv`。回放按事件枚举 SDT 行，大剑事件 18、19 展开各档候选行。每条普通判定使用斩 20 打 60、斩 60 打 20 两组肉质，以固定动作值和攻击力核对权重、弱点特效、伤害及部位积蓄。CSV 中的加权结果不含斩味和会心。
+
+```sh
+python3 tools/tests/verify_frontier_hitzones.py "$MHFZ_DECODED_DAT" "$MHFZ_DECODED_SDT" --csv dist/mhfz-hitzone-weights-all.csv
+```
+
 ## 名剑与烤肉斩锤
 
 [边境装备打包脚本](../../plugins/frontier-equipment/package.py)调用 `relics` 生成 16 个主副手模型。转换器从本地 `extend/` 下的 `wf000.abn`、`wh000.abn`、`wi500.abn`、`wk000.abn` 提取部件。双剑和片手剑按骨架根节点拆分主副手，沿用原始 UV。

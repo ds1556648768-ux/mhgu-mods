@@ -20,6 +20,10 @@ def verify(original):
     assert ftfa in nro.read_bytes()
     data = original.read_bytes()
     assert data[:4] == b"mhf\x1a", "provide the decoded mhfdat.bin"
+    weights = struct.unpack_from("<I", data, 0x65c)[0] + 228 * 11 + 2
+    attacks, = struct.unpack_from("<I", ftfa, 12)
+    assert ftfa[:8] == struct.pack("<4sHH", b"FTFA", 3, 153)
+    assert ftfa[attacks-4:attacks] == b"HZ" + data[weights:weights+2] == b"HZ\x00\x64"
     bank = struct.unpack_from("<I", data, 0x614)[0] + 8 * 11
     count, directory = struct.unpack_from("<II", data, bank)
     assert count == 153

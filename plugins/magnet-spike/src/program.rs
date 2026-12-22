@@ -1,6 +1,8 @@
 use mhfz_sdk::action::{BranchRules, Cursor, Step, Time};
 use mhgu_sdk::{
-    combat::melee::{DamageKind, MonsterReaction, Strike, StrikePower},
+    combat::melee::{
+        DamageKind, HitzoneWeights, MonsterReaction, Strike, StrikePower, StrikeSource,
+    },
     motion::MotionFrame,
     weapon::style::action::Actions,
 };
@@ -35,7 +37,7 @@ const fn word(at: usize) -> usize {
 
 pub const ACTIONS: Actions = {
     assert!(word(0) == u32::from_le_bytes(*b"FMSA") as usize);
-    assert!(half(4) == 7 && half(6) == STATES as u16);
+    assert!(half(4) == 8 && half(6) == STATES as u16);
     assert!(word(TURNS) == u32::from_le_bytes(*b"MSTR") as usize);
     assert!(word(COSTS) == u32::from_le_bytes(*b"MSCT") as usize);
     assert!(word(PARAMETERS) == u32::from_le_bytes(*b"MSPR") as usize);
@@ -49,6 +51,30 @@ pub const ACTIONS: Actions = {
     }
     actions
 };
+
+pub extern "C" fn strike_weights(source: StrikeSource, damage: DamageKind) -> HitzoneWeights {
+    const BASE: [u8; 2] = mhfz_sdk::action::hitzone_weights(DATA).to_le_bytes();
+    // 8184722E -> 8121D6A8 masks one coefficient of w13. The two bind
+    // finishers share an SDT row but have different action modes.
+    let mode = match damage {
+        DamageKind::Slash => Mode::Slash,
+        DamageKind::Impact => Mode::Impact,
+    };
+    let mode = match source {
+        StrikeSource::Action(state) if state < STATES => mode.motion_mode(state),
+        _ => mode,
+    };
+    match mode {
+        Mode::Slash => HitzoneWeights {
+            cut: BASE[0],
+            blunt: 0,
+        },
+        Mode::Impact => HitzoneWeights {
+            cut: 0,
+            blunt: BASE[1],
+        },
+    }
+}
 
 fn records(state: u8, field: usize, width: usize) -> &'static [u8] {
     let desc = 16 + 24 * usize::from(state) + 8 * field;

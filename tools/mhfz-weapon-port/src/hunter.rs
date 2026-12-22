@@ -765,9 +765,9 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
     let records = word(data, weapon + 4)?;
     let mut out = magic.to_vec();
     let version = match kind {
-        Weapon::SwitchAxe => 4u16,
-        Weapon::MagnetSpike => 7,
-        _ => 2,
+        Weapon::SwitchAxe => 5u16,
+        Weapon::MagnetSpike => 8,
+        _ => 3,
     };
     out.extend(version.to_le_bytes());
     out.extend((n as u16).to_le_bytes());
@@ -792,10 +792,22 @@ pub fn actions(dat: &Path, kind: Weapon) -> Result<Vec<u8>> {
         Ok((attacks as u32, rows))
     };
     let (attacks, rows) = contact_rows(bank, family)?;
-    let attack_offset = 16 + 24 * n;
     out.extend(attacks.to_le_bytes());
-    out.extend((attack_offset as u32).to_le_bytes());
-    out.resize(attack_offset, 0);
+    out.resize(16 + 24 * n, 0);
+    // 8184722E loads the weapon's physical coefficients independently of
+    // SDT part flags. Per-contact exceptions are selected by the style.
+    let at = word(data, 0x65c)? + 228 * kind as usize + 2;
+    let weights = data
+        .get(at..at + 2)
+        .context("short hunter hitzone weights")?;
+    ensure!(
+        weights != [0, 0] && !weights.contains(&255),
+        "invalid hunter hitzone weights {weights:?}"
+    );
+    out.extend(b"HZ");
+    out.extend(weights);
+    let attack_offset = u32::try_from(out.len())?;
+    out[12..16].copy_from_slice(&attack_offset.to_le_bytes());
     out.extend(rows);
     for state in 0..n {
         for (field, stride) in [12, 40, 12].into_iter().enumerate() {

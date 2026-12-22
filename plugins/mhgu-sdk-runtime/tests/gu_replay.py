@@ -175,6 +175,21 @@ class Game:
         self.controller_exits[update] = self.get(controls + 4)
         return update
 
+    def observe_controller(self, controls, callback):
+        """Count SDK dispatches, not internal calls between controller methods."""
+        for name, offset in (("update", 0), ("exit", 4), ("suspend", 24)):
+            target = self.get(controls + offset)
+            assert target
+            # ldr pc, [pc, #-4] forwards the original arguments and link register.
+            entry = self.alloc(8)
+            self.cpu.mem_write(entry, struct.pack("<II", 0xE51FF004, target))
+            self.put(controls + offset, entry)
+            self.cpu.hook_add(
+                UC_HOOK_CODE,
+                lambda cpu, *_, label=name: callback(label, cpu.reg_read(arm.UC_ARM_REG_R0)),
+                begin=entry, end=entry,
+            )
+
     def exit_controller(self, update, actor):
         # In single-player fixtures zero requests retirement. Like retire_slot,
         # pass the retiring actor's address as an opaque key even for Retired.

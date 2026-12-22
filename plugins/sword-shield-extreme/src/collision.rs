@@ -3,7 +3,10 @@ use crate::{battle, fx, native, program, read, sound, write};
 use alloc::vec::Vec;
 use mhfz_sdk::combat::{HitWindow, attacker_hitstop};
 use mhgu_sdk::{
-    combat::collision::{CachedHitShape, ContactPool},
+    combat::{
+        collision::{CachedHitShape, ContactPool},
+        melee::StrikePower,
+    },
     geometry::Angle,
     hunter,
     weapon::style::action::Attack,
@@ -44,7 +47,7 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         let Some(shape) = SHAPES[index].load() else {
             return;
         };
-        let shield = index != 0;
+        let shield = row.shield;
         // Only the aerial finisher uses GU 116AB98's HDP 14 and flags-table
         // entry 3 (162891C[3] = 0x8007) for mounting.
         let aerial_finisher = state == program::JUMP_SLASH && id == SPRINT_SLASH_FINISH_HIT;
@@ -85,7 +88,9 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
         };
         let hitstop = attacker_hitstop(row.source_hitstop);
         if shield {
-            mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(actor, &attack, row.stun, hitstop);
+            mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(
+                actor, &attack, row.stun, hitstop,
+            );
         } else if attack.submit_with_hitstop(actor, hitstop) && aerial_finisher {
             mhgu_sdk::combat::melee::first_impact(actor, 0, finisher_impact);
         }
@@ -125,20 +130,20 @@ pub fn reset(actor: u32) {
     });
 }
 
-pub unsafe fn launch(actor: u32, power: u16) {
-    unsafe { spawn(actor, power, None) }
+pub unsafe fn launch(actor: u32) {
+    unsafe { spawn(actor, None) }
 }
 
-pub unsafe fn launch_art(actor: u32, tier: u32, power: u16) {
+pub unsafe fn launch_art(actor: u32, tier: u32) {
     // Retail w01 HTS groups 10..12 have their furthest endpoints on the
     // diagonals (±d, ±d), each with capsule radius 125.
     if let Some(diagonal) = [175., 200., 300.].get(tier as usize) {
         let reach = (diagonal * core::f32::consts::SQRT_2 + 125.) * 1.15;
-        unsafe { spawn(actor, power, Some(reach)) };
+        unsafe { spawn(actor, Some(reach)) };
     }
 }
 
-unsafe fn spawn(actor: u32, power: u16, ring_reach: Option<f32>) {
+unsafe fn spawn(actor: u32, ring_reach: Option<f32>) {
     unsafe {
         let (origin, yaw) = hunter::world_offset(actor, [0., program::WAVE_HEIGHT, 0.]);
         let shape = if let Some(reach) = ring_reach {
@@ -187,7 +192,7 @@ unsafe fn spawn(actor: u32, power: u16, ring_reach: Option<f32>) {
             w.ring_reach = ring_reach;
             let mut hdp: [u32; 14] = read(template, 0);
             hdp[0] = u32::from(program::WAVE_DURATION) * 2 << 16;
-            hdp[1] = hdp[1] & 0xffff0000 | u32::from(power);
+            hdp[1] = hdp[1] & 0xffff0000 | u32::from(program::WAVE_POWER);
             hdp[8] &= !255;
             hdp[9] &= !(255 << 8);
             let contact = w.pool.iter().next().unwrap();
@@ -200,6 +205,27 @@ unsafe fn spawn(actor: u32, power: u16, ring_reach: Option<f32>) {
             write(hit, 80, read::<u16>(hit, 80) / 2);
         });
     }
+}
+
+// Only the plugin's waves use the converted sword coefficient. The original
+// Round Force contact never belongs to this pool.
+pub extern "C" fn wave_power(actor: u32, hit: u32, power: &mut StrikePower) -> bool {
+    let Some(owner) = party::member(actor) else {
+        return false;
+    };
+    let active = WAVES.try_with(|waves| {
+        waves.iter().any(|w| {
+            w.owner == Some(owner) && w.pool.iter().any(|c| c.as_raw() == hit && c.enabled())
+        })
+    });
+    if active != Some(true) {
+        return false;
+    }
+    *power = StrikePower {
+        motion: program::WAVE_POWER,
+        bonus: 0,
+    };
+    true
 }
 
 pub unsafe extern "C" fn submit_waves(manager: u32) {

@@ -21,6 +21,46 @@ pub enum DamageKind {
     Impact = 1,
 }
 
+/// Base percentages passed to GU before the hunter's active status modifiers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HitzoneWeights {
+    pub cut: u8,
+    pub blunt: u8,
+}
+
+/// The style action that submitted a blade contact, or a separately owned world contact.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub enum StrikeSource {
+    Action(u8),
+    World,
+}
+
+/// Select physical hitzone weights independently of the part-break flags.
+/// Keep this a pure lookup. GU can query the same contact several times.
+pub type StrikeWeights = extern "C" fn(StrikeSource, DamageKind) -> HitzoneWeights;
+
+const WEIGHTS: service::Endpoint<StrikeWeightsService> =
+    service::Endpoint::new(c"mhgu::StrikeWeightsV1", *b"SWG1");
+
+#[doc(hidden)]
+#[repr(C)]
+pub struct StrikeWeightsService(pub extern "C" fn(u32, StrikeWeights) -> bool);
+
+/// Opt a style's Attack and Strike submissions into per-contact weights.
+/// World contacts also require ownership via `bind_world_strike_power`.
+pub fn bind_strike_weights(id: u32, rule: StrikeWeights) -> bool {
+    unsafe { WEIGHTS.find_on_game_thread() }.is_some_and(|api| (api.0)(id, rule))
+}
+
+/// # Safety
+/// Publish once at registry initialization on GU's game thread.
+#[doc(hidden)]
+pub unsafe fn publish_strike_weights(api: &'static StrikeWeightsService) -> bool {
+    unsafe { WEIGHTS.publish(api) }
+}
+
 /// Authored motion power and the bonus percentage captured when the strike starts.
 #[repr(C)]
 #[derive(Clone, Copy)]

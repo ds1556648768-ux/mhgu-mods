@@ -149,7 +149,7 @@ def source():
     assert bytes(fz.c.mem_read(ptr(0x82CB0558 + 7 * 4), len(name))) == name
     path = b"motion" + bytes([92]) + b"w07.mot" + bytes(1)
     assert bytes(fz.c.mem_read(ptr(0x82BB30E8 + 4 * ptr(0x8258A2EC + 7 * 4)), len(path))) == path
-    assert DATA[:8] == b"FLSA" + struct.pack("<2H", 2, 85)
+    assert DATA[:8] == b"FLSA" + struct.pack("<2H", 3, 85)
     assert sum(bool(records(i, 0, "<6H")) for i in range(85)) == 64
     for sex in "mf":
         for group, count in ((0, 9), (2, 3), (4, 54)):

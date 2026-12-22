@@ -15,7 +15,7 @@ from unicorn.arm_const import (
 
 from verify_magnet_spike import PLUGIN, REPO, ROOT
 from verify_media import verify_audio, verify_gauge, verify_effect_tracks
-from verify_peer import capture_action, capture_position, shock_contacts, verify_peer
+from verify_peer import capture_action, capture_position, settle_shock, shock_contacts, verify_peer
 from damage_target import damage_target
 from verify_swing_frames import loop_frames
 from verify_ranges import vita_contact_clock, verify_contact_clock, verify_ranges, verify_marked_row
@@ -1336,7 +1336,7 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         before = sum(meter()[0])
         g.run(0x9D67C, monster)
         g.cpu.mem_write(collision + 28, struct.pack("<B3x4f", 1, 2., *point))
-        g.run(0x16C0C0, collision, pulse, monster)
+        settle_shock(g, collision, pulse, monster)
         after = sum(meter()[0])
         assert math.isclose(after - before, .24, abs_tol=.001), (before, after)
         g.run(0x9D67C, monster)
@@ -1394,6 +1394,7 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
     assert byte(hit + 5) == 1 and g.get(hit + 12) == g.get(hit + 112) == actor
     actual = g.half(hit + 56), byte(hit + 86), byte(hit + 108)
     assert actual == (43, 0, 0x92), actual
+    assert g.get(hit + 64) & 3 == 2
     verify_attack_hitstop(g, actor, hit, monster, hurt)
     assert struct.unpack("<2f", g.cpu.mem_read(hit + 92, 8)) == (0., 14.)
     assert g.get(hit + 132) == shapes[r"player\hit\frontier_ms\melee_1"]
@@ -2331,6 +2332,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
                for _, owner, joint, point in impact[55:])
     assert [cue for _, bank, cue, _ in sounds[cue_start:] if bank == "blade" and cue in (26, 27)] == [26,27]
     strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == 600)
+    assert g.get(strike + 64) & 3 == 2  # Family 121 row 8 carries the cut part flag.
     assert g.get(strike + 132) == shapes[r"player\hit\frontier_ms\bind_finisher"]
     verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
     g.put(collision + 10288, 0)
@@ -3130,7 +3132,16 @@ def verify_bind_exchange(g, actor, monster, status, collision, snapshot, landing
         g.run(0x16B15C, collision)
         assert g.half(status + 1160) == 0
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", WEAPON, 0x8000 + state))
+        # The same family-121 row uses the original action's physical weights.
+        saved_weights = g.half(actor + 11120)
+        weights = []
+        resolver = g.originals[0x17885C]
+        token = g.cpu.hook_add(UC_HOOK_CODE, lambda *_: weights.append(g.half(actor + 11120)),
+                               begin=resolver, end=resolver)
         g.run(0x16B15C, collision)
+        g.cpu.hook_del(token)
+        assert weights == [100 if state == 105 else 100 << 8], (state, weights)
+        assert g.half(actor + 11120) == saved_weights and g.get(strike + 64) & 3 == 2
         damage = g.half(status + 1160)
         assert damage > 0
         action_count = len(monster_actions)

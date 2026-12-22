@@ -4,8 +4,10 @@ pub const DATA: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/target/assets/great_sword.fgsa"
 ));
+pub(super) const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
+const _: () = assert!(half(DATA, 4) == 3 && half(DATA, 6) == 74);
 
-fn half(b: &[u8], at: usize) -> u16 {
+const fn half(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
 }
 fn word(at: usize) -> usize {

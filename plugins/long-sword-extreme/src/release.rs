@@ -182,15 +182,24 @@ pub(super) unsafe fn collision_pass(slot: Slot, manager: u32) {
     }
 }
 
+impl State {
+    fn contact(&self, owner: u32, hit: u32) -> Option<(Contact<'_>, FollowUp)> {
+        let active = self.active.get().filter(|f| f.mark.owner == owner)?;
+        let pool = unsafe { &*self.pool.get() }.as_ref()?;
+        let contact = pool.iter().find(|c| c.as_raw() == hit)?;
+        Some((contact, active))
+    }
+}
+
+pub(super) fn power(slot: Slot, owner: u32, hit: u32) -> Option<u16> {
+    let (contact, active) = STATES[slot.0].contact(owner, hit)?;
+    contact.enabled().then(|| POWERS[active.mark.tier])
+}
+
 // Supply this hunter's sphere directly. Never write a monster's world point
 // through the hunter's pose or the HTS shared by all four hunters.
 pub(super) unsafe fn expand(slot: Slot, owner: u32, hit: u32) -> u32 {
-    let state = &STATES[slot.0];
-    if let Some(active) = state.active.get()
-        && active.mark.owner == owner
-        && let Some(pool) = unsafe { &*state.pool.get() }
-        && let Some(contact) = pool.iter().find(|c| c.as_raw() == hit)
-    {
+    if let Some((contact, active)) = STATES[slot.0].contact(owner, hit) {
         return u32::from(unsafe { contact.submit_world_sphere(active.position, active.radius) });
     }
     0

@@ -6,6 +6,7 @@ from pathlib import Path
 from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_SP
 
 from verify_gs_db_multiplayer import network_scene
+from damage_target import check_hitzone_weights
 from verify_style import INIT_HUNTER, WEAPON_DISPATCH, quest_entries
 
 
@@ -138,11 +139,14 @@ def sword_shield():
         if power:
             assert g.get(hit + 12) == peer and g.get(hit + 44) == 0
             assert g.half(hit + 56) == power
+            check_hitzone_weights(g, hit, (125, 0))
             damage = settle(g, target, hit, 1)
             assert shot.setdefault(power, damage) == damage
         # Let the previous independent wave expire before taking the next sample.
         for _ in range(20):
             submit_waves()
+        if hit:
+            check_hitzone_weights(g, hit, (0x52, 0x51))
     assert shot == {16: 16}
 
     # Run GU's equipment modifier on the peer as well. Both the fire value
@@ -168,6 +172,23 @@ def sword_shield():
             submit_waves()
     half(g, eq + 804, 0)
     half(g, eq + 834, 0)
+    # S10 opens both hands. Receiving an action before the room profile is
+    # sufficient for this weapon's playback, but changing equipment retires it.
+    oil(0, 0)
+    g.put(manager + 28, sender)
+    action(g, sender, 0x800A)
+    g.run(g.hooks[0x1FED90], packet, sender, 0)
+    g.put(manager + 28, local)
+    g.run(g.hooks[0x1FF308], packet, peer)
+    for frame in (0, 4, 28):
+        replay_frame(g, peer, frame)
+    blade, shield = peer + 12320, peer + 12504
+    assert (g.half(blade + 56), g.half(shield + 56)) == (21, 13)
+    check_hitzone_weights(g, blade, (125, 0))
+    check_hitzone_weights(g, shield, (0, 100))
+    g.cpu.mem_write(eq + 1236, b"\x08")
+    check_hitzone_weights(g, shield, (0x52, 0x51))
+    g.cpu.mem_write(eq + 1236, b"\x01")
     # Round Force I uses a stock action slot; its marker must survive the
     # same native action packet before the retail PMA spawns an extra wave.
     raw = next(zlib.decompress(raw) for name, kind, raw in quest_entries("w01.arc")
@@ -202,6 +223,7 @@ def sword_shield():
         assert bool(ring) == marked
         if marked:
             assert g.get(ring + 44) == 0 and g.half(ring + 56) == 16
+            check_hitzone_weights(g, ring, (125, 0))
             assert settle(g, target, ring, 1) == 16
     print("SnS: native oil packets, independent expiration, forward and Round Force HP, 50% element/status passed")
 
@@ -372,6 +394,7 @@ def gunlance():
     assert g.get(normal + 12) == peer and ammo(peer) == 0
     assert g.cpu.mem_read(peer + 13100, 3) == b"\x01\x01\x01"
     assert damage(normal) == (27, 5), damage(normal)
+    check_hitzone_weights(g, normal, (0x52, 0x51))  # Fixed shelling keeps the original bytes.
     check_shape(normal, 1, 120, 150, 0)
     assert settle(g, target, normal, 1) >= 27
     assert gauge() == (20, 40, 0)

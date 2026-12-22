@@ -1,4 +1,5 @@
 //! Match native blade contacts to a registered style's deflection window.
+use super::attack::weights;
 use core::sync::atomic::Ordering;
 use mhgu_sdk::{
     combat::melee,
@@ -230,7 +231,11 @@ unsafe fn hunter(
     factor: *const f32,
     element: u32,
 ) -> u32 {
-    let result = original!(manager, hit, target, part, point, actor, factor, element);
+    let result = unsafe {
+        weights::resolve(actor, hit, || {
+            original!(manager, hit, target, part, point, actor, factor, element)
+        })
+    };
     unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }
@@ -246,7 +251,11 @@ unsafe fn alternate(
     factor: *const f32,
     element: u32,
 ) -> u32 {
-    let result = original!(manager, hit, target, part, point, actor, factor, element);
+    let result = unsafe {
+        weights::resolve(actor, hit, || {
+            original!(manager, hit, target, part, point, actor, factor, element)
+        })
+    };
     unsafe { after_hit(actor, hit, target, part, factor) };
     result
 }

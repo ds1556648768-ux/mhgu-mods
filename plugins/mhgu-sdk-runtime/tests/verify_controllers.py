@@ -342,10 +342,7 @@ def verify_equipped_members():
         g, actor, _, desc, _ = load_hunter(elf, plugin, weapon, vtable)
         controls = g.get(desc + 20)
         calls = []
-        for label, offset in (("update", 0), ("exit", 4), ("suspend", 24)):
-            address = g.get(controls + offset)
-            g.cpu.hook_add(UC_HOOK_CODE, lambda *_, label=label: calls.append(label),
-                           begin=address, end=address)
+        g.observe_controller(controls, lambda label, _: calls.append(label))
         set_action = setup_controller(g, actor)
         set_action(1, 0)
         g.put(actor + 5088, 0x44610000)

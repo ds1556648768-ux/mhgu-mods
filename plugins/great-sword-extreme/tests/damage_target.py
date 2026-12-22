@@ -3,6 +3,27 @@
 import struct
 
 
+def check_hitzone_weights(g, hit, expected):
+    """Inspect a live packaged contact just inside GU's alternate physical resolver."""
+    owner = g.get(hit + 12)
+    assert owner
+    field = owner + 11120
+    previous = g.get(field)
+    sentinel = 0xA5005152
+    observed = []
+    native = g.originals[0x1748A8]
+    assert native not in g.traps
+    g.stub(native, lambda *_: observed.append(tuple(g.cpu.mem_read(field, 2))))
+    try:
+        g.put(field, sentinel)
+        g.run(g.hooks[0x1748A8], 0, hit, 0, 0, 0, owner, 0, 0)
+        assert observed == [expected], (hex(hit), observed, expected)
+        assert g.get(field) == sentinel
+    finally:
+        g.put(field, previous)
+        g.cpu.hook_del(g.traps.pop(native))
+
+
 def damage_target(g, weapon_vtable, *, native_affinity=False):
     def half(addr, value):
         g.cpu.mem_write(addr, struct.pack("<H", value))

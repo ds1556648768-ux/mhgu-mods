@@ -1,6 +1,6 @@
 //! GU 1.4 stores one magnitude for all bits in a contact. Keep the native
 //! status magnitude and correct the individual elemental terms before summing.
-use super::{BLADE_CONTACT_OFFSETS, read, recorded_strike};
+use super::{BLADE_CONTACT_OFFSETS, read, recorded_blade};
 
 const ELEMENTS: u32 = 0x2f0;
 const STATUS: u32 = 0x20007;
@@ -91,8 +91,8 @@ unsafe extern "C" fn adjust(actor: u32, hit: u32, terms: *mut f32) -> u32 {
         return resume;
     };
     unsafe {
-        let strike = recorded_strike(actor, hit, hand);
-        if let Some(c) = strike.as_ref().and_then(|s| s.correction) {
+        let strike = recorded_blade(actor, hit, hand).and_then(|blade| blade.strike);
+        if let Some(c) = strike.and_then(|s| s.correction) {
             let index = match c.mask {
                 0x80 => 0,
                 0x10 => 2,

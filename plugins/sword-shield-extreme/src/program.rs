@@ -1,6 +1,19 @@
 //! Paired motion steps, buffered branches and melee events from the w04 tables.
 use mhfz_sdk::action::{BranchRules, Cursor, Step};
+#[cfg(target_arch = "arm")]
+use mhgu_sdk::combat::melee::{DamageKind, HitzoneWeights, StrikeSource};
 use mhgu_sdk::weapon::style::action::Actions;
+
+#[cfg(target_arch = "arm")]
+pub(super) extern "C" fn strike_weights(_: StrikeSource, kind: DamageKind) -> HitzoneWeights {
+    // Vita 816FCBAC calls 81DBDAC8 for shield contacts. 816FCC72
+    // selects pure impact instead of applying the sword's DAT multiplier.
+    if matches!(kind, DamageKind::Impact) {
+        return HitzoneWeights { cut: 0, blunt: 100 };
+    }
+    let [cut, blunt] = const { mhfz_sdk::action::hitzone_weights(DATA).to_le_bytes() };
+    HitzoneWeights { cut, blunt }
+}
 
 const DATA: &[u8] = include_bytes!("../target/assets/sword_shield.fsns");
 const STATES: u8 = 53;
@@ -22,7 +35,7 @@ const fn word(at: usize) -> u32 {
 }
 
 pub const ACTIONS: Actions = {
-    assert!(word(0) == u32::from_le_bytes(*b"FSNS") && half(4) == 2 && half(6) == STATES as u16);
+    assert!(word(0) == u32::from_le_bytes(*b"FSNS") && half(4) == 3 && half(6) == STATES as u16);
     let mut bits = Actions::new(0)
         .with(SPRINT)
         .with(BRAKE)
@@ -98,6 +111,7 @@ pub struct Strike {
     pub duration: u16,
     pub power: u16,
     pub shape: u16,
+    pub shield: bool,
     pub stun: u8,
     pub source_hitstop: u8,
 }
@@ -111,6 +125,8 @@ pub fn strike(id: u16) -> Option<Strike> {
         duration: half(at + 2),
         power: half(at + 4),
         shape: half(at + 16),
+        // For w04 event 12 these are exactly the rows recognized by 81DBDAC8.
+        shield: DATA[at + 15] & 1 != 0,
         stun: DATA[at + 33],
         source_hitstop: DATA[at + 29],
     })

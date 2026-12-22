@@ -700,14 +700,7 @@ def verify_equipped(elf, plugin, kind):
     )
     controls = g.get(h.callbacks["style"] + 20)
     calls = []
-    for label, offset in (("update", 0), ("exit", 4), ("suspend", 24)):
-        addr = g.get(controls + offset)
-        g.cpu.hook_add(
-            UC_HOOK_CODE,
-            lambda cpu, *_, k=label: calls.append((k, cpu.reg_read(arm.UC_ARM_REG_R0))),
-            begin=addr,
-            end=addr,
-        )
+    g.observe_controller(controls, lambda label, actor: calls.append((label, actor)))
     for i in [2, 0, 1, 3, 1, 0, 2]:
         g.run(DISPATCH, actors[i])
     assert calls == [("update", actors[i]) for i in [2, 0, 1, 1, 0, 2]], (plugin, calls)

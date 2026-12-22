@@ -59,13 +59,7 @@ unsafe fn react(actor: u32) -> u32 {
         && party::find(pending.hunter.actor) == Some(pending.hunter)
     {
         let hunter = pending.hunter.actor;
-        let entry = unsafe {
-            if pending.hunter.role.controlled() {
-                crate::weapon::style::controlled_entry(hunter)
-            } else {
-                crate::weapon::style::multiplayer::peer_entry(hunter)
-            }
-        };
+        let entry = unsafe { crate::weapon::style::attack::contact_entry(pending.hunter) };
         if entry.is_some_and(|entry| entry.style.id == pending.style)
             && unsafe { MonsterSpawn::from_owned_damage_target(hunter, actor) }
                 == Some(pending.spawn)

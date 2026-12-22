@@ -1329,7 +1329,7 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
     g.cpu.mem_write(collision + 8240, sphere)
     submit = g.get(api_for(g, b"mhgu::StrikePart", b"SPRT") + 4)
     g.cpu.hook_del(g.traps.pop(submit))
-    g.cpu.mem_write(strike, struct.pack("<2fH5B", 0., 6., 20, 0, 0, 0, 0, 0))
+    g.cpu.mem_write(strike, struct.pack("<2fHBx5B", 0., 6., 20, 0, 1, 0, 0, 0, 0))
     stub(0x887648, lambda *_: 0)
     stub(0x13EFDC4, lambda dest, size, *_: g.cpu.mem_write(dest, bytes(size)))
     stub(0x3288C4, lambda *_: 0)  # The preceding replay verifies the particle layers.
@@ -1553,7 +1553,8 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     submit = g.get(api_for(g, b"mhgu::StrikePart", b"SPRT") + 4)
     def capture(owner, strike, shape, reach):
         row = g.get(g.cpu.reg_read(UC_ARM_REG_SP)) & 255
-        fields = struct.unpack("<2fH5B", g.cpu.mem_read(strike, 15))
+        fields = struct.unpack("<2fHBx3B", g.cpu.mem_read(strike, 15))
+        assert fields[4] == 1, (row, reach, fields)  # Both lengths submit Impact, even at zero KO.
         strikes.append((row, reach, shapes[shape], fields))
         return 1
     stub(submit, capture)

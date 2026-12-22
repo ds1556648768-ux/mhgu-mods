@@ -1,5 +1,6 @@
 //! Frontier weapons share one equipment group. A member composes these
 //! services with its own input, action graph, resources and lifecycle.
+use mhgu_sdk::combat::melee;
 use mhgu_sdk::weapon::{
     controller::{ControllerGroup, Exit, HunterController, Suspend, Update},
     style::{Style, manual, movement, preload, remote, rules},
@@ -48,8 +49,18 @@ pub const fn controller(id: u32, update: Update, suspend: Suspend, exit: Exit) -
     }
 }
 
+/// Use the converted DAT pair for every contact, without a per-plugin lookup.
+pub extern "C" fn fixed_weights<const PAIR: u16>(
+    _: melee::StrikeSource,
+    _: melee::DamageKind,
+) -> melee::HitzoneWeights {
+    let [cut, blunt] = PAIR.to_le_bytes();
+    melee::HitzoneWeights { cut, blunt }
+}
+
 pub struct Components {
     pub rules: &'static rules::Rules,
+    pub strike_weights: melee::StrikeWeights,
     pub preload: preload::Prepare,
     pub playback: &'static remote::Playback,
     pub sheathe: Option<&'static remote::Sheathe>,
@@ -71,12 +82,13 @@ impl Components {
         let id = style.id;
         let manual = manual::bind(id, self.manual);
         let rules = rules::bind(id, self.rules);
+        let weights = melee::bind_strike_weights(id, self.strike_weights);
         let preload = unsafe { preload::bind(id, self.preload) };
         let sheathe = self
             .sheathe
             .is_none_or(|s| unsafe { remote::bind_sheathe(id, s) });
         let playback = unsafe { remote::bind_playback(id, self.playback) };
         crate::effects::model::install();
-        manual && rules && preload && sheathe && playback
+        manual && rules && weights && preload && sheathe && playback
     }
 }

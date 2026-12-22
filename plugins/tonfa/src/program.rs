@@ -2,6 +2,7 @@ use mhfz_sdk::action::{BranchRules, Cursor, Step};
 use mhgu_sdk::weapon::style::action::Actions;
 
 const DATA: &[u8] = include_bytes!("../target/assets/tonfa.ftfa");
+pub const HITZONE_WEIGHTS: u16 = mhfz_sdk::action::hitzone_weights(DATA);
 const PARAMS: usize = DATA.len() - 152;
 const CONTACTS: usize = 117;
 const fn word(at: usize) -> usize {
@@ -17,7 +18,7 @@ pub const fn real_param(offset: usize) -> f32 {
 }
 pub const ACTIONS: Actions = {
     assert!(word(0) == u32::from_le_bytes(*b"FTFA") as usize);
-    assert!(word(4) == (153 << 16 | 2) && word(8) == CONTACTS);
+    assert!(word(4) == (153 << 16 | 3) && word(8) == CONTACTS);
     assert!(word(PARAMS - 4) == u32::from_le_bytes(*b"TFPR") as usize);
     assert!(word(MARTIAL_KING - 4) == u32::from_le_bytes(*b"TFMK") as usize);
     let mut set = Actions::new(0);

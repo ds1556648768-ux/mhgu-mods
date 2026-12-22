@@ -6,7 +6,7 @@ import zlib
 
 from verify_port import ROOT, Scene, float_bits
 from verify_style import CHANGE_ACTION, ENCODE, SNS_DRAW_ROUTE, quest_entries
-from damage_target import damage_target
+from damage_target import check_hitzone_weights, damage_target
 
 
 def replay():
@@ -105,6 +105,7 @@ def replay():
     tick(24)
     assert (g.half(sword + 56), g.get(sword + 132)) == (31, shapes["blade_6"])
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 8)
+    check_hitzone_weights(g, sword, (125, 0))
     resolve(sword, 31, (0, 0, 50))
     waves = []
     s.stub(0x1696E4, lambda hit, *_: waves.append(hit))
@@ -187,6 +188,8 @@ def replay():
     g.put(collision + 10288, 0)
     assert g.run(g.hooks[0x1696FC], forward) == 1
     assert g.run(g.hooks[0x1696FC], ring) == 8
+    for hit in (forward, ring):
+        check_hitzone_weights(g, hit, (125, 0))
     print("Independent status rolls and overlapping forward/ring contacts passed")
 
     s.action(16, 0x802F)
@@ -206,6 +209,8 @@ def replay():
     assert g.run(0x169548, sword) == 200
     assert g.get(sword + 48) & 0x20000 and g.half(sword + 144) == 100
     assert g.get(sword + 72) == 16 and g.half(sword + 80) == 21
+    check_hitzone_weights(g, sword, (0, 100))
+    check_hitzone_weights(g, forward, (125, 0))
     # The damage fixture stubs affinity for earlier neutral hits. Restore GU's
     # resolver for this explicit guaranteed-critical strike.
     affinity = g.originals.get(0x17885C, 0x17885C)
@@ -403,6 +408,8 @@ def replay():
     assert g.half(sword + 56) == 21
     assert struct.unpack("<2f", g.cpu.mem_read(sword + 92, 8)) == (0, 6)
     assert g.get(shield + 48) & 0x08000000
+    check_hitzone_weights(g, shield, (0, 100))
+    check_hitzone_weights(g, sword, (125, 0))
     g.put(ratio, float_bits(0.1))
     g.run(g.hooks[0x178030], 0, sword, monster, part, 0, a, ratio, ratio)
     tick(28)
@@ -410,7 +417,7 @@ def replay():
 
     assert bytes(g.cpu.mem_read(data, len(hdp))) == hdp
     print(
-        "w01: blade 31 + wave 8 HP, shield KO 13, no sharpness cost and 40/50 HP without/with affinity passed"
+        "w01: 31/16 blade and wave power, 125/0 vs 0/100, shield KO 13 and no sharpness cost passed"
     )
 
 
