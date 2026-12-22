@@ -25,7 +25,7 @@
 
 ### 高编号原生武器
 
-`NativeWeaponBase.index` 大于 255 时，运行时以原生 `WeaponKind` 登记全局定义。与独立武器共享 `EquipmentId`，同一编号只能登记一次。原生表仍只接受 `is_valid_extended_index`，内置行、等级关联与原有派生槽保持原样。注册高编号原生派生前先登记同类母装备和目标，提供固定素材的 Lv.1 配方。
+`NativeWeaponBase.index` 大于 255 时，运行时以原生 `WeaponKind` 登记全局定义。与独立武器共享 `EquipmentId`，同一编号只能登记一次。原生表仍只接受 `is_valid_extended_index`，内置行、等级关联与原有派生槽保持原样。注册高编号原生派生前先登记同类母装备和目标，提供固定素材的 Lv.1 配方。高编号首造的 `NativeWeaponCreate.keys` 支持 `0` 和 `2`，后者要求曾取得对应素材。详见[工房规则](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#商店与工房)。
 
 `NWP1`、`WPN9`、`WTR3` 的 ABI 保持原样。`WeaponEquipment` 默认类型参数为 `WeaponId`，运行时以 `WeaponEquipment<EquippedWeapon>` 统一处理两类定义。`registry.equipment(id)` 只返回独立武器的元数据，原生类型没有独立 `WeaponId`。`level`、`grant`、`instance` 和 `equipped_instance` 均接受全局装备或其角色实例。`equipped()` 对原生高编号返回 `EquippedWeapon::Native`。词条和特效按 `EquipmentTarget::extended_weapon(id)` 绑定。项目分配见[编号约定](../../../docs/content-ids.md)。
 

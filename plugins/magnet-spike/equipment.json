@@ -668,9 +668,9 @@
     {
       "id": 10009,
       "rarity": 10,
-      "name": "龙司暗之斩锤",
-      "details": "红黑龙的红焰壳包覆双刃。\r\n挥击时灼热的鳞片迸裂，留下爆炎。",
-      "model": "weapon\\frontier\\magnet_spike\\wk517",
+      "name": "烤肉斩锤",
+      "details": "艾露猫举起刀叉，烤肉正好！\r\n合锤后敲出爆破的火花。",
+      "model": "weapon\\frontier\\magnet_spike\\wk476",
       "price": 56000,
       "shop": false,
       "element": 9,
@@ -678,7 +678,7 @@
       "levels": [
         {"attack": 285, "affinity": 0, "sharpness_type": 60, "sharpness_level": 10, "slots": 2, "element_value": 35, "upgrade_recipe": {"materials": [[1659, 3], [1661, 2], [1660, 1]]}, "upgrade_points": [313, 8]},
         {"attack": 295, "affinity": 0, "sharpness_type": 61, "sharpness_level": 10, "slots": 2, "element_value": 38, "upgrade_recipe": {"materials": [[1658, 5], [1661, 2], [1660, 2], [1662, 1]]}},
-        {"attack": 335, "affinity": 0, "sharpness_type": 52, "sharpness_level": 10, "slots": 2, "element_value": 40}
+        {"attack": 330, "affinity": 0, "sharpness_type": 149, "sharpness_level": 10, "slots": 3, "element_value": 40, "sharpness": [70, 130, 190, 270, 330, 410, 450]}
       ]
     },
     {

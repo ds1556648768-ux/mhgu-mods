@@ -109,7 +109,7 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
         );
     }
     if let Some(forge_recipe) = item.forge_recipe {
-        let _ = crate::weapon::trade::register_forge_parsed(equip_id.get(), forge_recipe);
+        let _ = crate::weapon::trade::register_forge_parsed(equip_id.get(), forge_recipe, [0; 4]);
     }
     for (lvl, recipe, points) in item.upgrades {
         let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe, points);

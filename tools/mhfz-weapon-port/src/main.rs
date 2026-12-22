@@ -4,6 +4,7 @@ mod hunter_hud;
 mod magnet_design;
 mod magnet_inputs;
 mod package;
+mod relics;
 mod sound;
 mod tonfa;
 
@@ -108,6 +109,14 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Convert the three native Frontier weapon trees.
+    Relics {
+        dat: PathBuf,
+        #[arg(long)]
+        material_template: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Prepare local mesh and texture inputs for the Magnet Spike model generator.
     MagnetSpikeInputs {
         dat: PathBuf,
@@ -120,6 +129,9 @@ enum Command {
         /// Include the three rigid w13w GLB designs in the model package.
         #[arg(long, requires = "material_template")]
         designs: Option<PathBuf>,
+        /// Original wk476.bin if the client's wk000.abn has a replacement.
+        #[arg(long, requires = "material_template")]
+        wk476: Option<PathBuf>,
         /// Include the weapon models in magnet_spike.arc.
         #[arg(long)]
         material_template: Option<PathBuf>,
@@ -365,10 +377,16 @@ fn main() -> Result<()> {
             let source = wh989.unwrap_or_else(|| dat.join("weapon/wh989.bin"));
             tonfa::build(&dat, &material_template, &gu_weapon, &output, &source)
         }
+        Command::Relics {
+            dat,
+            material_template,
+            output,
+        } => save(&output, relics::build(&dat, &material_template)?),
         Command::MagnetSpikeInputs { dat, output } => magnet_inputs::export(&dat, &output),
         Command::MagnetSpikeBattle {
             dat,
             designs,
+            wk476,
             material_template,
             gu_weapon,
             output,
@@ -377,31 +395,7 @@ fn main() -> Result<()> {
             let weapon = hunter::Weapon::MagnetSpike;
             let motions = hunter::motion_assets(&dat, weapon)?;
             let (archive, mut assets) = if let Some(template) = material_template {
-                let mut appearance = Vec::new();
-                for &(pack, models) in package::MAGNET_MODELS {
-                    let source = read(&dat.join("extend").join(pack))?;
-                    for name in models {
-                        for suffix in package::variants(name) {
-                            appearance.extend(package::weapon_assets(
-                                &source,
-                                &format!("{name}.bin"),
-                                &template,
-                                &format!(r"weapon\frontier\magnet_spike\{name}_{suffix}"),
-                                model::TextureV::Source,
-                            )?);
-                        }
-                        appearance.extend(
-                            package::weapon_assets(
-                                &source,
-                                &format!("{name}.bin"),
-                                &template,
-                                &format!(r"weapon\frontier\magnet_spike\{name}"),
-                                model::TextureV::Source,
-                            )
-                            .with_context(|| format!("{pack}: {name}"))?,
-                        );
-                    }
-                }
+                let mut appearance = package::magnet_models(&dat, &template, wk476.as_deref())?;
                 if let Some(dir) = designs {
                     appearance.extend(magnet_design::assets(&dat, &dir, &template)?);
                 }

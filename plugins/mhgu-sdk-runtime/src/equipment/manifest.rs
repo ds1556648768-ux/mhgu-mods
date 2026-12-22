@@ -1407,11 +1407,16 @@ impl ParsedNativeWeapon {
             return Err(format!("Invalid SDK native weapon levels or recipes for {id}"));
         }
         if let Some(c) = self.creates.first() {
-            if c.lv != 1 || c.disp_flag != 0 || c.keys != [0; 4] || c.category != 0 ||
+            if c.lv != 1 || c.disp_flag != 0 || c.category != 0 ||
                 c.rank != 0 || c.pieces != [0; 3] || c.piece_nums != [0; 3] {
                 return Err(format!("Expected fixed Lv.1 recipe for SDK weapon {id}"));
             }
             fixed_recipe(c.items, c.nums)?;
+            for (key, item) in c.keys.into_iter().zip(c.items) {
+                if key != 0 && (key != 2 || item == 0) {
+                    return Err(format!("Invalid forge material key for SDK weapon {id}"));
+                }
+            }
         }
         for (i, p) in self.processes.iter().enumerate() {
             if p.lv < 2 || usize::from(p.lv) > self.levels.len()
@@ -2639,6 +2644,20 @@ mod tests {
             doc.replace("[9,1]", "[9,0]"),
         ] {
             assert!(parse(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn wide_forge_keys_require_a_populated_slot_and_a_discovery_flag() {
+        let doc = r#"{"weapon":0,"equipments":[{
+            "id":30001,"name":"Test","details":"Test","levels":[{"attack":100}],
+            "forge_recipe":{"materials":[[9,2],[10,1]],"keys":[2,2,0,0]}
+        }]}"#;
+        let parse = |s: &str| parse_manifest_bytes(s.as_bytes(), DirHint::Weapon);
+        let parsed = parse(doc).unwrap();
+        assert_eq!(parsed.native_weapons[0].creates[0].keys, [2, 2, 0, 0]);
+        for invalid in ["[0,0,2,0]", "[1,0,0,0]", "[3,0,0,0]"] {
+            assert!(parse(&doc.replace("[2,2,0,0]", invalid)).is_err());
         }
     }
 

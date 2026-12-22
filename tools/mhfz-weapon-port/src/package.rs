@@ -185,13 +185,13 @@ pub(crate) fn material_assets(
     Ok(assets)
 }
 
-pub(crate) const MAGNET_MODELS: &[(&str, &[&str])] = &[
+const MAGNET_MODELS: &[(&str, &[&str])] = &[
     (
         "wk000.abn",
         &[
             "wk400", "wk451", "wk401", "wk409", "wk410", "wk404", "wk415", "wk411", "wk414",
             "wk403", "wk407", "wk405", "wk466", "wk408", "wk419", "wk418", "wk412", "wk413",
-            "wk417", "wk402",
+            "wk417", "wk402", "wk476",
         ],
     ),
     (
@@ -212,23 +212,53 @@ pub fn weapon(path: &Path, member: &str, material: &Path, name: &str) -> Result<
     } else {
         TextureV::Flip
     };
-    arc::encode(&weapon_assets(
-        &read(path)?,
-        member,
-        material,
-        name,
-        texture_v,
-    )?)
+    let archive = read(path)?;
+    let bytes = pac::mha_member(&archive, member)?;
+    arc::encode(&weapon_parts(bytes, material, name, texture_v)?)
 }
 
-pub(crate) fn weapon_assets(
+pub(crate) fn magnet_models(
+    dat: &Path,
+    material: &Path,
+    wk476: Option<&Path>,
+) -> Result<Vec<Asset>> {
+    let external = wk476.map(read).transpose()?;
+    let mut assets = Vec::new();
+    for &(pack, models) in MAGNET_MODELS {
+        let archive = read(&dat.join("extend").join(pack))?;
+        for &name in models {
+            let bytes = match (name, external.as_deref()) {
+                ("wk476", Some(bytes)) => bytes,
+                _ => pac::mha_member(&archive, &format!("{name}.bin"))
+                    .with_context(|| format!("{pack}: {name}"))?,
+            };
+            if name == "wk476" {
+                ensure!(
+                    mhfz_resource::crypto::crc32(bytes) == 0x5c65_74db,
+                    "unexpected wk476.bin, supply the original BBQ Magnet Spike with --wk476 FILE"
+                );
+            }
+            let model = format!(r"weapon\frontier\magnet_spike\{name}");
+            for suffix in variants(name) {
+                let variant = format!("{model}_{suffix}");
+                assets.extend(weapon_parts(bytes, material, &variant, TextureV::Source)?);
+            }
+            assets.extend(
+                weapon_parts(bytes, material, &model, TextureV::Source)
+                    .with_context(|| format!("{pack}: {name}"))?,
+            );
+        }
+    }
+    Ok(assets)
+}
+
+fn weapon_parts(
     source: &[u8],
-    member: &str,
     material: &Path,
     name: &str,
     texture_v: TextureV,
 ) -> Result<Vec<Asset>> {
-    let pac = pac::decode(pac::mha_member(source, member)?.to_vec())?;
+    let pac = pac::decode(source.to_vec())?;
     let model = pac::member(&pac, 0)?;
     let rig = mhfz_resource::rig::Rig::parse(&pac::member(&pac, 1)?)?;
     appearance(

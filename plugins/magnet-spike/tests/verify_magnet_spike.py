@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 REPO = ROOT.parents[1]
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
 sys.path.insert(0, str(REPO / "tools/tests"))
-from frontier_weapon_trees import verify_grimclaw
+from frontier_weapon_trees import setup_smithy, supply_recipe, verify_grimclaw, verify_steps
 from verify_style import MANAGER, PROVIDER, SAVE, api_for, boot, character_save, select_character
 from verify_trade import A, B, DOWN, LEFT, UP, Facility, setup_items, verify_save
 
@@ -171,16 +171,67 @@ def verify_notes(g):
     assert g.run(0x5B132C,panel) and g.cpu.mem_read(state+1,1)==bytes([15])
 
 
-def verify(sdk_last, preview_only=False):
+def boot_spike(sdk_last):
     g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
         exports = g.load(path, 0x9200000 if path == PLUGIN else 0x9000000)
         for callback in ("forge_onLoad", "forge_onInit"):
             g.run(exports[callback], MANAGER)
-    select_character(g, 0)
+    return g, api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
 
-    api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
+
+def verify_bbq():
+    table = json.loads((PLUGIN.parents[1] / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
+    target = next(row for row in table["equipments"] if row["id"] == 10009)
+    g, api = boot_spike(sdk_last=False)
+    _, money, pouch, records = setup_smithy(g)
+    g.files[SAVE] = character_save({}, equipment=10007, upgrade=2)
+    select_character(g, 0)
+    supply_recipe(g, pouch, records, target["derived_from"]["recipe"], target["price"])
+    smith = Facility(g, True, stock_total=7)
+    smith.connect()
+    g.put(smith.owner + 4, 1)
+    g.run(0x54EDEC, smith.cursor, 4, 1, 0)
+    smith.open_upgrades()
+    smith.press(A)
+    assert smith.rows[0] == "烤肉斩锤" and not g.half(smith.owner + 10452)
+    for key in (A, A, 0):
+        smith.press(key)
+    out = g.alloc(8)
+    assert g.run(g.get(api + 16), 1, out) and (g.half(out + 4), g.half(out + 6)) == (10009, 0)
+    assert not g.get(money) and not g.half(pouch + 28) and not g.half(pouch + 32)
+    smith.press()
+    verify_steps(g, smith, api, records, g.get(0x1897F78), pouch, out, target)
+
+    # An existing Lv.3 instance must still bind the replacement model and curve.
+    g, api = boot_spike(sdk_last=True)
+    eq, _, _, _ = setup_smithy(g)
+    g.files[SAVE] = character_save({}, equipment=10009, upgrade=2)
+    select_character(g, 0)
+    out = g.alloc(8)
+    assert g.run(g.get(api + 16), 0, out)
+    assert struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, 10009, 2)
+    actor = g.alloc(16000)
+    model = g.get(api + 32)
+    assert target["model"] == r"weapon\frontier\magnet_spike\wk476"
+    assert table["archive"] == r"arc\frontier\magnet_spike"
+    for row in table["equipments"]:
+        assert g.string(g.run(model, row["id"], 0)) == row["model"]
+        assert g.string(g.run(model, row["id"], 1)) == table["archive"]
+    level = g.run(g.get(api + 28), 10009, 2)
+    assert struct.unpack("<hhhBbBBB", g.cpu.mem_read(level, 11)) == (330, 40, 0, 0, 0, 3, 149, 10)
+    g.put(actor + 5060, eq)
+    g.put(actor + 5068, 1)
+    g.put(g.get(0x1885B58) + 28, actor)
+    for remaining, colour in ((450, 6), (411, 6), (410, 5), (400, 5), (331, 5), (330, 4)):
+        assert g.run(0x29CDFC, actor, remaining) == colour, remaining
+    print("10007 -> 10009, Lv.3 save, blast, slots, sharpness and all Magnet Spike archive bindings passed")
+
+
+def verify(sdk_last, preview_only=False):
+    g, api = boot_spike(sdk_last)
+    select_character(g, 0)
     base, level, model = (g.get(api + at) for at in (24, 28, 32))
     assert g.half(g.run(base, 0x1001) + 2) == 16, g.logs[-6:]
     assert g.get(g.run(base, 0x1001) + 12) == 100
@@ -1480,6 +1531,7 @@ def verify_turn_table():
 
 if __name__ == "__main__":
     verify_designs()
+    verify_bbq()
     verify_cold_title(late_registration=False)
     verify_cold_title(late_registration=True)
     verify_room_icons()

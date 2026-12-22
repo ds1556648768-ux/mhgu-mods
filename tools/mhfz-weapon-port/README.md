@@ -20,6 +20,7 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 | `weapon-model` | 从 MHA 武器包按成员名取出 PAC，将 FMOD/FSKL/贴图转为 GU 的 MOD/MRL/TEX。 |
 | `magnet-spike-icon` | 从 `mhf.bin` 导出磁斩锤 64×64 武器图标 TEX。 |
 | `magnet-spike-battle` | 导出磁斩锤动作/武器 ARC、HTS、音效表 `frontier_ms_sound.flse`、状态表 `magnet_spike.fmsa` 及粒子路由。 |
+| `relics` | 为三条原生名剑路线生成 `relics.arc`。 |
 | 通用武器转换（`src/hunter.rs` 等） | 导出各极之型武器动作、音效、粒子、HUD 与 `feedback.vib` 手柄震动波形。 |
 
 `weapon-model` 从 MHA 武器包按成员名取出 PAC，将 FMOD 网格、FSKL 骨骼和原贴图转换为 GU 的 MOD、MRL 和 TEX。磁斩锤打包脚本提供资源路径与材质模板。[磁斩锤构建](../../plugins/magnet-spike/README.md)
@@ -32,6 +33,16 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 - [穿龙棍的循环与握把](../../plugins/tonfa/docs/implementation.md#动画转换)
 - [穿龙棍的格挡粒子与音库](../../plugins/tonfa/docs/implementation.md#防御和回避反馈)
 - [铳枪的炮击与声音](../../plugins/gunlance-extreme/docs/implementation.md#转换产物)
+
+## 名剑与烤肉斩锤
+
+[边境装备打包脚本](../../plugins/frontier-equipment/package.py)调用 `relics` 生成 16 个主副手模型。转换器从本地 `extend/` 下的 `wf000.abn`、`wh000.abn`、`wi500.abn`、`wk000.abn` 提取部件。双剑和片手剑按骨架根节点拆分主副手，沿用原始 UV。
+
+```sh
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- relics "$MHFZ_DAT" --material-template "$MHGU_ROMFS/nativeNX/arc/enemy/em030_00.arc" -o target/relics.arc
+```
+
+[磁斩锤打包脚本](../../plugins/magnet-spike/package.py)调用 `magnet-spike-battle`，将 `wk000.abn` 的 `wk476.bin` 写入 `magnet_spike.arc`，保留 11 个骨骼节点。若客户端替换了该成员，磁斩锤打包脚本和该子命令均支持 `--wk476 "$WK476_BIN"` 指定原始文件。输入为 41,202 字节，CRC32 为 `5c6574db`。模型输入与生成资源只保留在本地。
 
 ## 批量武器外观
 

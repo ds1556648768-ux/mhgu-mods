@@ -1,0 +1,64 @@
+{
+  "weapon": 1,
+  "archive": "arc\\frontier\\relics",
+  "equipments": [
+    {
+      "id": 10116,
+      "name": "神剑【加拉廷】",
+      "details": "剑锋所及，猎物四肢麻痹。\r\n麻痹 32",
+      "rarity": 10,
+      "price": 30000,
+      "shop": true,
+      "sound_request": 134,
+      "sound_material": 1,
+      "element": 7,
+      "model": "weapon\\frontier\\relics\\wk478",
+      "levels": [
+        {"attack": 330, "affinity": 20, "element_value": 32, "slots": 3, "sharpness_type": 147, "sharpness_level": 10, "sharpness": [50, 100, 150, 230, 300, 370, 450]}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wk478_off",
+      "derived_from": {"from": 10118, "level": 3, "recipe": {"materials": [[1257, 1], [1246, 2], [456, 5], [1778, 1]]}}
+    },
+    {
+      "id": 10117,
+      "name": "加拉廷",
+      "details": "强化至Lv.3可派生为\r\n神剑【加拉廷】·原型。",
+      "rarity": 8,
+      "price": 20000,
+      "shop": false,
+      "sound_request": 134,
+      "sound_material": 1,
+      "element": 7,
+      "model": "weapon\\frontier\\relics\\wi503",
+      "levels": [
+        {"attack": 240, "affinity": 5, "element_value": 14, "slots": 1, "sharpness_type": 61, "sharpness_level": 8, "upgrade_recipe": {"materials": [[1243, 3], [465, 2], [333, 1]]}},
+        {"attack": 260, "affinity": 5, "element_value": 16, "slots": 1, "sharpness_type": 61, "sharpness_level": 9, "upgrade_recipe": {"materials": [[1254, 2], [394, 5], [441, 1]]}},
+        {"attack": 275, "affinity": 10, "element_value": 18, "slots": 1, "sharpness_type": 61, "sharpness_level": 10}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wi503_off",
+      "forge_recipe": {"materials": [[1240, 3], [456, 2], [334, 3]], "keys": [2, 0, 0, 0]}
+    },
+    {
+      "id": 10118,
+      "name": "神剑【加拉廷】·原型",
+      "details": "强化至Lv.3可派生为\r\n神剑【加拉廷】。",
+      "rarity": 9,
+      "price": 42000,
+      "shop": false,
+      "sound_request": 134,
+      "sound_material": 1,
+      "element": 7,
+      "model": "weapon\\frontier\\relics\\wi565",
+      "levels": [
+        {"attack": 290, "affinity": 10, "element_value": 22, "slots": 2, "sharpness_type": 52, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1246, 2], [456, 4], [338, 1]]}},
+        {"attack": 305, "affinity": 15, "element_value": 25, "slots": 2, "sharpness_type": 114, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1254, 3], [474, 2], [1775, 1]]}},
+        {"attack": 320, "affinity": 15, "element_value": 28, "slots": 2, "sharpness_type": 126, "sharpness_level": 10}
+      ],
+      "pwl": {"gmk_mot_no": 0, "disp_type": 0, "carry_type": 0, "sub_param": [0, 0, 0, 0]},
+      "offhand_model": "weapon\\frontier\\relics\\wi565_off",
+      "derived_from": {"from": 10117, "level": 3, "recipe": {"materials": [[1249, 2], [1256, 1], [444, 2]]}}
+    }
+  ]
+}

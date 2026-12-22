@@ -85,11 +85,16 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 需要**当前全部内容**时，在六个风格构建成功后执行下列命令。合包与验证的内容开关保持一致。`--7z` 仅传给打包器。
 
+[边境装备](../plugins/frontier-equipment/README.md)独立生成三份名剑清单和 `relics.arc`，只需 SDK 即可加载。合包时用 `--include-frontier-equipment` 选入。
+
+[烤肉斩锤](../plugins/magnet-spike/README.md#烤肉斩锤)随 `--include-magnet-spike` 选入。若客户端替换了烤肉斩锤，可在磁斩锤打包命令后追加 `--wk476 "$WK476_BIN"`。
+
 磁斩锤打包时需要 Node.js 20+，默认从本地 MHF-Z 数据生成 M05、M06、M10 三份临时 GLB。可用 `--designs DIR` 直接读取已有的三份文件。穿龙棍默认读取原创模型 `plugins/tonfa/models/wh989.bin`，可用 `--wh989 FILE` 另选输入。详见[模型输入和验收](../tools/mhfz-weapon-port/README.md#批量武器外观)。
 
 ```sh
 (
   set -e
+  python3 plugins/frontier-equipment/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/magnet-spike/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/tonfa/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
   python3 plugins/accel-axe/package.py
@@ -101,10 +106,13 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em057_01-stygian-zinogre/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
   python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
-  set -- --include-magnet-spike --include-tonfa --include-accel-axe --include-frontier-maps \
-         --include-howling-zinogre --include-supremacy-doragyurosu --include-voljang \
-         --include-mh4u-maps --include-stygian-zinogre --include-dalamadur --include-utilities
+  set -- --include-frontier-equipment --include-magnet-spike --include-tonfa --include-accel-axe \
+         --include-frontier-maps --include-howling-zinogre --include-supremacy-doragyurosu \
+         --include-voljang --include-mh4u-maps --include-stygian-zinogre --include-dalamadur \
+         --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
+  python3 plugins/frontier-equipment/tests/verify_relics.py
+  python3 plugins/magnet-spike/tests/verify_magnet_spike.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 plugins/mhgu-sdk-runtime/tests/verify_item_box.py
   python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_box.py
@@ -122,7 +130,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 | 模组目录 | 内容和选择条件 |
 | --- | --- |
 | `0-mhgu-sdk` | 共享运行时，内置[道具箱、猎人装备箱和装备组合扩容](../plugins/mhgu-sdk-runtime/README.md#道具箱扩展) |
-| `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
+| `1-frontier-weapons` | 六个风格、`common.arc` 与各自私有 ARC。`--include-frontier-equipment` 加入三条名剑路线，`--include-magnet-spike` 和 `--include-tonfa` 各加入一套独立装备与插件 |
 | `2-frontier-monsters` | `--include-howling-zinogre`、`--include-supremacy-doragyurosu` 或 `--include-voljang` 选择相应怪物与任务 |
 | `3-frontier-maps` | 用 `--include-frontier-maps` 加入地图包。怪物开关不影响此目录 |
 | `4-xr-weapons` | 用 `--include-accel-axe` 加入探险爆速斧、独立 ARC、图标和装备清单 |

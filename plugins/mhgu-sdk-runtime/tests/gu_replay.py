@@ -524,6 +524,12 @@ class Game:
         self.pending_creates.clear()
         self.io_mount = False
 
+    def mount_equipment(self, native):
+        """Expose a RomFS equipment overlay, including packs without a plugin."""
+        for manifest in sorted((native / "table/equipment").rglob("*.json")):
+            rel = manifest.relative_to(native).as_posix()
+            self.romfs.setdefault(f"app:/nativeNX/{rel}", manifest.read_bytes())
+
     def load(self, path, base, host=None):
         path = Path(path)
         if path.parent.name == "plugins":
@@ -534,14 +540,7 @@ class Game:
                         f"app:/nativeNX/loc/frontier/{manifest.name}",
                         manifest.read_bytes(),
                     )
-            equip_dir = path.parents[1] / "table/equipment"
-            if equip_dir.is_dir():
-                for manifest in sorted(equip_dir.rglob("*.json")):
-                    rel = manifest.relative_to(path.parents[1]).as_posix()
-                    self.romfs.setdefault(
-                        f"app:/nativeNX/{rel}",
-                        manifest.read_bytes(),
-                    )
+            self.mount_equipment(path.parents[1])
         b = path.read_bytes()
         c = self.cpu
         bss = struct.unpack_from("<I", b, 0x38)[0] if len(b) >= 0x3C else 0

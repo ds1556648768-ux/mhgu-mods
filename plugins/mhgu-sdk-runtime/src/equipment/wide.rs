@@ -284,6 +284,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
         trade::register_forge_parsed(
             b.index,
             manifest::fixed_recipe(c.items, c.nums).map_err(|_| 2)?,
+            c.keys,
         );
     }
     for p in w.processes {

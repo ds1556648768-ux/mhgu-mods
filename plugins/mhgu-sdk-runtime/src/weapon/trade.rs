@@ -56,6 +56,17 @@ static SHOP_ENTRIES: Shared<BTreeMap<u16, (i32, i32)>> = Shared::new(BTreeMap::n
 struct Cost {
     recipe: Recipe,
     points: Option<[u16; 2]>,
+    keys: [u8; 4],
+}
+
+impl Cost {
+    // GU 6FA928 gates the recipe on discovery, independently of stock.
+    fn unlocked(&self) -> bool {
+        self.keys
+            .iter()
+            .zip(&self.recipe.materials)
+            .all(|(&key, m)| key != 2 || discovered(global(0x18583a8), m.item))
+    }
 }
 static RECIPES: Shared<BTreeMap<(u16, Kind), Cost>> = Shared::new(BTreeMap::new());
 struct Branch {
@@ -103,18 +114,18 @@ fn shop_entry_open(open_flag: i32, open_flag2: i32) -> bool {
     shop_flag_open(open_flag) || shop_flag_open(open_flag2)
 }
 
-fn register(equipment: u16, kind: Kind, recipe: Recipe, points: Option<[u16; 2]>) -> u32 {
+fn register(equipment: u16, kind: Kind, cost: Cost) -> u32 {
     let Some(definition) = inventory::definition(equipment) else {
         return 1;
     };
-    if !valid_recipe(&recipe)
+    if !valid_recipe(&cost.recipe)
         || matches!(kind, Kind::Upgrade(level) if level >= definition.max_upgrade())
     {
         return 1;
     }
     RECIPES.with(|recipes| match recipes.entry((equipment, kind)) {
         alloc::collections::btree_map::Entry::Vacant(slot) => {
-            slot.insert(Cost { recipe, points });
+            slot.insert(cost);
             0
         }
         alloc::collections::btree_map::Entry::Occupied(_) => 2,
@@ -200,11 +211,11 @@ extern "C" fn shop(equipment: u16, open_flag: i32, open_flag2: i32) -> u32 {
 }
 
 extern "C" fn forge(equipment: u16, recipe: Recipe) -> u32 {
-    register(equipment, Kind::Forge, recipe, None)
+    register_forge_parsed(equipment, recipe, [0; 4])
 }
 
 extern "C" fn upgrade(equipment: u16, level: u16, recipe: Recipe) -> u32 {
-    register(equipment, Kind::Upgrade(level), recipe, None)
+    register_upgrade_parsed(equipment, level, recipe, None)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -223,9 +234,9 @@ fn has_offers(smith: bool, weapon: u16) -> bool {
     };
     if smith {
         RECIPES.with(|recipes| {
-            recipes
-                .keys()
-                .any(|&(equipment, action)| action == Kind::Forge && matches_weapon(equipment))
+            recipes.iter().any(|(&(equipment, action), cost)| {
+                action == Kind::Forge && matches_weapon(equipment) && cost.unlocked()
+            })
         })
     } else {
         SHOP_ENTRIES.with(|entries| {
@@ -246,7 +257,7 @@ fn offers(smith: bool, weapon: u16) -> Vec<Offer> {
                         return None;
                     }
                     let def = inventory::definition(equipment)?;
-                    if def.equipment.weapon.get() != weapon {
+                    if def.equipment.weapon.get() != weapon || !cost.unlocked() {
                         return None;
                     }
                     Some(Offer {
@@ -404,8 +415,16 @@ pub(crate) fn register_shop_parsed(equipment: u16, open_flag: i32, open_flag2: i
     shop(equipment, open_flag, open_flag2)
 }
 
-pub(crate) fn register_forge_parsed(equipment: u16, recipe: Recipe) -> u32 {
-    forge(equipment, recipe)
+pub(crate) fn register_forge_parsed(equipment: u16, recipe: Recipe, keys: [u8; 4]) -> u32 {
+    register(
+        equipment,
+        Kind::Forge,
+        Cost {
+            recipe,
+            points: None,
+            keys,
+        },
+    )
 }
 
 pub(crate) fn register_upgrade_parsed(
@@ -414,7 +433,15 @@ pub(crate) fn register_upgrade_parsed(
     recipe: Recipe,
     points: Option<[u16; 2]>,
 ) -> u32 {
-    register(equipment, Kind::Upgrade(level), recipe, points)
+    register(
+        equipment,
+        Kind::Upgrade(level),
+        Cost {
+            recipe,
+            points,
+            keys: [0; 4],
+        },
+    )
 }
 
 pub(crate) fn sale_price(item: mhgu_sdk::weapon::WeaponInstance) -> Option<u32> {
@@ -490,6 +517,10 @@ fn materials(mats: &[Material; 4]) -> impl Iterator<Item = Material> + '_ {
     mats.iter().copied().filter(|m| m.item != 0)
 }
 
+fn discovered(table: u32, item: u16) -> bool {
+    table != 0 && item != 0 && unsafe { gu!(0x19443c, table, u32::from(item)) != 0 }
+}
+
 // GU 6FCBCC clears 0x280 bytes shared by two adjacent (item, quantity) arrays.
 const CONTRIBUTIONS: u32 = 10836;
 const CANDIDATES: u32 = 10964;
@@ -541,7 +572,7 @@ impl Offer {
         let mut total = 0;
         for index in 0..count {
             let item = unsafe { read::<u16>(ids + 2 * index) };
-            if item == 0 || unsafe { gu!(0x19443c, table, u32::from(item)) } == 0 {
+            if !discovered(table, item) {
                 continue;
             }
             let score = self.selectable(item) * contribution_value(item, category);

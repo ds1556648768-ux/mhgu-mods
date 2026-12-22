@@ -25,12 +25,21 @@ class WeaponIds(unittest.TestCase):
 
     def test_published_routes_and_sdk_example(self):
         files = [(p.parent.name, p) for p in PLUGINS.glob("*/equipment.json")]
-        self.assertEqual(check_weapons(files + files), 116)
-        ids = {row["id"]: row["weapon"] for row in json.loads(LEDGER.read_text())}
+        files.extend((p.parents[1].name, p) for p in PLUGINS.glob("*/weapon/w*.json"))
+        self.assertEqual(check_weapons(files + files), 132)
+        ledger = json.loads(LEDGER.read_text())
+        ids = {row["id"]: row["weapon"] for row in ledger}
+        names = {row["id"]: row["route"] for row in ledger}
+        for _, path in files:
+            for item in json.loads(path.read_text())["equipments"]:
+                self.assertEqual(names[item["id"]], item["name"])
         for kind, fixed, allocated in [
             (16, [4097, 4098], range(10000, 10051)),
             (17, [4353, 4354], range(10051, 10106)),
             (18, [4609, 4610, 4611, 4865, 4866, 4867], ()),
+            (0, [], range(10106, 10116)),
+            (1, [], range(10116, 10119)),
+            (11, [], range(10119, 10122)),
         ]:
             self.assertTrue(all(ids[i] == kind for i in [*fixed, *allocated]))
         example = PLUGINS / "mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json"
