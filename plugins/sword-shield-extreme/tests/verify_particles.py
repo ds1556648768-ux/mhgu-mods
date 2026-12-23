@@ -201,7 +201,7 @@ def check_jump_native_yaw(scene, parent, samples):
 
 
 def replay():
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     # Use the same EFL in a separate GU scene without a registered renderer.
     native = boot(elf, None, order=("registry",))
     assert SUBMIT_MODEL not in native.hooks
@@ -425,7 +425,7 @@ def evade_and_shield_slashes():
     shield_sub = shield_seen[shield_layer]
 
     # Evaluate the captured proofs through GU's native particle pipeline.
-    g2 = Game((REPO / "mhgu/main.elf").read_bytes())
+    g2 = Game((REPO / "research/mhgu/main.elf").read_bytes())
     load2, _, _ = model_renderer(g2, NX)
     g2.put(0x188A0D4, g2.alloc(128))
     g2.put(0x2126504, g2.alloc(1800))

@@ -84,7 +84,7 @@ fn source_dispatchers_and_native_handoffs() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let elf = std::env::var_os("MH4U_ELF")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("mh4u/main.elf"));
+        .unwrap_or_else(|| root.join("research/mh4u/main.elf"));
     let dat = std::env::var_os("MH4U_DAT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("game_resources/mh4u"));

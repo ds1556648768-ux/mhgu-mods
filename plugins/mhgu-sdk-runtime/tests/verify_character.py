@@ -375,7 +375,7 @@ def verify_hurt_joints(g, check, enemy, status, player):
 
 
 def replay(path):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     exports = g.load(path, 0x6000000)
     for name in ("forge_onLoad", "forge_onInit"):
         g.run(exports[name], MANAGER)

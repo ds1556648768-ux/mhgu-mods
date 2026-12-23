@@ -161,7 +161,7 @@ def replay(elf, plugin, weapon, vtable, case, elapsed):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     for plugin, weapon, vtable in WEAPONS:
         if plugin in CASES:
             for case in CASES[plugin]:

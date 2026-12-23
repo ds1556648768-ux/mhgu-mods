@@ -250,5 +250,5 @@ def verify(elf):
 
 
 if __name__ == "__main__":
-    verify((ROOT / "mhgu/main.elf").read_bytes())
+    verify((ROOT / "research/mhgu/main.elf").read_bytes())
     print("Monster world sweep: native scan, damage, poison, serial, capacity and release OK")

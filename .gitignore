@@ -1,14 +1,8 @@
 .DS_Store
 .idea
 .env
-/mhfz/*
-!/mhfz/.gitkeep
-/mhgu/*
-!/mhgu/.gitkeep
-/mhxr/*
-!/mhxr/.gitkeep
-/mh4u/*
-!/mh4u/.gitkeep
+/research/*
+!/research/.gitkeep
 game_resources/
 target
 __pycache__/

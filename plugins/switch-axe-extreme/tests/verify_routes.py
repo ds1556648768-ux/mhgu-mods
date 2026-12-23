@@ -18,7 +18,7 @@ from verify_style import (
 
 
 def replay(repo, root):
-    g = boot((repo / "mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
+    g = boot((repo / "research/mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
     g.inline_hooks = g.inline_hooks | {0x308B3C}
     desc = load_registered_style(
         g,
@@ -193,7 +193,7 @@ def replay(repo, root):
         assert state() == (16, 0x8000 + (105 if s == 103 else 151))
 
     from verify_branches import Frontier
-    reference = Frontier(repo / "mhfz/eboot.bin.elf")
+    reference = Frontier(repo / "research/mhfz/eboot.bin.elf")
     for sprint in (103, 148):
         for target in (0, 500, 850, 910, -500, -850, 0x4000, -0x4000):
             for updates in ((2,), (1, 1)):

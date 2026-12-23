@@ -27,7 +27,7 @@ def verify(original):
     bank = struct.unpack_from("<I", data, 0x614)[0] + 8 * 11
     count, directory = struct.unpack_from("<II", data, bank)
     assert count == 153
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     system, weapon, entry, row_addr, hunter, extension, cb = (
         MEM + n for n in (0x1000, 0x2000, 0x3000, 0x4000, 0x6000, 0x9000, 0xb000)
     )

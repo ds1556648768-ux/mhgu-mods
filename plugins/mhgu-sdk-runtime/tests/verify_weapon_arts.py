@@ -18,7 +18,7 @@ def float_bits(value):
 
 class Scene:
     def __init__(self, weapon, name, vtable):
-        g = self.g = boot((REPO / "mhgu/main.elf").read_bytes(),
+        g = self.g = boot((REPO / "research/mhgu/main.elf").read_bytes(),
                           character_save({weapon: STYLE_IDS[name + '-extreme']}), ("registry",))
         g.inline_hooks = g.inline_hooks | {0x2B4E7C, 0x11A4D8C}
         if weapon == 1:

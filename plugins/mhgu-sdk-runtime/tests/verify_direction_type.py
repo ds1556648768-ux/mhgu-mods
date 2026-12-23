@@ -46,7 +46,7 @@ def verify(plugin, elf):
 
 
 if __name__ == "__main__":
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     for name in ("great-sword-extreme", "dual-blades-extreme", "long-sword-extreme",
                  "switch-axe-extreme", "sword-shield-extreme", "gunlance-extreme", "magnet-spike"):
         verify(ROOT / "plugins" / name, elf)

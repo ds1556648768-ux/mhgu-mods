@@ -211,8 +211,8 @@ def main():
     if args.all:
         sources = sorted(int(p.stem[2:]) for p in (DAT / "data").glob("em[0-9][0-9][0-9].arc"))
     assert sources
-    elf = (ROOT / "mh4u/main.elf").read_bytes()
-    gu = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mh4u/main.elf").read_bytes()
+    gu = (ROOT / "research/mhgu/main.elf").read_bytes()
     for source in sources:
         check = native_loaders(gu)
         with tempfile.TemporaryDirectory() as tmp:

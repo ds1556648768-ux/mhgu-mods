@@ -2,7 +2,7 @@
 //! `RPP\0`, `WAY\0`, `IPS\0`, `IPL\0`, and `.gui`/`.sdl` path retargeting).
 //!
 //! All binary layouts are verified byte-for-byte against retail MHGU 1.4 stage
-//! archives (`loc/arc/stage/map_com/m16.arc`) and `mhgu/out/decompiled.c`
+//! archives (`loc/arc/stage/map_com/m16.arc`) and `research/mhgu/out/decompiled.c`
 //! (`sub_4F9040`, `sub_50049C`, `sub_5007FC..sub_5008F4`).
 use crate::binary::Fields;
 use anyhow::{Context, Result, ensure};

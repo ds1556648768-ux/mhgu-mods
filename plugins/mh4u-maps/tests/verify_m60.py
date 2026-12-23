@@ -346,7 +346,7 @@ def verify_scene_assets(g, resources):
 
 def main():
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; run plugins/mh4u-maps/package.py first"
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
 
     # Verify both plugin load orders register m60 cleanly.
     test_load_order(elf, sdk_first=False)

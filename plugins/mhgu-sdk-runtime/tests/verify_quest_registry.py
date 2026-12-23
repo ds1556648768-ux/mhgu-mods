@@ -46,7 +46,7 @@ def pack_species_clone(g: Game, species_id: int, template: int = 57) -> int:
     return buf
 
 
-ELF = (ROOT / "mhgu/main.elf").read_bytes()
+ELF = (ROOT / "research/mhgu/main.elf").read_bytes()
 
 
 def make_game(files=None):

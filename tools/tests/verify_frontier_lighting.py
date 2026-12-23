@@ -19,7 +19,7 @@ def half(data, at):
 
 
 def verify_vita():
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     mem, put = vita.c, vita.put
     device, vt, mesh, callbacks = [MEM + i * 4096 for i in (2, 3, 4, 6)]
 
@@ -178,7 +178,7 @@ def scene(game, ctx):
 
 
 def verify_gu(root):
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     assert SUBMIT_MODEL not in boot(elf, None, ("registry",)).hooks
     game = boot(elf, None)
     alloc, put, get, write = game.alloc, game.put, game.get, game.cpu.mem_write

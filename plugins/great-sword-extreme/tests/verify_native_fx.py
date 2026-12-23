@@ -727,7 +727,7 @@ def batched_model_draws(elf):
 
 
 if __name__ == "__main__":
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     resources(Game(elf))
     binding_stack(boot(elf, None))
     print("GU draw at binding stack depths 4 and 5 preserves live and outer bindings")

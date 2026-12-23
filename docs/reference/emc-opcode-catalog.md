@@ -1,6 +1,6 @@
 # MHGU `rEnemyCmd`（`"EMC\0"`）Opcode 目录
 
-本文记录 MHGU Switch 1.4 `mhgu/main.elf` 中 `rEnemyCmd`（`*_cmdtbl`）脚本字节码的完整 opcode 定义、指令长度编码规则、RomFS 出现频次与 GU 解释器的执行语义。
+本文记录 MHGU Switch 1.4 `research/mhgu/main.elf` 中 `rEnemyCmd`（`*_cmdtbl`）脚本字节码的完整 opcode 定义、指令长度编码规则、RomFS 出现频次与 GU 解释器的执行语义。
 
 Frontier 移植所需的 Vita 操作码、极吼雷狼龙样本和 GU 对照见 [MHF-Z 怪物行为指令目录](mhfz-monster-opcode-catalog.md)。
 

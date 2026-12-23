@@ -852,7 +852,7 @@ def verify_stock_grid(g, elf):
 
 
 def verify():
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     verify_hunter_art_memory(elf)
     verify_stock_grid(boot(elf, character_save({})), elf)
     config = character_save({11: 11})

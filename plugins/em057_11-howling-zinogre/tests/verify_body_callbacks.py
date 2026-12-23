@@ -44,7 +44,7 @@ ABSENT = ((163, 116, 4, 10), (176, 126, 4, 22))
 
 
 def source_windows():
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     table = 0x82B1F974
     callbacks = struct.unpack("<200I", cpu.mem_read(table + 451 * 4, 200 * 4))
     assert sum(cpu.mem_read(entry & ~1, 2) == b"\x70\x47" for entry in callbacks) == 137

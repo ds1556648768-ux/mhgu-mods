@@ -366,4 +366,4 @@ def replay(elf, romfs):
 
 
 if __name__ == "__main__":
-    replay((REPO / "mhgu/main.elf").read_bytes(), Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table")
+    replay((REPO / "research/mhgu/main.elf").read_bytes(), Path(os.environ["MHGU_ROMFS"]) / "nativeNX/table")

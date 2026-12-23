@@ -63,7 +63,7 @@ FOLLOW_UP = {50: 66, 53: 54, 55: 67, 67: 56, 69: 70, 70: 57}
 
 def verify(emd: bytes, sdt: bytes | None = None):
     """With only EMD, return retail action requests for the GU comparison."""
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     cpu.mem_map(0x1000000, 0x90000)
     read, write = cpu.mem_read, cpu.mem_write
     reg, put = cpu.reg_read, cpu.reg_write

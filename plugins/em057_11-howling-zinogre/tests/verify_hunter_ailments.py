@@ -17,7 +17,7 @@ def word(data, offset):
 
 
 def frontier(sdt, emd):
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     hunter, monster, strike = 0x1001000, 0x1004000, 0x1008000
     scene, stop, stack = 0x1010000, 0x1020000, 0x1030000
     bank, enemy_data = 0x1100000, 0x1200000
@@ -215,7 +215,7 @@ def converted_rows(arc, source, bindings):
 
 
 def gu(rows, sdk, plugin):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.put(0x18581C8, g.alloc(88))  # Hunter damage tracking (1913D0).
     bind_atan2(g)
     g.grid_hooks |= {0x178B00}

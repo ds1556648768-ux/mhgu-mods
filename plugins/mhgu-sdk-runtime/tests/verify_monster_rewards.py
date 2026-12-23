@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame as Game
 
-ELF = (ROOT / "mhgu/main.elf").read_bytes()
+ELF = (ROOT / "research/mhgu/main.elf").read_bytes()
 
 # All hooks that may be installed when SPC7, ITM1, and MRW1 are active.
 SPECIES_HOOKS = {

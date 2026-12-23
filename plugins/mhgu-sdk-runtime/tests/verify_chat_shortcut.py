@@ -138,6 +138,6 @@ def replay(elf, registry_enabled):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     replay(elf, False)
     replay(elf, True)

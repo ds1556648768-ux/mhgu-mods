@@ -34,7 +34,7 @@ cargo run --release --manifest-path tools/mh4u-monster-port/Cargo.toml -- \
 
 [转换器](src/commands.rs)先折叠源物种条件并执行 `Extensions.edit_commands`，再提取并展开原生 21 表里的派生，最后迁入 4U 额外事件。默认保留原场地和选招分支。
 
-在仓库根目录可单独扫描 4U 物种号。只读取源 ARC 的 EMC、LMT 和本地 ARM32 ELF，无需 GU 资源、插件或反编译导出。ELF 路径依次取 `--elf`、环境变量 `MH4U_ELF`、`mh4u/main.elf`。
+在仓库根目录可单独扫描 4U 物种号。只读取源 ARC 的 EMC、LMT 和本地 ARM32 ELF，无需 GU 资源、插件或反编译导出。ELF 路径依次取 `--elf`、环境变量 `MH4U_ELF`、`research/mh4u/main.elf`。
 
 ```sh
 cargo run --release --manifest-path tools/mh4u-monster-port/Cargo.toml \

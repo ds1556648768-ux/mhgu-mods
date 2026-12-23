@@ -14,7 +14,7 @@ from verify_body_callbacks import machine, check_sdk_default
 
 
 def source(emd, sdt):
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     obj, actor, data, shell, stack, stop = (0x1000000 + n for n in (0, 0x1000, 0xc000, 0x8000, 0x19000, 0x1a000))
     cpu.mem_map(obj, 0x20000)
     def put(p, kind, *v):
@@ -194,7 +194,7 @@ def source(emd, sdt):
 
 def guest(plugin, arc, bindings, sdk, source_data):
     expected, fan, flights = source_data
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     name = g.alloc(40)
     g.cpu.mem_write(name, b"uFestaEnemy\0")
     g.run(0x7aedcc, 0x18533f8, name, 0, 51904, 0, 1, 0)

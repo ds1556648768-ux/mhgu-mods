@@ -15,7 +15,7 @@ from unicorn import UC_HOOK_CODE, arm_const as arm
 
 
 def quest_game():
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.put(0x2126764, g.alloc(128))  # Model effect initialization reads the clock.
     # GU normally constructs the abstract uFestaEnemy DTI during startup.
     name = g.alloc(32)

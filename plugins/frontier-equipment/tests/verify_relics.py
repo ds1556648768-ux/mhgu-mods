@@ -155,6 +155,6 @@ def verify_tree(elf, kind, first, count):
 if __name__ == "__main__":
     assert not list(NX.rglob("*.nro"))
     assert (NX / "arc/frontier/relics.arc").is_file()
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     for args in [(0, 10106, 10), (1, 10116, 3), (11, 10119, 3)]:
         verify_tree(elf, *args)

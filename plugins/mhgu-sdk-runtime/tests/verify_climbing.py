@@ -471,7 +471,7 @@ def replay(elf, rows, plugin, weapon, vtable):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     rows = command_rows(
         "com_m0.arc", ((1000, 0), (1001, 30), (1015, 106), (1018, 131),
                        (1030, 194), (1031, 199), (1050, 255)),

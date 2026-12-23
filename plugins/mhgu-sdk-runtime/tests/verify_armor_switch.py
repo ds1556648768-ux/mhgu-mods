@@ -253,7 +253,7 @@ def replay(elf, armor, kind, hunter_vtable, extension=None, *, sdk=True):
 
 if __name__ == "__main__":
     romfs = Path(os.environ["MHGU_ROMFS"]) / "nativeNX"
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     armor = (romfs / "table/armorSeriesData.asd").read_bytes()
     for kind, vtable in CARRIERS:
         replay(elf, armor, kind, vtable, sdk=False)

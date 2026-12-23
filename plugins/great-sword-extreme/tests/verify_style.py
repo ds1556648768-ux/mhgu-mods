@@ -2981,7 +2981,7 @@ def verify_peer_callbacks(elf):
 
 
 def verify():
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     on = character_save({0: 10})
     verify_action_lifecycle(elf, on)
     verify_sdk_registration(elf)

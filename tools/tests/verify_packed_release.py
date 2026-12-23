@@ -419,7 +419,7 @@ def verify_payloads(
         monster_files.update(files)
     assert {p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()} == monster_files
     if (destination / "table/item").is_dir():
-        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), destination / "table/item")
+        verify_item_manifests((REPO / "research/mhgu/main.elf").read_bytes(), destination / "table/item")
     expected_files += len(monster_files)
     if include_frontier_maps:
         source = PLUGINS / FRONTIER_MAPS / "dist" / FRONTIER_MAPS / native
@@ -474,7 +474,7 @@ def verify_payloads(
         mh4u_files.update(files)
     if mh4u_files:
         assert {p.relative_to(mh4u_mon).as_posix() for p in mh4u_mon.rglob("*") if p.is_file()} == mh4u_files
-        verify_item_manifests((REPO / "mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
+        verify_item_manifests((REPO / "research/mhgu/main.elf").read_bytes(), mh4u_mon / "table/item")
         expected_files += len(mh4u_files)
     if include_mh4u_maps:
         source = PLUGINS / MH4U_MAPS / "dist" / MH4U_MAPS / native
@@ -663,7 +663,7 @@ def load_weapon(g, release, name, base, folder=WEAPONS_FOLDER):
 
 
 def verify_hooks(release):
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     g = boot(elf, None, ("registry",))
     manager = g.alloc(32)
     archive_class = 0x2124DF0
@@ -743,7 +743,7 @@ def verify_native_directory(
     # Run GU's actual rArchive parser for both the common bundle and the
     # largest private bundle. The child-loading callback substitutes resource
     # creation and GPU/audio services, retaining the native directory order.
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     # RomFS is already visible when the SDK starts, even with no custom weapon types.
     g = boot(elf, None, order=())
     g.mount_equipment(release / WEAPONS_FOLDER / "romfs/nativeNX")

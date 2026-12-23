@@ -80,7 +80,7 @@ def replay(elf, row, weapon, plugin, vtable):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     row = next(
         zlib.decompress(raw) for name, kind, raw in quest_entries("com_m0.arc")
         if kind == 0x5139901D and name.endswith(b"\\plcmd_com_0x0010_800a")

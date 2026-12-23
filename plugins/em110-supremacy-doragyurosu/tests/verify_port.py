@@ -184,7 +184,7 @@ def verify(native, romfs, number, template, star, difficulty, hp, defense, *, sd
         (26114, 1, 22), (25423, 1, 20), (21338, 1, 18),
         (21339, 1, 11), (21314, 1, 18), (21315, 1, 11),
     ])
-    game = Game((REPO / "mhgu/main.elf").read_bytes())
+    game = Game((REPO / "research/mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x1EB1E8, 0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }

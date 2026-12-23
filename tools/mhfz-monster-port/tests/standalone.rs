@@ -363,7 +363,7 @@ fn compare(plugin: &str, tag: &str) -> Result<(String, Layers, Layers)> {
         .arg("--romfs")
         .arg(env::var_os("MHGU_ROMFS").context("missing MHGU_ROMFS")?)
         .arg("--vita")
-        .arg(repo.join("mhfz/eboot.bin.elf"))
+        .arg(repo.join("research/mhfz/eboot.bin.elf"))
         .arg("--output")
         .arg(&output)
         .status()?;

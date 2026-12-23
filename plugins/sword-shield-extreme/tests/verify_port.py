@@ -16,7 +16,7 @@ from verify_style import CHANGE_ACTION, DISPATCH, api_for, quest_entries
 def source():
     from verify_assets import Machine, MEM, REG, STOP, arm
 
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     blob = (ROOT / "target/assets/sword_shield.fsns").read_bytes()
     assert blob[:8] == b"FSNS\x03\0\x35\0"
     base, bank, table, actor = [MEM + i for i in (0x1000, 0x2000, 0x4000, 0x20000)]

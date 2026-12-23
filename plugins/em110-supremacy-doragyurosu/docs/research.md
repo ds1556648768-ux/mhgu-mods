@@ -6,7 +6,7 @@
 
 ## 物种和原版入口
 
-MHF-Z 物种号为 **95**。以任务变种 **9** 为首批移植目标。以下地址为本地 `mhfz/eboot.bin.elf` 的 Vita 虚拟地址，反编译文本见 `mhfz/out/decompiled.c`。资源字段来自本地 PC MHF-Z 数据。
+MHF-Z 物种号为 **95**。以任务变种 **9** 为首批移植目标。以下地址为本地 `research/mhfz/eboot.bin.elf` 的 Vita 虚拟地址，反编译文本见 `research/mhfz/out/decompiled.c`。资源字段来自本地 PC MHF-Z 数据。
 
 | 环节 | Vita 地址或表项 | 观察 |
 | --- | --- | --- |

@@ -67,7 +67,7 @@ def original_pulses(elf):
 
 
 def replay(g, root, actor, eq, receive, routes, stub, sync_light, hit_shape):
-    expected = original_pulses(root.parents[1] / "mhfz/eboot.bin.elf")
+    expected = original_pulses(root.parents[1] / "research/mhfz/eboot.bin.elf")
     parent, model, lookup = [g.alloc(n) for n in (32, 256, 256)]
     g.put(actor + 1172, model)
     g.put(actor + 1176, lookup)

@@ -31,7 +31,7 @@ def durations(part=False):
 
 
 def socket_frames(fz, hunter, lengths):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     bind = g.get(api_for(g, b"mhgu::WeaponPartMotion", b"WPMT"))
     descriptors = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: descriptors.append(cpu.reg_read(UC_ARM_REG_R1)),
@@ -122,7 +122,7 @@ def handoff_frames(g, actor, part, encode, update_part):
 
 def loop_frames(g, actor, part, encode, update_part):
     """Compare both native clocks across two wraps, including the complete part update."""
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     owner, rig, joint, requests, track = [MEM + i for i in (0x1000, 0x5000, 0x7000, 0x9000, 0xA000)]
     fz.put(owner + 1656, rig)
     fz.put(owner + 1664, rig)
@@ -313,7 +313,7 @@ def event_frames(fz, hunter, lengths, program, output):
 
 
 def contact_frames(fz, trace):
-    gu = Machine(REPO / "mhgu/main.elf", False)
+    gu = Machine(REPO / "research/mhgu/main.elf", False)
     hit = MEM + 0x2000
     fz.put(0x83AC1AA8, hit)
     fz.trap(0x8166D520, lambda *_: 0)
@@ -338,7 +338,7 @@ def contact_frames(fz, trace):
 
 if __name__ == "__main__":
     lengths = durations()
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x4000
     fz.c.mem_write(hunter, b"\1")
     fz.c.mem_write(hunter + 3, b"\x0d")

@@ -938,7 +938,7 @@ def build_test_romfs() -> dict[str, bytes]:
 
 
 def main() -> None:
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
 
     # 1. Zero-registration native passthrough check.
     test_zero_registration_passthrough(elf)

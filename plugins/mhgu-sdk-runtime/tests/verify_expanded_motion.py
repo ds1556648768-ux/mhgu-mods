@@ -22,7 +22,7 @@ NO_MOTION = 0xFFFF
 def verify(name, equipment, namespace, clips, action, carrier=None):
     save = character_save({}, equipment=equipment, upgrade=7 if carrier else 0,
                           jewels=[2638] if carrier else None, equipped=not carrier)
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), save, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), save, ("registry",))
     path = REPO / f"plugins/{name}/dist/{name}/romfs/nativeNX/plugins/{name.replace('-', '_')}.nro"
     exports = g.load(path, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):

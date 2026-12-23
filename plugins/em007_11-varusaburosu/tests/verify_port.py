@@ -267,7 +267,7 @@ def verify_guide(native: Path, sdk: Path):
     from verify_notes import BUILD, DRAW, ROW, DETAIL
     from verify_species_variants import alloc_cstr
 
-    g = Game((REPO / "mhgu/main.elf").read_bytes())
+    g = Game((REPO / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks.update(
         {
             BUILD,
@@ -391,7 +391,7 @@ def verify(
         )
     verify_rewards(quest, number, links, G_REWARDS if number == G_RANK else HR_REWARDS)
 
-    game = Game((REPO / "mhgu/main.elf").read_bytes())
+    game = Game((REPO / "research/mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x2FFD60,
         0x1EB1E8,
@@ -2269,7 +2269,7 @@ if __name__ == "__main__":
     verify_guide(args.native, args.sdk)
     assert EXPECTED_MATERIALS <= set(
         verify_item_manifests(
-            (REPO / "mhgu/main.elf").read_bytes(), args.native / "table/item"
+            (REPO / "research/mhgu/main.elf").read_bytes(), args.native / "table/item"
         )
     )
     for tier in TIERS:

@@ -326,7 +326,7 @@ def verify_categories(elf):
 
 
 if __name__ == "__main__":
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     verify_categories(elf)
     for smith in (False, True):
         verify(elf, smith, 9)

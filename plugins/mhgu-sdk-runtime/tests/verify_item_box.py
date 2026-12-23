@@ -462,7 +462,7 @@ def pages(image):
 
 
 if __name__ == "__main__":
-    image = (ROOT / "mhgu/main.elf").read_bytes()
+    image = (ROOT / "research/mhgu/main.elf").read_bytes()
     BoxGame(image, custom=False)
     roundtrip(image)
     missing_items(image)

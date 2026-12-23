@@ -36,7 +36,7 @@ def bolt_position(row, tick):
 
 
 def verify(emd):
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     cpu.mem_map(0x1000000, 0x90000)
     read, write = cpu.mem_read, cpu.mem_write
     reg, put = cpu.reg_read, cpu.reg_write

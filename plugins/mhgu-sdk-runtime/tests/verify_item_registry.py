@@ -149,7 +149,7 @@ def verify_box_sort(g, box):
 
 
 def main():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {
         0x19355C, 0x19222C, 0x1943D4, 0x194408, 0x19443C, 0x194460,

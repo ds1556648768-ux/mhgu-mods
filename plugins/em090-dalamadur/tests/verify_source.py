@@ -12,7 +12,7 @@ STOP = 0x21FF000
 
 class Retail:
     def __init__(self):
-        elf = (ROOT / "mh4u/main.elf").read_bytes()
+        elf = (ROOT / "research/mh4u/main.elf").read_bytes()
         ph = struct.unpack_from("<I", elf, 28)[0]
         kind, offset, address, _, length = struct.unpack_from("<5I", elf, ph)
         assert (kind, address) == (1, 0x100000) and length >= 0xF572EC

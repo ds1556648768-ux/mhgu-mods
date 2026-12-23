@@ -23,7 +23,7 @@ PLUGIN = ROOT / "dist/switch-axe-extreme/romfs/nativeNX/plugins/switch_axe_extre
 
 
 def replay():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
     load_registered_style(g, PLUGIN)
     quest, equipment, _ = hunters(g)
     g.cpu.mem_write(equipment + 1236, b"\x08")

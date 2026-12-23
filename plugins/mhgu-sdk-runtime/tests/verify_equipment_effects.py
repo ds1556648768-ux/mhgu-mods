@@ -1029,7 +1029,7 @@ def test_plugin_template_presets_and_state_provider(elf: bytes) -> None:
 
 
 def main() -> None:
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     test_zero_registration_and_preset_only_passthrough(elf)
     test_append_only_and_reserved_guards(elf)
     test_builtin_native_weapon_templates(elf)

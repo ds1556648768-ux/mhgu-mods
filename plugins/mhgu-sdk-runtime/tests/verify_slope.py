@@ -158,6 +158,6 @@ def replay(elf, plugin, weapon, vt):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     for selection in (*WEAPONS, ("accel-axe", 8, 0x174D838)):
         replay(elf, *selection)

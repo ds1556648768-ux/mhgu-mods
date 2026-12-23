@@ -21,7 +21,7 @@ from verify_style import (
 
 
 def source():
-    m = Machine(PLUGINS.parent / "mhfz/eboot.bin.elf", thumb=True)
+    m = Machine(PLUGINS.parent / "research/mhfz/eboot.bin.elf", thumb=True)
     player, extension = MEM + 0x1000, MEM + 0x4000
     m.trap(0x81815D60, lambda *_: 0)  # Motion step has already started.
     m.trap(0x81818BF8, lambda *_: extension)
@@ -128,7 +128,7 @@ def source():
 
 
 def replay(weapon, plugin, recoil, recoil_clip):
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     dual = weapon == 11
     order = ("registry", "sword") if dual else ("registry",)
     g = boot(elf, character_save({weapon: STYLE_IDS[plugin]}), order)
@@ -980,7 +980,7 @@ def roll_followup(g, actor, set_action):
 
 
 def stock_evade_tables():
-    g = boot((PLUGINS.parent / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((PLUGINS.parent / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     actor, equipment, _ = hunters(g)
     if g.originals[CHANGE_ACTION] in g.traps:
         g.cpu.hook_del(g.traps.pop(g.originals[CHANGE_ACTION]))
@@ -1309,7 +1309,7 @@ def demon_effects(g, actor, inputs, vtable, begin, tick, set_action):
 
 
 def native_anchors(pel, anchors):
-    g = Game((PLUGINS.parent / "mhgu/main.elf").read_bytes())
+    g = Game((PLUGINS.parent / "research/mhgu/main.elf").read_bytes())
     load, _, _ = model_renderer(g, pel.parents[2])
     g.put(0x2126504, g.alloc(1800))
     g.stub(0x9B90F8, lambda *_: 0)

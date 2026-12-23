@@ -189,7 +189,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--example", type=Path)
     args = parser.parse_args()
-    image = (ROOT / "mhgu/main.elf").read_bytes()
+    image = (ROOT / "research/mhgu/main.elf").read_bytes()
     replay(image)
     if args.example:
         replay(image, args.example, True)

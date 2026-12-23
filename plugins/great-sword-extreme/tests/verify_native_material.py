@@ -226,4 +226,4 @@ def rendering(g):
 
 
 if __name__ == "__main__":
-    rendering(Game((REPO / "mhgu/main.elf").read_bytes()))
+    rendering(Game((REPO / "research/mhgu/main.elf").read_bytes()))

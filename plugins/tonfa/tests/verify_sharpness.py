@@ -12,7 +12,7 @@ from verify_port import (REPO, PROVIDER, PLUGIN, MANAGER, GUARD_EFFECT, HIT_SOUN
 
 def verify():
     # Test an over-level save and custom curve in the replay only.
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), character_save({}, equipment=4354, upgrade=5), order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), character_save({}, equipment=4354, upgrade=5), order=())
     path = "table/equipment/weapon/w17/tonfa.json"
     manifest = json.loads((PLUGIN.parents[1] / path).read_bytes())
     level = manifest["equipments"][1]["levels"][-1]

@@ -23,7 +23,7 @@ def members(category):
 
 def native_candidates():
     """With only the SDK present the selector must match GU byte for byte."""
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     setup_items(g)
     table, ids = g.get(0x18583A8), g.alloc(4)
     g.put(ids, 100)
@@ -43,7 +43,7 @@ def native_candidates():
 
 def smithy(level, stock, *, points=(4, 2), materials=((318, 2),), branch=False):
     save = character_save({}, equipment=4097, upgrade=level-1)
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), save, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), save, order=())
     # Exercise optional SDK recipes only in the replay's virtual RomFS.
     manifest = json.loads(MANIFEST.read_bytes())
     trial, phantom = manifest["equipments"]

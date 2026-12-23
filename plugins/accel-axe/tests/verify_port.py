@@ -2088,7 +2088,7 @@ def replay():
     mode.add_argument("--sound-only", action="store_true", help="Check the packed banks and ARM sound dispatch")
     args = parser.parse_args()
     arc, effects = verify_assets()
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     save = character_save({}, equipment=4865)
     # Use a fresh controller so the deliberate retirement and the contact/FX
     # stubs from the combat replays cannot affect each other.

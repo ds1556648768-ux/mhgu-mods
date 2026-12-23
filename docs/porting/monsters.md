@@ -36,7 +36,7 @@ export PLUGIN=plugins/em057_11-howling-zinogre
 out="$(mktemp -d)"
 cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
   --profile "$PLUGIN/port.toml" --dat "$MHFZ_DAT" --romfs "$MHGU_ROMFS" \
-  --vita mhfz/eboot.bin.elf --output "$out/standalone.arc"
+  --vita research/mhfz/eboot.bin.elf --output "$out/standalone.arc"
 ```
 
 检查 `standalone.arc` 和同目录的 `standalone.bindings.rs`。逐项解包检查 MOD、MRL、TEX、LMT 的数量、路径与附着关系。记下缺块、跳过的动作、未绑定关节和依赖原生条件的事件。**待机补齐只补姿势**，缺通道不能凭空播放它的声音。空动作目录可用于模型调查，不能据此验收可玩物种。

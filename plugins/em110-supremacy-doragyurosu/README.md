@@ -38,7 +38,7 @@ MHGU Switch 1.4 的独立大型怪物 `em110_09`，源为 MHF-Z 物种 95、任�
 
 联机各端请使用同版 `mhgu-sdk.nro`、`em110_supremacy_doragyurosu.nro` 和 `em110_09.arc`。SDK 需提供可拒收过期动作的联机接口、分段扫掠和绑骨判定撤销接口。禁足地的地图巡逻回退依赖物种登记的五张空区域表，首次仇恨更新使用 ARC 内的距离表。
 
-按[环境准备](../../docs/build.md#本地输入和构建)设置变量。动作跟踪默认使用 `mhfz/eboot.bin.elf`，也可用 `--vita` 指定。
+按[环境准备](../../docs/build.md#本地输入和构建)设置变量。动作跟踪默认使用 `research/mhfz/eboot.bin.elf`，也可用 `--vita` 指定。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py

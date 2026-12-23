@@ -472,7 +472,7 @@ def verify_callback_dispatch(elf):
 
 def replay(repo=REPO):
     check_case_coverage(repo)
-    elf = (repo / "mhgu/main.elf").read_bytes()
+    elf = (repo / "research/mhgu/main.elf").read_bytes()
     replay_load_order(repo, elf)
     verify_native_status_without_meter(elf)
     verify_native_paralysis_without_hold(elf)

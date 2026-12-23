@@ -288,7 +288,7 @@ def check_native_handoff(cpu, actor, stack, stop):
 
 
 def check_vita(emd):
-    elf = (ROOT / "mhfz/eboot.bin.elf").read_bytes()
+    elf = (ROOT / "research/mhfz/eboot.bin.elf").read_bytes()
     cpu = machine(elf)
     cpu.mem_map(0x1000000, 0x90000)
     actor, stack, stop = 0x1001000, 0x1060000, 0x1068000

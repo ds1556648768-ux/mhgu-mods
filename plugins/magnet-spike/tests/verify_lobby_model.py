@@ -10,7 +10,7 @@ from verify_style import MANAGER, SAVE, boot, character_save, select_character
 
 class Lobby:
     def __init__(self, content=True):
-        g = self.g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+        g = self.g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
         if content:
             exports = g.load(PLUGIN, 0x9200000)
             for hook in ("forge_onLoad", "forge_onInit"):

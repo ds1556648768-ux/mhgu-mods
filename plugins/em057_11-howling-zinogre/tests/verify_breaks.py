@@ -39,7 +39,7 @@ def source_palettes(fmod):
 
 class Vita:
     def __init__(self, palettes):
-        self.cpu = cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+        self.cpu = cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
         self.obj, self.actor, self.mat = 0x1000000, 0x1001000, 0x1005000
         cpu.mem_map(self.obj, 0x20000)
         self.palettes = palettes
@@ -138,7 +138,7 @@ class Vita:
 
 
 def gu(arc, plugin, sdk):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks |= {0xADB3C, 0x50B64, 0x6FB14, 0x152960, 0x99DB8, 0x1EB1E8}
     g.inline_hooks |= g.grid_hooks
     parent, name = 0x18533F8, g.alloc(16)

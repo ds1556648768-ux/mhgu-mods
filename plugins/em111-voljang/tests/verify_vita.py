@@ -20,7 +20,7 @@ ACTOR, STACK, STOP = 0x1001000, 0x1060000, 0x1068000
 
 def verify(emd: bytes, sdt: bytes | None = None):
     """With only EMD, return retail action requests for the GU comparison."""
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     cpu.mem_map(0x1000000, 0x90000)
     read, write = cpu.mem_read, cpu.mem_write
     reg, put = cpu.reg_read, cpu.reg_write

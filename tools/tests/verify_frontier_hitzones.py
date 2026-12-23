@@ -131,7 +131,7 @@ def physical(m, hunter, weapon, family, row, contact):
 
 
 def vita_samples(data, sdt, weapon, program, report=None):
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     system, hunter, scene, table, modes = (
         MEM + i for i in (0x1000, 0x4000, 0x8000, 0x10000, 0x12000)
     )
@@ -223,7 +223,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     dat, sdt = args.dat.read_bytes(), args.sdt.read_bytes()
     assert dat.startswith(b"mhf\x1a")
-    image = (REPO / "mhgu/main.elf").read_bytes()
+    image = (REPO / "research/mhgu/main.elf").read_bytes()
     report = []
     for weapon, (plugin, filename, _, _) in WEAPONS.items():
         folder = REPO / "plugins" / plugin

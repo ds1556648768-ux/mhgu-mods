@@ -10,7 +10,7 @@ from verify_style import Game
 def swing_arcs(root, arcs):
     nx = root / "dist/switch-axe-extreme/romfs/nativeNX"
     effects = nx / "effect/frontier_sa"
-    g = Game((root.parents[1] / "mhgu/main.elf").read_bytes())
+    g = Game((root.parents[1] / "research/mhgu/main.elf").read_bytes())
     load, camera, draw = model_renderer(g, nx)
     g.put(0x188A0D4, g.alloc(128))  # Immediate world-pose initialization.
     g.put(0x2126504, g.alloc(1800))
@@ -90,7 +90,7 @@ def swing_arcs(root, arcs):
 def moving_blade(root, glow_proofs, jet_proofs):
     nx = root / "dist/switch-axe-extreme/romfs/nativeNX"
     effects = nx / "effect/frontier_sa"
-    g = Game((root.parents[1] / "mhgu/main.elf").read_bytes())
+    g = Game((root.parents[1] / "research/mhgu/main.elf").read_bytes())
     load, camera, draw = model_renderer(g, nx)
 
     def floats(address, count):

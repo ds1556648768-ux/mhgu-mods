@@ -68,7 +68,7 @@ def package(dat, romfs):
         ],
         check=True,
     )
-    extract_shell_geometry(ROOT.parents[1] / "mhfz/eboot.bin.elf", assets / "shell_geometry.bin")
+    extract_shell_geometry(ROOT.parents[1] / "research/mhfz/eboot.bin.elf", assets / "shell_geometry.bin")
     motions = assets / "motions.arc"
     for sex in "mf":
         (assets / f"{sex}.arc").unlink(missing_ok=True)

@@ -477,7 +477,7 @@ def verify_rewards(quest, number, links, expected):
 
     # Load the actual REM, fix the number of slots to two, then roll the
     # second slot 100 ways. GU type 1 always starts with the first entry.
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
 
     def buffered(stream, src, *_):
         g.cpu.mem_write(stream, struct.pack("<5I", 0x1787AD8, 0, src, 0, len(main)))
@@ -852,7 +852,7 @@ def verify_defense(g, actor, arc, native):
     assert emc[begin] == 1
     sight = bytes(g.cpu.mem_read(g.run(0x71144, actor), 32))
     assert sight == struct.pack("<iI4fHHI", -1, 0, 0, 10000, 4000, 1200, 0x2AAB, 0, 0)
-    check_perception((ROOT / "mhgu/main.elf").read_bytes(), sight, emc[begin + 1 : begin + 5])
+    check_perception((ROOT / "research/mhgu/main.elf").read_bytes(), sight, emc[begin + 1 : begin + 5])
     g.run(0xC04D8, actor, 0)
     assert g.get(status + 884) == 7200
     assert [g.half(g.get(tune + 104) + 10 * i) for i in range(8)] == [
@@ -3185,7 +3185,7 @@ def verify_stage_native(g, mod):
 
 
 def check(reverse, quest, native, *, selection_only=False):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     if not reverse:
         verify_templates(g)
         verify_stage_native(g, MAP)
@@ -3420,6 +3420,6 @@ if __name__ == "__main__":
     for number in (11000002, 11000003):
         new = f"{number:07d}"
         ext = member(MOD / f"loc/arc/quest/q{new}.arc", rf"loc\quest\questData\questData_{new}")
-        assert decode(Game((ROOT / "mhgu/main.elf").read_bytes()), ext, number) == HOWLING
+        assert decode(Game((ROOT / "research/mhgu/main.elf").read_bytes()), ext, number) == HOWLING
     for reverse in (False, True):
         check(reverse, payload, args.romfs / "nativeNX", selection_only=args.selection_only)

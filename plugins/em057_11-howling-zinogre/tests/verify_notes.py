@@ -7,7 +7,7 @@ from verify_species_variants import alloc_keys, find_service, pack_reg
 BUILD, DRAW, ROW, DETAIL, PAGES = 0x5B0B48, 0x5B083C, 0x5B0CF4, 0x5B20B0, 0x5B2BE0
 
 def verify(content_first):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks.update({BUILD, DRAW, ROW, DETAIL, 0x55BC4C, 0x560CA4, 0x50B64,
                          0x526E00, 0x526DD4, 0x526E44, 0x523104, 0x526EB0, 0x526EF8})
     g.inline_hooks.update(g.grid_hooks)

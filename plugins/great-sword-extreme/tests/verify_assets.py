@@ -66,7 +66,7 @@ class Machine:
 
 def draw_inputs(states):
     """Resolve w00's sheathed inputs through the Vita extreme-style callback."""
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     player = MEM + 0x20000
     m.put(0x823D43DC, 0x823D43E0)
     m.c.mem_write(player + 3394, b"\x03")
@@ -101,7 +101,7 @@ def source(states):
     assert states[-84:-80] == b"FX08" and struct.unpack_from(
         "<3H", states, len(states) - 80
     ) == (0, 12, 27)
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
 
     def pointer(address):
         return int.from_bytes(m.c.mem_read(address, 4), "little")
@@ -321,7 +321,7 @@ def source(states):
 
 
 def target(archive, sex, requests):
-    m = Machine(REPO / "mhgu/main.elf")
+    m = Machine(REPO / "research/mhgu/main.elf")
     obj, stream, vt, heap, buf = (
         MEM + x for x in (0x1000, 0x2000, 0x3000, 0x4000, 0x10000)
     )
@@ -469,7 +469,7 @@ def target(archive, sex, requests):
 
 
 def guard_effects():
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     player, effect, aux, extension, params = (MEM + n * 0x2000 for n in range(1, 6))
     waves = []
     m.trap(0x817BCD54, lambda _, selector, *__: waves.append(selector))
@@ -520,7 +520,7 @@ def guard_effects():
 def radiance(program):
     shape = program[-40:]
     radius, *ends = struct.unpack_from("<7f", shape, 12)
-    m = Machine(REPO / "mhgu/main.elf")
+    m = Machine(REPO / "research/mhgu/main.elf")
     obj, raw = MEM + 0x1000, MEM + 0x2000
     storage = iter(range(MEM + 0x3000, MEM + 0x4000, 64))
     for addr in (0x7AF3A0, 0x7AF37C):

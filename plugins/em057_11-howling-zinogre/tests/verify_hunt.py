@@ -34,7 +34,7 @@ from trace_actions import machine, trace
 
 
 def vita(emd):
-    elf = (ROOT / "mhfz/eboot.bin.elf").read_bytes()
+    elf = (ROOT / "research/mhfz/eboot.bin.elf").read_bytes()
     cpu = machine(elf)
     obj, actor, params, stack, stop = (
         0x1000000 + i for i in (0, 4096, 8192, 16384, 20480)
@@ -216,7 +216,7 @@ def vita(emd):
 
 
 def hunt(number, romfs, arc, plugin, sdk, *, part, down=False, pitfall=False, resistances=False, interrupt=False):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks = g.grid_hooks | {
         0x7109C,
         0x6FB14,

@@ -126,7 +126,7 @@ class Frontier:
 
 
 def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
-    reference = Frontier(repo / "mhfz/eboot.bin.elf")
+    reference = Frontier(repo / "research/mhfz/eboot.bin.elf")
 
     def half(p, v):
         g.cpu.mem_write(p, struct.pack("<H", v & 65535))
@@ -459,7 +459,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
 def verify_sword_rotation_keys(g, root, assets, routes, effects):
     from verify_assets import Machine, MEM, arm
 
-    fz = Machine(root.parents[1] / "mhfz/eboot.bin.elf", True)
+    fz = Machine(root.parents[1] / "research/mhfz/eboot.bin.elf", True)
     result, random = g.alloc(16), g.alloc(16)
     g.cpu.mem_write(random, struct.pack("<4f", .5, .5, .5, .5))
     for bank in range(4016, 4020):

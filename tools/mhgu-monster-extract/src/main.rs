@@ -15,7 +15,7 @@ use std::{
 #[derive(Debug, Default, Parser)]
 #[command(version, about = "Export and round-trip MHGU rEnemyCmd resources")]
 struct Args {
-    /// Path to MHGU 1.4 main.elf (default: mhgu/main.elf)
+    /// Path to MHGU 1.4 main.elf (default: research/mhgu/main.elf)
     #[arg(long = "elf", value_name = "FILE")]
     elf_path: Option<PathBuf>,
     /// Path to MHGU RomFS root (default: MHGU_ROMFS env var or .env)
@@ -110,7 +110,7 @@ fn run(args: &Args) -> Result<Vec<PathBuf>, String> {
         .elf_path
         .as_ref()
         .map(|p| cwd.join(p))
-        .unwrap_or_else(|| cwd.join("mhgu/main.elf"));
+        .unwrap_or_else(|| cwd.join("research/mhgu/main.elf"));
     let out_root = args
         .out_dir
         .as_ref()

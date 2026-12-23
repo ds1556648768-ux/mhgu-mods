@@ -1,6 +1,6 @@
 # 红莲狮子（物种 158）原版调查与移植规格
 
-本文记录 MHF-Z Vita 版（`mhfz/eboot.bin.elf`）及 PC 表（`mhfdat.bin`、`mhfemd.bin`、`mhfsdt.bin`、`em158.pac`、`em158.snp`）中物种 `158`（`0x9E`，ヴォージャン / 红莲狮子）的关键地址、表行与移植映射。
+本文记录 MHF-Z Vita 版（`research/mhfz/eboot.bin.elf`）及 PC 表（`mhfdat.bin`、`mhfemd.bin`、`mhfsdt.bin`、`em158.pac`、`em158.snp`）中物种 `158`（`0x9E`，ヴォージャン / 红莲狮子）的关键地址、表行与移植映射。
 
 ## 1. 物种标识、资源与任务配置
 

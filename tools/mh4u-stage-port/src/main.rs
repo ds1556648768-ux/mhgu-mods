@@ -30,7 +30,7 @@ const EMPTY_PEL: [u8; 20] = [
     b'P', b'E', b'L', 0, 0x0f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 
-/// MH4U `m08` area table from `mh4u/main.elf` (`0xDEDCE4`, loaded by `sub_656FB4`):
+/// MH4U `m08` area table from `research/mh4u/main.elf` (`0xDEDCE4`, loaded by `sub_656FB4`):
 /// Area 0 (camp): offset `(6800, 5300)`, scale `10000`.
 /// Area 1 (arena): offset `(0, -2800)`, scale `10000`.
 const M08_AREA_TABLE: [(i32, i32, i16); 2] = [(6800, 5300, 10000), (0, -2800, 10000)];
@@ -157,7 +157,7 @@ fn hide_sanctuary_gui_highlight(gui: &mut [u8], expected_size: [f32; 2]) -> Resu
     Ok(())
 }
 
-/// Native HUD minimap projection parameters from `mhgu/main.elf` `dword_18977A8[2 * 16]`,
+/// Native HUD minimap projection parameters from `research/mhgu/main.elf` `dword_18977A8[2 * 16]`,
 /// `off_1774CF0[16]`, and `off_1774DEC[16]` (shared by custom stages via `m16` template):
 /// - Overview (`map60dn`): `half_span = 15000`, `center = (128, 128)`, `px/unit = 128/15000`.
 ///   MH4U `m08d_ID` top-left `64x64` quadrant uses `half_span = 10000`, `center = (32, 32)`,

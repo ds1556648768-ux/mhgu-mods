@@ -59,7 +59,7 @@ def replay(g, root, actor, form, weapon, set_action, defer_transition):
     submit = g.get(api + 8)
     g.stub(submit, lambda *_: hits.append((state(), g.half(actor + 1204))) or 1)
 
-    reference = Frontier(root.parents[1] / "mhfz/eboot.bin.elf")
+    reference = Frontier(root.parents[1] / "research/mhfz/eboot.bin.elf")
     facing = 0x1234
     aim = facing
     if 0x27F5D0 in g.traps:
@@ -183,7 +183,7 @@ def replay(g, root, actor, form, weapon, set_action, defer_transition):
 
     # Compare the shipped branch rows in the native FZ interpreter with the
     # same fresh pad edge in GU. The completion bit belongs to the old clip.
-    native = Frontier(root.parents[1] / "mhfz/eboot.bin.elf")
+    native = Frontier(root.parents[1] / "research/mhfz/eboot.bin.elf")
     data = (root / "target/assets/switch_axe.fsaa").read_bytes()
     for opener, samples, expected in (
         (70, ((69, True, False), (70, False, False)), 70),

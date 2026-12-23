@@ -50,7 +50,7 @@ const ANCIENT_RUINS_MAP_TXB_INDEX: usize = 58;
 const MINIMAP_HALF_SPAN: i16 = 10000;
 const OVERVIEW_HALF_SPAN: f32 = 15000.0;
 
-/// Native HUD minimap projection parameters from `mhgu/main.elf` `dword_18977A8[2 * 16]`,
+/// Native HUD minimap projection parameters from `research/mhgu/main.elf` `dword_18977A8[2 * 16]`,
 /// `off_1774CF0[16]`, and `off_1774DEC[16]`:
 /// - Overview (`map28dn`, `CF0[16]` + `dword_18977A8[2 * 16] = 30000`): `half_span = 15000`, `scale = (1.0, 1.0)`, `off = (0.0, 0.0)`
 /// - Area 0 detail (`m70a00dn`, `DEC[16][0]`): `scale44 = 2.8`, `2 * off48 = (+20.0, +16.0)`

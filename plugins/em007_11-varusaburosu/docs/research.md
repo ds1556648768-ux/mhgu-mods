@@ -2,7 +2,7 @@
 
 [回到任务和验证](../README.md) · [构建入口](../assets/src/main.rs) · [物种入口](../src/lib.rs)
 
-地址取本地 MHF-Z Vita `mhfz/eboot.bin.elf` 和 GU 1.4 `mhgu/main.elf`。原表偏移取本次解码的 PC `mhfemd.bin`、`mhfsdt.bin` 和 `mhfdat.bin`。以目录、物种、等级和行号为准。时间按每秒 60 个 GU 帧说明，Vita 每个 30 Hz 逻辑刻通常递增两个样本。
+地址取本地 MHF-Z Vita `research/mhfz/eboot.bin.elf` 和 GU 1.4 `research/mhgu/main.elf`。原表偏移取本次解码的 PC `mhfemd.bin`、`mhfsdt.bin` 和 `mhfdat.bin`。以目录、物种、等级和行号为准。时间按每秒 60 个 GU 帧说明，Vita 每个 30 Hz 逻辑刻通常递增两个样本。
 
 ## 物种和任务
 

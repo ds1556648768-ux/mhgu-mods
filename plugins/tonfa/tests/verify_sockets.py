@@ -132,7 +132,7 @@ def verify_loops(g, fz, actor):
 
 
 def verify():
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x1000
     fz.c.mem_write(hunter, b"\1")
     fz.c.mem_write(hunter + 3, b"\x0b")
@@ -156,7 +156,7 @@ def verify():
                 scale,
             )
         )
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     selected = {}
     for name, magic in [(b"WeaponPartMotion", b"WPMT"), (b"WeaponOffhand", b"WOFF")]:
         addr = g.get(api_for(g, b"mhgu::" + name, magic))

@@ -152,7 +152,7 @@ def verify(tiered=False):
         "equipped": 1,
         "next_id": 3,
     }
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), json.dumps(save).encode(), order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), json.dumps(save).encode(), order=("registry",))
     g.romfs["app:/nativeNX/table/equipment/custom_pack/reverse_child.json"] = json.dumps(
         {
             "weapon": 18,

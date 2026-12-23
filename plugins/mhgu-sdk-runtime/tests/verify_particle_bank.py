@@ -46,7 +46,7 @@ pub unsafe extern "C" fn cached() -> u32 {
 
 
 def verify(probe):
-    g = StrictGame((ROOT / "mhgu/main.elf").read_bytes())
+    g = StrictGame((ROOT / "research/mhgu/main.elf").read_bytes())
     install_libc_stubs(g)
     api = g.load(probe, 0x6000000)
     for name in ("forge_onLoad", "forge_onInit"):

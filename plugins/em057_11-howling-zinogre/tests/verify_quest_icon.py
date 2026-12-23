@@ -29,7 +29,7 @@ def pixels():
 
 
 def replay():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.grid_hooks |= {0x50B64, 0x560CA4, 0x3A3178, 0x56EF50, 0x546F84, 0x613170}
     g.inline_hooks |= g.grid_hooks

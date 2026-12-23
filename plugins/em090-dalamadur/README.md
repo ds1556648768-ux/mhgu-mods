@@ -66,4 +66,4 @@ python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
 .venv/bin/python plugins/em090-dalamadur/tests/verify_surfaces.py
 ```
 
-`--responses`、`--carves`、`--rain` 和 `--intro` 分别检查受击、客机剥取、逐颗陨石和登场演出。两种都要运行，蛇帝龙加 `--shah`。回放需要本地 `mh4u/main.elf`、`mhgu/main.elf` 和已构建的成品。其他命令、演出转换限制和实机清单见[验收记录](docs/validation.md)。
+`--responses`、`--carves`、`--rain` 和 `--intro` 分别检查受击、客机剥取、逐颗陨石和登场演出。两种都要运行，蛇帝龙加 `--shah`。回放需要本地 `research/mh4u/main.elf`、`research/mhgu/main.elf` 和已构建的成品。其他命令、演出转换限制和实机清单见[验收记录](docs/validation.md)。

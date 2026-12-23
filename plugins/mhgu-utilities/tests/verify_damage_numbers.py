@@ -708,7 +708,7 @@ def replay_early_startup(image):
 
 
 if __name__ == "__main__":
-    image = (ROOT / "mhgu/main.elf").read_bytes()
+    image = (ROOT / "research/mhgu/main.elf").read_bytes()
     replay(image, ("sdk",))
     replay(image, ("sdk", "utilities"))
     replay(image, ("utilities", "sdk"))

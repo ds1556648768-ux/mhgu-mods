@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "plugins/mhgu-sdk-runtime/tests"))
 from gu_replay import MANAGER, QUEST, PLAYER, SDK_NRO, Game
 
-ELF = (ROOT / "mhgu/main.elf").read_bytes()
+ELF = (ROOT / "research/mhgu/main.elf").read_bytes()
 
 CAPACITY_HOOKS = {
     0x3B7CF8, 0x3B7DE8, 0x3B62D8, 0x3B651C,

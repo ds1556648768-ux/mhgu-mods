@@ -178,7 +178,7 @@ def roll_chains(g, actor, set_action, form):
 
 
 def replay(repo, root):
-    g = boot((repo / "mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
+    g = boot((repo / "research/mhgu/main.elf").read_bytes(), character_save({8: 13}), ("registry",))
     plugin = root / "dist/switch-axe-extreme/romfs/nativeNX/plugins/switch_axe_extreme.nro"
     desc = load_registered_style(g, plugin)
     actor, eq, _ = hunters(g)

@@ -10,7 +10,7 @@ from verify_style import character_save, STYLE_IDS, DECODE, DISPATCH, ENCODE, bo
 
 
 def replay(weapon, plugin, vt, sprint=None, recoveries=()):
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     g = boot(elf, character_save({weapon: STYLE_IDS[plugin]}), ("registry",))
     dist = PLUGINS / plugin / "dist" / plugin / "romfs/nativeNX"
     desc = load_registered_style(g, dist / "plugins" / (plugin.replace("-", "_") + ".nro"))

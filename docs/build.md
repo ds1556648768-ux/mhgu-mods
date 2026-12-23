@@ -6,16 +6,20 @@
 
 ## 本地输入和构建
 
+每个游戏的可执行文件、IDA 数据库和反编译导出分别放在 `research/<游戏代号>/` 下，导出目录统一命名为 `out/`。例如探险使用 `research/mhxr/libMHS.so`、`research/mhxr/libMHS.so.i64` 和 `research/mhxr/out/`。新增游戏时直接创建子目录，Git 只跟踪 `research/.gitkeep`。原始资源仍按下表配置，可放在 `game_resources/<游戏代号>/`。
+
+从旧布局升级时，将仓库根目录下已有的 `mh4u`、`mhfz`、`mhgu`、`mhxr` 目录移入 `research/`，同时更新本地 `.env` 或终端里指向旧位置的 `MH4U_ELF`。
+
 | 准备项 | 检查方法 |
 | --- | --- |
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
 | `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
-| `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
+| `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `research/mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
 | `MHGU_ROMFS` | 指向 GU 1.4 原版 RomFS 根，下一层为 `nativeNX/` |
-| 本地 ELF | `mhfz/eboot.bin.elf` 和 `mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `mhfz/out/` 和 `mhgu/out/` |
+| 本地 ELF | `research/mhfz/eboot.bin.elf` 和 `research/mhgu/main.elf`。怪物动作跟踪、部分武器转换与 ARM 回放依赖它们。静态调查另用 `research/mhfz/out/` 和 `research/mhgu/out/` |
 | `MHFZ_PYTHON` | 怪物原生动作跟踪使用的 Python 解释器。可通过怪物打包器的 `--python` 覆盖 |
 
 先在当前终端设置 `MHFZ_DAT` 和 `MHGU_ROMFS`。使用项目环境时先执行 `uv sync --frozen` 和 `source .venv/bin/activate`。换终端后重新激活，确认 `python3` 能导入 Unicorn。括号中的命令遇错即停。
@@ -28,8 +32,8 @@ export MHFZ_PYTHON="$(command -v python3)"
   python3 -c 'import sys, unicorn; assert sys.version_info >= (3, 11)'
   test -f "$MHFZ_DAT/mhfdat.bin"
   test -d "$MHGU_ROMFS/nativeNX"
-  test -f mhfz/eboot.bin.elf
-  test -f mhgu/main.elf
+  test -f research/mhfz/eboot.bin.elf
+  test -f research/mhgu/main.elf
   python3 plugins/mhgu-sdk-runtime/package.py
 )
 ```

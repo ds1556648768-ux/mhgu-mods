@@ -86,7 +86,7 @@ def replay(elf, plugin=None, equipment_id=None):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     replay(elf)
     replay(elf, "tonfa", 0x1101)
     replay(elf, "magnet-spike", 0x1001)

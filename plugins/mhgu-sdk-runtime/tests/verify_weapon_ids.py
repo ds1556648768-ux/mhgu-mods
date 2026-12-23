@@ -474,7 +474,7 @@ def verify_quest(elf):
 
 
 if __name__ == "__main__":
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous-sdk", type=Path)
     args = parser.parse_args()

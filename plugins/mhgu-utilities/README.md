@@ -75,6 +75,6 @@ cargo test --manifest-path plugins/mhgu-utilities/Cargo.toml
 python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
 ```
 
-宿主测试覆盖默认开关、排版、密集命中、边缘、帧率，以及 `DamageStyle` 构建器、样式匹配/命名空间总开关、非法参数校验、重名 ImGui ID 隔离与自定义颜色高光推导。成品回放使用 `mhgu/main.elf`、两个 NRO 与 Unicorn。它保留 GU 的伤害计算与提交，指定会心倍率和镜头，记录 ImGui 绘制调用，并模拟 Switch 版 Forge 对 `177290` / `177334` 双指令覆盖。用模拟的属性与异常混合命中检查不同窗口尺寸下组合角标的位置和大小。另验证 SDK 单独加载、两种插件加载顺序、同帧多段、显式上报（`HDM2.report`，含可选 `DamageSource::NONE` 与自定义 `(namespace, kind)` 透传）与非法输入过滤、`mhgu::DamageNumbersV1`（`DMN1`）样式与 Forge UI 自动开关注册（含颜色、派生高光、字号缩放、`HIDE_CRIT_MARK`、`DEFAULT_DISABLED`、命名空间分组开关、幂等更新与非法调用拒绝）、`mhgu::DamageNumbersStartupV1`（`DNS1`）早载启动队列排空、投射物归属、怪物控制权、子菜单展开与收起、队友开关、非任务场景、相机背后与过期清理。
+宿主测试覆盖默认开关、排版、密集命中、边缘、帧率，以及 `DamageStyle` 构建器、样式匹配/命名空间总开关、非法参数校验、重名 ImGui ID 隔离与自定义颜色高光推导。成品回放使用 `research/mhgu/main.elf`、两个 NRO 与 Unicorn。它保留 GU 的伤害计算与提交，指定会心倍率和镜头，记录 ImGui 绘制调用，并模拟 Switch 版 Forge 对 `177290` / `177334` 双指令覆盖。用模拟的属性与异常混合命中检查不同窗口尺寸下组合角标的位置和大小。另验证 SDK 单独加载、两种插件加载顺序、同帧多段、显式上报（`HDM2.report`，含可选 `DamageSource::NONE` 与自定义 `(namespace, kind)` 透传）与非法输入过滤、`mhgu::DamageNumbersV1`（`DMN1`）样式与 Forge UI 自动开关注册（含颜色、派生高光、字号缩放、`HIDE_CRIT_MARK`、`DEFAULT_DISABLED`、命名空间分组开关、幂等更新与非法调用拒绝）、`mhgu::DamageNumbersStartupV1`（`DNS1`）早载启动队列排空、投射物归属、怪物控制权、子菜单展开与收起、队友开关、非任务场景、相机背后与过期清理。
 
 实机检查可用单次命中、连续多段和两人联机，在亮天、暗处及屏幕边缘分别观察。确认队友默认隐藏、切换时旧数字清空、换区和返村后无残留，并核对窗口缩放时命中点位置及 Forge 菜单可读性。

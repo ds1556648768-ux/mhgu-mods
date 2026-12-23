@@ -140,7 +140,7 @@ def verify_notes(g):
 
 
 def verify(sdk_last, preview_only=False):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     paths = (PLUGIN, PROVIDER) if sdk_last else (PROVIDER, PLUGIN)
     for path in paths:
         exports = g.load(path, 0x9200000 if path == PLUGIN else 0x9000000)
@@ -428,7 +428,7 @@ def verify_icon(g):
 
 
 def verify_room_icons():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=())
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=())
     overhead_hooks = {0x5C7638, 0x5C82B4, 0xA42430}
     g.inline_hooks = g.inline_hooks | overhead_hooks | {0x56E6A8}
     g.grid_hooks = g.grid_hooks | overhead_hooks
@@ -631,7 +631,7 @@ def verify_overhead_icon(g, panel, packet, texture):
 
 
 def verify_status_panels():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     plugin = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(plugin[callback], MANAGER)
@@ -856,7 +856,7 @@ def verify_cold_title(header=None, sidecar=None, *, late_registration=True):
         struct.pack_into("<HH", header, 272, 15, 1)
         header[576] = 8
         sidecar = character_save({}, equipment=0x1001, upgrade=3)
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), sidecar, order=("registry",))
     def register():
         plugin = g.load(PLUGIN, 0x9200000)
         for callback in ("forge_onLoad", "forge_onInit"):

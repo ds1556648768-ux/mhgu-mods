@@ -51,7 +51,7 @@ def particle_allocator(g):
 
 def replay(*, inputs_only=False):
     saved = character_save({}, equipment=0x1001)
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), saved, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), saved, ("registry",))
     bind_meter = g.get(api_for(g, b"mhgu::WeaponMeter", b"WMTR"))
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),
@@ -460,7 +460,7 @@ def replay(*, inputs_only=False):
 def verify_sprint_turn(g, actor, set_action, tick):
     from verify_assets import Machine, MEM
 
-    source = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    source = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter = MEM + 0x1000
     source.c.mem_write(hunter, b"\1")
     source.trap(0x817C7966, lambda *_: 1)
@@ -1412,9 +1412,9 @@ def verify_melee(g, actor, vtable, part, shapes, set_action, tick, meter, motion
         assert first == (2, 50., 60., 90., 120., 100., 90., 300.), first
         assert other == (2, 50., x + 40., 90., 120., x, 90., 300.), other
 
-    verify_contact_clock(g, hit, REPO / "mhfz/eboot.bin.elf", 0, 14)
+    verify_contact_clock(g, hit, REPO / "research/mhfz/eboot.bin.elf", 0, 14)
     verify_ranges(g, actor, part, hit, collision, shapes,
-                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "mhfz/eboot.bin.elf")
+                  (ROOT / "target/assets/magnet_spike.fmsa").read_bytes(), REPO / "research/mhfz/eboot.bin.elf")
     g.put(collision + 10288, 0)
     g.run(0x1696FC, hit)
 
@@ -2334,7 +2334,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     strike = next(actor + at for at in (12320, 12504) if g.half(actor + at + 56) == 600)
     assert g.get(strike + 64) & 3 == 2  # Family 121 row 8 carries the cut part flag.
     assert g.get(strike + 132) == shapes[r"player\hit\frontier_ms\bind_finisher"]
-    verify_contact_clock(g, strike, REPO / "mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
+    verify_contact_clock(g, strike, REPO / "research/mhfz/eboot.bin.elf", 4, 30, elapsed_ticks=1)
     g.put(collision + 10288, 0)
     assert g.run(0x1696FC, strike) == 1
     kind, radius = struct.unpack("<B3xf", g.cpu.mem_read(collision + 8240, 8))
@@ -3412,7 +3412,7 @@ def verify_guard(g, actor, set_action, tick, meter, motions, sounds, collision):
                 assert math.dist((x,z),(origin[0]+math.sin(yaw)*reach,origin[2]+math.cos(yaw)*reach)) < .02
                 assert (x,z) == (x2,z2)
                 active.append(cycle)
-        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "mhfz/eboot.bin.elf", 4, 30)) if live]
+        expected = [t for t, live in enumerate(vita_contact_clock(REPO / "research/mhfz/eboot.bin.elf", 4, 30)) if live]
         assert active == expected, (follow_up, active, expected)
         g.cpu.mem_write(clock, saved_clock)
         if restore:
@@ -4748,7 +4748,7 @@ def frontier_guard_stop():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM
 
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor, weapon, attacker = (MEM + offset for offset in (0x1000, 0x3000, 0x4000))
     fz.c.mem_write(actor + 3, b"\x0d")
     fz.trap(0x81818BF8, lambda *_: weapon)
@@ -4783,7 +4783,7 @@ def frontier_impact_charge():
     from unicorn import arm_const as arm
     from verify_assets import Machine, MEM, STOP
 
-    m = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    m = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     actor = MEM + 0x4000
     m.put(0x82BB48C0, MEM + 0x1000)
     m.put(MEM + 0x1000 + 2956, MEM + 0x2400)
@@ -4815,7 +4815,7 @@ def frontier_impact_charge():
 def frontier_refill_curve():
     from verify_assets import Machine, MEM
 
-    machine = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    machine = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     hunter, ext = 0x83A28E70, MEM + 0x4000
     machine.c.mem_write(hunter, bytes([1, 0, 0, 13]))
     machine.put(0x82BB48C0, MEM + 0x1000)

@@ -507,7 +507,7 @@ def replay():
     for i in (0, 2, 4):
         assert archive[rf"player\mot\frontier_tf\{i}", 0x76820D81][:4] == b"LMT\x00"
     saved = character_save({}, equipment=0x1101)
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     callbacks = {}
     for order in ((PLUGIN, PROVIDER), (PROVIDER, PLUGIN)):
         g = boot(elf, saved, order=())
@@ -1326,7 +1326,7 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
 
 def verify_contact_stop(g, rule):
     from verify_assets import Machine, MEM, arm
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     table, system, hunter, hit, work = [MEM + n for n in (0x1000, 0x3000, 0x5000, 0x8000, 0xa000)]
     fz.put(0x82BB48C0, system)
     fz.put(system + 0x65c, table)
@@ -2097,7 +2097,7 @@ def verify_combat_inputs(g, actor, pad, set_action, clock, charge, motions, arch
     stub(0xC1628, lambda *_: joint)
 
     from verify_assets import Machine, MEM
-    fz = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    fz = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     fz_states = []
     fz.trap(0x817C5C40, lambda *_: 0)
     fz.trap(0x8182B03C, lambda *_: 1)

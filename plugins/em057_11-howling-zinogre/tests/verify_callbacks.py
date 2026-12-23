@@ -8,7 +8,7 @@ from verify_body_callbacks import ROOT, machine
 
 
 def check_vita(emd):
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     obj, actor, data, stack, stop, rage = (0x1000000 + off for off in
                                           (0, 4096, 0x10000, 0x8000, 0x9000, 0x7000))
     cpu.mem_map(obj, 0x20000)

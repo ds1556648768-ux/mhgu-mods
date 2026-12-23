@@ -25,4 +25,4 @@
 | 增加装备、素材或特效 | [装备与道具登记](docs/porting/equipment.md) |
 | 修改公共入口 | [开发约定](docs/development.md) · [选择回归](docs/validation.md) |
 
-游戏数据和反编译导出由开发者在本地准备。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。
+游戏原始资源可放在 `game_resources/<游戏代号>/`，可执行文件、IDA 数据库和反编译导出放在 `research/<游戏代号>/`。这些文件只保留在本地。提交前核对[仓库约定](AGENTS.md)和[待验证问题](docs/known-issues.md)。

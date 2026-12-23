@@ -679,7 +679,7 @@ def verify_monster_push(g, assets, body, tail):
 def main():
     assert DALAMADUR_NRO.is_file(), f"missing {DALAMADUR_NRO}; build plugins/em090-dalamadur first"
     assert MH4U_MAPS_NRO.is_file(), f"missing {MH4U_MAPS_NRO}; build plugins/mh4u-maps first"
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     if "--intro" in sys.argv or not any(arg in sys.argv for arg in ("--responses", "--mechanics", "--walk", "--sbc", "--carves", "--rain")):
         import verify_intro
         verify_intro.verify(boot_plugins(elf, sdk_first=True), DALAMADUR_DIST, MH4U_MAPS_NRO.parents[1], SHAH)

@@ -1,6 +1,6 @@
 # 蛇王龙与蛇帝龙验收记录
 
-[改动前的对照和本次修复](mh4u-comparison.md)与以下检查配套。先[构建 SDK、双蛇和千剑山](../README.md#构建与安装)。在仓库根目录用本地 `mh4u/main.elf`、`mhgu/main.elf` 和成品执行。默认回放包括任务、登场、攀爬、主控剥取、动作、同步和死亡。独立选项会提前结束，需分别运行。
+[改动前的对照和本次修复](mh4u-comparison.md)与以下检查配套。先[构建 SDK、双蛇和千剑山](../README.md#构建与安装)。在仓库根目录用本地 `research/mh4u/main.elf`、`research/mhgu/main.elf` 和成品执行。默认回放包括任务、登场、攀爬、主控剥取、动作、同步和死亡。独立选项会提前结束，需分别运行。
 
 ```sh
 for species in "" "--shah"; do

@@ -6,7 +6,7 @@ from gu_replay import STOP, StrictGame
 
 
 def verify():
-    game = StrictGame((Path(__file__).resolve().parents[3] / "mhgu/main.elf").read_bytes())
+    game = StrictGame((Path(__file__).resolve().parents[3] / "research/mhgu/main.elf").read_bytes())
     probe = game.alloc(16)
     game.put(probe, 0xE5900000)       # ldr r0, [r0]
     game.put(probe + 4, 0xE12FFF1E)   # bx lr

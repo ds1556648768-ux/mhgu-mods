@@ -18,7 +18,7 @@ from verify_style import (
 
 
 def network_scene(weapon, name, vtable, *, resources=None, motion_headers=False):
-    g = boot((ROOT / "mhgu/main.elf").read_bytes(), character_save({weapon: STYLE_IDS[name]}), ("registry",))
+    g = boot((ROOT / "research/mhgu/main.elf").read_bytes(), character_save({weapon: STYLE_IDS[name]}), ("registry",))
     nx = ROOT / "plugins" / name / "dist" / name / "romfs/nativeNX"
     if weapon == 1:
         g.inline_hooks.add(0x116D464)

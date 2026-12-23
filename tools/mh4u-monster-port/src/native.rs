@@ -341,7 +341,7 @@ pub(super) fn extract(
     let elf = elf
         .map(Path::to_path_buf)
         .or_else(|| std::env::var_os("MH4U_ELF").map(Into::into))
-        .unwrap_or_else(|| "mh4u/main.elf".into());
+        .unwrap_or_else(|| "research/mh4u/main.elf".into());
     let bytes = fs::read(&elf).with_context(|| format!("read MH4U ARM ELF {}", elf.display()))?;
     let image = Image::parse(&bytes)?;
     let class = Class::resolve(&image, species)?;

@@ -57,7 +57,7 @@ def verify(elf, plugin, order):
 
 
 if __name__ == "__main__":
-    elf = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    elf = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     verify(elf, None, ("registry",))
     for plugin in ("tonfa", "magnet-spike"):
         for order in (("registry", "content"), ("content", "registry")):

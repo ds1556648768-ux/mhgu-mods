@@ -24,7 +24,7 @@ def fixture():
 
 
 def run(image, replacement=None, suffix="emc", expected=None, owned=True, other_files=None):
-    g = Game((ROOT / "mhgu/main.elf").read_bytes())
+    g = Game((ROOT / "research/mhgu/main.elf").read_bytes())
     g.grid_hooks = g.grid_hooks | {0x7109C, 0x82F80}
     g.inline_hooks = g.inline_hooks | g.grid_hooks
     mount = g.alloc(4)

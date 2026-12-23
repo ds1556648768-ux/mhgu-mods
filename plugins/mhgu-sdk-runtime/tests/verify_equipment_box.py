@@ -918,7 +918,7 @@ def verify_migration(image):
 
 
 if __name__ == "__main__":
-    image = (Path(__file__).resolve().parents[3] / "mhgu/main.elf").read_bytes()
+    image = (Path(__file__).resolve().parents[3] / "research/mhgu/main.elf").read_bytes()
     verify_migration(image)
     verify(image)
     verify_sort(image)

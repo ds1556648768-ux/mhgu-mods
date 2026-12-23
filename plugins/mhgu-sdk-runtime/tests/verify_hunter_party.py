@@ -1296,7 +1296,7 @@ def moves(elf, plugin, kind):
 
 
 if __name__ == "__main__":
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     for kind, vt in enumerate(vts):
         if vt:
             for start in range(6):

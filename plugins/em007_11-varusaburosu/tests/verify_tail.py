@@ -31,7 +31,7 @@ def replay(arc, plugin, sdk, rank):
         if rank == 4
         else [(44, 31183), (39, 31184), (12, 31185), (5, 31186)]
     )
-    g = Game((REPO / "mhgu/main.elf").read_bytes())
+    g = Game((REPO / "research/mhgu/main.elf").read_bytes())
     g.put(0x188CA48, g.alloc(256))  # 49704 reads scene +72 on corpse creation.
     g.grid_hooks |= AILMENT_HOOKS | {0xA2C04, 0xADB3C, 0x50B64, 0x6FB14, 0x152960}
     g.inline_hooks |= g.grid_hooks

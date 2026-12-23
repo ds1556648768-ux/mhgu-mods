@@ -29,7 +29,7 @@ def verify(dat, bindings, supremacy=False):
         r"^ +\((\d+), (\d+)\) => (-?\d+),$", bindings.partition("pub fn motion_sound_parameter(")[2], re.M)}
     awake = {clip: [(f, plus, param if plus and (param := parameters.get((clip, i), 0)) > 0 else cue, bone)
                     for i, (f, plus, cue, bone) in enumerate(rows)] for clip, rows in normal.items()}
-    cpu = machine((ROOT / "mhfz/eboot.bin.elf").read_bytes())
+    cpu = machine((ROOT / "research/mhfz/eboot.bin.elf").read_bytes())
     cpu.mem_map(0x1000000, 0x50000)
     actor, header, species, clips, data = (0x1001000, 0x1003000, 0x1004000, 0x1005000, 0x1006000)
     stack, stop = 0x1047000, 0x1048000

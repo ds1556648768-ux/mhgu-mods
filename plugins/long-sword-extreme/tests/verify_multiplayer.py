@@ -12,7 +12,7 @@ from verify_style import (
 
 def replay(*, counter_only=False):
     config = character_save({7: 12}) if counter_only else None
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), config, ("registry",))
     descriptor = load_registered_style(g, NX / "plugins/long_sword_extreme.nro")
     w07 = 0x174CF64
 

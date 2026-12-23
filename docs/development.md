@@ -34,11 +34,11 @@
 
 ## 调查原生入口
 
-先查本地 `mhfz/out/`、`mhgu/out/` 的 `function_list.txt`、`decompiled.c` 和转换器解析值。记录平台、版本、函数地址、调用者、目录索引、行宽、字段单位和触发条件。反编译无法确认跳转、虚表目标或浮点传参时再查对应指令。区分文件偏移、运行时指针与 GU 相对地址。
+先查本地 `research/mhfz/out/`、`research/mhgu/out/` 的 `function_list.txt`、`decompiled.c` 和转换器解析值。记录平台、版本、函数地址、调用者、目录索引、行宽、字段单位和触发条件。反编译无法确认跳转、虚表目标或浮点传参时再查对应指令。区分文件偏移、运行时指针与 GU 相对地址。
 
 ```sh
-rg -n 'func-address: 0x2b72d4' mhgu/out/decompiled.c
-rg -n 'func-address: 0x81001712' mhfz/out/decompiled.c
+rg -n 'func-address: 0x2b72d4' research/mhgu/out/decompiled.c
+rg -n 'func-address: 0x81001712' research/mhfz/out/decompiled.c
 ```
 
 追踪一次真实调用，记录“输入状态 → 选中哪个表项 → 引擎收到什么 → 何时退出”。再选一个不满足条件的反例。仅在文件里找到编号，尚不能说明某个变种或招式会调用它。

@@ -270,7 +270,7 @@ def setup_items(g):
 
 
 def verify():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     grant, _, instance = register_weapon(g, price=200)[1:]
     result = g.alloc(8)
     assert not g.run(instance, 1, result)
@@ -510,7 +510,7 @@ def verify_save(g, instance, result, *, expected_upgrade=1, last_instance=129):
 
 
 def verify_save_and_quit():
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     select_character(g, 2)
 
     # Run GU's real save state machine with a prepared system buffer. The
@@ -629,7 +629,7 @@ def verify_save_and_quit():
 
 def verify_facilities():
     from verify_menu import setup_decorations
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, order=("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, order=("registry",))
     register_weapon(g, price=150, max_slots=3)
     g.put(0x188C670, g.alloc(27712))
     bank = g.alloc(0x41000)

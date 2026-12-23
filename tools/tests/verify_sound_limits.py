@@ -124,7 +124,7 @@ class Mixer:
     """Run through admission with an available device slot. No sound device or sample output."""
 
     def __init__(self):
-        self.g = g = StrictGame((REPO / "mhgu/main.elf").read_bytes())
+        self.g = g = StrictGame((REPO / "research/mhgu/main.elf").read_bytes())
         self.engine = g.alloc(0x33000)
         self.entry = g.alloc(68)
         self.loader = NativeBanks(g)

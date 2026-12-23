@@ -162,7 +162,7 @@ def verify_gather(g, probe_path):
 
 
 def main():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {
         0x4E60D4, 0x50B64, 0x4EBFC, 0x6FB14, 0xACB1C, 0xC9D98,

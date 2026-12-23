@@ -49,7 +49,7 @@ def efl_model_offset(data):
 
 
 def vita_reader():
-    fz = (REPO / "mhfz/eboot.bin.elf").read_bytes()
+    fz = (REPO / "research/mhfz/eboot.bin.elf").read_bytes()
     phoff, = struct.unpack_from("<I", fz, 28)
     entsize, count = struct.unpack_from("<2H", fz, 42)
     segments = [struct.unpack_from("<8I", fz, phoff + i * entsize) for i in range(count)]
@@ -77,7 +77,7 @@ def blade_point(tip, multiplier, accessory=False):
 
 def scene(selected=True):
     config = character_save({9: 15}) if selected else None
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), config, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), config, ("registry",))
     g.inline_hooks |= {ADD_HEAT, UPDATE_HEAT, HEAT_HUD, DRAW, GUARD_ENTRY, AA_WYVERN, DRAGON_BREATH, ART_DURATION,
                        0x2A063C, 0x312AB4, 0x3082A8}
     g.grid_hooks = g.grid_hooks | {DRAGON_BREATH, ART_DURATION, 0x312AB4, 0x3082A8}
@@ -141,7 +141,7 @@ def equip_blade(g, actor):
 
 def verify_recoil_display():
     raw = (quest_arc("w09.arc").parents[3] / "table/skillData.skd").read_bytes()
-    elf = (REPO / "mhgu/main.elf").read_bytes()
+    elf = (REPO / "research/mhgu/main.elf").read_bytes()
     for mode in ("sdk", "stock", "extreme"):
         if mode == "sdk":
             g = boot(elf, None, ("registry",))
@@ -411,7 +411,7 @@ def verify_ignition_hud():
                 assert math.isclose(z, expected, abs_tol=.001)
 
     from verify_assets import Machine, MEM
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     owner = MEM + 0x4000
     vita.c.mem_write(owner + 18, bytes([1]))
 
@@ -828,7 +828,7 @@ def verify_reload_tracks():
 
 def verify_thrust_recovery():
     from verify_assets import Machine, MEM
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     destinations = []
     vita.trap(0x817C5C40, lambda *_: 0)
     vita.trap(0x8182D1EE, lambda _, group, slot, flags: destinations.append((group, slot, flags)) or 1)
@@ -1295,7 +1295,7 @@ def verify_sprint_and_strong_guard():
     g.run(0x2C4EEC, actor)
     assert state() == (32, 1)
 
-    native = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    native = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     hunter, _, _ = hunters(native)
     received = []
     native.stub(native.originals[0x2F2BA0], lambda _, angle, *__: received.append(angle) or 1)
@@ -1374,7 +1374,7 @@ def verify_actions():
         tick()
 
     from verify_assets import Machine, MEM
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     owner = MEM + 0x4000
     # Exercise the Vita input resolver and both w09 dispatchers. Supply
     # logical buttons, neutral stick, extreme style and enough stamina.
@@ -3426,7 +3426,7 @@ def audible_wave(data):
 def verify_source_tables(path):
     source = path.read_bytes()
     from verify_assets import Machine, MEM
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     params = struct.unpack_from("<I", source, 0x65c)[0] + 0x82c
     vita.put(0x82BB48C0, MEM + 0x1000)
     vita.put(MEM + 0x165c, MEM + 0x8000)

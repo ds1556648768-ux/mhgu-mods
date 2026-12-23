@@ -26,7 +26,7 @@ def verify():
 
 
 def verify_layers(staging, resources, layers):
-    g = boot((REPO / "mhgu/main.elf").read_bytes(), None, ("registry",))
+    g = boot((REPO / "research/mhgu/main.elf").read_bytes(), None, ("registry",))
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)

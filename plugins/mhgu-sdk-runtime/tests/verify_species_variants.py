@@ -145,7 +145,7 @@ def check_inherited_points(g, variant_row, base_row):
 
 
 def main():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {
         0x50B64, 0x4EBFC, 0x6FB14, 0x152960, 0x4ED10, 0x4ED48, 0x4ED9C, 0x4EDEC,

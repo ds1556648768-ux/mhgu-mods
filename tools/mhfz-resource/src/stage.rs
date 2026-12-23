@@ -1,7 +1,7 @@
 //! MHF-Z stage archive (`stage/st*.pac`, `stage/nso*.pac`, `stage-hd/st*-hd.pac`)
 //! and `eboot.bin` stage table (`0x8259C2C0`) parsers.
 //!
-//! Layout established from `mhfz/out/decompiled.c`:
+//! Layout established from `research/mhfz/out/decompiled.c`:
 //! - `sub_81715F2E` / `sub_81700EE8`: 32-entry top-level `st*.pac` directory:
 //!   - `entry[0]`: 3-member PAC (`[0]` FMOD, `[1]` FSKL, `[2]` 234-byte stage env)
 //!   - `entry[2]`: 2-member PAC (`[0]` wall `HITS`, `[1]` ground `HITS`)

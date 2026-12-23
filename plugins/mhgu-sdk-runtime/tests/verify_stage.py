@@ -25,7 +25,7 @@ def find_service(g: Game, name: bytes, magic: bytes) -> int:
 
 
 def main():
-    elf = (ROOT / "mhgu/main.elf").read_bytes()
+    elf = (ROOT / "research/mhgu/main.elf").read_bytes()
     g = Game(elf)
     g.inline_hooks |= {0x3A30F4, 0x3BD2A8, 0x3AD988, 0x15339C, 0x4FE9C0, 0x518C08, 0x61225C, 0x613170, 0x6135FC, 0x614778}
 

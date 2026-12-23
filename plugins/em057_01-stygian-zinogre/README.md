@@ -16,7 +16,7 @@ GU 按[部位表](docs/research.md#任务与采集)登记破坏报酬。头部�
 
 ## 构建与安装
 
-按[构建说明](../../docs/build.md)准备本地 GU 1.4、MH4U 资源和支持 libopus 的 FFmpeg。[原生动作提取器](../../tools/mh4u-monster-port/README.md#选招与动作派生)还需要 4U 的 `mh4u/main.elf`，也可用 `MH4U_ELF` 指向本地文件。所有 77 条已接入的派生规则都从 4U 提取。构建报告写入插件目录的 `target/assets/em057_01.actions.tsv`。在仓库根目录运行以下命令。
+按[构建说明](../../docs/build.md)准备本地 GU 1.4、MH4U 资源和支持 libopus 的 FFmpeg。[原生动作提取器](../../tools/mh4u-monster-port/README.md#选招与动作派生)还需要 4U 的 `research/mh4u/main.elf`，也可用 `MH4U_ELF` 指向本地文件。所有 77 条已接入的派生规则都从 4U 提取。构建报告写入插件目录的 `target/assets/em057_01.actions.tsv`。在仓库根目录运行以下命令。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py

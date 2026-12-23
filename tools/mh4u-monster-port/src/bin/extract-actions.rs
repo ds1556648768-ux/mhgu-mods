@@ -7,7 +7,7 @@ use std::path::PathBuf;
 struct Args {
     #[arg(long)]
     dat: PathBuf,
-    /// ARM32 main ELF. Defaults to MH4U_ELF or mh4u/main.elf.
+    /// ARM32 main ELF. Defaults to MH4U_ELF or research/mh4u/main.elf.
     #[arg(long)]
     elf: Option<PathBuf>,
     #[arg(long)]

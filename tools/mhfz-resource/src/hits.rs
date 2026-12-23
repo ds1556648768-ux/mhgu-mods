@@ -1,6 +1,6 @@
 //! MHF-Z stage collision mesh (`HITS`, 40-byte header + 2D spatial grid + 56-byte triangles).
 //!
-//! Verified against `st460.pac` / `st461.pac` and `mhfz/out/decompiled.c` (`sub_81700EE8`, `1770166`):
+//! Verified against `st460.pac` / `st461.pac` and `research/mhfz/out/decompiled.c` (`sub_81700EE8`, `1770166`):
 //! - `+0x00..+0x04`: magic `b"HITS"`
 //! - `+0x04..+0x08`: `file_size: u32` (`== bytes.len()`)
 //! - `+0x08..+0x10`: `cell_width: u32`, `cell_depth: u32` (typically `501 x 501` world units)

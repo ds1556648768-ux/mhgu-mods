@@ -299,7 +299,7 @@ def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unb
 
 
 if __name__ == "__main__":
-    image = (PLUGINS.parent / "mhgu/main.elf").read_bytes()
+    image = (PLUGINS.parent / "research/mhgu/main.elf").read_bytes()
     replay(image)
     replay(image, unbound=True)
     for name in STYLES:

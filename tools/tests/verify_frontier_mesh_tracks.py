@@ -163,7 +163,7 @@ def check(vita, directory, bank, selector, route, namespace, resources, expected
 
     with TemporaryDirectory() as staging:
         folder = Path(staging)
-        game = boot((REPO / "mhgu/main.elf").read_bytes(), None)
+        game = boot((REPO / "research/mhgu/main.elf").read_bytes(), None)
         load, _, draw = model_renderer(game, folder, depth_scene=True)
         tracks = list(source_tracks(directory / f"{bank}.bank", selector, vita))
         assert len(tracks) == expected_count
@@ -205,7 +205,7 @@ def check(vita, directory, bank, selector, route, namespace, resources, expected
 
 
 if __name__ == "__main__":
-    vita = Machine(REPO / "mhfz/eboot.bin.elf", True)
+    vita = Machine(REPO / "research/mhfz/eboot.bin.elf", True)
     tonfa = REPO / "plugins/tonfa"
     archive = assets(tonfa / "dist/tonfa/romfs/nativeNX/arc/frontier/tonfa.arc")
     check(vita, tonfa / "target/assets", 4011, 0, 43, "tf", archive, 2)

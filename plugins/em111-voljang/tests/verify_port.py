@@ -305,7 +305,7 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     assert links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
     verify_rewards(quest, number, links, G_REWARDS if number == G_RANK else HR_REWARDS)
 
-    game = Game((REPO / "mhgu/main.elf").read_bytes())
+    game = Game((REPO / "research/mhgu/main.elf").read_bytes())
     game.grid_hooks |= {
         0x1EB1E8, 0x6FB14, 0x50B64, 0x152960, 0x3A3930, 0x99DB8, 0xADB3C, 0x9D6F8, 0x9DD40, 0xC0528,
     }
