@@ -1,0 +1,441 @@
+use binrw::BinRead;
+use eldenring_motion_port::{Bank, Clip, Error, Hunter, Joint, Profile, Retargeter};
+use eldenring_resource::hkx::{
+    animation::{
+        Binding, Bone, ReferenceFrame, Skeleton, SplineAnimation, SplineHeader, Transform,
+    },
+    sample::Sampler,
+};
+use glam::{Mat4, Quat, Vec3, Vec4};
+use mhgu_resource::lmt::baked::{Clip as Baked, Directory};
+use std::{
+    f32::consts::{FRAC_PI_2, TAU},
+    io::Cursor,
+};
+
+// Physical order deliberately differs from the logical order and the HKX.
+const IDS: [u8; 19] = [
+    0, 17, 18, 19, 14, 15, 16, 1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8,
+];
+const PARENTS: [u8; 19] = [
+    255, 0, 1, 2, 0, 4, 5, 0, 7, 8, 9, 8, 11, 12, 13, 8, 15, 16, 17,
+];
+const ROW: usize = 0x84;
+const MATRICES: usize = ROW + IDS.len() * 24;
+const REMAP: usize = MATRICES + IDS.len() * 128;
+
+fn model() -> Vec<u8> {
+    let mut b = vec![0u8; REMAP + 256];
+    b[..8].copy_from_slice(b"MOD\0\xd4\0\x13\0");
+    b[36..40].copy_from_slice(&(ROW as u32).to_le_bytes());
+    b[40..44].copy_from_slice(&((REMAP + 256) as u32).to_le_bytes());
+    b[REMAP..].fill(255);
+    for (i, id) in IDS.into_iter().enumerate() {
+        b[ROW + 24 * i..ROW + 24 * i + 4].copy_from_slice(&[id, PARENTS[i], i as u8, 0xab]);
+        b[REMAP + id as usize] = i as u8;
+        let t = match id {
+            0 | 1 => Vec3::ZERO,
+            2..=4 => 2. * Vec3::Y,
+            5..=8 => 2. * Vec3::X,
+            9..=12 => -2. * Vec3::X,
+            14 => Vec3::new(1., -2., 0.),
+            17 => Vec3::new(-1., -2., 0.),
+            _ => -4. * Vec3::Y,
+        };
+        let at = MATRICES + 64 * i;
+        b[at..at + 64].copy_from_slice(
+            &Mat4::from_translation(t)
+                .to_cols_array()
+                .map(f32::to_le_bytes)
+                .concat(),
+        );
+    }
+    b
+}
+
+fn zero<T: for<'a> BinRead<Args<'a> = ()>>() -> T {
+    T::read_le(&mut Cursor::new([0; 184])).unwrap()
+}
+
+fn skeleton() -> Skeleton<'static> {
+    let names = vec![
+        "Master",
+        "Root",
+        "Pelvis",
+        "Spine",
+        "Spine1",
+        "Spine2",
+        "Neck",
+        "Head",
+        "L_Clavicle",
+        "L_UpperArm",
+        "L_Forearm",
+        "L_Hand",
+        "R_Clavicle",
+        "R_UpperArm",
+        "R_Forearm",
+        "R_Hand",
+        "L_Thigh",
+        "L_Calf",
+        "L_Foot",
+        "R_Thigh",
+        "R_Calf",
+        "R_Foot",
+    ];
+    let parents = vec![
+        -1, 0, 1, 1, 3, 4, 5, 6, 5, 8, 9, 10, 5, 12, 13, 14, 2, 16, 17, 2, 19, 20,
+    ];
+    let reference_pose = (0..names.len())
+        .map(|i| {
+            let v = match i {
+                0 | 2 | 3 => Vec3::ZERO,
+                1 => Vec3::Y * 5.,
+                4 | 5 => Vec3::Y * 0.5,
+                6 | 7 => Vec3::Y,
+                8..=11 => Vec3::X,
+                12..=15 => -Vec3::X,
+                16 => Vec3::new(0.5, -1., 0.),
+                19 => Vec3::new(-0.5, -1., 0.),
+                _ => -2. * Vec3::Y,
+            };
+            Transform {
+                translation: v.extend(99.).to_array(),
+                rotation: Quat::IDENTITY.to_array(),
+                scale: [1.; 4],
+            }
+        })
+        .collect();
+    Skeleton {
+        header: zero(),
+        name: "rig",
+        parents,
+        bones: vec![zero::<Bone>(); names.len()],
+        bone_names: names,
+        reference_pose,
+        reference_floats: vec![],
+    }
+}
+
+fn motion(frames: u32, samples: Vec<[f32; 4]>) -> (Sampler, Binding<'static>) {
+    let mut h: SplineHeader = zero();
+    h.frame_count = frames;
+    h.frame_duration = 1. / 30.;
+    h.block_count = 1;
+    h.max_frames_per_block = 256;
+    h.mask_and_quantization_size = 4;
+    h.animation.duration = (frames - 1) as f32 / 30.;
+    h.animation.transform_tracks = 1;
+    let extracted_motion = (!samples.is_empty()).then(|| {
+        let mut reference = ReferenceFrame {
+            header: zero(),
+            samples,
+        };
+        reference.header.up = [0., 1., 0., 0.];
+        reference.header.duration = h.animation.duration;
+        reference
+    });
+    let sampler = SplineAnimation {
+        item: 8,
+        header: h,
+        extracted_motion,
+        block_offsets: vec![0],
+        float_block_offsets: vec![4],
+        transform_offsets: vec![],
+        float_offsets: vec![],
+        data: &[0; 4],
+    }
+    .decode()
+    .unwrap();
+    let mut binding = Binding {
+        header: zero(),
+        skeleton_name: "rig",
+        transform_track_to_bone: vec![0],
+        float_track_to_slot: vec![],
+        partition_indices: vec![],
+    };
+    binding.header.animation = 8;
+    (sampler, binding)
+}
+
+fn clip(settings: &str) -> Clip {
+    toml::from_str(&format!("hkx='movement.hkx'\nslot=3\n{settings}")).unwrap()
+}
+
+fn slot(b: &[u8], index: usize) -> Baked {
+    let dir = Directory::read(&mut Cursor::new(b)).unwrap();
+    Baked::at(b, dir.offsets[index]).unwrap()
+}
+
+fn channel(b: &[u8], c: &Baked, bone: u8, usage: u8) -> Vec<Vec4> {
+    c.tracks
+        .iter()
+        .find(|t| t.bone == bone && t.usage == usage)
+        .unwrap()
+        .samples(b, c.header.frames)
+        .unwrap()
+}
+
+#[test]
+fn physical_rows_are_validated_as_logical_hunter_hierarchy() {
+    let body = Hunter::from_mod(&model()).unwrap();
+    assert_eq!(body.offset(Joint::LeftThigh), Vec3::new(1., -2., 0.));
+    assert_eq!(body.offset(Joint::RightHand), Vec3::NEG_X * 2.);
+    for at in [REMAP + 14, ROW + 4 * 24 + 1, ROW + 15 * 24] {
+        let mut invalid = model();
+        invalid[at] = 255;
+        assert!(matches!(
+            Hunter::from_mod(&invalid),
+            Err(Error::Target { .. })
+        ));
+    }
+    let mut skew = model();
+    skew[MATRICES..MATRICES + 4].copy_from_slice(&2f32.to_le_bytes());
+    assert!(matches!(Hunter::from_mod(&skew), Err(Error::Target { .. })));
+    assert!(matches!(
+        Hunter::from_mod(&model()[..REMAP]),
+        Err(Error::Model(_))
+    ));
+}
+
+#[test]
+fn rebase_root_reflect_forward_and_yaw_without_moving_the_pelvis_twice() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    assert_eq!(rig.scale(), 2.);
+    let (sampler, binding) = motion(3, vec![[1., 2., 3., FRAC_PI_2], [-1., 4., 3., 0.]]);
+    let mut bank = Bank::new(&rig);
+    let config = clip("loop_frame=1");
+    bank.add(&config, &sampler, &binding).unwrap();
+    assert!(matches!(
+        bank.add(&config, &sampler, &binding),
+        Err(Error::Slot(3))
+    ));
+    let mut stationary = clip("root_scale=0.0\nyaw=false\nground=false\nheight_offset=1.0");
+    stationary.slot = 0;
+    bank.add(&stationary, &sampler, &binding).unwrap();
+    let (b, reports) = bank.finish().unwrap();
+    let directory = Directory::read(&mut Cursor::new(&b)).unwrap();
+    assert_eq!(directory.slot_count, 4);
+    assert_eq!(&directory.offsets[1..3], &[0, 0]);
+    let still = slot(&b, 0);
+    assert_eq!(reports[0].constants, 21);
+    assert_eq!(channel(&b, &still, 255, 4), [Vec4::W]);
+    assert_eq!(channel(&b, &still, 0, 1), [Vec4::new(0., 11., 0., 1.)]);
+    assert_eq!(channel(&b, &still, 0, 0), [Vec4::W]);
+    let c = slot(&b, 3);
+    assert_eq!(c.header.frames, 5);
+    assert_eq!(c.header.loop_frame, 1);
+    assert_eq!(c.tracks.len(), 21);
+    assert!(c.tracks.iter().all(|t| t.bone != 13 && t.usage != 2));
+    assert!((reports[1].lowest_ankle - 10.3).abs() < 1e-3);
+    let pos = channel(&b, &c, 0, 1);
+    assert!(
+        pos.iter()
+            .all(|v| v.abs_diff_eq(Vec4::new(0., 20.3, 0., 1.), 1e-4))
+    );
+    let yaw = channel(&b, &c, 0, 0);
+    for (i, p) in channel(&b, &c, 255, 4).iter().enumerate() {
+        let f = i as f32;
+        assert!(p.abs_diff_eq(Vec4::new(0., f, f, 1.), 1e-4));
+        let q = Quat::from_array(yaw[i].to_array()).normalize();
+        assert!(
+            (q * Vec3::Z).abs_diff_eq(Quat::from_rotation_y(FRAC_PI_2 * f / 4.) * Vec3::Z, 5e-4)
+        );
+    }
+}
+
+#[test]
+fn single_pose_preserves_bent_knee_and_hand_adjustment() {
+    let mut source = skeleton();
+    source.reference_pose[17].translation = [0., -3f32.sqrt(), -1., 0.];
+    source.reference_pose[18].translation = [0., -3f32.sqrt(), 1., 0.];
+    source.bone_names[11] = "L_wrist";
+    let profile: Profile =
+        toml::from_str("[bones]\nleft_hand='l_WRIST'\n[rotation_degrees]\nleft_hand=[90,0,0]")
+            .unwrap();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &profile).unwrap();
+    let (sampler, binding) = motion(1, vec![]);
+    let mut bank = Bank::new(&rig);
+    assert!(matches!(
+        bank.add(&clip("loop_frame=0"), &sampler, &binding),
+        Err(Error::Setting(_))
+    ));
+    bank.add(&clip(""), &sampler, &binding).unwrap();
+    let (b, reports) = bank.finish().unwrap();
+    assert_eq!(reports[0].constants, 21);
+    let c = slot(&b, 3);
+    assert_eq!(c.header.frames, 1);
+    let q = |j| Quat::from_array(channel(&b, &c, j, 0)[0].to_array());
+    assert!((q(14) * Vec3::NEG_Y).abs_diff_eq(Vec3::new(0., -3f32.sqrt() / 2., 0.5), 1e-5));
+    assert!(
+        (q(14) * q(15) * Vec3::NEG_Y).abs_diff_eq(Vec3::new(0., -3f32.sqrt() / 2., -0.5), 1e-5)
+    );
+    assert!((q(8) * Vec3::Y).abs_diff_eq(Vec3::Z, 1e-5));
+    assert_eq!(q(12), Quat::IDENTITY);
+}
+
+#[test]
+fn full_turn_uses_short_arcs_and_does_not_accumulate_in_children() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(31, vec![[0.; 4], [0., 0., -3., TAU]]);
+    let mut bank = Bank::new(&rig);
+    bank.add(&clip("loop_frame=0"), &sampler, &binding).unwrap();
+    let (b, reports) = bank.finish().unwrap();
+    let seam = reports[0].seam.unwrap();
+    assert!(seam.max_position < 1e-3);
+    assert!(seam.max_degrees < 1e-3);
+    assert_eq!(reports[0].constants, 19);
+    let c = slot(&b, 3);
+    let yaw = channel(&b, &c, 0, 0);
+    assert_eq!(yaw.len(), 61);
+    assert!(yaw.windows(2).all(|w| w[0].dot(w[1]) > 0.99));
+    assert!(yaw[0].dot(yaw[60]) < -0.99);
+    assert!(
+        channel(&b, &c, 1, 0)
+            .iter()
+            .all(|q| q.abs_diff_eq(Vec4::W, 0.0002))
+    );
+    assert_eq!(reports[0].end_root, Vec3::Z * 6.);
+}
+
+#[test]
+fn errors_identify_missing_duplicate_and_disconnected_bones() {
+    let body = Hunter::from_mod(&model()).unwrap();
+    let check = |s: &Skeleton| {
+        Retargeter::new(s, &body, &Profile::default())
+            .err()
+            .unwrap()
+    };
+    let mut s = skeleton();
+    s.bone_names[11] = "unknown";
+    assert!(matches!(
+        check(&s),
+        Error::Name {
+            joint: Joint::LeftHand,
+            count: 0,
+            ..
+        }
+    ));
+    s.bone_names[11] = "L_Hand";
+    s.bone_names[4] = "l_hand";
+    assert!(matches!(
+        check(&s),
+        Error::Name {
+            joint: Joint::LeftHand,
+            count: 2,
+            ..
+        }
+    ));
+    s.bone_names[4] = "Spine1";
+    s.parents[3] = -1;
+    assert!(matches!(
+        check(&s),
+        Error::Mapping {
+            joint: Joint::Waist,
+            ..
+        }
+    ));
+    s.parents[3] = 1;
+    s.parents[11] = 14;
+    assert!(matches!(
+        check(&s),
+        Error::Mapping {
+            joint: Joint::LeftHand,
+            ..
+        }
+    ));
+    s.parents[11] = 11;
+    assert!(matches!(check(&s), Error::Hierarchy(11)));
+}
+
+#[test]
+fn foot_plant_keeps_ankle_orientation_and_root_trajectory() {
+    let mut source = skeleton();
+    source.reference_pose[17].translation = [0., -3f32.sqrt(), -1., 0.];
+    source.reference_pose[18].translation = [0., -3f32.sqrt(), 1., 0.];
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(16, vec![[0.; 4], [0., 0., -2., 0.]]);
+    let mut bank = Bank::new(&rig);
+    for bad in [
+        "plants=[{foot='left',start=0,end=31,blend=0}]",
+        "plants=[{foot='right',start=4,end=0,blend=2}]",
+        "plants=[{foot='left',start=2,end=10,blend=3},{foot='left',start=14,end=18,blend=2}]",
+    ] {
+        assert!(matches!(
+            bank.add(&clip(bad), &sampler, &binding),
+            Err(Error::Setting(_))
+        ));
+    }
+    bank.add(
+        &clip("plants=[{foot='left',start=5,end=25,blend=3}]"),
+        &sampler,
+        &binding,
+    )
+    .unwrap();
+    let (b, reports) = bank.finish().unwrap();
+    let p = reports[0].plants[0];
+    assert!(p.before > 1.3 && p.decoded < 0.01, "{p:?}");
+    assert!(reports[0].end_root.abs_diff_eq(Vec3::Z * 4., 1e-5));
+    let c = slot(&b, 3);
+    let channels = [14, 15, 16].map(|j| channel(&b, &c, j, 0));
+    for i in 0..31 {
+        let mut world = Quat::IDENTITY;
+        for points in &channels {
+            world *= Quat::from_array(points[i.min(points.len() - 1)].normalize().to_array());
+        }
+        assert!(world.abs_diff_eq(Quat::IDENTITY, 0.001));
+    }
+    assert_eq!(channel(&b, &c, 17, 0), [Vec4::W]);
+}
+
+#[test]
+fn folded_spine_chain_uses_scaled_intermediate_bone_and_bound_track() {
+    let mut source = skeleton();
+    // The Spine1 helper is absent from GU. Its rotation must reach both shoulders.
+    source.reference_pose[4].scale = [2., 2., 2., 0.];
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (_, mut binding) = motion(3, vec![]);
+    binding.transform_track_to_bone[0] = 4;
+    binding.header.blend_hint = 2;
+    let mut data = vec![20, 0, 15, 0];
+    data.extend(
+        Quat::from_rotation_y(FRAC_PI_2)
+            .to_array()
+            .map(f32::to_le_bytes)
+            .concat(),
+    );
+    let mut h: SplineHeader = zero();
+    h.frame_count = 3;
+    h.frame_duration = 1. / 30.;
+    h.animation.duration = 2. / 30.;
+    h.block_count = 1;
+    h.max_frames_per_block = 256;
+    h.animation.transform_tracks = 1;
+    h.mask_and_quantization_size = 4;
+    let sampler = SplineAnimation {
+        item: 8,
+        header: h,
+        extracted_motion: None,
+        block_offsets: vec![0],
+        float_block_offsets: vec![data.len() as u32],
+        transform_offsets: vec![],
+        float_offsets: vec![],
+        data: &data,
+    }
+    .decode()
+    .unwrap();
+    let mut bank = Bank::new(&rig);
+    bank.add(&clip(""), &sampler, &binding).unwrap();
+    let (b, _) = bank.finish().unwrap();
+    let c = slot(&b, 3);
+    let chest = Quat::from_array(channel(&b, &c, 2, 0)[0].to_array());
+    assert!((chest * Vec3::X).abs_diff_eq(Vec3::Z, 1e-5));
+    assert!(channel(&b, &c, 5, 0)[0].abs_diff_eq(Vec4::W, 1e-5));
+    assert!(channel(&b, &c, 9, 0)[0].abs_diff_eq(Vec4::W, 1e-5));
+}

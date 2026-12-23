@@ -1,6 +1,6 @@
 # eldenring-resource
 
-Elden Ring PC 动作资源的离线 Rust 库。读取角色主包和拆分动作包，解码曲线，按帧或秒采样骨骼姿势、浮点轨道和根运动。骨骼重定向、坐标与单位换算、GU 动作槽和 LMT 输出留给后续转换器。本库不依赖 GU SDK、运行时或插件。
+Elden Ring PC 动作资源的离线 Rust 库。读取角色主包和拆分动作包，解码曲线，按帧或秒采样骨骼姿势、浮点轨道和根运动。[猎人动作转换器](../eldenring-motion-port/README.md)负责骨骼重定向、坐标与单位换算、GU 动作槽和 LMT 输出。本库不依赖 GU SDK、运行时或插件。
 
 ## 读取顺序
 

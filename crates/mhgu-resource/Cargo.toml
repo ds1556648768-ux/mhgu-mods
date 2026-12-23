@@ -4,9 +4,14 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+motion-read = ["dep:binrw", "dep:thiserror"]
+
 [dependencies]
 anyhow = "1"
+binrw = { version = "0.15", optional = true }
 glam = "0.33"
 half = "2"
 crc32fast = "1"
 flate2 = "1"
+thiserror = { version = "2", optional = true }

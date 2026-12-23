@@ -5,6 +5,9 @@ use glam::{Mat4, Vec2, Vec3};
 use half::f16;
 use std::collections::BTreeMap;
 
+#[cfg(feature = "motion-read")]
+pub mod skeleton;
+
 pub struct Bone {
     pub parent: Option<u8>,
     pub local: Mat4,

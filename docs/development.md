@@ -9,6 +9,7 @@
 | 识别原文件的新记录或编码目标资源 | [边境](../tools/mhfz-resource/README.md)、[探险](../tools/mhxr-resource/README.md)、[4U](../tools/mh4u-resource/README.md)、[Elden Ring](../tools/eldenring-resource/README.md) 与 [GU 格式](../crates/mhgu-resource/src) | 原表字段、边界、空槽、解包后逐项比对 |
 | 将共用表转换成可加载的内容 | [武器](../tools/mhfz-weapon-port/README.md)、[怪物](../tools/mhfz-monster-port/README.md)、[场地](../tools/mhfz-stage-port/README.md)工具 | 同格式至少对照一个既有样本，确认旧成品是否变化 |
 | 转换 MHXR 资源、复用探险动作与粒子 | [mhxr-weapon-port](../tools/mhxr-weapon-port/README.md) 与 [mhxr-sdk](../crates/mhxr-sdk/README.md) | 动作库、发生器遮罩、挂点、私有资源与控制器生命周期 |
+| 将 Elden Ring 人形 HKX 转成猎人 LMT | [eldenring-motion-port](../tools/eldenring-motion-port/README.md) 与 [GU 骨架表](../crates/mhgu-resource/src/model/skeleton.rs) | 骨骼绑定、GU 逻辑骨号、根位移、循环接缝、锁脚和编码误差 |
 | 复用 MHF-Z 时钟、事件、渲染与物种注册 | [mhfz-sdk](../crates/mhfz-sdk/README.md) | 源逻辑刻、跨帧行为、资源归属与登记条件 |
 | 某个招式的条件、某个变种的专表、实际产出 | [内容插件](../plugins/README.md)的构建入口、配置或运行时 | 原生调用链、实际加载的变种、插件的移植取舍 |
 | 增加 GU 的通用服务 | [mhgu-sdk](../crates/mhgu-sdk/README.md) 和 [mhgu-sdk-runtime](../plugins/mhgu-sdk-runtime/README.md) | 服务版本、默认路径、注册路径、加载顺序 |

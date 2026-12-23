@@ -3,7 +3,10 @@ use crate::binary::Fields;
 use anyhow::{Context, Result, ensure};
 use glam::Vec4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "motion-read")]
+pub mod baked;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Usage {
     Rotation = 0,

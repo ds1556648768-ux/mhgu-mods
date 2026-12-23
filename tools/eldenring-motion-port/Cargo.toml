@@ -1,0 +1,17 @@
+[package]
+name = "eldenring-motion-port"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+binrw = "0.15"
+clap = { version = "4", features = ["derive"] }
+eldenring-resource = { path = "../eldenring-resource" }
+glam = "0.33"
+mhgu-resource = { path = "../../crates/mhgu-resource", features = ["motion-read"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+toml = "1"

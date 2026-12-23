@@ -1,0 +1,17 @@
+# 先用 list 确认 HKX 文件名。slot 和 loop_frame 使用 GU 的编号。
+[profile]
+ankle_height = 10.3
+
+[[clips]]
+hkx = "a000_000020.hkx"
+slot = 1
+loop_frame = 0
+
+[[clips]]
+hkx = "a000_002000.hkx"
+slot = 4
+loop_frame = 0
+
+[[clips]]
+hkx = "a000_003000.hkx"
+slot = 10
