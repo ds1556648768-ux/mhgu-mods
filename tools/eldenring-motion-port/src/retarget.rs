@@ -6,7 +6,7 @@ use crate::{
 use Joint::*;
 use eldenring_resource::hkx::{
     animation::{Binding, Skeleton},
-    sample::{Frame, LocalTransform, RootMotion, Sampler},
+    sample::{Frame, RootMotion, Sampler},
 };
 use glam::{DQuat, EulerRot, Quat, Vec3};
 use serde::Deserialize;
@@ -59,11 +59,11 @@ fn enabled() -> bool {
 
 // The humanoid's anatomical left is +X in both rigs. Forward movement is
 // -Z in the source and +Z in GU. A reflection changes quaternion handedness.
-fn vector(v: Vec3) -> Vec3 {
+pub(crate) fn vector(v: Vec3) -> Vec3 {
     Vec3::new(v.x, v.y, -v.z)
 }
 
-fn rotation(q: Quat) -> Quat {
+pub(crate) fn rotation(q: Quat) -> Quat {
     Quat::from_xyzw(-q.x, -q.y, q.z, q.w)
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn swing(joint: Joint, from: Vec3, to: Vec3) -> Result<Quat> {
     .as_quat())
 }
 
-fn leg_scale(hunter: &Hunter, reference: &Joints<LocalTransform>) -> Result<f32> {
+pub(crate) fn leg_scale(hunter: &Hunter, reference: &Joints<Vec3>) -> Result<f32> {
     let mut source = 0.;
     let mut target = 0.;
     for (parent, joint) in [
@@ -110,9 +110,7 @@ fn leg_scale(hunter: &Hunter, reference: &Joints<LocalTransform>) -> Result<f32>
         (RightThigh, RightCalf),
         (RightCalf, RightFoot),
     ] {
-        source += reference[joint]
-            .translation
-            .distance(reference[parent].translation);
+        source += reference[joint].distance(reference[parent]);
         target += hunter.offset(joint).length();
     }
     let scale = target / source;
@@ -120,6 +118,28 @@ fn leg_scale(hunter: &Hunter, reference: &Joints<LocalTransform>) -> Result<f32>
         return Err(Error::Setting("invalid leg length ratio"));
     }
     Ok(scale)
+}
+
+pub(crate) fn alignment(hunter: &Hunter, reference: &Joints<Vec3>) -> Result<Joints<Quat>> {
+    let mut align = Joints([Quat::IDENTITY; 19]);
+    for joint in Joint::ALL {
+        // Preserve the reference twist while accommodating bent knees and
+        // arms that are not horizontal in the source reference pose.
+        align[joint] = if let Some(child) = aim(joint) {
+            swing(
+                joint,
+                hunter.bind[joint] * hunter.offset(child),
+                vector(reference[child] - reference[joint]),
+            )?
+        } else {
+            match joint {
+                LeftHand => align[LeftForearm],
+                RightHand => align[RightForearm],
+                _ => Quat::IDENTITY,
+            }
+        };
+    }
+    Ok(align)
 }
 
 pub struct Retargeter<'a> {
@@ -135,29 +155,15 @@ impl<'a> Retargeter<'a> {
     pub fn new(skeleton: &'a Skeleton<'a>, hunter: &'a Hunter, profile: &Profile) -> Result<Self> {
         let source = Source::new(skeleton, profile)?;
         let reference = source.reference()?;
-        let scale = leg_scale(hunter, &reference)?;
+        let positions = Joints(reference.0.map(|p| p.translation));
+        let scale = leg_scale(hunter, &positions)?;
         let mut basis = Joints([Quat::IDENTITY; 19]);
         let mut adjustments = Joints([Quat::IDENTITY; 19]);
-        let mut align = Joints([Quat::IDENTITY; 19]);
+        let align = alignment(hunter, &positions)?;
         if !profile.ankle_height.is_finite() {
             return Err(Error::Setting("non-finite ankle height"));
         }
         for joint in Joint::ALL {
-            // Preserve the reference twist while accommodating bent knees and
-            // arms that are not horizontal in the source reference pose.
-            align[joint] = if let Some(child) = aim(joint) {
-                swing(
-                    joint,
-                    hunter.bind[joint] * hunter.offset(child),
-                    vector(reference[child].translation - reference[joint].translation),
-                )?
-            } else {
-                match joint {
-                    LeftHand => align[LeftForearm],
-                    RightHand => align[RightForearm],
-                    _ => Quat::IDENTITY,
-                }
-            };
             basis[joint] =
                 rotation(reference[joint].rotation).conjugate() * align[joint] * hunter.bind[joint];
             if let Some(angles) = profile.rotation_degrees.get(&joint) {

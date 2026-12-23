@@ -177,6 +177,11 @@ impl Hunter {
     }
 
     pub(crate) fn positions(&self, pose: &Pose) -> Joints<Vec3> {
+        self.transforms(pose).0
+    }
+
+    /// Actor space, before the separately applied root motion.
+    pub(crate) fn transforms(&self, pose: &Pose) -> (Joints<Vec3>, Joints<Quat>) {
         let mut positions = Joints([pose.pelvis; 19]);
         let mut world = pose.local;
         for joint in Joint::ALL {
@@ -185,7 +190,7 @@ impl Hunter {
                 world[joint] = (world[parent] * pose.local[joint]).normalize();
             }
         }
-        positions
+        (positions, world)
     }
 }
 

@@ -231,6 +231,8 @@ pub struct SkinMaps<'a> {
     /// Per-material CBMaterial diffuse multipliers for the standard skin.
     pub diffuse: BTreeMap<u32, [f32; 4]>,
     pub specular: BTreeMap<u32, usize>,
+    /// Override the template's rasterizer for standard skinned materials.
+    pub double_sided: BTreeMap<u32, bool>,
     pub constant_fog: std::collections::BTreeSet<u32>,
 }
 
@@ -245,6 +247,7 @@ impl<'a> SkinMaps<'a> {
             unlit: BTreeMap::new(),
             diffuse: BTreeMap::new(),
             specular: BTreeMap::new(),
+            double_sided: BTreeMap::new(),
             constant_fog: Default::default(),
         }
     }
@@ -391,10 +394,13 @@ pub fn encode_skin_with_maps(
         out.patch(row + 52, pos.try_into()?);
         out.patch(row + 56, 0);
         out.extend(t.block);
-        if let Some(surface) = surface {
+        if let Some(double_sided) = surface
+            .map(|s| s.double_sided)
+            .or_else(|| maps.and_then(|m| m.double_sided.get(&index).copied()))
+        {
             out.patch(
                 row + 20,
-                if surface.double_sided {
+                if double_sided {
                     RS_MESH_CN
                 } else {
                     RS_MESH

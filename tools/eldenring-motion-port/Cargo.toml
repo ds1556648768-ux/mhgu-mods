@@ -10,7 +10,7 @@ binrw = "0.15"
 clap = { version = "4", features = ["derive"] }
 eldenring-resource = { path = "../eldenring-resource" }
 glam = "0.33"
-mhgu-resource = { path = "../../crates/mhgu-resource", features = ["motion-read"] }
+mhgu-resource = { path = "../../crates/mhgu-resource", features = ["motion-read", "particle"] }
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"

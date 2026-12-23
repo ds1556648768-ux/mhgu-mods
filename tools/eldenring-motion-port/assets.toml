@@ -1,0 +1,50 @@
+# 示例编号仅用于展示关联方式。按 inspect 输出替换源文件名、事件号和挂点。
+[[clips]]
+hkx = "a000_003000.hkx"
+slot = 10
+
+[pack]
+name = "hunter_demo"
+
+[pack.model]
+file = "character.flver"
+hunter = true
+meshes = [0]
+
+# 以 FLVER 的材质名覆盖贴图。能从采样器或同名贴图匹配时可以删掉此表。
+[pack.model.materials."Armor"]
+albedo = "armor_a"
+normal = "armor_n"
+specular = "armor_m"
+diffuse = [1.0, 1.0, 1.0, 1.0]
+uv_scale = [1.0, 1.0]
+cutout = false
+
+[[pack.timelines]]
+file = "character.tae"
+animation = 3000
+slot = 10
+
+[[pack.sounds]]
+file = "swing.wem"
+sound_type = 1
+sound_id = 1000
+request = 4096
+
+[[pack.effects]]
+file = "s00100.fxr"
+textures = { "23" = "spark" }
+duration = 0.5
+
+[pack.combat]
+attacks = "AtkParam_Npc.param"
+behavior = "BehaviorParam.param"
+variation = 100
+# 需要直接指定攻击行时，按判定号填写。未覆盖的判定继续查行为表。
+# rows = { "42" = 1234 }
+
+# 以 GU 关节空间的坐标替换一个 dummy。使用模型自带的挂点时留空。
+# [[pack.combat.anchors]]
+# id = 50
+# joint = 12
+# position = [0.0, 0.0, 10.0]

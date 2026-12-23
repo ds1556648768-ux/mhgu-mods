@@ -1,4 +1,4 @@
-use super::{LoopReport, Motion, Report};
+use super::{BakedBank, LoopReport, Motion, Report};
 use crate::{
     Error, Hunter,
     Joint::{self, *},
@@ -15,10 +15,12 @@ use std::{collections::BTreeMap, io::Cursor};
 
 pub(super) fn bank(
     hunter: &Hunter,
-    bytes: &[u8],
-    motions: &BTreeMap<u8, Motion>,
+    bank: &mut BakedBank,
+    mut motions: BTreeMap<u8, Motion>,
     last: u8,
-) -> Result<Vec<Report>> {
+    slots: &[u8],
+) -> Result<()> {
+    let bytes = &bank.bytes;
     let directory =
         Directory::read(&mut Cursor::new(bytes)).map_err(mhgu_resource::lmt::baked::Error::from)?;
     if directory.offsets.len() != usize::from(last) + 1 {
@@ -27,18 +29,21 @@ pub(super) fn bank(
             reason: "slot count",
         });
     }
-    let mut reports = vec![];
     for (slot, offset) in (0..=last).zip(directory.offsets) {
-        match (motions.get(&slot), offset) {
+        match (motions.remove(&slot), offset) {
             (None, 0) => (),
             (None, _) | (Some(_), 0) => return Err(Error::Slot(slot)),
             (Some(motion), offset) => {
                 let clip = Clip::at(bytes, offset)?;
-                reports.push(check(hunter, bytes, slot, motion, &clip)?);
+                let (report, poses) = check(hunter, bytes, slot, &motion, &clip)?;
+                bank.reports.push(report);
+                if slots.contains(&slot) {
+                    bank.poses.insert(slot, poses);
+                }
             }
         }
     }
-    Ok(reports)
+    Ok(())
 }
 
 fn samples(
@@ -71,7 +76,13 @@ fn samples(
     Ok(samples)
 }
 
-fn check(hunter: &Hunter, bytes: &[u8], slot: u8, motion: &Motion, clip: &Clip) -> Result<Report> {
+fn check(
+    hunter: &Hunter,
+    bytes: &[u8],
+    slot: u8,
+    motion: &Motion,
+    clip: &Clip,
+) -> Result<(Report, Vec<Pose>)> {
     let invalid = |reason| Error::Readback { slot, reason };
     let expected = &motion.poses;
     let frames = expected.len() as u32;
@@ -190,5 +201,5 @@ fn check(hunter: &Hunter, bytes: &[u8], slot: u8, motion: &Motion, clip: &Clip) 
         }
         report.seam = Some(seam);
     }
-    Ok(report)
+    Ok((report, actual))
 }

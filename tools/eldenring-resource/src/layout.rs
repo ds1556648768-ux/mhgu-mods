@@ -99,6 +99,16 @@ fn read_at<T: for<'b> BinRead<Args<'b> = ()>>(bytes: &[u8], offset: u64) -> Resu
     Ok(value)
 }
 
+pub(crate) fn table<T: for<'b> BinRead<Args<'b> = ()>>(
+    data: &[u8],
+    offset: u64,
+    count: u32,
+    stride: u32,
+) -> Result<Vec<T>> {
+    let bytes = slice(data, offset, u64::from(count) * u64::from(stride))?;
+    records_at(bytes, stride as usize, offset)
+}
+
 pub(crate) fn records<T: for<'b> BinRead<Args<'b> = ()>>(
     bytes: &[u8],
     stride: usize,
@@ -213,6 +223,21 @@ impl<'a> Layout<'a> {
         }
         gaps
     }
+}
+
+/// Referenced names may share offsets. Keep the original UTF-16 data in the source view.
+pub(crate) fn wide(data: &[u8], offset: u64) -> Result<String> {
+    let rest = data.get(offset as usize..).ok_or(LayoutError::NameOffset {
+        offset,
+        limit: data.len() as u64,
+    })?;
+    let n = rest
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|w| *w == [0; 2])
+        .ok_or(LayoutError::UnterminatedName { offset })?;
+    Ok(utf16(&rest[..(n + 1) * 2]))
 }
 
 pub(crate) fn utf16(name: &[u8]) -> String {

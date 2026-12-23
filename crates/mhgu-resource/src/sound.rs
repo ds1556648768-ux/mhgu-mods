@@ -1,5 +1,7 @@
 //! GU single-bank sound resources. Request identity, voice limits, instrument
 //! ranges and wave identity are independent in SRQR v5 / SBKR v4.
+mod adpcm;
+pub use adpcm::{encode_switch_adpcm, reserve_dsp_headroom};
 use crate::{arc::Asset, binary::Fields};
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};

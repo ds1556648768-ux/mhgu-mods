@@ -6,6 +6,7 @@ publish = false
 
 [features]
 motion-read = ["dep:binrw", "dep:thiserror"]
+particle = ["dep:binrw", "dep:thiserror"]
 
 [dependencies]
 anyhow = "1"

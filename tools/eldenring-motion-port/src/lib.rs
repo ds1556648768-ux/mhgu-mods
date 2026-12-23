@@ -1,13 +1,14 @@
-//! Offline humanoid HKX to MHGU hunter LMT conversion.
+//! Offline conversion of humanoid motion, meshes and event resources to MHGU.
 #![forbid(unsafe_code)]
 
 mod bank;
 mod foot;
 mod hunter;
+pub mod pack;
 mod retarget;
 mod source;
 
-pub use bank::{Bank, LoopReport, Report};
+pub use bank::{BakedBank, Bank, LoopReport, Report};
 pub use foot::{Foot, Plant, PlantReport};
 pub use hunter::{Hunter, Joint};
 pub use retarget::{Clip, Profile, Retargeter};

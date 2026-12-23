@@ -1,4 +1,4 @@
-//! Keep the unquantized poses until the complete LMT has passed readback.
+//! Release each unquantized clip once its LMT samples have passed readback.
 mod verify;
 
 use crate::{Clip, Error, Joint, PlantReport, Result, Retargeter, foot, hunter::Pose};
@@ -79,6 +79,15 @@ pub struct Bank<'a> {
     remaining: usize,
 }
 
+/// Retain decoded poses only for slots that need offline attachment sampling.
+#[derive(Debug)]
+pub struct BakedBank {
+    pub bytes: Vec<u8>,
+    pub reports: Vec<Report>,
+    pub scale: f32,
+    pub(crate) poses: BTreeMap<u8, Vec<Pose>>,
+}
+
 impl<'a> Bank<'a> {
     pub fn new(rig: &'a Retargeter<'a>) -> Self {
         Self {
@@ -115,6 +124,11 @@ impl<'a> Bank<'a> {
     }
 
     pub fn finish(self) -> Result<(Vec<u8>, Vec<Report>)> {
+        let bank = self.finish_with_poses(&[])?;
+        Ok((bank.bytes, bank.reports))
+    }
+
+    pub fn finish_with_poses(self, slots: &[u8]) -> Result<BakedBank> {
         let (&last, _) = self
             .motions
             .last_key_value()
@@ -131,8 +145,13 @@ impl<'a> Bank<'a> {
                 )
                 .map_err(|e| Error::Encode(e.into_boxed_dyn_error()))?;
         }
-        let bytes = writer.finish();
-        let reports = verify::bank(self.rig.hunter, &bytes, &self.motions, last)?;
-        Ok((bytes, reports))
+        let mut bank = BakedBank {
+            bytes: writer.finish(),
+            scale: self.rig.scale(),
+            reports: vec![],
+            poses: BTreeMap::new(),
+        };
+        verify::bank(self.rig.hunter, &mut bank, self.motions, last, slots)?;
+        Ok(bank)
     }
 }

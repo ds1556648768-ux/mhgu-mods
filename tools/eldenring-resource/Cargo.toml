@@ -8,8 +8,11 @@ publish = false
 binrw = "0.15"
 flate2 = "1"
 glam = "0.33"
+lewton = "0.10"
 oozextract = "0.5.8"
+texture2ddecoder = "0.1.2"
 thiserror = "2"
+ww2ogg = "0.1"
 
 [dev-dependencies]
 anyhow = "1"

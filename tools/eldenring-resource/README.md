@@ -1,6 +1,6 @@
 # eldenring-resource
 
-Elden Ring PC 动作资源的离线 Rust 库。读取角色主包和拆分动作包，解码曲线，按帧或秒采样骨骼姿势、浮点轨道和根运动。[猎人动作转换器](../eldenring-motion-port/README.md)负责骨骼重定向、坐标与单位换算、GU 动作槽和 LMT 输出。本库不依赖 GU SDK、运行时或插件。
+Elden Ring PC 资源的离线 Rust 库。读取角色包、动作、模型、材质、贴图、特效、音频和判定表。按帧或秒采样骨骼姿势、浮点轨道和根运动。[猎人资源转换器](../eldenring-motion-port/README.md)负责骨骼重定向、单位换算、GU 资源编码和时间轴关联。本库不依赖 GU SDK、运行时或插件。
 
 ## 读取顺序
 
@@ -14,6 +14,12 @@ Elden Ring PC 动作资源的离线 Rust 库。读取角色主包和拆分动作
 | [骨架与动作](src/hkx/animation.rs) | `hkx.animation_container()` | 从根对象追踪引用。父骨索引、骨名、参考姿势、变换轨道与骨骼绑定、混合提示、根运动样本和样条块目录 |
 | [压缩轨道](src/hkx/spline.rs) | `animation.block(i)` | 按块读取变换掩码、常量、量化区间、节点、平移与缩放控制点、压缩四元数和各段对齐字节 |
 | [曲线采样](src/hkx/sample/mod.rs) | `animation.decode()` → `sample_frame(i)` 或 `sample(seconds)` | 轨道顺序的变换和浮点值。按骨骼及浮点槽顺序取样前先调用 `bind` |
+| [模型](src/flver/mod.rs) | `Flver::parse` → `world_matrices`、`vertices`、`triangles` | 小端 FLVER2 0x2001a。节点、两套骨表、dummy、材质和 GX、包围盒、索引与多流顶点布局。三角带遇重启标记后重新计算奇偶性 |
+| [材质](src/matbin.rs) | `Matbin::parse` → `params`、`samplers` | MAB v2 着色器、参数键和类型、布尔值、整数与浮点向量、采样器名称和默认路径 |
+| [贴图](src/tpf.rs) | `Tpf::parse` → `Dds::parse` → `rgba8` | PC UTF-16 TPF、附加浮点块、DDS 与 DX10 扩展。解码首个二维表面的第零级，支持 RGBA8、BGRA8、BC1～5 和 BC7 的常用无符号格式。保留源色彩编码 |
+| [特效](src/fxr/mod.rs) | `Fxr::parse` → `config_actions`、`action_properties` → `curve` → `sample(t)` | FXR v5 的状态机、节点、动作、属性、修饰器、字段表和外部引用。使用文件偏移定位主次属性。支持零、一、常量、阶梯、线性与三次曲线 |
+| [音频](src/sound.rs) | `Bank::parse` → `wem(media_id)`，或 `Wem::parse` → `mono` | BNK 的 BKHD、DIDX、DATA、HIRC 对象和其他块。WEM 支持 PCM16 和带 66 字节 fmt 的 Wwise Vorbis，按声道等权混成单声道。通过 `EventInfo::parse` 读取 MOAEI 事件属性 |
+| [战斗参数](src/param.rs) | `Param::parse` → `behavior(variation, judge)` → `attack(reference_id)` | 带 64 位偏移和外置类型名的明文 PARAM。行为表按变体和判定号找到唯一的攻击引用。攻击表 v4 包含两段共 16 个碰撞形状、8 条轨迹、伤害和命中特性 |
 
 先在同一 BND4 中收集 `.compendium`。把候选表传给 `Hkx::parse(bytes, &compendia)`，由 TCRF 的 ID 匹配 TCID。自带 TYPE 的文件可以传空数组 `[]`。分包有各自的类型表，主包中可能只有骨架和 TAE。引用动作可能没有名字，不能按目录序号配对 TAE 与 HKX。
 
@@ -21,9 +27,17 @@ TAE 偏移从 TAE 文件头起算。HKX 的 ITEM 和 PTCH 指向 DATA 内部，�
 
 在上述 HKX 布局中，`hkaSplineCompressedAnimation` 长 184 字节，帧数位于 0x40，数据数组位于 0xa0。可通过 TNA1、TBDY 核对类型名、记录长度和字段偏移。
 
+## 模型与事件关联
+
+- 用 `asset_name` 取得支持的配套资源文件名，可处理两种路径分隔符和末尾的 `.dcx`。外层 DCX 和压缩成员由调用方分别解包。
+- FLVER 的面组、顶点流、骨骼调色板按网格间接引用。面组的索引和顶点流偏移以数据区起点为基准。用 `face_sets(mesh)` 和 `is_primary()` 选常规绘制面。顶点的骨骼索引仍属于源调色板。刚性顶点的附着信息在法线第四分量。
+- FXR 的 `Curve::sample` 返回四分量，标量取第一项。输入按属性语义选择粒子年龄、激活时间或发射时间，单位为秒。模式 6 只记录切线角，采样近似采用归一化的控制柄长度。结果包含基础曲线，不执行依赖游戏状态的修饰器。
+- 音效的类型和编号可由 `sound::play_event_name` 格式化为基础事件名。`0x140DC37A0` 按类别查表，`0x140DBC9F0` 生成九位编号，`0x140397DF0` 加入播放前缀。运行时编号修正、MOAEI 事件 ID、BNK 媒体 ID 和文件偏移需要分别确认。
+- 在攻击表中调用 `Attack::hits()`，保留形状原始下标、半径、两端 dummy、类型和优先级。行为表只接受 `reference_type = 0`。投射物引用不会误读为近战攻击行。
+
 ## 错误处理
 
-库内使用 `thiserror`。单一格式的调用方可以直接匹配 `DcxError`、`Bnd4Error`、`TaeError`、`HkxError`、`SplineError` 或 `SampleError`。跨格式读取时，返回 [`eldenring_resource::Result<T>`](src/lib.rs)，用 `?` 将各阶段的错误转为 `eldenring_resource::Error`。
+库内使用 `thiserror`。单一格式的调用方可直接匹配各模块的错误，如 `DcxError`、`SampleError`、`FlverError`、`TpfError`、`FxrError`、`SoundError`、`ParamError`。MATBIN 的记录和偏移错误使用 `LayoutError`。跨格式读取时，返回 [`eldenring_resource::Result<T>`](src/lib.rs)，用 `?` 将各阶段的错误转为 `eldenring_resource::Error`。
 
 ```rust
 use eldenring_resource::{Result, bnd4::Binder, dcx::Dcx};
@@ -77,24 +91,30 @@ fn visit_frames(
 - 固定记录用 `binrw` 的 `BinRead` 和 `BinWrite` 表示。语义不明的字按记录内偏移命名为 `unknown_XX`。保留标志原值、浮点位模式、变长整数编码宽度、字符串终止符和未知枚举值。新增布局时先确认长度，避免用跳读、自动填零或布尔归一化替代原字段。
 - [Layout](src/layout.rs) 检查表长、范围和重叠。BND4、TAE 的间隙和尾部通过 `gaps` 暴露偏移与字节。TAE 参数区到下一事件数据、分组表、下一动作文件头或文件末尾为止。解读后剩余的部分在 `Decoded::tail`。不能确定参数与对齐的分界时整段保留。
 - 事件 198 的 `unknown_04` 可取非零值。事件 112 和 700 的参数区长度可变，可能包含对齐字节，整段保留。
+- FLVER、MATBIN、TPF、FXR、PARAM 和 MOAEI 借用原文件。MATBIN 的 `Parameter::raw` 包含类型值后的额外存储，未知类型仍可访问全部字节。PARAM 的 `Row::data` 保留行尾。FXR 的数值区保留原始 32 位字。BNK 和 WEM 保留块体及对齐数据，WEM 的 RIFF 后缀在 `trailing`。这些视图支持读取固定记录和导出目标资源，未提供整包重排。
 - DCX 的 `to_bytes` 复用压缩流。BND4、TAE 的 `to_bytes` 按原位置写回记录和间隙，适合往返检查和等宽字段修改，不重排记录或重建哈希。TAE 的 `times`、`event_offsets` 和原始参数是写回来源，派生的秒值、索引和 `Decoded` 是读取视图。
 - HKX 的 `TagFile::to_bytes` 从分节树和原始叶子写回，未知分节也在树内。类型和对象解析结果是只读视图，修改视图不会同步到树。`Block::to_bytes` 另从轨道字段重建样条块，检查量化值及非零对齐字节。遇到无法确定长度的格式或量化编码会报错。
 
 ## 验证
 
-从仓库根目录运行。自动测试只使用合成数据，覆盖[容器](tests/archives.rs)、[事件与引用](tests/tae.rs)、[类型表和样条](tests/havok.rs)、[解码和姿势采样](tests/sampling.rs)。
+从仓库根目录运行。自动测试只使用合成数据，覆盖[容器](tests/archives.rs)、[事件与引用](tests/tae.rs)、[类型表和样条](tests/havok.rs)、[解码和姿势采样](tests/sampling.rs)以及[模型、材质、特效、音频与判定](tests/assets.rs)。
 
 ```sh
 cargo test --release --locked --manifest-path tools/eldenring-resource/Cargo.toml
 cargo clippy --locked --manifest-path tools/eldenring-resource/Cargo.toml --all-targets -- -D warnings
 ```
 
-[inspect](examples/inspect.rs) 接受单独的 ANIBND、ANIBND.DCX 或 TAE。也可指定一个或多个已知的明文 DCX 十进制偏移，直接在 BDT 中读取。示例按单个输入和解压输出各 512 MiB 限制，不解析受保护的归档索引，不导出文件。
+[inspect](examples/inspect.rs) 接受 BND4、包裹 DCX 的资源、单独的 TAE 和上表列出的[配套资源](examples/inspect/assets.rs)。PARAM 文件名须带 `.param`。也可指定一个或多个已知的明文 DCX 十进制偏移，直接在 BDT 中读取。示例按单个输入和解压输出各 512 MiB 限制，不解析受保护的归档索引，不导出文件。
 
 ```sh
 cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- "$ANIBND"
 cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- --sample "$ANIBND"
 cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- "$BDT" "$DCX_OFFSET"
+cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- --sample "$MODEL_BND"
+cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- "$FXR"
+cargo run --release --locked --manifest-path tools/eldenring-resource/Cargo.toml --example inspect -- --animation 3000 "$ANIBND"
 ```
 
 `inspect` 会逐字节比对容器、事件参数和重建的样条块，包括非零对齐字节和 NaN 的原始位模式。加上 `--sample` 后，逐帧检查未绑定轨道的有限值、旋转归一化、根运动和按时间取样的一致性，并列出使用中性值的分量。分包的骨骼映射需要将主包骨架传给 `bind` 另行检查。
+
+模型包默认列出材质、贴图路径和关联网格，特效列出配置、动作类型和纹理号，音频库列出媒体号。加上 `--sample` 可展开节点名、顶点、三角形和挂点统计，解码贴图与单独的 WEM，列出 PARAM 行号和长度。`--animation ID` 可直接查询主包或单个 TAE 的动作事件、时间、判定号、特效和音效编号，未知事件显示原始字节。

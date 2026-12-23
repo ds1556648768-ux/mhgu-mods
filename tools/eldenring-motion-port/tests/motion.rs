@@ -439,3 +439,81 @@ fn folded_spine_chain_uses_scaled_intermediate_bone_and_bound_track() {
     assert!(channel(&b, &c, 5, 0)[0].abs_diff_eq(Vec4::W, 1e-5));
     assert!(channel(&b, &c, 9, 0)[0].abs_diff_eq(Vec4::W, 1e-5));
 }
+
+#[path = "support/events.rs"]
+mod events;
+
+#[test]
+fn two_joint_capsule_uses_decoded_poses_until_the_end_of_the_clip() {
+    use eldenring_motion_port::pack::{Files, Plan, Target, Templates};
+    use mhgu_resource::{arc, hts};
+    let plan: Plan = toml::from_str(
+        r#"
+name="cross"
+[[timelines]]
+file="test.tae"
+animation=12
+slot=3
+[combat]
+attacks="test.param"
+rows={ "100"=42 }
+anchors=[
+ {id=8,joint=0,position=[1.0,0.0,0.0]},
+ {id=9,joint=255,position=[0.0,5.0,0.0]},
+]
+"#,
+    )
+    .unwrap();
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let profile = Profile::default();
+    let rig = Retargeter::new(&source, &body, &profile).unwrap();
+    let (sampler, binding) = motion(29, vec![[0.; 4], [0., 0., -100., FRAC_PI_2]]);
+    let mut bank = Bank::new(&rig);
+    bank.add(&clip(""), &sampler, &binding).unwrap();
+    let motion = bank.finish_with_poses(&[3]).unwrap();
+    let c = slot(&motion.bytes, 3);
+    let rotations = channel(&motion.bytes, &c, 0, 0);
+    let pelvis = channel(&motion.bytes, &c, 0, 1);
+    let root = channel(&motion.bytes, &c, 255, 4);
+    assert!(root[52].z > 100.);
+    let mut files = Files::default();
+    let a = events::attack();
+    let t = events::timeline();
+    files.insert("test.param", &a).unwrap();
+    files.insert("test.tae", &t).unwrap();
+    let (bytes, index) = plan
+        .build(
+            &files,
+            Target {
+                hunter: Some(&body),
+                profile: &profile,
+                templates: &Templates::default(),
+                motion: Some(motion),
+            },
+        )
+        .unwrap();
+    let events = &index.events;
+    assert_eq!((events[2].start, events[2].end), (52, 57));
+    assert_eq!(index.hits[0].sampled_frames, 5);
+    let data = arc::entries(&bytes)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.kind == hts::KIND)
+        .unwrap()
+        .unpack()
+        .unwrap();
+    let groups = hts::ShapeGroups::read(&data).unwrap().groups;
+    assert_eq!(groups.len(), 5);
+    for (frame, shapes) in (52..57).zip(groups) {
+        assert_eq!(shapes[0][0], 0);
+        let capsule = shapes[1];
+        assert_eq!((capsule[0], capsule[4]), (255, 1));
+        let q = Quat::from_array(rotations[frame].to_array()).normalize();
+        let expected = pelvis[frame % pelvis.len()].truncate() + q * Vec3::X;
+        let value = |i: usize| f32::from_le_bytes(capsule.as_chunks::<4>().0[i]);
+        let point = |i: usize| Vec3::new(value(i), value(i + 1), value(i + 2));
+        assert!(point(4).abs_diff_eq(expected, 1e-5));
+        assert_eq!(point(8), 5. * Vec3::Y);
+    }
+}

@@ -4,6 +4,21 @@ use anyhow::{Context, Result, ensure};
 
 pub type Shape = [u8; 48];
 
+pub const KIND: u32 = 0x5653c1b0;
+
+/// A sphere or a capsule whose endpoints are local to the same GU joint.
+pub fn shape(joint: u16, radius: f32, start: [f32; 3], end: Option<[f32; 3]>) -> Shape {
+    let mut row = [0; 48];
+    row[..2].copy_from_slice(&joint.to_le_bytes());
+    row[4] = u8::from(end.is_some());
+    row[12..16].copy_from_slice(&radius.to_le_bytes());
+    row[16..28].copy_from_slice(start.map(f32::to_le_bytes).as_flattened());
+    if let Some(point) = end {
+        row[32..44].copy_from_slice(point.map(f32::to_le_bytes).as_flattened());
+    }
+    row
+}
+
 pub struct ShapeGroups {
     header: [u8; 16],
     pub groups: Vec<Vec<Shape>>,
