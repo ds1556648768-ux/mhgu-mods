@@ -5,7 +5,9 @@
 //! Fields that belong exclusively to `uPlayerQuest` require either [`Hunter::is_quest`] or a
 //! quest-hunter callback contract.
 
+pub mod carry;
 pub mod ground;
+pub mod interaction;
 pub mod party;
 
 use crate::{

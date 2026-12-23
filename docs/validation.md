@@ -13,6 +13,7 @@
 | 场景与只读怪物查询 | [场景回放](../plugins/mhgu-sdk-runtime/tests/verify_scene.py) · [独立模组示例](../crates/mhgu-sdk/docs/scene.md#验证) | SDK 单独加载、示例先后加载、任务与村庄及集会所切换、原生与扩展物种、跨区和槽位复用、非游戏线程拒绝 |
 | 冲刺与坡面姿态 | [坡面姿态](../plugins/mhgu-sdk-runtime/tests/verify_slope.py) · [刹停再冲刺](../plugins/mhgu-sdk-runtime/tests/verify_sprint_restart.py) | 在 24° 斜坡上分别沿坡、横坡检查俯仰和侧倾。核对九把武器的冲刺与刹停、待机和普通攻击，以及原生大剑对照 |
 | 风格登记、手册、预读 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py) | 八个成员各登记一次、SDK 最先或居中或最后加载、两个手册入口、动作库、声音、形状、粒子与 HUD |
+| 猎人交互 | [交互服务回放](../plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py) · [动态地面](../plugins/em090-dalamadur/tests/verify_walk.py) | 用含蛇王龙的整合包验证两种加载顺序、独立启用、重复登记与首个有效回调 |
 | 探险武器 | [爆速斧回放](../plugins/accel-axe/tests/verify_port.py) | XR 成品与手册、预读、交易与旧编号、动作和双槽。加 `--all-weapons` 检查两组九个成员的混合加载 |
 | 输入和方向 | [快捷键](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py) · [方向类型](../plugins/mhgu-sdk-runtime/tests/verify_direction_type.py) · [拔刀](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py) | 交换布局、按住与补键、回中、实际接受的请求和朝向 |
 | 任务猎人多实例 | [四槽回放](../plugins/mhgu-sdk-runtime/tests/verify_hunter_party.py) · [外部插件](../plugins/mhgu-sdk-runtime/tests/hunter_party_probe.rs) | 两种加载顺序、原生武器与风格、装备预约、同时输入、控制器与碰撞、镜头、HUD、发包边界和同址重建 |

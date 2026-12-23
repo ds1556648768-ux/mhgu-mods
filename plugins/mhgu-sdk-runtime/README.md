@@ -12,6 +12,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | --- | --- |
 | [场景与怪物查询](../../crates/mhgu-sdk/docs/scene.md) | `mhgu::SceneV1` 为独立 Mod 提供游戏线程只读快照，见[示例](examples/plugins/scene.rs)和[回放](tests/verify_scene.py) |
 | [任务猎人与多实例](docs/hunter-party.md) | `mhgu::HunterPartyV1` 提供四槽名册、出生前装备与风格绑定、模拟输入和逐人状态管理 |
+| [猎人交互](../../crates/mhgu-sdk/docs/scene.md#猎人交互) | `mhgu::HunterInteractionV1` 提供动态地面和远端搬运识别的注册入口，两种能力独立启用 |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
 | [战斗与格挡](docs/combat.md) | [风格近战的斩打判定](docs/combat.md#风格近战的斩打判定)、碰撞、受制、伤害与接触时序 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
@@ -61,7 +62,8 @@ V1 角色存档会在首次成功保存时自动备份并升级。旧存档中�
 
 ## 离线验证
 
-- [四槽猎人回放](tests/verify_hunter_party.py)用独立 Rust 插件检查创建、输入、换人、命令表和发包隔离，覆盖 14 类原生武器和 9 个武器插件。
+- [四槽猎人回放](tests/verify_hunter_party.py)用独立 Rust 插件检查创建、输入、换人、命令表、[场内搬运](../../crates/mhgu-sdk/docs/scene.md#场内搬运)和发包隔离，覆盖 14 类原生武器和 9 个武器插件。未登记远端搬运识别时，SDK 不安装 `2FFD60` 挂钩。
+- [猎人交互回放](tests/verify_hunter_interaction.py)读取含蛇王龙的整合目录。核对两种启动顺序、线程限制、两个入口分别启用、重复登记、多提供者顺序和原生回退。可用 `--mods` 指定安装目录。
 
 按[改动范围选择回放](../../docs/validation.md#选择检查)。先验证 SDK 单独加载，再启用匹配的内容与依赖，分别验证两种加载顺序。回放通常使用内存文件、渲染和传输替身。
 

@@ -462,8 +462,9 @@ def verify(sdk, probe, mode):
         upgrades[key[1]] = extended
         if mode == "latest" and key[1] == "QST5":
             game.put(old + 32, 0)
-    descriptor(game, ("HunterGroundV1", "HGR1"))
-    assert not {0x2E846C, 0x18192C, 0x14CD64, 0x14CAD8, 0x14DFDC, 0x14E9B0, 0x69F4D8, 0x14FB50,
+    descriptor(game, ("HunterInteractionV1", "HIN1"))
+    assert not find(game, "HunterGroundV1") and not find(game, "FieldCarryV1")
+    assert not {0x2E846C, 0x18192C, 0x2FFD60, 0x14CD64, 0x14CAD8, 0x14DFDC, 0x14E9B0, 0x69F4D8, 0x14FB50,
                 0x14FC5C, 0x14FCBC, 0x69F0B4, 0x14FBFC, 0x9A34C, 0xC09C8, 0xA79F8} & game.hooks.keys()
     for slot, original in ((38, 0xAFBBC), (209, 0x6C18C), (240, 0xC0908), (247, 0x75224)):
         assert game.get(0x1734D44 + slot * 4) == original

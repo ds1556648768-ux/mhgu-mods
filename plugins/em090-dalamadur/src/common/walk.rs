@@ -5,6 +5,7 @@ use mhgu_sdk::{
     hunter::{
         Hunter,
         ground::{self, Sample},
+        interaction,
     },
     monster::context::MonsterContext,
     particle::transform_offset,
@@ -18,7 +19,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn register() {
     static FLOOR: ground::Provider = ground::Provider { sample, resolved };
-    ENABLED.store(ground::register(&FLOOR), Ordering::Release);
+    ENABLED.store(interaction::register_ground(&FLOOR), Ordering::Release);
 }
 pub(super) fn enabled() -> bool {
     ENABLED.load(Ordering::Acquire)

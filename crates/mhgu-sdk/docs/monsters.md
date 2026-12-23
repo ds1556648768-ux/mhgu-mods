@@ -188,7 +188,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 - 独立 CommonLarge 物种在 [MonsterEntity](../src/monster/registration.rs) 中声明回调，由 `monster::register` 统一预检并绑定。`combat` 接收 [CombatHooks](../src/monster/hit.rs)，控制同击记录、第二部位、破坏硬直、死亡许可、染色、异常累计前处理和受击反应。阈值和伙伴关系由物种决定。
 - `behavior_ext` 接收 [BehaviorExt](../src/monster/behavior.rs)，控制收招、追踪前处理和地图骨。`Completion::Native` 保留 GU 收招，`Resume` 请求指定动作，拒绝时允许重试。两组都按完整物种号匹配，未填的回调保留原生处理。
-- [`hunter::ground::register`](../src/hunter/ground.rs) 在猎人主接触前采样。提供者返回移动量与可选高度、向上法向及是否随面下降。第一个有效提供者接收 `resolved` 通知。没有匹配时走 GU 地形。不要再把同一支撑面作为通用动态碰撞重复提交。
+- 通过 [`hunter::interaction::register_ground`](scene.md#猎人交互) 登记 [地面提供者](../src/hunter/ground.rs)。在猎人主接触前采样，返回移动量与可选高度、向上法向及是否随面下降。第一个有效提供者接收 `resolved` 通知。没有匹配时走 GU 地形。不要再把同一支撑面作为通用动态碰撞重复提交。
 - `MonsterContext::finish_slain_motion_tracked` 保留原生剥取点所有权，返回的 `BodyCarve` 可随末帧更新圆柱。节点释放或复用后旧句柄失效。`gather::extra_carve` 读取 GU 的额外剥取次数。
 - `Character::select_material_animation` 按材质分组与名称选择轨道。`sound::WorldBank` 向当前区域或任务库提交定位声音。`stage::trace_with_object` 返回地形命中和地貌编号，`koware_is_disappearing` 可检查地貌是否正在消失。
 

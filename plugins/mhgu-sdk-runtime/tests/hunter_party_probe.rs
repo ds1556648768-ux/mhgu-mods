@@ -1,9 +1,12 @@
 //! External HunterPartyV1 consumer, compiled by verify_hunter_party.py.
+#![cfg(all(target_arch = "arm", target_endian = "little"))]
 #![no_std]
 
 use mhgu_sdk::{
     combat::{collision::hurt::HurtScene, hitstop},
+    hunter::carry::FieldCarry,
     hunter::party::{self, HunterStates, Member, Role, Roster, Sample, Simulation},
+    sync::Shared,
     weapon::style::{
         Style,
         action::{
@@ -19,6 +22,24 @@ use mhgu_sdk::{
 
 static COUNTERS: HunterStates<u32> = HunterStates::new(|| 0);
 static HURT: HunterStates<u32> = HunterStates::new(|| 0);
+static LOAD: Shared<Option<FieldCarry>> = Shared::new(None);
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn begin_carry(actor: u32) -> bool {
+    let Some(member) = party::member(actor) else {
+        return false;
+    };
+    let Some(load) = (unsafe { FieldCarry::begin(member) }) else {
+        return false;
+    };
+    drop(LOAD.with(|owned| owned.replace(load)));
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn end_carry() {
+    drop(LOAD.with(Option::take));
+}
 
 extern "C" fn hurt(scene: &HurtScene<'_>, selected: bool) {
     HURT.with(scene.owner(), |v| *v += if selected { 1 } else { 100 });

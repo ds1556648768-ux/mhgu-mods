@@ -59,6 +59,23 @@ fn visible_health() -> Option<(u64, u64)> {
 
 [`stage::trace_segment`](../src/stage.rs) 以区域、起点、终点和两组原生筛选位调用 `1838FC`。命中时返回 `TerrainHit { position, kind }`，由调用方解释碰撞位。无碰撞管理器、无命中、零长度、输入坐标非有限或区域越界时返回 `None`。
 
+### 猎人交互
+
+动态地面和远端搬运共用 [`hunter::interaction`](../src/hunter/interaction.rs)。运行时只发布一张 `mhgu::HunterInteractionV1`（`HIN1`）函数表。两个入口均在游戏线程上登记，回调须常驻。服务缺失或线程不符时返回 `false`，重复登记同一提供者返回 `true`，不会重复派发。
+
+| ARM32 偏移 | 注册入口 | 按需启用的行为 |
+| --- | --- | --- |
+| `+0` | `register_ground(&'static ground::Provider)` | [动态地面](../src/hunter/ground.rs)提供位移、落脚高度和法向。第一个有效提供者收到本次地面判定结果 |
+| `+4` | `register_peer_carry(carry::PeerProvider)` | [远端搬运](../src/hunter/carry.rs)在 GU 分配道具模型前按登记顺序检查，首次匹配即停止 |
+
+两路独立启用。只登记地面时，搬运道具由 GU 处理。只登记搬运时，猎人查地沿用 GU 原生逻辑。名册、角色身份和代次仍由 [`HunterPartyV1`](../../../plugins/mhgu-sdk-runtime/docs/hunter-party.md) 管理。
+
+### 场内搬运
+
+内容插件可以在游戏线程上显式调用 [`FieldCarry::begin`](../src/hunter/carry.rs)，为收刀、站定或移动中的本地玩家和模拟猎人进入原生搬运动作。外部对象由调用者绘制，SDK 不向道具袋添加物品。持有返回值直至物体消失或脱手。调用 `release()` 发起原生放手动作，通过 `Hunter::field_carry_state` 区分抱持、放手中和已脱手。进入动作和释放句柄都可能触发猎人回调，应在状态锁外执行。
+
+远端无需读取输入。通过 `hunter::interaction::register_peer_carry` 登记确认函数。第一次登记才启用 [GU 2FFD60 的转接](../../../plugins/mhgu-sdk-runtime/src/hunter_interaction.rs)。仅为符合确认条件的远端空手搬运动作预置状态 2。已有模型、道具 2105–2115、非匹配角色和没有登记时都沿用原生流程。内容插件决定交互范围、归属、表现和结算。见[四槽回放](../../../plugins/mhgu-sdk-runtime/tests/verify_hunter_party.py)。
+
 ## 旧接口迁移
 
 旧 `Scene`、活体角色及已提升至顶层的模块均保留转调并标记弃用，完整新旧对照表、迁移示例与验收命令见[迁移指南](migration.md)。

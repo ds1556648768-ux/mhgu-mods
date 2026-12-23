@@ -54,7 +54,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
 ```
 
-`--include-dalamadur` 一次加入两种怪物。启用整合包中的 `0-mhgu-sdk`、`6-mh4u-monsters` 和 `7-mh4u-maps`。实体的 `combat`、`behavior_ext` 随 `monster::register` 一起登记。登场演出通过 `QuestManager::register_intro` 登记，移动承载由 `HunterGroundV1` 提供。多人游戏各端应使用同一版 SDK、怪物和地图。缺少地图时三场任务保持锁定。
+`--include-dalamadur` 一次加入两种怪物。启用整合包中的 `0-mhgu-sdk`、`6-mh4u-monsters` 和 `7-mh4u-maps`。实体的 `combat`、`behavior_ext` 随 `monster::register` 一起登记。登场演出通过 `QuestManager::register_intro` 登记，蛇身承载通过[猎人交互服务](../../crates/mhgu-sdk/docs/scene.md#猎人交互)的 `register_ground` 登记。请同步更新 SDK 与蛇王龙插件。多人游戏各端应使用同一版 SDK、怪物和地图。缺少地图时三场任务保持锁定。
 
 ## 验证
 

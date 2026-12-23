@@ -6,7 +6,7 @@
 
 ## 怪物服务迁移
 
-**先升级运行时，再逐个迁移内容插件。** 旧 NRO 可继续使用原有服务名称、标签和函数表布局。新 SDK 优先读取分组表，找不到时逐项查询旧端点。旧运行时缺少插件明确要求的能力时，`monster::register` 返回 `RegisterError::Unavailable`。同一进程只加载一份运行时。
+下文列出的怪物分组服务保留旧端点，可先升级运行时再迁移内容插件。新 SDK 优先读取分组表，找不到时逐项查询旧端点。旧运行时缺少插件明确要求的能力时，`monster::register` 返回 `RegisterError::Unavailable`。同一进程只加载一份运行时。[猎人交互](#猎人交互)需同批更新运行时与使用方。
 
 ### 注册单个物种
 
@@ -45,7 +45,7 @@ fn start() {
 
 在 [MonsterEntity](../src/monster/registration.rs) 上声明 `combat: Some(&COMBAT)` 和 `behavior_ext: Some(&BEHAVIOR)`，对应 [CombatHooks](../src/monster/hit.rs) 与 [BehaviorExt](../src/monster/behavior.rs)。两项按需独立填写，限 `CommonLarge` 和 `CommonLargeNoTerrain`。具体组合见[双蛇实体](../../../plugins/em090-dalamadur/src/common/mod.rs)及[回调表](../../../plugins/em090-dalamadur/src/common/reaction.rs)。旧运行时缺少任何一项所需服务时，在登记首个物种前返回 `RegisterError::Unavailable`。
 
-独立的猎人承载由 `hunter::ground::register` 提交。物种登记成功后再通过 [QuestManager](../src/quest/mod.rs) 调用 `register_intro`，逐项检查返回值。旧运行时可继续通过 `QST4` 查询解锁、登记分组和读取文件，不能登记登场演出。
+物种登记成功后再登记[猎人交互](#猎人交互)，并通过 [QuestManager](../src/quest/mod.rs) 调用 `register_intro`，逐项检查返回值。旧运行时可继续通过 `QST4` 查询解锁、登记分组和读取文件，不能登记登场演出。
 
 ### 多实体与清理
 
@@ -84,12 +84,22 @@ fn start() {
 
 `MonsterBehaviorV3`、`MonsterCombatV2` 和 `QuestV5`（`QST5`）各把上一版表放在起始位置，旧名称、标签和布局不变。新接口通过新版端点查询，禁止对旧表直接读取新增字段。[兼容回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)会分别隐藏新旧端点，核对物种预检、任务服务回退与空注册。
 
-`HunterGroundV1` / `HGR1`、`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
+`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
 
 构建运行时后，在仓库根目录运行以下[兼容性回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)，检查启动顺序、函数表地址、新旧端点单独可见和能力缺失时的拒绝路径。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/tests/verify_monster_services.py --sdk plugins/mhgu-sdk-runtime/mhgu_sdk_runtime.nro
+```
+
+### 猎人交互
+
+动态地面和远端搬运只使用 [`HunterInteractionV1`（`HIN1`）](scene.md#猎人交互)，旧服务名不再发布或查询。[蛇王龙与蛇帝龙](../../../plugins/em090-dalamadur/src/common/walk.rs)调用 `hunter::interaction::register_ground`，远端搬运调用 `hunter::interaction::register_peer_carry`。搬运动作句柄、名册和网络数据布局不变。
+
+同批构建并替换 `mhgu-sdk.nro` 和正在使用的 `em090_dalamadur.nro`。安装蛇王龙插件后，在整合目录上运行 [猎人交互回放](../../../plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py)。
+
+```sh
+python3 plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py --mods dist/mods
 ```
 
 ---

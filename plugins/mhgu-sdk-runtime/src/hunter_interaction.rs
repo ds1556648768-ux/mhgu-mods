@@ -1,17 +1,79 @@
-//! Extra support limited to uPlayerQuest's own movement pass. Keep
-//! 18192C's native masks, stage height, zone and ordinary landing logic.
+//! One hunter interaction service. Ground and carry hooks are independently opt-in.
 use crate::gu::{gu, read, set};
 use alloc::vec::Vec;
 use mhgu_sdk::{
     hunter::{
         Hunter,
-        ground::{self, Provider, Sample},
+        carry::{self, PeerProvider},
+        ground::{Provider, Sample},
+        interaction,
     },
     service::on_game_thread,
     sync::Shared,
 };
 
-static PROVIDERS: Shared<Vec<&'static Provider>> = Shared::new(Vec::new());
+static GROUND: Providers<&'static Provider> = Providers::new();
+static PEER_CARRY: Providers<PeerProvider> = Providers::new();
+
+pub(super) fn install() {
+    static API: interaction::Service = interaction::Service {
+        register_ground,
+        register_peer_carry,
+    };
+    unsafe {
+        interaction::publish(&API);
+    }
+}
+
+struct Providers<T>(Shared<Vec<T>>);
+
+impl<T: Copy> Providers<T> {
+    const fn new() -> Self {
+        Self(Shared::new(Vec::new()))
+    }
+
+    fn register(&self, entry: T, same: impl Fn(T, T) -> bool, install: impl FnOnce()) -> bool {
+        if !on_game_thread() {
+            return false;
+        }
+        let first = self.0.with(|list| {
+            if list.iter().any(|&p| same(p, entry)) {
+                return false;
+            }
+            list.push(entry);
+            list.len() == 1
+        });
+        if first {
+            install();
+        }
+        true
+    }
+
+    // Append-only. Take the length once and release the lock before each
+    // callback, so a reentrant registration is visible on the next pass.
+    fn iter(&self) -> impl Iterator<Item = T> + '_ {
+        let len = self.0.with(|list| list.len());
+        (0..len).map(|i| self.0.with(|list| list[i]))
+    }
+}
+
+extern "C" fn register_peer_carry(provider: PeerProvider) -> bool {
+    PEER_CARRY.register(provider, core::ptr::fn_addr_eq, || {
+        forge::install_hook!(forge::mem::text_addr(), prepare_prop);
+    })
+}
+
+#[forge::hook(offset = 0x2ffd60)]
+unsafe fn prepare_prop(actor: u32) -> u32 {
+    unsafe {
+        carry::prepare_peer(actor, |member, hunter| {
+            PEER_CARRY.iter().any(|matches| matches(member, hunter))
+        });
+    }
+    original!(actor)
+}
+
+// Only merge surfaces during uPlayerQuest's own ground pass.
 static PASS: Shared<Option<Pass>> = Shared::new(None);
 
 struct Pass {
@@ -20,34 +82,20 @@ struct Pass {
     accepted: bool,
 }
 
-pub(super) fn install() {
-    unsafe {
-        ground::publish(&ground::Service(register));
-    }
-}
-
-extern "C" fn register(callback: &'static Provider) -> bool {
-    if !on_game_thread() {
-        return false;
-    }
-    let first = PROVIDERS.with(|list| {
-        if list.iter().any(|p| core::ptr::eq(*p, callback)) {
-            return false;
-        }
-        list.push(callback);
-        list.len() == 1
-    });
-    if first {
-        let base = forge::mem::text_addr();
-        forge::install_hook!(base, update_ground);
-        forge::install_hook!(base, ground_ray);
-    }
-    true
+extern "C" fn register_ground(provider: &'static Provider) -> bool {
+    GROUND.register(
+        provider,
+        |a, b| core::ptr::eq(a, b),
+        || {
+            let base = forge::mem::text_addr();
+            forge::install_hook!(base, update_ground);
+            forge::install_hook!(base, ground_ray);
+        },
+    )
 }
 
 fn extra(hunter: &Hunter<'_>, air: bool) -> Option<(&'static Provider, Sample)> {
-    for i in 0..PROVIDERS.with(|list| list.len()) {
-        let p = PROVIDERS.with(|list| list[i]);
+    for p in GROUND.iter() {
         let mut sample = Sample::EMPTY;
         if (p.sample)(hunter, air, &mut sample)
             && sample.displacement.iter().all(|d| d.is_finite())

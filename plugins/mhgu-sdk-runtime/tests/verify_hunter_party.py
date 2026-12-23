@@ -790,6 +790,54 @@ def verify_contacts(g, actors):
     )
 
 
+def verify_field_carry(g, client, actors):
+    # No input hook is installed. Only an explicit consumer can enter
+    # the field carry. Run GU's actual prop setup after action selection.
+    begin, end = client["begin_carry"], client["end_carry"]
+    changed = []
+
+    def move(actor, group, slot, flags):
+        assert flags == 0
+        changed.append((actor, group, slot))
+        return action(g, actor, group, slot)
+
+    replace(g, 0x2AB670, move)
+    for a in actors:
+        action(g, a, 1, 0)
+        g.cpu.mem_write(a + 5078, struct.pack("<h", 100))
+        g.cpu.mem_write(a + 9504, struct.pack("<H", 97))
+        g.cpu.mem_write(a + 10057, b"\0")
+        g.cpu.mem_write(a + 12958, bytes(10))
+    remote = actors[3]
+    assert not g.run(begin, remote) and not changed
+    for a in actors[:3]:
+        assert g.run(begin, a) and state(g, a) == (4096, 9)
+        assert g.run(0x2FFD60, a) == 2 and not g.get(a + 12964)
+        assert not g.run(begin, a)
+        g.run(end)
+        assert state(g, a) == (1, 0) and not g.half(a + 12960)
+        assert g.half(a + 9504) == 97
+    assert len(changed) == 6
+    # Dropping an old token cannot cancel a damage reaction or touch
+    # a retail prop. Leave one token until after address reuse.
+    player = actors[2]
+    assert g.run(begin, player)
+    action(g, player, 64, 25)
+    g.run(end)
+    assert state(g, player) == (64, 25)
+    action(g, player, 1, 0)
+    g.cpu.mem_write(player + 12960, bytes(2))
+    assert g.run(begin, player)
+    prop = g.alloc(5600)
+    g.put(player + 12964, prop)
+    g.run(end)
+    assert state(g, player) == (4096, 9) and g.get(player + 12964) == prop
+    assert g.half(player + 12960) == 2
+    g.cpu.mem_write(player + 12958, bytes(10))
+    action(g, player, 1, 0)
+    assert g.run(begin, actors[0])
+
+
 def verify_client(elf, probe):
     from verify_style import PROVIDER, PROVIDER_BASE
 
@@ -832,6 +880,7 @@ def verify_client(elf, probe):
         g.stub(g.originals[0x16ABAC], lambda *_: 0)
         g.run(0x16ABAC, manager)
         assert [g.run(client["contacts"], a) for a in actors] == [0, 1, 1, 0]
+        verify_field_carry(g, client, actors)
         # Turn the remote and stock slots into new controlled hunters at
         # the same addresses. No old state, no fallback to the player's style.
         for i in (0, 3):
@@ -844,6 +893,13 @@ def verify_client(elf, probe):
             g.cpu.mem_write(a, bytes(24000))
             h.spawn(i, eq, actor=a)
             assert g.run(client["count"], a) == 0
+            if i == 0:
+                action(g, a, 4096, 1)
+                g.cpu.mem_write(a + 12960, struct.pack("<H", 2))
+                g.run(client["end_carry"])
+                assert state(g, a) == (4096, 1) and g.half(a + 12960) == 2
+                g.cpu.mem_write(a + 12960, bytes(2))
+                action(g, a, 1, 0)
         assert g.run(client["count"], actors[1]) == 11
         g.run(0x16ABAC, manager)
         assert [g.run(client["contacts"], a) for a in actors] == [1, 2, 2, 1]
@@ -869,7 +925,7 @@ def verify_client(elf, probe):
             and g.get(actors[0] + 5060) == source
         )
     print(
-        "External Rust consumer in both load orders, style opt-in, roster, state reentry, collision callbacks and four stable tables passed"
+        "External Rust consumer in both load orders, field carry, style opt-in, roster, state reentry, collision callbacks and four stable tables passed"
     )
 
 

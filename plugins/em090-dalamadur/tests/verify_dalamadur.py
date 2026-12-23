@@ -498,14 +498,15 @@ def boot_plugins(elf: bytes, sdk_first: bool) -> Game:
     for ex in order:
         g.run(ex["forge_onInit"], MANAGER)
         if ex is ex_sdk and sdk_first and SBC:
-            # Simulate a runtime predating the player-only ground service.
+            # Simulate a runtime without the hunter interaction service.
             h = g.alloc(32)
-            g.cpu.mem_write(h, b"mhgu::HunterGroundV1\0")
+            g.cpu.mem_write(h, b"mhgu::HunterInteractionV1\0")
             dti = g.run(0x7AEF68, g.run(0x7CBDB4, h, 0xffffffff) & 0x7fffffff)
             assert dti
             g.put(dti + 32, 0)
-    if sdk_first:
-        assert ({0x2E846C, 0x18192C} <= g.trampolines.keys()) == (not SBC)
+    assert 0x2FFD60 not in g.hooks
+    ground = {0x2E846C, 0x18192C}
+    assert ground & g.trampolines.keys() == (set() if sdk_first and SBC else ground)
 
     assert {0x9A828,0x9A34C,0xC09C8,0xA79F8} <= g.trampolines.keys()
     stg_svc = find_service(g, b"mhgu::Stage", b"STG2")
