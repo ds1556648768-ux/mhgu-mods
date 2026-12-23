@@ -153,7 +153,10 @@ class Facility:
         for i in range(2):
             g.run(0xF5630, swords + 40 * i)
             g.put(swords + 40 * i + 4, i)
-        g.stub(0x13C208, lambda _, kind, i, *_args: swords + 40 * i if kind == 7 and i < 2 else 0)
+        lookup = g.trampolines.get(0x13C208, 0x13C208)
+        if lookup in g.traps:
+            g.cpu.hook_del(g.traps.pop(lookup))
+        g.stub(lookup, lambda _, kind, i, *_args: swords + 40 * i if kind == 7 and i < 2 else 0)
         for addr in (0x65D9E8, 0x65F830, 0x56E530, 0x56E6FC,0x65E5BC,0x65CBA0,0x65CBC4,0x65E794,0x162E0C,0x55C4D4):
             g.stub(addr, lambda *_: 0)
         g.stub(0x4EEB78, lambda _, sound, *rest: self.sounds.append((0, sound)))

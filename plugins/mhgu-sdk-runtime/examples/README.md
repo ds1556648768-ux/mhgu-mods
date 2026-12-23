@@ -22,7 +22,7 @@
 | [monster_reward/example_species_rewards.json](monster_reward/example_species_rewards.json) | `monster_reward/` 对象清单（`{"rewards": [...]}`）：自定义物种（`{"base": 200, "sub": 0}`）语义条件 `"capture"`/`"part_break_1"`/`"part_break_2"`，以及自定义二名变种（`1224` = `0x04C8`）的 `10..=12`、`60..=62` 分层条件。 |
 | [quest/example_hub_quests.json](quest/example_hub_quests.json) | `quest/` 顶层数组清单（`[...]`）：集会所下位 ★3 / 上位 ★7 / G★4 自定义任务（`11000001`–`11000003`），涵盖 `category`/`star` 显式路由、`mirror`/`always` 解锁与 `required_species` 单物种/多物种数组门控。 |
 | [quest/example_village_and_special.json](quest/example_village_and_special.json) | `quest/` 对象清单（`{"quests": [...]}`）：村猎喵任务（`category: "village"`, `prowler: true`）与特殊许可锁定占位任务（`category: "special_permit"`, `unlock: {"kind": "locked"}`）。 |
-| [plugins/custom_effect_and_trait.rs](plugins/custom_effect_and_trait.rs) | 第三方内容插件 Rust 代码参考：订阅 `equipment_effect::when_ready` / `equipment_trait::when_ready`，登记自定义 `ParamField` Schema、`bind_state_provider`、`on_part_update`、`on_evade` / `on_art_gauge` / `on_crit_roll` / `on_stats`，以及游戏内绑定防具系列级（`part: None`）词条。 |
+| [plugins/custom_effect_and_trait.rs](plugins/custom_effect_and_trait.rs) | 用 `equipment::when_ready` 取得 `EquipmentManager`，登记自定义特效、武器状态提供者和战斗词条。 |
 | [plugins/scene.rs](plugins/scene.rs) | 独立模组按出生标识查询怪物体力，见[场景查询与两种加载顺序验证](../../../crates/mhgu-sdk/docs/scene.md#验证)。 |
 | [plugins/controller.rs](plugins/controller.rs) | 独立 Forge 插件通过 `controller::when_ready` 登记控制器组成员，校验本地和远端入场参数，恢复时重启片段，结束后交回控制。 |
 | [plugins/custom_items.rs](plugins/custom_items.rs) | 第三方内容插件 Rust 代码参考：订阅 `item::when_ready`，使用 `ItemRowData::material` 与完整 `ItemRowData` 配合 `ItemText::Localized` / `ItemText::Single` 通过 `ITM1` 注册扩展素材。 |

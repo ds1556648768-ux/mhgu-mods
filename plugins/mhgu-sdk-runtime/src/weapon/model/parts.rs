@@ -1,6 +1,6 @@
 //! Supply registered meshes at GU's weapon-part preparation stage.
 use super::inventory::RegisteredEquipment;
-use super::{active_extended_equipment, equipment, gu, read, records, request_mesh, resource, set};
+use super::{active_display, equipment, gu, read, records, request_mesh, resource, set};
 use crate::weapon::profile;
 use alloc::collections::{BTreeMap, BTreeSet};
 use mhgu_sdk::sync::Shared;
@@ -368,7 +368,7 @@ unsafe fn apply_changes(actor: u32) -> u32 {
         && unsafe { read(actor + 5064) <= 1 && read(actor + 5068) & 8 == 0 }
         && unsafe { targets_busy(actor, dirty) }
         && (REFRESHES.with(|pending| pending.contains(&actor))
-            || unsafe { active_extended_equipment(actor) }.is_some()
+            || unsafe { active_display(actor) }.is_some()
             || unsafe { lobby_style(actor) })
     {
         return 0;

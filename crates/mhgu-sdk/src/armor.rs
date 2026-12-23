@@ -235,7 +235,10 @@ impl Default for ArmorSeriesRegistration {
 mod runtime {
     use super::ArmorSeriesRegistration;
     use crate::service;
-    pub use crate::weapon::style::registry::when_ready;
+    #[deprecated(note = "Use mhgu_sdk::equipment::when_ready")]
+    pub fn when_ready(init: extern "C" fn()) {
+        crate::equipment::when_ready(init);
+    }
     use core::marker::PhantomData;
 
     #[repr(C)]
@@ -258,6 +261,11 @@ mod runtime {
     pub struct ArmorRegistry(&'static Service, PhantomData<*const ()>);
 
     impl ArmorRegistry {
+        pub(crate) fn new(api: &'static Service) -> Self {
+            Self(api, PhantomData)
+        }
+
+        #[deprecated(note = "Use EquipmentManager::current()?.armor()")]
         pub fn current() -> Option<Self> {
             unsafe { SERVICE.find_on_game_thread() }.map(|api| Self(api, PhantomData))
         }

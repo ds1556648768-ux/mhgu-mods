@@ -37,7 +37,7 @@ class ReleaseSelection(unittest.TestCase):
         sources = Path(__file__).resolve().parents[2] / "plugins"
         native = Path("romfs/nativeNX")
         data = release.FRONTIER_EQUIPMENT
-        overlay = release.PLUGINS / data / "dist" / data / native
+        overlay = self.overlay(data)
         arc = overlay / "arc/frontier/relics.arc"
         arc.parent.mkdir(parents=True)
         arc.touch()
@@ -46,7 +46,7 @@ class ReleaseSelection(unittest.TestCase):
             manifest.parent.mkdir(parents=True)
             manifest.write_bytes((sources / data / f"weapon/{kind}.json").read_bytes())
 
-        # A standalone data pack must assemble without any Magnet Spike build.
+        # Native weapon effects must also work without any Magnet Spike build.
         release.package(include_frontier_equipment=True)
         spike = self.overlay(release.MAGNET_SPIKE)
         for path in ("arc/frontier/magnet_spike.arc", "GUI/frontier_magnet_spike/icon.tex"):
@@ -64,7 +64,11 @@ class ReleaseSelection(unittest.TestCase):
                     for file in root.rglob("*"):
                         if file.is_file():
                             self.assertEqual((nx / file.relative_to(root)).is_file(), selected, file)
-                self.assertFalse((nx / "plugins/frontier_equipment.nro").exists())
+        nro = overlay / "plugins/frontier_equipment.nro"
+        nro.unlink()
+        with self.assertRaisesRegex(ValueError, "frontier_equipment.nro"):
+            release.package(include_frontier_equipment=True)
+        nro.touch()
 
         (overlay / "table/equipment/weapon/w11/frontier_relics.json").unlink()
         with self.assertRaisesRegex(ValueError, "w11/frontier_relics.json"):

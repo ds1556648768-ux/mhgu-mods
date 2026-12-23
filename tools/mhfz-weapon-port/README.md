@@ -19,15 +19,27 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 
 | 子命令 / 模块 | 用途 |
 | --- | --- |
+| `equipment` | 按源装备行号、主副手比例和资源名转换近战武器模型、材质动画与模型粒子。 |
 | `weapon-model` | 从 MHA 武器包按成员名取出 PAC，将 FMOD/FSKL/贴图转为 GU 的 MOD/MRL/TEX。 |
 | `magnet-spike-icon` | 从 `mhf.bin` 导出磁斩锤 64×64 武器图标 TEX。 |
 | `magnet-spike-battle` | 导出磁斩锤动作/武器 ARC、HTS、音效表 `frontier_ms_sound.flse`、状态表 `magnet_spike.fmsa` 及粒子路由。 |
-| `relics` | 为三条原生名剑路线生成 `relics.arc`。 |
 | 通用武器转换（`src/hunter.rs` 等） | 导出各极之型武器动作、音效、粒子、HUD 与 `feedback.vib` 手柄震动波形。 |
 
 `weapon-model` 从 MHA 武器包按成员名取出 PAC，将 FMOD 网格、FSKL 骨骼和原贴图转换为 GU 的 MOD、MRL 和 TEX。磁斩锤打包脚本提供资源路径与材质模板。[磁斩锤构建](../../plugins/magnet-spike/README.md)
 
 [武器粒子和刀轨](src/hunter_fx.rs)按 FMOD 的颜色来源和采样状态直接生成 GU 粒子 MRL。EFL 按[源网格的光照和染色开关](../mhfz-resource/README.md#粒子转换与换模验证)设置绘制参数，换模时各段独立取值。刀带组 4 的手轨和脚轨都使用线性过滤与重复寻址，脚轨合并接缝后保留跨整数边界的 UV。`--gu-weapon` 指向的 `w00.arc` 仍提供 PEL 记录和 EFL 布局。`--material-template` 只用于装备本体。
+
+## 装备模型与特效
+
+[`equipment`](src/equipment.rs)读取 `mhfdat.bin`、`extend` 下的武器与 `efeq` 模型库。每项参数是源装备行号、主手比例和可选的副手比例。省略最后一项时两手同尺度。`--bank` 使用英文字母、数字或下划线，决定资源目录和粒子命名空间后缀。
+
+```sh
+cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- \
+  equipment "$MHFZ_DAT" --romfs "$MHGU_ROMFS" --bank "$BANK" -o "$OUTPUT_ARC" \
+  "$ROW:$SCALE" "$SECOND_ROW:$MAIN_SCALE:$OFFHAND_SCALE"
+```
+
+目前支持边境大剑、片手剑和双剑。转换器按源模型拆分主副手，合并不同等级的绘制组，转换透明度与 UV 轨，输出每组粒子对应的选择器区间、源行、关节和条件。内容插件在清单中定义目标等级、显示状态和模板。参见[装备打包示例](../../plugins/frontier-equipment/package.py)和[武器清单](../../plugins/frontier-equipment/weapon/)。
 
 ## 各武器的转换依据
 
@@ -57,12 +69,4 @@ Vita `8184722E` 把基础权重写入猎人 `+3149/+3150`。普通分支 `816FD5
 
 ```sh
 python3 tools/tests/verify_frontier_hitzones.py "$MHFZ_DECODED_DAT" "$MHFZ_DECODED_SDT" --csv dist/mhfz-hitzone-weights-all.csv
-```
-
-## 边境名剑
-
-[边境装备打包脚本](../../plugins/frontier-equipment/package.py)调用 `relics` 生成 16 个主副手模型。转换器从本地 `extend/` 下的 `wf000.abn`、`wh000.abn`、`wi500.abn`、`wk000.abn` 提取部件。双剑和片手剑按骨架根节点拆分主副手，沿用原始 UV。
-
-```sh
-cargo run --release --manifest-path tools/mhfz-weapon-port/Cargo.toml -- relics "$MHFZ_DAT" --material-template "$MHGU_ROMFS/nativeNX/arc/enemy/em030_00.arc" -o target/relics.arc
 ```

@@ -6,15 +6,12 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from weapon_ids import LEDGER, check_weapons
-
-PLUGINS = LEDGER.parents[1] / "plugins"
+from weapon_ids import PLUGINS, check_weapons, weapon_sources
 
 
 class WeaponIds(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.ledger = self.root / "ids.json"
 
     def manifest(self, owner, kind, *ids, edges=()):
         path = self.root / f"{owner}.json"
@@ -24,26 +21,20 @@ class WeaponIds(unittest.TestCase):
         return owner, path
 
     def test_published_routes_and_sdk_example(self):
-        files = [(p.parent.name, p) for p in PLUGINS.glob("*/equipment.json")]
-        files.extend((p.parents[1].name, p) for p in PLUGINS.glob("*/weapon/w*.json"))
-        self.assertEqual(check_weapons(files + files), 26)
-        ledger = json.loads(LEDGER.read_text())
-        retired = {row["id"] for row in ledger if row.get("retired")}
-        self.assertEqual(retired, set(range(10000, 10106)))
-        ids = {row["id"]: row["weapon"] for row in ledger}
-        names = {row["id"]: row["route"] for row in ledger}
-        for _, path in files:
-            for item in json.loads(path.read_text())["equipments"]:
-                self.assertEqual(names[item["id"]], item["name"])
-        for kind, fixed, allocated in [
-            (16, [4097, 4098], range(10000, 10051)),
-            (17, [4353, 4354], range(10051, 10106)),
-            (18, [4609, 4610, 4611, 4865, 4866, 4867], ()),
-            (0, [], range(10106, 10116)),
-            (1, [], range(10116, 10119)),
-            (11, [], range(10119, 10122)),
-        ]:
-            self.assertTrue(all(ids[i] == kind for i in [*fixed, *allocated]))
+        files = list(weapon_sources())
+        self.assertEqual(check_weapons(files + files, sources=files), 26)
+        by_kind = {}
+        for owner, path in files:
+            data = json.loads(path.read_text())
+            by_kind[owner, data["weapon"]] = [r["id"] for r in data["equipments"]]
+        self.assertEqual(by_kind, {
+            ("magnet-spike", 16): [4097, 4098],
+            ("tonfa", 17): [4353, 4354],
+            ("accel-axe", 18): [4609, 4610, 4611, 4865, 4866, 4867],
+            ("frontier-equipment", 0): list(range(10106, 10116)),
+            ("frontier-equipment", 1): list(range(10116, 10119)),
+            ("frontier-equipment", 11): list(range(10119, 10122)),
+        })
         for plugin, expected in [("magnet-spike", [(4097, 8), (4098, 3)]),
                                  ("tonfa", [(4353, 8), (4354, 4)])]:
             data = json.loads((PLUGINS / plugin / "equipment.json").read_text())
@@ -70,56 +61,72 @@ class WeaponIds(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate weapon ID"):
                 check_weapons([self.manifest("a", 0, 10000), self.manifest("b", k, 10000)])
 
-    def test_ledger_and_graph(self):
-        rows = [dict(id=10000, weapon=0, plugin="a", series="frontier", route="a"),
-                dict(id=10001, weapon=0, plugin="b", series="frontier", route="b", code_levels=1)]
-        self.ledger.write_text(json.dumps(rows))
+    def test_non_weapon_sources_use_their_own_numbers(self):
+        weapon = self.manifest("swords", 0, 40000)
+        armor = self.root / "equipment.json"
+        armor.write_text(json.dumps({"equipments": [{"id": 40000, "part": 0}]}))
+        files = [weapon, ("armor", armor)]
+        self.assertEqual(check_weapons(files, sources=files), 1)
 
-        def check(edges):
-            return check_weapons([self.manifest("a", 0, 10000, edges=edges)],
-                                 active=["a", "b"], ledger=self.ledger)
-
-        self.assertEqual(check([(10000, 10001)]), 2)
-        for edge, message in [((10000, 9999), "unresolved"), ((10000, 255), "cross-storage"),
-                              ((10001, 10000), "cycle")]:
-            with self.assertRaisesRegex(ValueError, message):
-                check([(10000, 10001), edge])
-        rows[0]["retired"] = True
-        self.ledger.write_text(json.dumps(rows))
+    def test_sources_and_graph(self):
+        first = self.manifest("a", 0, 40000, edges=[(40000, 40001)])
+        last = self.manifest("b", 0, 40001)
+        sources = [first, last]
+        self.assertEqual(check_weapons(sources, sources=sources), 2)
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            check_weapons([first], sources=sources)
         with self.assertRaisesRegex(ValueError, "reserved"):
-            check([])
+            check_weapons([self.manifest("c", 0, 40001)], sources=sources)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            check_weapons([("b", self.manifest("c", 1, 40001)[1])], sources=sources)
+        with self.assertRaisesRegex(ValueError, "missing from plugin sources"):
+            check_weapons([self.manifest("c", 0, 40002)], sources=sources)
+        collision = self.manifest("c", 1, 40000)
+        with self.assertRaisesRegex(ValueError, "Duplicate weapon ID"):
+            check_weapons([last], sources=sources + [collision])
+        for edge, message in [((40000, 49999), "unresolved"), ((40000, 255), "cross-storage"),
+                              ((40001, 40000), "cycle")]:
+            with self.assertRaisesRegex(ValueError, message):
+                check_weapons([first, self.manifest("b", 0, 40001, edges=[edge])])
+
+    def test_series_and_retired_ids(self):
+        for ident in range(10000, 10106):
+            with self.assertRaisesRegex(ValueError, "retired"):
+                check_weapons([self.manifest("frontier-equipment", 0, ident)])
+        for owner, low, high in [("frontier-equipment", 10106, 29999), ("accel-axe", 30000, 39999),
+                                 ("other", 40000, 49999)]:
+            self.assertEqual(check_weapons([self.manifest(owner, 1, low, high)]), 2)
+            for ident in (low - 1, high + 1):
+                with self.assertRaises(ValueError):
+                    check_weapons([self.manifest(owner, 1, ident)])
 
     def test_branch_capacity(self):
-        for kind, first, limit in [(0, 200, 5), (0, 10000, 7), (16, 10000, 7)]:
+        for kind, first, limit in [(0, 200, 5), (0, 40000, 7), (16, 40000, 7)]:
             ids = range(first, first + limit + 2)
-            self.ledger.write_text(json.dumps([
-                dict(id=i, weapon=kind, plugin="a", series="frontier") for i in ids if i >= 256]))
             for n in (limit, limit + 1):
                 manifest = self.manifest("a", kind, *ids, edges=[(first, i) for i in ids[1:n+1]])
                 if n == limit:
-                    self.assertEqual(check_weapons([manifest], ledger=self.ledger), len(ids))
+                    self.assertEqual(check_weapons([manifest]), len(ids))
                 else:
                     with self.assertRaisesRegex(ValueError, "invalid branch"):
-                        check_weapons([manifest], ledger=self.ledger)
+                        check_weapons([manifest])
 
     def test_reverse_steps_across_manifests(self):
-        self.ledger.write_text(json.dumps([
-            dict(id=i, weapon=16, plugin=p, series="frontier") for i, p in [(10000, "a"), (10001, "b")]]))
-        files = [self.manifest("a", 16, 10000), self.manifest("b", 16, 10001)]
+        files = [self.manifest("a", 16, 40000), self.manifest("b", 16, 40001)]
         for _, path in files:
             data = json.loads(path.read_text())
             data["equipments"][0]["levels"] *= 3
             path.write_text(json.dumps(data))
-        edge = {"from": 10000, "level": 1, "target_level": 2}
+        edge = {"from": 40000, "level": 1, "target_level": 2}
         data["equipments"][0]["derived_from"] = edge
         for level, target in [(3, 3), (4, 3), (3, 4), (1, 3), (2, 2)]:
             edge["steps"] = [dict(level=level, target_level=target)]
             path.write_text(json.dumps(data))
             if (level, target) == (3, 3):
-                self.assertEqual(check_weapons(files, ledger=self.ledger), 2)
+                self.assertEqual(check_weapons(files), 2)
             else:
                 with self.assertRaisesRegex(ValueError, "invalid branch"):
-                    check_weapons(files, ledger=self.ledger)
+                    check_weapons(files)
 
 
 if __name__ == "__main__":

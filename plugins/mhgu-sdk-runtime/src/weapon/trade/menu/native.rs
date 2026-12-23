@@ -70,7 +70,7 @@ unsafe fn preview(catalogue: &Catalogue) {
         .offer(catalogue.selected())
         .map_or(0, |offer| offer.equipment);
     unsafe {
-        if !model::select_trade_preview(viewer, id) && id == 0 {
+        if !model::select_trade_preview(viewer, id, 0) && id == 0 {
             return;
         }
         match catalogue.place {
@@ -129,7 +129,7 @@ pub(super) unsafe fn tick(catalogue: &mut Catalogue, original: impl FnOnce() -> 
         let result = with_catalogue(catalogue, original);
         catalogue.list = read::<u8>(owner + 4) == catalogue.place.trade_phase();
         if !catalogue.list {
-            model::preview(0);
+            model::clear_preview();
             records::remember(catalogue.scratch(), None);
             if was_open {
                 put(catalogue.cursor(), catalogue.stock_cursor);

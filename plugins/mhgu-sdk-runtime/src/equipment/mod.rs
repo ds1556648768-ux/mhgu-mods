@@ -20,13 +20,19 @@ pub(crate) fn install_inventory(base: u32) {
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
 mod manifest;
 
+#[cfg_attr(not(target_arch = "arm"), allow(dead_code))]
 #[cfg(any(test, all(target_arch = "arm", target_endian = "little")))]
+mod schema;
+
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) mod effects;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) mod traits;
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod model;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) mod manager;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) mod scanner;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
@@ -160,6 +166,15 @@ mod runtime {
         let Some(desc) = WEAPON_TABLES.iter().find(|d| d.kind == kind) else {
             return;
         };
+        if m_index > MAX_NATIVE_WEAPON_INDEX {
+            if let Some(n) = crate::weapon::inventory::definition(m_index)
+                .and_then(|w| w.native)
+                .filter(|n| n.kind == kind)
+            {
+                n.set_special_skill(desc.base_variant, value);
+            }
+            return;
+        }
         let Some(native_limit) = NATIVE_WEAPON_BASE_COUNTS.with(|c| c[desc.s_equip_slot]) else {
             return;
         };
@@ -185,11 +200,7 @@ mod runtime {
                 return;
             }
             let row = rows_ptr + (usize::from(m_index) * desc.base_fns.stride) as u32;
-            let off = match desc.base_variant {
-                super::tables::BaseVariant::Standard | super::tables::BaseVariant::ExtraByte => 27,
-                super::tables::BaseVariant::Bowgun => 25,
-            };
-            *((row + off) as *mut u8) = value;
+            *((row + desc.base_variant.special_skill_offset() as u32) as *mut u8) = value;
         }
     }
 
@@ -683,41 +694,16 @@ mod runtime {
                         );
                     }
 
-                    let (pending_effects, pending_traits) = STORE.with(|s| {
+                    STORE.with(|s| {
                         let list = &s.native_weapons[desc.s_equip_slot];
-                        let mut queued_fx = Vec::new();
-                        let mut queued_traits = Vec::new();
-                        let wk = WeaponKind::from_gu(desc.kind);
-                        for &(pos, w_idx) in &valid_plan {
-                            text::set_weapon_text(
-                                desc.kind,
-                                u32::from(w_idx),
-                                weapon_text_from_parsed(&list[pos].parsed),
-                            );
-                            if let Some(kind) = wk
-                                && usize::from(w_idx) >= native_limit
-                            {
-                                let target = mhgu_sdk::equipment_effect::EquipmentTarget::native_weapon(
-                                    kind,
-                                    w_idx,
-                                    list[pos].parsed.base.model_id,
-                                );
-                                for binding in &list[pos].parsed.effects {
-                                    queued_fx.push((target, binding.clone()));
-                                }
-                                for binding in &list[pos].parsed.traits {
-                                    queued_traits.push((target, binding.clone()));
-                                }
+                        for &(pos, index) in &valid_plan {
+                            let w = &list[pos].parsed;
+                            text::set_weapon_text(desc.kind, u32::from(index), weapon_text_from_parsed(w));
+                            if usize::from(index) >= native_limit && let Some(kind) = WeaponKind::from_gu(desc.kind) {
+                                crate::equipment::manager::queue(crate::equipment::manager::row(kind, index), w.effects.clone(), w.traits.clone());
                             }
                         }
-                        (queued_fx, queued_traits)
                     });
-                    for (target, binding) in pending_effects {
-                        crate::equipment::effects::queue_binding(target, binding);
-                    }
-                    for (target, binding) in pending_traits {
-                        crate::equipment::traits::queue_binding(target, binding);
-                    }
                 }
             }
 
@@ -780,8 +766,7 @@ mod runtime {
                 }
             }
         }
-        crate::equipment::effects::flush_pending();
-        crate::equipment::traits::flush_pending();
+        crate::equipment::manager::flush_pending();
         ret
     }
 
@@ -920,7 +905,7 @@ mod runtime {
                 }
                 if series_idx >= old_count as u32 && series_idx >= NATIVE_ARMOR_SERIES_COUNT {
                     for (part_opt, binding) in &parsed.effects {
-                        let target = mhgu_sdk::equipment_effect::EquipmentTarget::armor_part(
+                        let target = mhgu_sdk::equipment::EquipmentTarget::armor_part(
                             series_idx as u16,
                             *part_opt,
                             model_id,
@@ -928,7 +913,7 @@ mod runtime {
                         queued_fx.push((target, binding.clone()));
                     }
                     for (part_opt, binding) in &parsed.traits {
-                        let target = mhgu_sdk::equipment_effect::EquipmentTarget::armor_part(
+                        let target = mhgu_sdk::equipment::EquipmentTarget::armor_part(
                             series_idx as u16,
                             *part_opt,
                             model_id,
@@ -943,14 +928,9 @@ mod runtime {
         for (gender, part, model_id, ov) in pending_models {
             register_armor_model_override(gender, part, model_id, ov);
         }
-        for (target, binding) in pending_effects {
-            crate::equipment::effects::queue_binding(target, binding);
-        }
-        for (target, binding) in pending_traits {
-            crate::equipment::traits::queue_binding(target, binding);
-        }
-        crate::equipment::effects::flush_pending();
-        crate::equipment::traits::flush_pending();
+        crate::equipment::manager::EFFECTS.queue(pending_effects);
+        crate::equipment::manager::TRAITS.queue(pending_traits);
+        crate::equipment::manager::flush_pending();
     }
 
     unsafe fn extend_armor_build_table(build_obj: u32) {
@@ -1103,6 +1083,10 @@ mod runtime {
                 }
             }
         }
+
+        // Auto-assigned weapon model IDs only become valid after PWL growth.
+        // Equipment effects and traits must be usable before visiting a shop.
+        crate::equipment::manager::flush_pending();
 
         // Extend rAmuletData (`a1[62]`).
         let amulet_obj = unsafe { read_u32(s_equip + 4 * 62) };
@@ -1491,8 +1475,7 @@ mod runtime {
                 }
             }
         }
-        crate::equipment::effects::flush_pending();
-        crate::equipment::traits::flush_pending();
+        crate::equipment::manager::flush_pending();
         ret
     }
 
@@ -1792,13 +1775,10 @@ mod runtime {
             register_skill: api_register_amulet_skill,
             register_slot: api_register_amulet_slot,
         };
-        unsafe {
-            native::publish(&NATIVE_WEAPON_API);
-            armor::publish(&ARMOR_API);
-            amulet::publish(&AMULET_API);
-        }
-        super::effects::install();
-        super::traits::install();
+        static SERVICE: mhgu_sdk::equipment::ServiceV1 = super::manager::service(
+            &NATIVE_WEAPON_API, &ARMOR_API, &AMULET_API,
+        );
+        super::manager::install(&SERVICE);
         forge::install_hook!(base, s_equip_data_init);
     }
 

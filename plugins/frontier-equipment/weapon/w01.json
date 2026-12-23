@@ -13,6 +13,10 @@
       "sound_material": 1,
       "element": 7,
       "model": "weapon\\frontier\\relics\\wk478",
+      "effects": [
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g1311", "selectors": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [1], "roles": [0]}},
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g1311", "selectors": [10], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [0]}}
+      ],
       "levels": [
         {"attack": 330, "affinity": 20, "element_value": 32, "slots": 3, "sharpness_type": 147, "sharpness_level": 10, "sharpness": [50, 100, 150, 230, 300, 370, 450]}
       ],
@@ -31,6 +35,14 @@
       "sound_material": 1,
       "element": 7,
       "model": "weapon\\frontier\\relics\\wi503",
+      "effects": [
+        {"template": "mhgu:draw_group", "params": {"part_slot": 0, "groups": [0], "weapon_levels": [3], "visible_when_active": false, "visible_when_inactive": true}},
+        {"template": "mhgu:draw_group", "params": {"part_slot": 0, "groups": [1], "weapon_levels": [3]}},
+        {"template": "mhgu:draw_group", "params": {"part_slot": 1, "groups": [0, 1], "weapon_levels": [3], "visible_when_active": false, "visible_when_inactive": true}},
+        {"template": "mhgu:draw_group", "params": {"part_slot": 1, "groups": [2, 3], "weapon_levels": [3]}},
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g906", "selectors": [0, 1, 2, 3, 4, 5], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [1], "roles": [0], "weapon_levels": [1, 2]}},
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g907", "selectors": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [1], "roles": [0], "weapon_levels": [3]}}
+      ],
       "levels": [
         {"attack": 240, "affinity": 5, "element_value": 14, "slots": 1, "sharpness_type": 61, "sharpness_level": 8, "upgrade_recipe": {"materials": [[1243, 3], [465, 2], [333, 1]]}},
         {"attack": 260, "affinity": 5, "element_value": 16, "slots": 1, "sharpness_type": 61, "sharpness_level": 9, "upgrade_recipe": {"materials": [[1254, 2], [394, 5], [441, 1]]}},
@@ -51,6 +63,11 @@
       "sound_material": 1,
       "element": 7,
       "model": "weapon\\frontier\\relics\\wi565",
+      "effects": [
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g907", "selectors": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [1], "roles": [0], "weapon_levels": [1, 2]}},
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g908", "selectors": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [1], "roles": [0], "weapon_levels": [3]}},
+        {"template": "mhgu:particle", "params": {"pel": "effect\\frontier_relics\\g908", "selectors": [10], "part_slot": 0, "joint_pose": true, "displayed_area_only": true, "states": [0], "weapon_levels": [3]}}
+      ],
       "levels": [
         {"attack": 290, "affinity": 10, "element_value": 22, "slots": 2, "sharpness_type": 52, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1246, 2], [456, 4], [338, 1]]}},
         {"attack": 305, "affinity": 15, "element_value": 25, "slots": 2, "sharpness_type": 114, "sharpness_level": 10, "upgrade_recipe": {"materials": [[1254, 3], [474, 2], [1775, 1]]}},

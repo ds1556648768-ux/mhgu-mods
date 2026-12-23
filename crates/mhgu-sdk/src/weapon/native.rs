@@ -280,7 +280,10 @@ pub struct NativeWeaponDerivationRegistration {
 mod runtime {
     use super::{NativeWeaponDerivationRegistration, NativeWeaponRegistration};
     use crate::service;
-    pub use crate::weapon::style::registry::when_ready;
+    #[deprecated(note = "Use mhgu_sdk::equipment::when_ready")]
+    pub fn when_ready(init: extern "C" fn()) {
+        crate::equipment::when_ready(init);
+    }
     use core::marker::PhantomData;
 
     #[repr(C)]
@@ -304,6 +307,11 @@ mod runtime {
     pub struct NativeWeaponRegistry(&'static Service, PhantomData<*const ()>);
 
     impl NativeWeaponRegistry {
+        pub(crate) fn new(api: &'static Service) -> Self {
+            Self(api, PhantomData)
+        }
+
+        #[deprecated(note = "Use EquipmentManager::current()?.weapons().native()")]
         pub fn current() -> Option<Self> {
             unsafe { SERVICE.find_on_game_thread() }.map(|api| Self(api, PhantomData))
         }

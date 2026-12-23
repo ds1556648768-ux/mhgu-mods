@@ -400,7 +400,7 @@ unsafe fn smith_input(owner: u32) -> u32 {
         set_smith_slot(owner, slot.unwrap_or(0) as u32);
     }
     if result == 2 || state == 1 {
-        crate::weapon::model::preview(0);
+        crate::weapon::model::clear_preview();
     }
     result
 }

@@ -274,7 +274,7 @@ pub(super) unsafe fn preview(owner: u32, item: WeaponInstance) -> u32 {
     if viewer == 0 {
         return 0;
     }
-    let preview_eq = if unsafe { read::<u8>(owner + 5) } == 25 {
+    let (preview_eq, upgrade) = if unsafe { read::<u8>(owner + 5) } == 25 {
         let comparing = unsafe { read::<u8>(owner + 57) } != 0;
         let row_idx = usize::from(unsafe {
             if comparing {
@@ -298,15 +298,16 @@ pub(super) unsafe fn preview(owner: u32, item: WeaponInstance) -> u32 {
                 derivation,
                 unlocked: true,
                 ..
-            }) => derivation.target,
-            _ => item.equipment.get(),
+            }) => (derivation.target, derivation.target_upgrade),
+            Some(UpgradeRow::LevelUp(_)) => (item.equipment.get(), item.upgrade + 1),
+            None => (item.equipment.get(), item.upgrade),
         }
     } else {
-        item.equipment.get()
+        (item.equipment.get(), item.upgrade)
     };
     let (category, id) = native::preview_pose(preview_eq);
     unsafe {
-        let changed = model::select_trade_preview(viewer, preview_eq);
+        let changed = model::select_trade_preview(viewer, preview_eq, upgrade);
         put(viewer + 72, u32::from(category));
         put(viewer + 76, u32::from(id));
         put(viewer + 53, 0u8);

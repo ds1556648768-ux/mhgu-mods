@@ -242,8 +242,8 @@ def verify_private_sounds(resources):
         assert used == set(range(len(voices))), (name, "unreachable sound zones")
 
 
-def verify_model_effects(resources, ordered, namespace, expected):
-    key = (rf"effect\{namespace}\particles", KINDS[".pel"])
+def verify_model_effects(resources, ordered, namespace, expected, *, bank="particles", first=0):
+    key = (rf"effect\{namespace}\{bank}", KINDS[".pel"])
     pel = resources[key]
     assert pel[:8] == b"PEL\0\x0f\0\0\0"
     group, count = struct.unpack_from("<2I", pel, 8)
@@ -252,7 +252,7 @@ def verify_model_effects(resources, ordered, namespace, expected):
     at = 16
     for i in range(count):
         name = pel[at + 1:at + 1 + pel[at]].decode()
-        assert name == rf"effect\{namespace}\e{i}"
+        assert name == rf"effect\{namespace}\e{first + i}"
         at += 1 + pel[at]
         assert pel[at] == 0
         assert struct.unpack_from("<H", pel, at + 1 + 48)[0] == i
@@ -281,10 +281,18 @@ def verify_monster_effects(native, plugin, species, banks):
 
 def verify_relics(nx):
     source = PLUGINS / FRONTIER_EQUIPMENT / "dist" / FRONTIER_EQUIPMENT / "romfs/nativeNX"
+    plugin = "plugins/frontier_equipment.nro"
+    assert (nx / plugin).read_bytes() == (source / plugin).read_bytes()
     arc = "arc/frontier/relics.arc"
     assert (nx / arc).read_bytes() == (source / arc).read_bytes()
     bank = assets(nx / arc)
+    groups = {302: 4, 904: 5, 906: 6, 907: 10, 908: 11, 1117: 1, 1203: 5, 1311: 11, 1312: 2}
+    first_layer = 0
+    for group, count in groups.items():
+        verify_model_effects(bank, list(bank), "frontier_relics", count, bank=f"g{group}", first=first_layer)
+        first_layer += count
     seen = set()
+    selectors = set()
     for kind, first, count, final, attack, element, value, affinity, white in (
         (0, 10106, 10, "wk321", 340, 8, 45, 25, 380),
         (1, 10116, 3, "wk478", 330, 7, 32, 20, 370),
@@ -292,6 +300,7 @@ def verify_relics(nx):
     ):
         path = f"table/equipment/weapon/w{kind:02}/frontier_relics.json"
         assert (nx / path).read_bytes() == (source / path).read_bytes()
+        assert (nx / path).read_bytes() == (PLUGINS / FRONTIER_EQUIPMENT / f"weapon/w{kind:02}.json").read_bytes()
         table = json.loads((nx / path).read_bytes())
         assert table["weapon"] == kind
         rows = table["equipments"]
@@ -311,6 +320,14 @@ def verify_relics(nx):
             assert (rows[0]["element2"], end["element_value2"]) == (6, 25)
         for row in rows:
             assert row.get("archive", table["archive"]) == r"arc\frontier\relics"
+            for effect in row.get("effects", []):
+                params = effect["params"]
+                assert all(1 <= n <= len(row["levels"]) for n in params.get("weapon_levels", ()))
+                if effect["template"] == "mhgu:particle":
+                    assert params["part_slot"] == params.get("joint", 0) == 0 and params["joint_pose"]
+                    selectors.update((params["pel"], i) for i in params["selectors"])
+                else:
+                    assert effect["template"] in {"mhgu:material_anim", "mhgu:draw_group"}
             for field in (("model", "offhand_model") if kind in (1, 11) else ("model",)):
                 model = row[field]
                 seen.add(model)
@@ -318,8 +335,10 @@ def verify_relics(nx):
                 assert mesh.startswith(b"MOD\0") and struct.unpack_from("<I", mesh, 12)[0]
                 refs = material_refs(bank[model, KINDS[".mrl"]])
                 assert refs and all(bank[ref, KINDS[".tex"]].startswith(b"TEX\0") for ref in refs)
-    assert len(seen) == 16 and seen == {name for name, kind in bank if kind == KINDS[".mod"]}
-    print("Frontier equipment: three native weapon trees, recipes, stats and 16 meshes passed")
+    particles = {rf"effect\frontier_relics\m{i}" for i in (30, 101, 102, 139, 181, 223, 249, 269, 271, 272)}
+    assert len(seen) == 16 and seen | particles == {name for name, kind in bank if kind == KINDS[".mod"]}
+    assert selectors == {(rf"effect\frontier_relics\g{k}", i) for k, n in groups.items() for i in range(n)}
+    print("Frontier equipment: three native trees, recipes, stats, 16 meshes and 55 particle layers passed")
 
 
 def verify_payloads(
@@ -349,7 +368,7 @@ def verify_payloads(
     assert not (sdk / path / "common.arc").exists()
     common = assets(release / WEAPONS_FOLDER / path / "common.arc")
     used = Counter()
-    expected_files = 14 + 4 * sum((include_frontier_equipment, include_magnet_spike, include_tonfa))
+    expected_files = 14 + 5 * include_frontier_equipment + 4 * sum((include_magnet_spike, include_tonfa))
     native = Path("romfs/nativeNX")
     if include_utilities:
         nro = native / "plugins/mhgu-utilities.nro"
@@ -756,6 +775,7 @@ def verify_native_directory(
     load_weapon(g, release, "gunlance-extreme", 0x9500000)
     if include_frontier_equipment:
         bundles.append("relics")
+        load_weapon(g, release, FRONTIER_EQUIPMENT, 0x9700000)
     if include_magnet_spike:
         bundles.append("magnet_spike")
         # Register the actual equipment archive so the runtime selects sequential loading.

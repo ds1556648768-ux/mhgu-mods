@@ -1,6 +1,8 @@
 //! Native weapon identity and optional SDK weapon extensions.
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod catalogue;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod controller;
 pub mod native;
 pub mod style;
@@ -173,7 +175,9 @@ pub struct WeaponInstance {
     pub upgrade: u16,
 }
 
+/// Class stored in the equipment manager’s definition table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u16)]
 pub enum EquippedWeapon {
     Native(WeaponKind),
     Custom(WeaponId),

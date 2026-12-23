@@ -3,10 +3,37 @@ from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 
-LEDGER = Path(__file__).with_suffix(".json")
+PLUGINS = Path(__file__).resolve().parents[1] / "plugins"
 # Protected GU 1.4 counts, in WeaponKind order (w05 is unused).
 COUNTS = (137, 129, 132, 127, 109, 0, 110, 127, 110, 115, 108, 126, 112, 83, 81)
-RANGES = {"frontier": (10000, 29999), "xr": (30000, 39999), "other": (40000, 49999)}
+RETIRED = range(10000, 10106)
+FRONTIER = {"magnet-spike", "tonfa", "frontier-equipment"}
+
+
+def weapon_sources():
+    """Canonical source files only. Ignore examples and local build products."""
+    for path in sorted(PLUGINS.glob("*/equipment.json")):
+        yield path.parent.name, path
+    for path in sorted(PLUGINS.glob("*/weapon/w*.json")):
+        yield path.parents[1].name, path
+
+
+def check_range(owner, kind, ident, where):
+    if ident < 256:
+        return
+    if ident in RETIRED:
+        raise ValueError(f"{where}: retired weapon ID {ident}")
+    # The first published independent classes predate the series ranges.
+    if ident < 10000:
+        if ((owner, kind) == ("magnet-spike", 16) and 4097 <= ident <= 4098
+                or (owner, kind) == ("tonfa", 17) and 4353 <= ident <= 4354
+                or (owner, kind) == ("accel-axe", 18) and (4609 <= ident <= 4611 or 4865 <= ident <= 4867)):
+            return
+        raise ValueError(f"{where}: reserved weapon ID {ident}")
+    low, high = (10000, 29999) if owner in FRONTIER else (
+        (30000, 39999) if owner == "accel-axe" else (40000, 49999))
+    if not low <= ident <= high:
+        raise ValueError(f"{where}: weapon {ident} outside {low}–{high}")
 
 
 def number(value, where, minimum=1):
@@ -20,9 +47,8 @@ def key(kind, ident):
     return (kind if ident < 256 else None, ident)
 
 
-def check_weapons(manifests, *, active=(), ledger=LEDGER):
-    """Validate (plugin, path) pairs and code registrations declared in the ledger."""
-    reservations = {}
+def check_weapons(manifests, *, sources=None):
+    """Validate the selected graph. Other plugins reserve IDs but cannot satisfy edges."""
     definitions = {}
     edges = []
     seen = set()
@@ -38,21 +64,6 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
         if k in definitions:
             raise ValueError(f"Duplicate weapon ID {ident}: {definitions[k][3]} and {where}")
         definitions[k] = (owner, kind, levels, where)
-
-    for i, row in enumerate(json.loads(ledger.read_text())):
-        where = f"{ledger}[{i}]"
-        ident = number(row["id"], where, 256)
-        if ident in reservations:
-            raise ValueError(f"Duplicate reserved ID {ident}: {reservations[ident][1]} and {where}")
-        if ident >= 10000:
-            low, high = RANGES[row["series"]]
-            if not low <= ident <= high:
-                raise ValueError(f"{where}: weapon {ident} outside {low}–{high}")
-        reservations[ident] = (row, where)
-        if "code_levels" in row and row["plugin"] in active and not row.get("retired"):
-            define(row["weapon"], ident, row["code_levels"], row["plugin"], where)
-            for d in row.get("derivations", []):
-                edges.append((row["weapon"], ident, d["target"], d, where))
 
     for plugin, path in manifests:
         path = Path(path).resolve()
@@ -84,13 +95,29 @@ def check_weapons(manifests, *, active=(), ledger=LEDGER):
             edges.append((kind, d["from"], d["target"], d, path))
 
     for (_, ident), (owner, kind, _, where) in definitions.items():
-        if ident < 256:
-            continue
-        if ident not in reservations:
-            raise ValueError(f"{where}: ID {ident} not allocated in {ledger}")
-        row, source = reservations[ident]
-        if (row["plugin"], row["weapon"]) != (owner, kind) or row.get("retired"):
-            raise ValueError(f"{where}: ID {ident} reserved for {row['plugin']} w{row['weapon']} in {source}")
+        check_range(owner, kind, ident, where)
+
+    if sources is not None:
+        owners = {}
+        for plugin, path in sources:
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict) or "weapon" not in data:
+                continue
+            for row in data.get("equipments", []):
+                ident = number(row["id"], path)
+                if ident < 256:
+                    continue
+                if ident in owners:
+                    raise ValueError(f"Duplicate weapon ID {ident}: {owners[ident][2]} and {path}")
+                owners[ident] = (plugin, data["weapon"], path)
+        for (_, ident), (owner, kind, _, where) in definitions.items():
+            if ident < 256:
+                continue
+            if ident not in owners:
+                raise ValueError(f"{where}: ID {ident} missing from plugin sources")
+            plugin, declared, source = owners[ident]
+            if (owner, kind) != (plugin, declared):
+                raise ValueError(f"{where}: ID {ident} reserved for {plugin} w{declared} in {source}")
 
     graph = TopologicalSorter()
     branches = {}

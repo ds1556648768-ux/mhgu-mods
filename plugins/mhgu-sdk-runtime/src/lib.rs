@@ -75,7 +75,7 @@ mod entry {
         item::scan_romfs();
         unsafe {
             mhgu_sdk::monster::finish_startup();
-            mhgu_sdk::equipment_effect::finish_startup();
+            mhgu_sdk::equipment::finish_startup();
         }
         crate::monster_rewards::scan_romfs();
         equipment::scan_romfs();

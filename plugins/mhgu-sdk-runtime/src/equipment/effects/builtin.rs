@@ -1,14 +1,14 @@
 //! Built-in GU native equipment effect templates (`mhgu:*`).
 
-use super::runtime::register_builtin_template;
-use crate::weapon::resource;
+use crate::equipment::manager::EFFECTS;
+use crate::{equipment::manager, weapon::resource};
 use alloc::{boxed::Box, collections::BTreeMap, ffi::CString, vec::Vec};
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::{
     character::Character,
-    equipment_effect::{
-        EffectTemplate, EquipmentTarget, EquipmentTargetKind, InstanceHandle, ParamField,
-        ParamType, ParamView, PartUpdateContext, part_fx,
+    equipment::{
+        EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView,
+        effects::{EffectTemplate, PartUpdateContext, part_fx},
     },
     hunter,
     particle,
@@ -19,6 +19,24 @@ const DTI_LMT: u32 = 0x2125210;
 const DTI_SRQR: u32 = 0x2125bec;
 const DTI_PEL: u32 = 0x1889fdc;
 
+// Keep the schema and the common trigger parser shared across all built-ins.
+macro_rules! trigger_schema {
+    ($($field:expr),* $(,)?) => {
+        &[
+            $($field,)*
+            ParamField::optional(c"states", ParamType::IntArray),
+            ParamField::optional(c"custom_states", ParamType::IntArray),
+            ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
+            ParamField::optional(c"part_slot", ParamType::Int)
+                .with_int_range(-1, 4)
+                .with_default_int(-1),
+            ParamField::optional(c"roles", ParamType::IntArray),
+            ParamField::optional(c"motions", ParamType::IntArray),
+            ParamField::optional(c"weapon_levels", ParamType::IntArray),
+        ]
+    };
+}
+
 #[derive(Clone)]
 struct TriggerSpec {
     native_mask: u64,
@@ -27,6 +45,7 @@ struct TriggerSpec {
     part_slot: i8,
     role_mask: u8,
     motions: Vec<u32>,
+    weapon_levels: Vec<u16>,
 }
 
 impl TriggerSpec {
@@ -72,6 +91,12 @@ impl TriggerSpec {
                 motions.push(m as u32);
             }
         }
+        let mut weapon_levels = Vec::new();
+        if let Some(levels) = view.get_i32_slice(c"weapon_levels") {
+            for &level in levels {
+                weapon_levels.push(u16::try_from(level).ok().filter(|&l| l != 0)?);
+            }
+        }
         Some(Self {
             native_mask,
             custom_mask,
@@ -79,11 +104,16 @@ impl TriggerSpec {
             part_slot: part_slot as i8,
             role_mask,
             motions,
+            weapon_levels,
         })
     }
 
+    fn targets_part(&self, ctx: &PartUpdateContext) -> bool {
+        self.part_slot < 0 || ctx.part_slot == self.part_slot as u8
+    }
+
     fn matches(&self, ctx: &PartUpdateContext) -> bool {
-        if self.part_slot >= 0 && ctx.part_slot != self.part_slot as u8 {
+        if !self.targets_part(ctx) {
             return false;
         }
         if self.role_mask != 0 && (ctx.role >= 4 || (self.role_mask & (1u8 << ctx.role)) == 0) {
@@ -92,7 +122,12 @@ impl TriggerSpec {
         if !self.motions.is_empty() && !self.motions.contains(&ctx.motion_id) {
             return false;
         }
-        ctx.matches_states(self.native_mask, self.custom_mask, self.match_all)
+        if !ctx.matches_states(self.native_mask, self.custom_mask, self.match_all) {
+            return false;
+        }
+        self.weapon_levels.is_empty()
+            || unsafe { manager::weapon_level(ctx.actor, ctx.target) }
+                .is_some_and(|level| self.weapon_levels.contains(&level))
     }
 }
 
@@ -134,19 +169,11 @@ struct DrawGroupConfig {
 
 static DRAW_GROUPS: Shared<Vec<&'static DrawGroupConfig>> = Shared::new(Vec::new());
 
-static DRAW_GROUP_SCHEMA: [ParamField; 10] = [
+static DRAW_GROUP_SCHEMA: &[ParamField] = trigger_schema![
     ParamField::optional(c"group", ParamType::Int).with_int_range(0, 255),
     ParamField::optional(c"groups", ParamType::IntArray),
     ParamField::optional(c"visible_when_active", ParamType::Bool).with_default_bool(true),
     ParamField::optional(c"visible_when_inactive", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"states", ParamType::IntArray),
-    ParamField::optional(c"custom_states", ParamType::IntArray),
-    ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"part_slot", ParamType::Int)
-        .with_int_range(-1, 4)
-        .with_default_int(-1),
-    ParamField::optional(c"roles", ParamType::IntArray),
-    ParamField::optional(c"motions", ParamType::IntArray),
 ];
 
 unsafe extern "C" fn draw_group_instantiate(
@@ -200,6 +227,11 @@ unsafe extern "C" fn draw_group_update(handle: InstanceHandle, ctx: *const PartU
     let Some(ctx) = (unsafe { ctx.as_ref() }) else {
         return;
     };
+    // The other hand can reuse the same group numbers. Its visibility is
+    // independent, even when this binding has an explicit inactive value.
+    if !cfg.trigger.targets_part(ctx) {
+        return;
+    }
     let visible = if cfg.trigger.matches(ctx) {
         cfg.visible_when_active
     } else {
@@ -211,7 +243,7 @@ unsafe extern "C" fn draw_group_update(handle: InstanceHandle, ctx: *const PartU
 }
 
 static DRAW_GROUP_TEMPLATE: EffectTemplate = {
-    let mut t = EffectTemplate::new(c"mhgu:draw_group", &DRAW_GROUP_SCHEMA, draw_group_instantiate);
+    let mut t = EffectTemplate::new(c"mhgu:draw_group", DRAW_GROUP_SCHEMA, draw_group_instantiate);
     t.on_part_update = Some(draw_group_update);
     t
 };
@@ -233,7 +265,7 @@ static MAT_ANIMS: Shared<Vec<&'static MaterialAnimConfig>> = Shared::new(Vec::ne
 static MAT_STATES: Shared<BTreeMap<(InstanceHandle, u32, u32), bool>> =
     Shared::new(BTreeMap::new());
 
-static MAT_ANIM_SCHEMA: [ParamField; 11] = [
+static MAT_ANIM_SCHEMA: &[ParamField] = trigger_schema![
     ParamField::required(c"anim_id", ParamType::Int).with_int_range(0, 65535),
     ParamField::optional(c"inactive_anim_id", ParamType::Int)
         .with_int_range(-1, 65535)
@@ -243,14 +275,6 @@ static MAT_ANIM_SCHEMA: [ParamField; 11] = [
         .with_default_int(-1),
     ParamField::optional(c"jump_to_end", ParamType::Bool).with_default_bool(false),
     ParamField::optional(c"edge_only", ParamType::Bool).with_default_bool(true),
-    ParamField::optional(c"states", ParamType::IntArray),
-    ParamField::optional(c"custom_states", ParamType::IntArray),
-    ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"part_slot", ParamType::Int)
-        .with_int_range(-1, 4)
-        .with_default_int(-1),
-    ParamField::optional(c"roles", ParamType::IntArray),
-    ParamField::optional(c"motions", ParamType::IntArray),
 ];
 
 unsafe extern "C" fn mat_anim_instantiate(
@@ -290,6 +314,9 @@ unsafe extern "C" fn mat_anim_update(handle: InstanceHandle, ctx: *const PartUpd
     let Some(ctx) = (unsafe { ctx.as_ref() }) else {
         return;
     };
+    if !cfg.trigger.targets_part(ctx) {
+        return;
+    }
     let active = cfg.trigger.matches(ctx);
     let unchanged = MAT_STATES.with(|states| {
         let prev = states.get(&(handle, ctx.actor, ctx.part)).copied();
@@ -321,7 +348,7 @@ unsafe extern "C" fn mat_anim_detach(handle: InstanceHandle, actor: u32, part: u
 }
 
 static MAT_ANIM_TEMPLATE: EffectTemplate = {
-    let mut t = EffectTemplate::new(c"mhgu:material_anim", &MAT_ANIM_SCHEMA, mat_anim_instantiate);
+    let mut t = EffectTemplate::new(c"mhgu:material_anim", MAT_ANIM_SCHEMA, mat_anim_instantiate);
     t.on_part_update = Some(mat_anim_update);
     t.on_detach = Some(mat_anim_detach);
     t
@@ -348,7 +375,7 @@ static BONE_GIMMICKS: Shared<Vec<&'static BoneGimmickConfig>> = Shared::new(Vec:
 static BONE_STATES: Shared<BTreeMap<(InstanceHandle, u32, u32), bool>> =
     Shared::new(BTreeMap::new());
 
-static BONE_GIMMICK_SCHEMA: [ParamField; 15] = [
+static BONE_GIMMICK_SCHEMA: &[ParamField] = trigger_schema![
     ParamField::optional(c"lmt", ParamType::ResourcePath),
     ParamField::optional(c"bank", ParamType::Int)
         .with_int_range(-1, 15)
@@ -368,14 +395,6 @@ static BONE_GIMMICK_SCHEMA: [ParamField; 15] = [
         .with_float_range(0.0, 10000.0)
         .with_default_float(0.0),
     ParamField::optional(c"restart_on_enter", ParamType::Bool).with_default_bool(true),
-    ParamField::optional(c"states", ParamType::IntArray),
-    ParamField::optional(c"custom_states", ParamType::IntArray),
-    ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"part_slot", ParamType::Int)
-        .with_int_range(-1, 4)
-        .with_default_int(-1),
-    ParamField::optional(c"roles", ParamType::IntArray),
-    ParamField::optional(c"motions", ParamType::IntArray),
 ];
 
 unsafe extern "C" fn bone_gimmick_instantiate(
@@ -491,7 +510,7 @@ unsafe extern "C" fn bone_gimmick_detach(handle: InstanceHandle, actor: u32, par
 static BONE_GIMMICK_TEMPLATE: EffectTemplate = {
     let mut t = EffectTemplate::new(
         c"mhgu:bone_gimmick",
-        &BONE_GIMMICK_SCHEMA,
+        BONE_GIMMICK_SCHEMA,
         bone_gimmick_instantiate,
     );
     t.on_preload = Some(bone_gimmick_preload);
@@ -506,9 +525,7 @@ static BONE_GIMMICK_TEMPLATE: EffectTemplate = {
 
 struct SoundBankConfig {
     srqr_path: Option<&'static CStr>,
-    archive: Option<&'static CStr>,
-    srqr_no: Option<u16>,
-    target_weapon_kind: Option<u8>,
+    archive: Option<((u32, u32, u32), &'static CStr)>,
     bind_slot: i8,
     enter_cue: i16,
     exit_cue: i16,
@@ -527,7 +544,7 @@ static SOUND_BANKS: Shared<Vec<&'static SoundBankConfig>> = Shared::new(Vec::new
 static SOUND_STATES: Shared<BTreeMap<(InstanceHandle, u32, u32), SoundState>> =
     Shared::new(BTreeMap::new());
 
-static SOUND_BANK_SCHEMA: [ParamField; 14] = [
+static SOUND_BANK_SCHEMA: &[ParamField] = trigger_schema![
     ParamField::optional(c"srqr_path", ParamType::ResourcePath),
     ParamField::optional(c"archive", ParamType::ResourcePath),
     ParamField::optional(c"srqr_no", ParamType::Int).with_int_range(200, 65535),
@@ -546,14 +563,6 @@ static SOUND_BANK_SCHEMA: [ParamField; 14] = [
     ParamField::optional(c"priority", ParamType::Int)
         .with_int_range(-32768, 32767)
         .with_default_int(0),
-    ParamField::optional(c"states", ParamType::IntArray),
-    ParamField::optional(c"custom_states", ParamType::IntArray),
-    ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"part_slot", ParamType::Int)
-        .with_int_range(-1, 4)
-        .with_default_int(-1),
-    ParamField::optional(c"roles", ParamType::IntArray),
-    ParamField::optional(c"motions", ParamType::IntArray),
 ];
 
 unsafe extern "C" fn sound_bank_instantiate(
@@ -567,13 +576,15 @@ unsafe extern "C" fn sound_bank_instantiate(
         return 0;
     };
     let srqr_path = view.get_cstr(c"srqr_path").map(leak_cstr);
-    let archive = view.get_cstr(c"archive").map(leak_cstr);
-    let srqr_no = view.get_int(c"srqr_no").map(|v| v as u16);
-    if archive.is_some()
-        && (srqr_no.is_none_or(|n| n < 200) || target.kind != EquipmentTargetKind::NativeWeapon)
-    {
-        return 0;
-    }
+    let archive = if let Some(path) = view.get_cstr(c"archive") {
+        let Some(request) = view.get_int(c"srqr_no")
+            .and_then(|n| manager::sound_request(target, n as u16)) else {
+            return 0;
+        };
+        Some((request, leak_cstr(path)))
+    } else {
+        None
+    };
     let bind_slot = view.get_int(c"bind_slot").unwrap_or(-1) as i8;
     let enter_cue = view.get_int(c"enter_cue").unwrap_or(-1) as i16;
     let exit_cue = view.get_int(c"exit_cue").unwrap_or(-1) as i16;
@@ -581,22 +592,17 @@ unsafe extern "C" fn sound_bank_instantiate(
     let priority = view.get_int(c"priority").unwrap_or(0) as i16;
 
     let has_action = srqr_path.is_some()
-        || (archive.is_some() && srqr_no.is_some())
+        || archive.is_some()
         || (use_native_bank_slot >= 0 && (enter_cue >= 0 || exit_cue >= 0));
     if !has_action {
         return 0;
     }
-
-    let target_weapon_kind = (target.kind == EquipmentTargetKind::NativeWeapon)
-        .then_some(target.sub_kind);
 
     push_instance(
         &SOUND_BANKS,
         SoundBankConfig {
             srqr_path,
             archive,
-            srqr_no,
-            target_weapon_kind,
             bind_slot,
             enter_cue,
             exit_cue,
@@ -716,26 +722,14 @@ unsafe extern "C" fn sound_bank_resolve_arc(
     arg4: u32,
     arg5: u32,
 ) -> *const c_char {
-    if case_id != 38 || arg5 < 200 {
-        return core::ptr::null();
-    }
-    let Some(cfg) = get_instance(&SOUND_BANKS, handle) else {
-        return core::ptr::null();
-    };
-    let (Some(archive), Some(srqr_no), Some(wk)) =
-        (cfg.archive, cfg.srqr_no, cfg.target_weapon_kind)
-    else {
-        return core::ptr::null();
-    };
-    if arg4 == u32::from(wk) && arg5 == u32::from(srqr_no) {
-        archive.as_ptr()
-    } else {
-        core::ptr::null()
-    }
+    get_instance(&SOUND_BANKS, handle)
+        .and_then(|cfg| cfg.archive)
+        .filter(|(key, _)| *key == (case_id, arg4, arg5))
+        .map_or(core::ptr::null(), |(_, path)| path.as_ptr())
 }
 
 static SOUND_BANK_TEMPLATE: EffectTemplate = {
-    let mut t = EffectTemplate::new(c"mhgu:sound_bank", &SOUND_BANK_SCHEMA, sound_bank_instantiate);
+    let mut t = EffectTemplate::new(c"mhgu:sound_bank", SOUND_BANK_SCHEMA, sound_bank_instantiate);
     t.on_preload = Some(sound_bank_preload);
     t.on_attach = Some(sound_bank_attach);
     t.on_part_update = Some(sound_bank_update);
@@ -765,6 +759,7 @@ struct ParticleConfig {
     loop_while_active: bool,
     interval_frames: f32,
     stop_on_exit: bool,
+    displayed_area_only: bool,
     trigger: TriggerSpec,
 }
 
@@ -779,7 +774,7 @@ static PARTICLES: Shared<Vec<&'static ParticleConfig>> = Shared::new(Vec::new())
 static PARTICLE_STATES: Shared<BTreeMap<(InstanceHandle, u32, u32), ParticleState>> =
     Shared::new(BTreeMap::new());
 
-static PARTICLE_SCHEMA: [ParamField; 16] = [
+static PARTICLE_SCHEMA: &[ParamField] = trigger_schema![
     ParamField::required(c"pel", ParamType::ResourcePath),
     ParamField::optional(c"selectors", ParamType::IntArray),
     ParamField::optional(c"eff_id", ParamType::Int).with_int_range(0, 65535),
@@ -793,15 +788,8 @@ static PARTICLE_SCHEMA: [ParamField; 16] = [
     ParamField::optional(c"interval_frames", ParamType::Float)
         .with_float_range(0.0, 3600.0)
         .with_default_float(0.0),
+    ParamField::optional(c"displayed_area_only", ParamType::Bool),
     ParamField::optional(c"stop_on_exit", ParamType::Bool).with_default_bool(true),
-    ParamField::optional(c"states", ParamType::IntArray),
-    ParamField::optional(c"custom_states", ParamType::IntArray),
-    ParamField::optional(c"match_all", ParamType::Bool).with_default_bool(false),
-    ParamField::optional(c"part_slot", ParamType::Int)
-        .with_int_range(-1, 4)
-        .with_default_int(-1),
-    ParamField::optional(c"roles", ParamType::IntArray),
-    ParamField::optional(c"motions", ParamType::IntArray),
 ];
 
 unsafe extern "C" fn particle_instantiate(
@@ -861,6 +849,11 @@ unsafe extern "C" fn particle_instantiate(
     let loop_while_active = view.get_bool(c"loop_while_active").unwrap_or(true);
     let interval_frames = view.get_f32(c"interval_frames").unwrap_or(0.0);
     let stop_on_exit = view.get_bool(c"stop_on_exit").unwrap_or(true);
+    // The shared observer de-duplicates this callback. One release should
+    // walk the active parts once, independent of the number of definitions.
+    if !particle::observe_release(particle_release) {
+        return 0;
+    }
     push_instance(
         &PARTICLES,
         ParticleConfig {
@@ -873,6 +866,7 @@ unsafe extern "C" fn particle_instantiate(
             loop_while_active,
             interval_frames,
             stop_on_exit,
+            displayed_area_only: view.get_bool(c"displayed_area_only").unwrap_or(false),
             trigger,
         },
     )
@@ -933,7 +927,8 @@ unsafe extern "C" fn particle_update(handle: InstanceHandle, ctx: *const PartUpd
     let Some(ctx) = (unsafe { ctx.as_ref() }) else {
         return;
     };
-    let active = cfg.trigger.matches(ctx);
+    let active = cfg.trigger.matches(ctx)
+        && (!cfg.displayed_area_only || !ctx.is_quest || unsafe { hunter::in_displayed_area(ctx.actor) });
 
     if !active {
         let to_stop = PARTICLE_STATES.with(|states| {
@@ -1006,7 +1001,7 @@ unsafe extern "C" fn particle_detach(handle: InstanceHandle, actor: u32, part: u
     }
 }
 
-unsafe extern "C" fn particle_release(_handle: InstanceHandle, unit: u32) {
+extern "C" fn particle_release(unit: u32) {
     if unit == 0 {
         return;
     }
@@ -1018,15 +1013,14 @@ unsafe extern "C" fn particle_release(_handle: InstanceHandle, unit: u32) {
 }
 
 static PARTICLE_TEMPLATE: EffectTemplate = {
-    let mut t = EffectTemplate::new(c"mhgu:particle", &PARTICLE_SCHEMA, particle_instantiate);
+    let mut t = EffectTemplate::new(c"mhgu:particle", PARTICLE_SCHEMA, particle_instantiate);
     t.on_preload = Some(particle_preload);
     t.on_part_update = Some(particle_update);
     t.on_detach = Some(particle_detach);
-    t.on_particle_release = Some(particle_release);
     t
 };
 
-pub(super) fn register_all() {
+pub(in crate::equipment) fn register_all() {
     for tpl in [
         &DRAW_GROUP_TEMPLATE,
         &MAT_ANIM_TEMPLATE,
@@ -1034,6 +1028,6 @@ pub(super) fn register_all() {
         &SOUND_BANK_TEMPLATE,
         &PARTICLE_TEMPLATE,
     ] {
-        let _ = register_builtin_template(tpl);
+        let _ = EFFECTS.register_builtin(tpl);
     }
 }

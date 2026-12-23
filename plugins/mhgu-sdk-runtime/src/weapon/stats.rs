@@ -8,7 +8,7 @@ use crate::weapon::records;
 #[forge::hook(offset = 0xddd48)]
 unsafe fn skill_points(record: u32) -> u32 {
     if let Some(w) = unsafe { records::for_record(record) } {
-        return unsafe { records::with_neutral_record(record, w, |ptr| original!(ptr)) };
+        return unsafe { records::with_display_record(record, w, |ptr| original!(ptr)) };
     }
     original!(record)
 }
@@ -75,7 +75,7 @@ unsafe fn has_effect(record: u32, effect: u32) -> u32 {
 
 #[forge::hook(offset = 0xde16c)]
 unsafe fn special(record: u32) -> u32 {
-    if let Some(s) = unsafe { records::for_record(record) } {
+    if let Some(s) = unsafe { records::for_record(record) } && s.definition.native.is_none() {
         return s.definition.equipment.special_skill.into();
     }
     original!(record)
@@ -108,14 +108,14 @@ unsafe fn base_stats(stats: u32) -> u32 {
     }
     unsafe {
         if let Some(w) = records::display(stats - 4)
-            && w.definition.native.is_some()
+            && let Some(projected) = w.native_header()
         {
             // Give DEE34 the correct native category without modifying the
             // backing slot. The stat readers resolve this record by identity.
             let header = (stats + 24) as *mut u32;
             let saved = header.read_unaligned();
-            header.write_unaligned(w.carrier());
-            let result = original!(stats);
+            header.write_unaligned(projected);
+            let result = crate::equipment::wide::view::with_view(w, || original!(stats));
             header.write_unaligned(saved);
             return result;
         }

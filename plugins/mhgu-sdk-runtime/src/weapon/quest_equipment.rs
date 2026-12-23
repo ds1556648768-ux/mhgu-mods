@@ -21,7 +21,7 @@ impl Equipment {
             set(dest, 1292, 0u32);
             gu!(0xdaba4, dest + 24);
             if weapon.definition.native.is_some() {
-                set(dest, 28, weapon.carrier());
+                set(dest, 28, weapon.carrier() | (u32::from(weapon.upgrade & 31) << 5));
             } else {
                 set(dest, 28, 7u16);
             }

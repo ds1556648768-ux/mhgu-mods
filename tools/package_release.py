@@ -14,9 +14,9 @@ import tempfile
 import zlib
 
 if __package__:
-    from .weapon_ids import check_weapons
+    from .weapon_ids import check_weapons, weapon_sources
 else:
-    from weapon_ids import check_weapons
+    from weapon_ids import check_weapons, weapon_sources
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "plugins"
@@ -187,7 +187,6 @@ def package(
         standalone[UTILITIES_FOLDER] = UTILITIES
     equipment_files = []
     manifests_by_path = {}
-    active_plugins = set(standalone.values()) | {f"{name}-extreme" for name in WEAPONS}
     for name, enabled, folder, namespace in (
         (FRONTIER_EQUIPMENT, include_frontier_equipment, WEAPONS_FOLDER, "frontier"),
         (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
@@ -195,7 +194,6 @@ def package(
         (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
     ):
         if enabled:
-            active_plugins.add(name)
             tag = name.replace("-", "_")
             root = PLUGINS / name / "dist" / name / "romfs/nativeNX"
             equip_dir = root / "table/equipment"
@@ -216,7 +214,7 @@ def package(
                     path = f"table/equipment/weapon/w{kind:02}/frontier_relics.json"
                     if path not in manifests:
                         raise ValueError(f"Build {name} before assembling the release (missing {path})")
-                resources = ("arc/frontier/relics.arc",)
+                resources = (f"plugins/{tag}.nro", "arc/frontier/relics.arc")
             else:
                 resources = (f"plugins/{tag}.nro", f"arc/{namespace}/{tag}.arc",
                              f"GUI/{namespace}_{tag}/icon.tex")
@@ -225,7 +223,7 @@ def package(
                 if not src.is_file():
                     raise ValueError(f"Build {name} before assembling the release (missing {relative})")
                 equipment_files.append((src, Path(folder) / "romfs/nativeNX" / relative))
-    check_weapons(manifests_by_path.values(), active=active_plugins)
+    check_weapons(manifests_by_path.values(), sources=weapon_sources())
     common, aliases = common_resources(weapons)
     for _, resources in weapons.values():
         for key, data in resources.items():

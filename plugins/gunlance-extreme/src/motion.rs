@@ -1,6 +1,6 @@
 use crate::native;
 use mhfz_sdk::motion::{MotionBanks, sprint_sheathe};
-use mhgu_sdk::equipment_effect::part_fx;
+use mhgu_sdk::equipment::effects::part_fx;
 use mhgu_sdk::{
     hunter,
     motion::MotionFrame,

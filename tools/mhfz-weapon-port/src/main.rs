@@ -1,8 +1,8 @@
+mod equipment;
 mod hunter;
 mod hunter_fx;
 mod hunter_hud;
 mod package;
-mod relics;
 mod sound;
 mod tonfa;
 
@@ -104,14 +104,8 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Convert the three native Frontier weapon trees.
-    Relics {
-        dat: PathBuf,
-        #[arg(long)]
-        material_template: PathBuf,
-        #[arg(short, long)]
-        output: PathBuf,
-    },
+    /// Convert native melee models, material animations and equipment effect groups.
+    Equipment(equipment::Equipment),
     /// Convert the local Frontier Magnet Spike motions, sound, effects and battle tables.
     MagnetSpikeBattle {
         dat: PathBuf,
@@ -356,11 +350,7 @@ fn main() -> Result<()> {
             gu_weapon,
             output,
         } => tonfa::build(&dat, &material_template, &gu_weapon, &output),
-        Command::Relics {
-            dat,
-            material_template,
-            output,
-        } => save(&output, relics::build(&dat, &material_template)?),
+        Command::Equipment(args) => equipment::build(args),
         Command::MagnetSpikeBattle {
             dat,
             material_template,

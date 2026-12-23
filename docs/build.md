@@ -88,7 +88,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 需要**当前全部内容**时，在六个风格构建成功后执行下列命令。合包与验证的内容开关保持一致。`--7z` 仅传给打包器。
 
-[边境装备](../plugins/frontier-equipment/README.md)独立生成三份名剑清单和 `relics.arc`，只需 SDK 即可加载。合包时用 `--include-frontier-equipment` 选入。
+[边境装备](../plugins/frontier-equipment/README.md)生成 `frontier_equipment.nro`、`relics.arc` 和三份名剑清单。配合同版 SDK 加载。合包用 `--include-frontier-equipment` 选入。
 
 [磁斩锤](../plugins/magnet-spike/README.md)和[穿龙棍](../plugins/tonfa/README.md)分别用 `--include-magnet-spike` 和 `--include-tonfa` 选入。两包各含试作型和一把可独立生产的武器。
 
@@ -114,10 +114,13 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
          --include-utilities
   python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py
   python3 plugins/frontier-equipment/tests/verify_relics.py
+  python3 plugins/frontier-equipment/tests/verify_effects.py
   python3 plugins/magnet-spike/tests/verify_magnet_spike.py
   python3 plugins/accel-axe/tests/verify_port.py --all-weapons
   python3 plugins/mhgu-sdk-runtime/tests/verify_item_box.py
   python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_box.py
+  python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_manager.py
+  python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_views.py
   python3 plugins/mhgu-utilities/tests/verify_damage_numbers.py
   python3 plugins/em007_11-varusaburosu/tests/verify_port.py "$MHGU_ROMFS"
   python3 plugins/em007_11-varusaburosu/tests/verify_tail.py

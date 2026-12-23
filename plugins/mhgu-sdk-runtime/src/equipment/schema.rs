@@ -1,4 +1,4 @@
-//! Equipment effect preset resolution, parameter schema validation, and C-ABI view compilation.
+//! Equipment preset resolution, parameter schema validation, and C-ABI view compilation.
 
 use alloc::{
     boxed::Box,
@@ -9,12 +9,12 @@ use alloc::{
     vec::Vec,
 };
 use core::ffi::{CStr, c_char};
-use mhgu_sdk::equipment_effect::{ParamField, ParamType, ParamValue, ParamView};
+use mhgu_sdk::equipment::{ParamField, ParamType, ParamValue, ParamView};
 
 pub(crate) const MAX_PRESET_DEPTH: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ParsedEffectRef {
+pub(crate) enum BindingRef {
     Template(String),
     Preset(String),
     /// Bare-string shorthand (`"mhgu:bladescale"` or `"my_preset"`): resolves to a
@@ -23,20 +23,14 @@ pub(crate) enum ParsedEffectRef {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ParsedEffectBinding {
-    pub target_ref: ParsedEffectRef,
-    pub params: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct StoredPreset {
-    pub target_ref: ParsedEffectRef,
+pub(crate) struct Binding {
+    pub target_ref: BindingRef,
     pub params: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Default)]
 pub(crate) struct PresetStore {
-    presets: BTreeMap<String, StoredPreset>,
+    presets: BTreeMap<String, Binding>,
 }
 
 fn merge_param_map(
@@ -59,7 +53,7 @@ impl PresetStore {
         }
     }
 
-    pub fn insert(&mut self, name: String, preset: StoredPreset) -> Result<bool, String> {
+    pub fn insert(&mut self, name: String, preset: Binding) -> Result<bool, String> {
         if let Some(existing) = self.presets.get(&name) {
             if *existing == preset {
                 return Ok(false);
@@ -77,26 +71,27 @@ impl PresetStore {
 
     /// Resolve a binding's preset chain into `(template_name, merged_params)`.
     /// Returns `Ok(None)` if any preset in the chain is not yet registered.
+    #[cfg(test)]
     pub fn resolve(
         &self,
-        binding: &ParsedEffectBinding,
+        binding: &Binding,
     ) -> Result<Option<(String, serde_json::Map<String, serde_json::Value>)>, String> {
         self.resolve_with_templates(binding, |_| false)
     }
 
     /// Resolve a binding's preset/auto chain into `(template_name, merged_params)`
-    /// while consulting `has_template` for bare-string [`ParsedEffectRef::Auto`] refs.
+    /// while consulting `has_template` for bare-string [`BindingRef::Auto`] refs.
     pub fn resolve_with_templates(
         &self,
-        binding: &ParsedEffectBinding,
+        binding: &Binding,
         has_template: impl Fn(&str) -> bool,
     ) -> Result<Option<(String, serde_json::Map<String, serde_json::Value>)>, String> {
-        let mut chain: Vec<(&str, &StoredPreset)> = Vec::new();
+        let mut chain: Vec<(&str, &Binding)> = Vec::new();
         let mut current = &binding.target_ref;
         let template_name = loop {
             match current {
-                ParsedEffectRef::Template(tpl) => break tpl.clone(),
-                ParsedEffectRef::Preset(name) => {
+                BindingRef::Template(tpl) => break tpl.clone(),
+                BindingRef::Preset(name) => {
                     if chain.len() >= MAX_PRESET_DEPTH {
                         return Err(format!(
                             "Effect preset chain exceeds max depth {MAX_PRESET_DEPTH} at {name:?}"
@@ -111,7 +106,7 @@ impl PresetStore {
                     chain.push((name.as_str(), preset));
                     current = &preset.target_ref;
                 }
-                ParsedEffectRef::Auto(name) => {
+                BindingRef::Auto(name) => {
                     if let Some(preset) = self.presets.get(name.as_str()) {
                         if chain.len() >= MAX_PRESET_DEPTH {
                             return Err(format!(
@@ -536,8 +531,8 @@ mod tests {
             store
                 .insert(
                     String::from("base"),
-                    StoredPreset {
-                        target_ref: ParsedEffectRef::Template(String::from("my:tpl")),
+                    Binding {
+                        target_ref: BindingRef::Template(String::from("my:tpl")),
                         params: json!({"a": 1, "b": "base", "opt": 99})
                             .as_object()
                             .unwrap()
@@ -551,8 +546,8 @@ mod tests {
             !store
                 .insert(
                     String::from("base"),
-                    StoredPreset {
-                        target_ref: ParsedEffectRef::Template(String::from("my:tpl")),
+                    Binding {
+                        target_ref: BindingRef::Template(String::from("my:tpl")),
                         params: json!({"a": 1, "b": "base", "opt": 99})
                             .as_object()
                             .unwrap()
@@ -565,8 +560,8 @@ mod tests {
             store
                 .insert(
                     String::from("base"),
-                    StoredPreset {
-                        target_ref: ParsedEffectRef::Template(String::from("my:tpl")),
+                    Binding {
+                        target_ref: BindingRef::Template(String::from("my:tpl")),
                         params: json!({"a": 2}).as_object().unwrap().clone(),
                     }
                 )
@@ -577,15 +572,15 @@ mod tests {
         store
             .insert(
                 String::from("child"),
-                StoredPreset {
-                    target_ref: ParsedEffectRef::Preset(String::from("future")),
+                Binding {
+                    target_ref: BindingRef::Preset(String::from("future")),
                     params: json!({"b": "child", "c": true}).as_object().unwrap().clone(),
                 },
             )
             .unwrap();
 
-        let binding = ParsedEffectBinding {
-            target_ref: ParsedEffectRef::Preset(String::from("child")),
+        let binding = Binding {
+            target_ref: BindingRef::Preset(String::from("child")),
             params: json!({"opt": null, "d": 5}).as_object().unwrap().clone(),
         };
         // Missing "future" returns Ok(None) for deferred resolution.
@@ -594,8 +589,8 @@ mod tests {
         store
             .insert(
                 String::from("future"),
-                StoredPreset {
-                    target_ref: ParsedEffectRef::Preset(String::from("base")),
+                Binding {
+                    target_ref: BindingRef::Preset(String::from("base")),
                     params: json!({"a": 2}).as_object().unwrap().clone(),
                 },
             )
@@ -612,8 +607,8 @@ mod tests {
         store
             .insert(
                 String::from("cyc1"),
-                StoredPreset {
-                    target_ref: ParsedEffectRef::Preset(String::from("cyc2")),
+                Binding {
+                    target_ref: BindingRef::Preset(String::from("cyc2")),
                     params: serde_json::Map::new(),
                 },
             )
@@ -621,14 +616,14 @@ mod tests {
         store
             .insert(
                 String::from("cyc2"),
-                StoredPreset {
-                    target_ref: ParsedEffectRef::Preset(String::from("cyc1")),
+                Binding {
+                    target_ref: BindingRef::Preset(String::from("cyc1")),
                     params: serde_json::Map::new(),
                 },
             )
             .unwrap();
-        let cyc_binding = ParsedEffectBinding {
-            target_ref: ParsedEffectRef::Preset(String::from("cyc1")),
+        let cyc_binding = Binding {
+            target_ref: BindingRef::Preset(String::from("cyc1")),
             params: serde_json::Map::new(),
         };
         assert!(store.resolve(&cyc_binding).is_err());
@@ -636,29 +631,29 @@ mod tests {
         // Depth limit check (> 8).
         for i in 0..9 {
             let next = if i == 0 {
-                ParsedEffectRef::Template(String::from("my:tpl"))
+                BindingRef::Template(String::from("my:tpl"))
             } else {
-                ParsedEffectRef::Preset(format!("d{}", i - 1))
+                BindingRef::Preset(format!("d{}", i - 1))
             };
             store
                 .insert(
                     format!("d{i}"),
-                    StoredPreset {
+                    Binding {
                         target_ref: next,
                         params: serde_json::Map::new(),
                     },
                 )
                 .unwrap();
         }
-        let deep_binding = ParsedEffectBinding {
-            target_ref: ParsedEffectRef::Preset(String::from("d8")),
+        let deep_binding = Binding {
+            target_ref: BindingRef::Preset(String::from("d8")),
             params: serde_json::Map::new(),
         };
         assert!(store.resolve(&deep_binding).is_err());
 
         // Auto shorthand: matches registered preset first, else registered template, else None.
-        let auto_tpl = ParsedEffectBinding {
-            target_ref: ParsedEffectRef::Auto(String::from("mhgu:bladescale")),
+        let auto_tpl = Binding {
+            target_ref: BindingRef::Auto(String::from("mhgu:bladescale")),
             params: json!({"restore": 8}).as_object().unwrap().clone(),
         };
         assert_eq!(store.resolve_with_templates(&auto_tpl, |_| false).unwrap(), None);
@@ -669,8 +664,8 @@ mod tests {
         assert_eq!(tpl_name, "mhgu:bladescale");
         assert_eq!(serde_json::Value::Object(params), json!({"restore": 8}));
 
-        let auto_preset = ParsedEffectBinding {
-            target_ref: ParsedEffectRef::Auto(String::from("base")),
+        let auto_preset = Binding {
+            target_ref: BindingRef::Auto(String::from("base")),
             params: json!({"b": "auto"}).as_object().unwrap().clone(),
         };
         let (tpl_name, params) = store

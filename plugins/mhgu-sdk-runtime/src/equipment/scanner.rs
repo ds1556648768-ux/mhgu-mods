@@ -114,13 +114,7 @@ fn commit_extended_weapon(item: ParsedExtendedWeapon) {
     for (lvl, recipe, points) in item.upgrades {
         let _ = crate::weapon::trade::register_upgrade_parsed(equip_id.get(), lvl, recipe, points);
     }
-    let target = mhgu_sdk::equipment_effect::EquipmentTarget::extended_weapon(equip_id);
-    for binding in item.effects {
-        super::effects::queue_binding(target, binding);
-    }
-    for binding in item.traits {
-        super::traits::queue_binding(target, binding);
-    }
+    super::manager::bind_weapon(equip_id, item.effects, item.traits);
 }
 
 pub(crate) fn pending_id(id: u16) -> bool {
@@ -161,10 +155,10 @@ fn process_manifest(rel_subpath: &str, bytes: &[u8]) {
     }
 
     for (name, preset) in parsed.effect_presets {
-        super::effects::register_preset(name, preset);
+        let _ = super::manager::EFFECTS.register_preset(name, preset);
     }
     for (name, preset) in parsed.trait_presets {
-        super::traits::register_preset(name, preset);
+        let _ = super::manager::TRAITS.register_preset(name, preset);
     }
 
     for nw in parsed.native_weapons {
@@ -360,8 +354,7 @@ pub(crate) fn scan_romfs() {
     let mount = fs::romfs_mount();
     scan_dir(mount, "", 0);
     flush_pending_derivations(None);
-    super::effects::flush_pending();
-    super::traits::flush_pending();
+    super::manager::flush_pending();
 }
 
 /// Called right after a custom `WeaponId >= 16` registers in `weapon::inventory`.
@@ -376,8 +369,7 @@ pub(crate) fn on_custom_weapon_registered(weapon_id: WeaponId) {
         }
     }
     flush_pending_derivations(Some(weapon_id.get()));
-    super::effects::flush_pending();
-    super::traits::flush_pending();
+    super::manager::flush_pending();
 }
 
 pub(crate) fn on_equipment_registered(weapon_id: WeaponId) {

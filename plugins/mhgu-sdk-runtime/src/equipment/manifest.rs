@@ -1,6 +1,6 @@
 //! Multi-manifest JSON schema, category array disambiguation, and validation.
 
-use super::effects::schema::{ParsedEffectBinding, ParsedEffectRef, StoredPreset};
+use super::schema::{Binding, BindingRef};
 use alloc::{collections::BTreeMap, ffi::CString, format, string::String, vec::Vec};
 use mhgu_sdk::{
     amulet::{
@@ -992,8 +992,8 @@ pub(crate) struct ParsedNativeWeapon {
     pub archive: Option<CString>,
     pub primary_model: Option<CString>,
     pub secondary_model: Option<CString>,
-    pub effects: Vec<ParsedEffectBinding>,
-    pub traits: Vec<ParsedEffectBinding>,
+    pub effects: Vec<Binding>,
+    pub traits: Vec<Binding>,
 }
 
 #[derive(Clone, Debug)]
@@ -1029,8 +1029,8 @@ pub(crate) struct ParsedExtendedWeapon {
     pub shop: Option<NativeShopEntry>,
     pub forge_recipe: Option<Recipe>,
     pub upgrades: Vec<(u16, Recipe, Option<[u16; 2]>)>,
-    pub effects: Vec<ParsedEffectBinding>,
-    pub traits: Vec<ParsedEffectBinding>,
+    pub effects: Vec<Binding>,
+    pub traits: Vec<Binding>,
 }
 
 #[derive(Clone, Debug)]
@@ -1102,8 +1102,8 @@ pub(crate) struct ParsedArmorSeries {
     pub processes: Vec<mhgu_sdk::armor::ArmorProcessRecipe>,
     pub shop: Option<NativeShopEntry>,
     pub model_overrides: Vec<ParsedArmorPartOverride>,
-    pub effects: Vec<(Option<ArmorPart>, ParsedEffectBinding)>,
-    pub traits: Vec<(Option<ArmorPart>, ParsedEffectBinding)>,
+    pub effects: Vec<(Option<ArmorPart>, Binding)>,
+    pub traits: Vec<(Option<ArmorPart>, Binding)>,
 }
 
 impl ParsedArmorSeries {
@@ -1239,8 +1239,8 @@ pub(crate) struct ParsedAmuletTier {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ParsedManifest {
-    pub effect_presets: Vec<(String, StoredPreset)>,
-    pub trait_presets: Vec<(String, StoredPreset)>,
+    pub effect_presets: Vec<(String, Binding)>,
+    pub trait_presets: Vec<(String, Binding)>,
     pub native_weapons: Vec<ParsedNativeWeapon>,
     pub extended_weapons: Vec<ParsedExtendedWeapon>,
     pub native_derivations: Vec<ParsedNativeDerivation>,
@@ -1281,10 +1281,10 @@ fn compile_effect_ref_and_params(
     template: Option<&str>,
     preset: Option<&str>,
     params: Option<&serde_json::Value>,
-) -> Result<(ParsedEffectRef, serde_json::Map<String, serde_json::Value>), String> {
+) -> Result<(BindingRef, serde_json::Map<String, serde_json::Value>), String> {
     let target_ref = match (template, preset) {
-        (Some(t), None) => ParsedEffectRef::Template(validate_effect_identifier(t, "template")?),
-        (None, Some(p)) => ParsedEffectRef::Preset(validate_effect_identifier(p, "preset")?),
+        (Some(t), None) => BindingRef::Template(validate_effect_identifier(t, "template")?),
+        (None, Some(p)) => BindingRef::Preset(validate_effect_identifier(p, "preset")?),
         (Some(_), Some(_)) => {
             return Err(String::from(
                 "Effect entry cannot specify both template and preset",
@@ -1307,7 +1307,7 @@ fn compile_effect_ref_and_params(
 fn compile_binding_list(
     items: &[EffectBindingJson],
     string_is_auto: bool,
-) -> Result<Vec<ParsedEffectBinding>, String> {
+) -> Result<Vec<Binding>, String> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         match item {
@@ -1317,11 +1317,11 @@ fn compile_binding_list(
                     if string_is_auto { "trait" } else { "preset" },
                 )?;
                 let target_ref = if string_is_auto {
-                    ParsedEffectRef::Auto(name)
+                    BindingRef::Auto(name)
                 } else {
-                    ParsedEffectRef::Preset(name)
+                    BindingRef::Preset(name)
                 };
-                out.push(ParsedEffectBinding {
+                out.push(Binding {
                     target_ref,
                     params: serde_json::Map::new(),
                 });
@@ -1336,18 +1336,18 @@ fn compile_binding_list(
                     preset.as_deref(),
                     params.as_ref(),
                 )?;
-                out.push(ParsedEffectBinding { target_ref, params });
+                out.push(Binding { target_ref, params });
             }
         }
     }
     Ok(out)
 }
 
-fn compile_effect_bindings(items: &[EffectBindingJson]) -> Result<Vec<ParsedEffectBinding>, String> {
+fn compile_effect_bindings(items: &[EffectBindingJson]) -> Result<Vec<Binding>, String> {
     compile_binding_list(items, false)
 }
 
-fn compile_trait_bindings(items: &[EffectBindingJson]) -> Result<Vec<ParsedEffectBinding>, String> {
+fn compile_trait_bindings(items: &[EffectBindingJson]) -> Result<Vec<Binding>, String> {
     compile_binding_list(items, true)
 }
 
@@ -2245,11 +2245,11 @@ fn parse_armor_equipment_entry(
             },
         ));
     }
-    let effects: Vec<(Option<ArmorPart>, ParsedEffectBinding)> = compile_effect_bindings(&a.effects)?
+    let effects: Vec<(Option<ArmorPart>, Binding)> = compile_effect_bindings(&a.effects)?
         .into_iter()
         .map(|binding| (Some(part_enum), binding))
         .collect();
-    let traits: Vec<(Option<ArmorPart>, ParsedEffectBinding)> = compile_trait_bindings(&a.traits)?
+    let traits: Vec<(Option<ArmorPart>, Binding)> = compile_trait_bindings(&a.traits)?
         .into_iter()
         .map(|binding| (Some(part_enum), binding))
         .collect();
@@ -2422,7 +2422,7 @@ pub(crate) fn parse_manifest_bytes(bytes: &[u8], hint: DirHint) -> Result<Parsed
                 preset.preset.as_deref(),
                 preset.params.as_ref(),
             )?;
-            dst.push((name, StoredPreset { target_ref, params }));
+            dst.push((name, Binding { target_ref, params }));
         }
     }
 
@@ -3738,22 +3738,22 @@ mod tests {
         assert_eq!(parsed.effect_presets[0].0, "base_glow");
         assert_eq!(
             parsed.effect_presets[0].1.target_ref,
-            ParsedEffectRef::Template(String::from("mhgu:material_anim"))
+            BindingRef::Template(String::from("mhgu:material_anim"))
         );
         assert_eq!(
             parsed.effect_presets[1].1.target_ref,
-            ParsedEffectRef::Preset(String::from("base_glow"))
+            BindingRef::Preset(String::from("base_glow"))
         );
 
         assert_eq!(parsed.native_weapons.len(), 1);
         assert_eq!(parsed.native_weapons[0].effects.len(), 2);
         assert_eq!(
             parsed.native_weapons[0].effects[0].target_ref,
-            ParsedEffectRef::Preset(String::from("custom_glow"))
+            BindingRef::Preset(String::from("custom_glow"))
         );
         assert_eq!(
             parsed.native_weapons[0].effects[1].target_ref,
-            ParsedEffectRef::Template(String::from("mhgu:draw_group"))
+            BindingRef::Template(String::from("mhgu:draw_group"))
         );
 
         let json_armor = r#"{
@@ -3868,15 +3868,15 @@ mod tests {
         assert_eq!(parsed.native_weapons[0].traits.len(), 3);
         assert_eq!(
             parsed.native_weapons[0].traits[0].target_ref,
-            ParsedEffectRef::Auto(String::from("mhgu:deviant_gauge"))
+            BindingRef::Auto(String::from("mhgu:deviant_gauge"))
         );
         assert_eq!(
             parsed.native_weapons[0].traits[1].target_ref,
-            ParsedEffectRef::Auto(String::from("super_bladescale"))
+            BindingRef::Auto(String::from("super_bladescale"))
         );
         assert_eq!(
             parsed.native_weapons[0].traits[2].target_ref,
-            ParsedEffectRef::Template(String::from("mhgu:chaotic_affinity"))
+            BindingRef::Template(String::from("mhgu:chaotic_affinity"))
         );
 
         let json_armor = r#"{
@@ -3960,8 +3960,8 @@ mod tests {
         collect_json(&examples_root, &examples_root, &mut files);
         assert!(files.len() >= 9, "expected >= 9 example JSONs, got {}", files.len());
 
-        let mut effect_store = crate::equipment::effects::schema::PresetStore::new();
-        let mut trait_store = crate::equipment::effects::schema::PresetStore::new();
+        let mut effect_store = crate::equipment::schema::PresetStore::new();
+        let mut trait_store = crate::equipment::schema::PresetStore::new();
         let mut manifests = Vec::new();
 
         for (rel, bytes) in &files {

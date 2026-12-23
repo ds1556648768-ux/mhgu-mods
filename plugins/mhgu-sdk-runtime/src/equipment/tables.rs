@@ -34,6 +34,10 @@ pub(super) enum BaseVariant {
 }
 
 impl BaseVariant {
+    pub(super) fn special_skill_offset(self) -> usize {
+        self.sort_offset() + 3
+    }
+
     fn sort_offset(self) -> usize {
         match self {
             Self::Bowgun => 22,
@@ -413,13 +417,13 @@ pub(super) unsafe fn write_weapon_base(
         write_at::<u32>(row_ptr, 16, entry.price);
         write_at::<u8>(row_ptr, 20, entry.price_change_lv);
         write_at::<u16>(row_ptr, variant.sort_offset(), entry.sort_id);
+        write_at::<u8>(row_ptr, variant.special_skill_offset(), entry.special_skill);
 
         match variant {
             BaseVariant::Standard => {
                 write_at::<u8>(row_ptr, 21, entry.element);
                 write_at::<u8>(row_ptr, 22, entry.color_index);
                 write_at::<u8>(row_ptr, 26, entry.named);
-                write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 33, entry.derive_id);
             }
@@ -428,14 +432,12 @@ pub(super) unsafe fn write_weapon_base(
                 write_at::<u8>(row_ptr, 22, entry.element2_or_extra);
                 write_at::<u8>(row_ptr, 23, entry.color_index);
                 write_at::<u8>(row_ptr, 26, entry.named);
-                write_at::<u8>(row_ptr, 27, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 28, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 33, entry.derive_id);
             }
             BaseVariant::Bowgun => {
                 write_at::<u8>(row_ptr, 21, entry.color_index);
                 write_at::<u8>(row_ptr, 24, entry.named);
-                write_at::<u8>(row_ptr, 25, entry.special_skill);
                 write_at::<[u8; 5]>(row_ptr, 26, entry.derive_lv);
                 write_at::<[u8; 5]>(row_ptr, 31, entry.derive_id);
             }

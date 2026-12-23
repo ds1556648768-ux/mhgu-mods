@@ -10,10 +10,10 @@ use mhgu_sdk::{
         hitstop::{self, Mode, Response},
         melee::{DamageKind, MonsterReaction, Strike, StrikePower},
     },
-    equipment_effect::{
-        EffectTemplate, EquipmentEffectRegistry, EquipmentTarget, InstanceHandle, ParamField,
-        ParamType, ParamView, TemplateId,
+    equipment::{
+        EquipmentManager, EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView, TemplateId,
     },
+    equipment::effects::EffectTemplate,
     hunter::{ContactSound, Hunter},
     motion::MotionFrame,
     sound::Bank,
@@ -85,7 +85,7 @@ static SOUND_TEMPLATE: EffectTemplate = {
 };
 
 pub(super) fn register_effect_template() -> Result<(), RegisterError> {
-    let fx = EquipmentEffectRegistry::current().ok_or(RegisterError::Invalid)?;
+    let fx = EquipmentManager::current().ok_or(RegisterError::Invalid)?.effects();
     let tid = fx
         .register_template(&SOUND_TEMPLATE)
         .map_err(|_| RegisterError::Invalid)?;
@@ -95,7 +95,7 @@ pub(super) fn register_effect_template() -> Result<(), RegisterError> {
 
 fn override_bank(actor: u32, slot: u8) -> Option<&'static Bank> {
     let tid = TemplateId::new(SOUND_TEMPLATE_ID.load(Ordering::Acquire))?;
-    let fx = EquipmentEffectRegistry::current()?;
+    let fx = EquipmentManager::current()?.effects();
     let handle = unsafe { fx.resolve_for_actor(actor, tid)? };
     OVERRIDES.with(|list| {
         list.get(handle.checked_sub(1)?)

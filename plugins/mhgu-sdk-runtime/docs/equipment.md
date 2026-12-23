@@ -33,6 +33,8 @@
 
 [高编号原生定义](../src/equipment/wide.rs)按实际款数和等级分配私有行。基础表读取 `0x13F03C`、显示行 `0x13F060`、等级行 `0x13F0F0` 只匹配当前实例和已追踪副本。`0x13C630` 在原生及旧追加模型之后分配自动模型号。GU 装备格保留底装，角色 V2 的 `StoredWeapon` 保存完整编号、强化值和珠子。名片保留同类 GU 装备和原有 `FZW` 标记。武器次数由 `0x38EAE4` 在选定参战者后按真实类别计算。
 
+[原生视图](../src/equipment/wide/view.rs)保留各类 GU 虚表，按完整身份查询名称、说明和等级行。每 32 级分配一份基础行，配合装备记录中的 5 位等级。`0x13C208` 与 `0x13F0A0` 只在游戏线程同步读取对应临时记录时提供私有行。`0x57EDAC` 和 `0x57F468` 使用原生页数与控件，保留轻重弩的弹表和弓的蓄力箭。自动模型号分配后立即重试等待中的特效和词条。
+
 高编号原生武器沿用 GU 同类武器的图标。注册时按装备类别 `7 + kind` 查询 GU 1.4 的图标表 `0x0162E7DC`，与原版函数 `0x560C5C` 一致。装备箱、商店、工房和强化派生列表共用查到的图集 0 槽位。独立武器沿用各自登记的图标。
 
 高编号原生商品与原有武器共用[同一类别的购买和生产列表](#商店与工房)。生产限一份 Lv.1 固定素材配方，强化和派生使用现有交易接口。每份最多四种材料，不支持类别点数、追加素材或旧行与 SDK 实例间派生。高编号原生的 `limit_level` 默认 0，原生追加行的默认值仍为 1。确认时复核实例、等级、目标及配方。详见[移植示例](../../../docs/porting/equipment.md#原生类型和独立武器的装备-id)和[离线回放](../tests/verify_weapon_ids.py)。
@@ -51,6 +53,8 @@
 
 ### 特效与词条
 
+[装备管理服务](../src/equipment/manager.rs)发布 `EQM1`，按 GU 记录或猎人七个槽位解析武器、五个防具部位和护石。`equipped` 取实际装备，`displayed` 取预览或幻化外观。护石返回品级，现有模板绑定限武器和防具。[管理服务回放](../tests/verify_equipment_manager.py)覆盖两种加载顺序和同号跨类别。`EQS1` 和旧插件的 `EES1`、`ETS1` 启动队列在扫描清单前执行。新插件用 [`equipment::when_ready`](../../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)。旧 `EEF1` 和 `ETR1` 继续复用同一套[模板校验、等待队列与查询实现](../src/equipment/manager/bindings.rs)。实例化和事件回调都在释放管理器锁后执行。
+
 只给新增武器、防具系列或部位绑定。实例数组接受预设名、`{ preset, params }` 或 `{ template, params }`。词条的字符串先找预设再查模板，旧 `special_skill` 和 `named` 仍兼容。预设跨清单解析，最多继承 8 层，检测循环。参数浅合并，`null` 可清除继承的可选值。模板或装备晚到时延迟实例化。只声明预设不启用对应钩子。`mhgu:` 前缀为内建模板保留。
 
 | 机制 | 绑定与时机 |
@@ -58,6 +62,8 @@
 | [特效](../tests/verify_equipment_effects.py) · `EEF1` / `EES1` | `effect_presets` 与 `effects`。防具按 `record + 8` 解析幻化。部件回调使用 `0x307B70`（`part+5081 == 0` 时回退到 `0x3078B8`）、`0x303790`、`0x289670`、`0x303C10`。音效 ARC 仅在 `0x15339C` 的 case 38 且 `srqr_no >= 200` 时重写 |
 | [词条](../tests/verify_equipment_traits.py) · `ETR1` / `ETS1` | `trait_presets` 与 `traits`。按 `record + 6` 和扩展注册身份取实际装备。`0x2DF9D0` 的 `handled_native` 避免回避技能 95/297 重算。`0x17885C` 会心结算后派发 `on_crit_roll` |
 | 面板与狩技 | `0xE1FE4` 重算面板和染色。`0xDE21C` 与 `0xDE1C0` 处理狂龙双会心及 `mSpecialSkill = 3`。`0x1722C0`、`0x2A2720`、`0x11E3690` 处理槽倍率，避免 `0xDBB98` 的二名标志再次乘 1.2 |
+
+武器的 `0x3077F0` 先清理姿态再调用 `0x3078B8`。有机关控制器时，在 `0x307B70` 之后读取 `part + 5088` 和 `part + 5096`，每次更新只派发一次。大剑蓄力取自 GU 的 `0x30A5D8 → 0x30A8B0`。没有收拔刀位时按当前姿态补足。内建模板的 `weapon_levels` 使用游戏显示的等级，省略时适用所有等级。粒子的 `displayed_area_only` 默认为关闭，开启后在任务中按所在区域显示。
 
 内建特效有 `mhgu:draw_group`、`mhgu:material_anim`、`mhgu:bone_gimmick`、`mhgu:sound_bank` 和 `mhgu:particle`。实现新模板见[参数与生命周期](../../../crates/mhgu-sdk/docs/equipment.md)和[Rust 示例](../examples/plugins/custom_effect_and_trait.rs)。
 

@@ -43,17 +43,17 @@
 | 50000–65534 | 后续扩容与第三方分配 |
 | 65535 | 项目暂不新分配。已有合法定义和存档仍须按完整编号读取 |
 
-**保留已有身份。** [磁斩锤](../../plugins/magnet-spike/equipment.json)保留 4097、4098，[穿龙棍](../../plugins/tonfa/equipment.json)保留 4353、4354，[爆速斧](../../plugins/accel-axe/equipment.json)保留 4609–4611、4865–4867。后三把仍属于 `w18`，`w19` 不得覆盖。磁斩锤和穿龙棍原派生树的编号 10000–10050、10051–10105 已在[分配表](../../tools/weapon_ids.json)标记停用，不得复用。旧实例按[缺少定义的装备](../../plugins/mhgu-sdk-runtime/README.md#库存中出现-missing)处理，不自动转换为试作型。
+**保留已有身份。** [磁斩锤](../../plugins/magnet-spike/equipment.json)保留 4097、4098，[穿龙棍](../../plugins/tonfa/equipment.json)保留 4353、4354，[爆速斧](../../plugins/accel-axe/equipment.json)保留 4609–4611、4865–4867。后三把仍属于 `w18`，`w19` 不得覆盖。磁斩锤和穿龙棍原派生树的编号 10000–10050、10051–10105 已在[打包检查](../../tools/weapon_ids.py)保留，不得复用。旧实例按[缺少定义的装备](../../plugins/mhgu-sdk-runtime/README.md#库存中出现-missing)处理，不自动转换为试作型。
 
 **分配流程。** 首次分配时按系列查尚未占用的编号，在内容清单显式记录 `weapon` 和 `id`。维护源系列、源武器类型、源装备或路线、目标编号的对照。多条源强化记录合成一款时用同一 ID 和不同等级。已发布或停用的编号永久保留，改名、换模型、重新排序和重建资源都不改变编号。模型号、风格号、道具号、防具系列号各自独立。
 
-[打包检查](../../tools/weapon_ids.py)合并读取实际启用的清单和[编号分配表](../../tools/weapon_ids.json)。每条记录保留插件、类型、路线和 ID。新号写明系列，纯代码登记还要声明 `code_levels`，停用编号标记 `retired`。检查全局重复、类型变更、越界、悬空派生及循环，冲突报告两处来源。相同文件重复扫描可去重，不能按加载顺序覆盖或自动改号。例如 SDK 的[独立武器示例](../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json)也用 4609、4610，若与爆速斧一同打包应报告这两处冲突。外部模组在运行时发生冲突时拒绝冲突登记，保留已生效的定义，不挂接失败项的配方或效果。
+[打包检查](../../tools/weapon_ids.py)从 `plugins/*/equipment.json` 和 `plugins/*/weapon/w*.json` 读取 ID 与类型。未选入的插件仍保留全局编号，选中清单的派生关系需能独立成立。检查重复、类型不符、越界、悬空派生及循环。相同路径重复扫描时去重。纯代码注册由运行时校验，冲突时保留先登记的定义，不挂接失败项的配方或效果。
 
 ## 登记、换装与工房
 
 1. **解析。** [清单解析器](../../plugins/mhgu-sdk-runtime/src/equipment/manifest.rs)先检查顶层 `weapon`，再按条目的 `id` 选择路径。原生类型的低编号走现有原生校验，高编号沿用该类型的装备字段并进入全局注册表。独立类型仍要求 `id ≥ 256`。建议原生高编号单独放文件，避免旧运行时拒绝新条目时连带丢掉旧定义。禁止从目录名、编号高字节或资源文件名推断类型。
-2. **查询。** 在现有装备注册器中区分原生类型和独立类型。原生类型无需注册独立风格即可使用，保留 GU 风格、狩技、武器专属能力和计数。独立类型继续等对应插件登记。保持 `NWP1`、`WPN9`、`WTR3` 的布局和旧调用语义。`WeaponEquipment` 的默认类型参数仍为独立 `WeaponId`。运行时内部通过 `WeaponEquipment<EquippedWeapon>` 区分两类。WPN9 原有的 `base` 只返回独立装备，`level`、实例与当前武器查询支持两类。
-3. **原生读取。** [私有装备行](../../plugins/mhgu-sdk-runtime/src/equipment/wide.rs)在 `0x13F03C`、`0x13F060`、`0x13F0F0` 识别已匹配实例及其临时副本。每款只分配一行基础数据和实际需要的等级行。精确斩味按等级行的地址查询，模型号独立分配。沿用[装备副本追踪](../../plugins/mhgu-sdk-runtime/src/weapon/records.rs)，复制时传递身份，换武器、销毁和换角色时清除。GU 需要真实表行时，给临时副本提供同类有效内置行。通过实例查真实数据，禁止截断 ID、轮换占用 200–255 或改写共用行。原生装备无匹配时走原版。
+2. [装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)按完整 ID 解析类型和模型，按角色或记录解析当前强化等级。所有模板经同一个管理器绑定。原生武器沿用 GU 风格和狩技，独立武器等待对应类型登记。原有 `NWP1`、`WPN9`、`WTR3`、`EEF1`、`ETR1` 保留二进制布局。
+3. [私有行](../../plugins/mhgu-sdk-runtime/src/equipment/wide/view.rs)沿用 GU 各类虚表。每 32 个等级共用一行基础数据，结合 GU 装备格中的 5 位强化值定位完整等级。仅在 GU 同步绘制和计算时提供[临时记录](../../plugins/mhgu-sdk-runtime/src/weapon/records.rs)，用完整 ID 查名称、说明、等级数据和远程专用页面。比较同款武器时按各自的记录取等级。原有装备格和公共表不改写，无匹配走原版。
 4. **战斗。** [任务副本](../../plugins/mhgu-sdk-runtime/src/weapon/quest_equipment.rs)通过 `0x275A68` 创建对应原生类别的猎人，保留风格与狩技。原生类型从自己的基础及等级行获取专属字段，独立近战保留大剑载体。词条和表现按完整 ID 注册。名片使用同类兼容行与原有 `FZW` 标记，战绩在 `0x38ECC4` 按原生类别计数。
 5. **交易。** 商店购买与工房生产均按 A 打开[同类商品列表](../../plugins/mhgu-sdk-runtime/docs/equipment.md#商店与工房)。GU 保留原版及低编号追加行的解锁和排序，SDK 将可见的高编号商品按装备 ID 升序接在末尾。列表共享光标和每页 8 行的显示区。交易按选中行的来源分流，GU 表和工房分帧检查的配方数只包含原生行。沿用[工房交易](../../plugins/mhgu-sdk-runtime/src/weapon/trade.rs)的材料、金钱和返珠校验。全局 ID 用 `derivations` 或 `derived_from`，每款最多七个派生目标，另留同名升级一行。原生旧行仍保留五个派生槽。每份配方可含四种固定素材，独立武器使用类别点数时最多三种固定素材。高编号原生只接受一份 Lv.1 生产配方，可用 `keys` 按关键素材的取得记录解锁。高编号原生配方仍拒绝类别点数和附加素材。确认时重新核对实例、母装备、母级、目标和配方。
 
@@ -117,7 +117,8 @@ GU `0x26E600` 复制 `cEquip + 1332` 的 32 字节，发送器将它们放入 `n
 ## 验收
 
 - [全局装备回放](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_ids.py)使用内存清单和角色档。覆盖 14 类原生武器、每种存储路径单类超过 255 款、低字节相同的两个 ID、自动模型号、精确斩味、工房交易、确认期间母级改变、装备格 2000/2001、组合 40/41/120、名片与计数、风格和装备同包、定义不符、旧包乱序及退房。用 `--previous-sdk "$OLD_SDK_NRO"` 可另跑旧版读档保存与广播接收。
+- [统一装备服务回放](../../plugins/mhgu-sdk-runtime/tests/verify_equipment_manager.py)验证类别内重号、全局定义、持有实例、两种加载顺序、旧版绑定和回调重入。[原生面板回放](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_views.py)验证轻重弩弹量、弓蓄力箭、跨等级比较和临时记录的恢复。
 - [商店与工房回放](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_catalogue.py)覆盖 SDK 单独加载、14 类入口、原生商品数为零、满页和同页混排、切换预览、比较、确认改价、扣款、扣料、编号 255 和 65535 分别发放、立即装备与返回定位。
-- [合包检查](../../tools/tests/test_weapon_ids.py)覆盖已发编号、不同原生类别的同号旧行、无效类型、跨类重号、越界、代码声明、停用编号、派生悬空与循环。合包前从仓库根目录运行 `python3 -m unittest tools.tests.test_weapon_ids tools.tests.test_package_release`。
+- [合包检查](../../tools/tests/test_weapon_ids.py)覆盖已发编号、不同原生类别的同号旧行、无效类型、跨类重号、越界、未选插件的占用、停用编号、派生悬空与循环。合包前从仓库根目录运行 `python3 -m unittest tools.tests.test_weapon_ids tools.tests.test_package_release`。
 - 旧档、缺件和原有独立武器沿用[装备箱](../../plugins/mhgu-sdk-runtime/tests/verify_equipment_box.py)、[占位](../../plugins/mhgu-sdk-runtime/tests/verify_missing_equipment.py)、[派生](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_derivation.py)、[资料包](../../plugins/great-sword-extreme/tests/verify_menu.py)和[酒馆换装](../../plugins/magnet-spike/tests/verify_lobby_model.py)。
 - ARM32 回放在传输边界截取装备资料，未通过真实网络。实机仍需核对各类模型、招式和专属 UI，混合版本互换主客、晚加入、断线重连、出发和回城。使用测试存档，在两端同时确认高编号、风格和同类回退。

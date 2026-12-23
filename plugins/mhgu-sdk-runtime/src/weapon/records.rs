@@ -10,6 +10,16 @@ pub(crate) struct DisplayEquipment {
 }
 
 impl DisplayEquipment {
+    pub fn effective_kind(self, backing: u8) -> u8 {
+        if let Some(n) = self.definition.native {
+            n.kind
+        } else if !self.definition.kind.ranged && matches!(backing, 4..=6 | 10) {
+            0
+        } else {
+            backing
+        }
+    }
+
     pub fn level(self) -> mhgu_sdk::weapon::EquipmentLevel {
         self.definition.levels[usize::from(self.upgrade)]
     }
@@ -22,6 +32,15 @@ impl DisplayEquipment {
     /// GU can always interpret this carrier even without SDK metadata.
     pub fn carrier(self) -> u32 {
         self.definition.native.map_or(7 | (0xffff << 16), |n| 7 + u32::from(n.kind) | (1 << 16))
+    }
+
+    /// GU's live cEquip record has a 5-bit upgrade field. Keep the full ID
+    /// inside the scoped native lookup, never in a save or a network carrier.
+    pub fn native_header(self) -> Option<u32> {
+        let native = self.definition.native?;
+        Some((u32::from(self.definition.equipment.id.get()) << 16)
+            | (u32::from(self.upgrade & 31) << 5)
+            | (7 + u32::from(native.kind)))
     }
 
     pub fn owned(item: mhgu_sdk::weapon::WeaponInstance) -> Option<Self> {
@@ -197,51 +216,46 @@ pub(crate) fn with_record<T>(record: u32, weapon: DisplayEquipment, f: impl FnOn
     result
 }
 
-/// Run `f` against a transient copy of `record` so native
-/// callers never observe a carrier weapon's category, row ID or special pages.
-pub(super) unsafe fn with_neutral_record<T>(
+/// Supply a native record to GU for this call. Independent weapons still
+/// use a neutral category to suppress their carrier's special pages.
+pub(super) unsafe fn with_display_record<T>(
     record: u32,
     weapon: DisplayEquipment,
     f: impl FnOnce(u32) -> T,
 ) -> T {
     let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
-    copy[1] = if weapon.definition.native.is_some() { weapon.carrier() } else { (copy[1] & !31) | 7 | (0xffff << 16) };
+    copy[1] = weapon.native_header().unwrap_or((copy[1] & !31) | 7 | (0xffff << 16));
     copy[2] &= !0xffff;
     let ptr = copy.as_mut_ptr() as u32;
     unsafe {
         ((ptr + 10) as *mut [u16; 3]).write_unaligned(weapon.jewels);
     }
-    with_record(ptr, weapon, || f(ptr))
+    crate::equipment::wide::view::with_view(weapon, || with_record(ptr, weapon, || f(ptr)))
 }
 
-pub(super) unsafe fn with_neutral_pair<T>(
+pub(super) unsafe fn with_display_pair<T>(
     first: u32,
     second: u32,
     f: impl FnOnce(u32, u32) -> T,
 ) -> T {
-    let neutral_second = |first_ptr: u32| {
-        if let Some(weapon) = (second != 0).then(|| unsafe { for_record(second) }).flatten() {
-            unsafe { with_neutral_record(second, weapon, |second_ptr| f(first_ptr, second_ptr)) }
+    // A bare class/ID lookup in GU belongs to the main panel. Keep its
+    // view innermost if both records carry the same ID at different ranks.
+    let display_first = |second_ptr: u32| {
+        if let Some(weapon) = (first != 0).then(|| unsafe { for_record(first) }).flatten() {
+            unsafe { with_display_record(first, weapon, |first_ptr| f(first_ptr, second_ptr)) }
         } else {
-            f(first_ptr, second)
+            f(first, second_ptr)
         }
     };
-    if let Some(weapon) = (first != 0).then(|| unsafe { for_record(first) }).flatten() {
-        unsafe { with_neutral_record(first, weapon, neutral_second) }
+    if let Some(weapon) = (second != 0).then(|| unsafe { for_record(second) }).flatten() {
+        unsafe { with_display_record(second, weapon, display_first) }
     } else {
-        neutral_second(first)
+        display_first(second)
     }
 }
 
 pub(crate) unsafe fn for_record(record: u32) -> Option<DisplayEquipment> {
     unsafe { crate::equipment::grid::projected(record).or_else(|| display(record.checked_sub(24)?)) }
-}
-
-pub(crate) unsafe fn extended_equipment_info(
-    record: u32,
-) -> Option<(mhgu_sdk::weapon::EquipmentId, bool)> {
-    let ext = unsafe { for_record(record)? };
-    Some((ext.definition.equipment.id, ext.definition.kind.ranged))
 }
 
 pub(crate) unsafe fn display(equipment: u32) -> Option<DisplayEquipment> {

@@ -354,10 +354,6 @@ pub(crate) fn is_equipment_registered(id: u16) -> bool {
     definition(id).is_some()
 }
 
-pub(crate) fn is_ranged_equipment(id: u16) -> Option<bool> {
-    definition(id).map(|reg| reg.kind.ranged)
-}
-
 pub(crate) fn definition(id: u16) -> Option<RegisteredEquipment> {
     EQUIPMENT.with(|m| m.get(&id).copied())
 }
@@ -663,19 +659,20 @@ unsafe extern "C" fn instance(id: u32, out: *mut WeaponInstance) -> bool {
     }
 }
 
+pub(crate) static API: registry::Service = registry::Service {
+    register,
+    register_equipment,
+    model_path,
+    register_icon: super::icon::register,
+    base: self::base,
+    level,
+    equipped,
+    grant,
+    upgrade,
+    instance,
+};
+
 pub(super) fn install(base: u32) {
-    static API: registry::Service = registry::Service {
-        register,
-        register_equipment,
-        model_path,
-        register_icon: super::icon::register,
-        base: self::base,
-        level,
-        equipped,
-        grant,
-        upgrade,
-        instance,
-    };
     unsafe { registry::publish(&API) };
     forge::install_hook!(base, check_armor_compatibility);
 }

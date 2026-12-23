@@ -10,7 +10,7 @@
 
 ## 武器
 
-[边境装备](frontier-equipment/README.md)为 GU 原生大剑、片手剑和双剑增加三条名剑路线。只需 SDK 和装备包，可与各武器风格分别选用。
+[边境装备](frontier-equipment/README.md)为 GU 原生大剑、片手剑和双剑增加三条名剑路线。装备插件、清单和私有 ARC 一起加载，配合同版 SDK 使用，可与各武器风格分别选用。
 
 六种极之型风格、磁斩锤、穿龙棍和爆速斧都可由外部插件通过[任务猎人接口](mhgu-sdk-runtime/docs/hunter-party.md)分配给模拟猎人。安装武器本身不会生成同伴。
 

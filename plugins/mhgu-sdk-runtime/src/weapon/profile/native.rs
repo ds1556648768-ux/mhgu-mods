@@ -9,7 +9,7 @@ use mhgu_sdk::sync::Shared;
 
 fn signature(w: DisplayEquipment, flags: u32) -> Option<u32> {
     let n = w.definition.native?;
-    let mut hash = crate::equipment::traits::weapon_profile(
+    let mut hash = crate::equipment::manager::weapon_profile(
         w.definition.equipment.id,
         n.trait_count,
         mix(n.signature, MAGIC),

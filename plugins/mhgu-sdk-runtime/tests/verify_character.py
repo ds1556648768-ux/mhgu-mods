@@ -17,7 +17,7 @@ PROBE = r'''#![no_std]
 use mhgu_sdk::{
     character::Character,
     combat::collision::hurt::HurtScene,
-    equipment_effect::part_fx,
+    equipment::effects::part_fx,
     hunter::Hunter,
     monster::context::MonsterContext,
     sound::Bank,
@@ -331,7 +331,7 @@ def verify_audio(g, check, player, enemy):
             assert (g.get(row + 16), g.get(row + 20), g.get(row + 28), g.get(row + 32)) == (
                 4096 + cue, actor, actor, resource)
         assert not g.get(queue + len(rows) * 36)
-    # Verify equipment_effect::part_fx::play_srqr_cue shared path (zero resource and live group 7).
+    # Verify equipment::effects::part_fx::play_srqr_cue shared path (zero resource and live group 7).
     g.put(player + 4180, 3)
     g.cpu.mem_write(queue, bytes(64 * 36))
     check("part_fx_probe", player, 0)

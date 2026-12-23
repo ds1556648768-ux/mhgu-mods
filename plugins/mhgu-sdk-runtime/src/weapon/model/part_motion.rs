@@ -1,4 +1,6 @@
 use super::{equipment, read, set};
+use alloc::collections::BTreeMap;
+use mhgu_sdk::{equipment::effects::StateProviderFn, sync::Shared, weapon::WeaponId};
 use crate::weapon::{gu, inventory, resource, style};
 use core::sync::atomic::{
     AtomicU32,
@@ -389,8 +391,51 @@ unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
         original!(part, actor, kind)
     };
     unsafe { track(part, actor) };
-    unsafe { crate::equipment::effects::on_extended_weapon_part_update(part, actor) };
+    // 3077F0 runs the gimmick controller next only if +5081 is set.
+    // Defer to its final state channels in that case, for every weapon.
+    if part != 0 && unsafe { crate::gu::read::<u8>(part, 5081) } == 0 {
+        unsafe { crate::equipment::effects::on_weapon_part_update(part, actor, None) };
+    }
     result
+}
+
+#[forge::hook(offset = 0x307b70)]
+unsafe fn gimmick_update(part: u32, actor: u32, kind: u32) -> u32 {
+    let result = original!(part, actor, kind);
+    if part != 0 {
+        let channels = unsafe { (crate::gu::read(part, 5088), crate::gu::read(part, 5096)) };
+        unsafe { crate::equipment::effects::on_weapon_part_update(part, actor, Some(channels)) };
+    }
+    result
+}
+
+pub(crate) fn install_gimmick_update(base: u32) {
+    forge::install_hook!(base, gimmick_update);
+}
+
+static STATE_PROVIDERS: Shared<BTreeMap<u16, StateProviderFn>> = Shared::new(BTreeMap::new());
+
+pub(crate) fn state_provider(class: u16) -> Option<StateProviderFn> {
+    STATE_PROVIDERS.with(|providers| providers.get(&class).copied())
+}
+
+pub(crate) unsafe extern "C" fn bind_state_provider(
+    weapon_id: u16,
+    provider: StateProviderFn,
+) -> i32 {
+    if !mhgu_sdk::service::on_game_thread() || !WeaponId::is_custom(weapon_id) {
+        return 2;
+    }
+    STATE_PROVIDERS.with(|providers| {
+        if let Some(&existing) = providers.get(&weapon_id) {
+            if core::ptr::fn_addr_eq(existing, provider) {
+                return 0;
+            }
+            return 1;
+        }
+        providers.insert(weapon_id, provider);
+        0
+    })
 }
 
 pub(super) fn install(base: u32) {

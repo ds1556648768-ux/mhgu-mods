@@ -1,12 +1,11 @@
 //! Built-in GU 1.4 combat/stat trait templates exposed under the reserved `"mhgu:"` namespace.
 
-use super::runtime::register_builtin_template;
+use crate::equipment::manager::TRAITS;
 use alloc::{boxed::Box, collections::BTreeMap};
 use mhgu_sdk::{
-    equipment_trait::{
-        ArtGaugeSource, EquipmentTarget, EquipmentTargetKind, InstanceHandle, ParamField,
-        ParamType, ParamView, TraitArtGaugeContext, TraitEvadeContext, TraitStatsContext,
-        TraitTemplate,
+    equipment::{
+        EquipmentTarget, EquipmentTargetKind, InstanceHandle, ParamField, ParamType, ParamView,
+        traits::{ArtGaugeSource, TraitArtGaugeContext, TraitEvadeContext, TraitStatsContext, TraitTemplate},
     },
     sync::Shared,
 };
@@ -425,7 +424,7 @@ static TPL_ENHANCED_CLOSE_COATING: TraitTemplate = TraitTemplate {
     )
 };
 
-pub(super) fn register_all() {
+pub(in crate::equipment) fn register_all() {
     for tpl in [
         &TPL_BLADESCALE,
         &TPL_EVADE_RELOAD,
@@ -433,6 +432,6 @@ pub(super) fn register_all() {
         &TPL_DEVIANT_GAUGE,
         &TPL_ENHANCED_CLOSE_COATING,
     ] {
-        let _ = register_builtin_template(tpl);
+        let _ = TRAITS.register_builtin(tpl);
     }
 }

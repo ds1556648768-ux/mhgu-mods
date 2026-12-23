@@ -1,18 +1,15 @@
 //! Reference plugin demonstrating how an external ARM32 Forge NRO registers
-//! custom equipment effects (`EEF1`) and traits (`ETR1`) using `mhgu-sdk`.
-//!
-//! Keep this file in an external plugin crate targeting `armv7a-none-eabi`;
-//! do not compile it directly into host tools.
+//! custom equipment effects and traits through the equipment manager.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::{
-    equipment_effect::{
-        self, EffectTemplate, EquipmentTarget as EffectTarget, InstanceHandle, ParamField,
-        ParamType, ParamView, PartUpdateContext, part_fx,
-    },
-    equipment_trait::{
-        self, ArtGaugeSource, TraitArtGaugeContext, TraitCritContext, TraitEvadeContext,
+    equipment::effects::{EffectTemplate, PartUpdateContext, part_fx},
+    equipment::traits::{
+        ArtGaugeSource, TraitArtGaugeContext, TraitCritContext, TraitEvadeContext,
         TraitStatsContext, TraitTemplate, combat_fx,
+    },
+    equipment::{
+        self, EquipmentManager, EquipmentTarget, InstanceHandle, ParamField, ParamType, ParamView,
     },
 };
 
@@ -35,7 +32,7 @@ extern "C" fn custom_weapon_states(_actor: u32) -> u32 {
 }
 
 unsafe extern "C" fn pulse_instantiate(
-    _target: EffectTarget,
+    _target: EquipmentTarget,
     raw_params: *const ParamView,
 ) -> InstanceHandle {
     let params = unsafe { &*raw_params };
@@ -78,7 +75,7 @@ const FRENZY_SCHEMA: &[ParamField] = &[
 ];
 
 unsafe extern "C" fn frenzy_instantiate(
-    _target: EffectTarget,
+    _target: EquipmentTarget,
     raw_params: *const ParamView,
 ) -> InstanceHandle {
     let params = unsafe { &*raw_params };
@@ -91,7 +88,7 @@ unsafe extern "C" fn frenzy_instantiate(
 
 unsafe extern "C" fn frenzy_on_evade(handle: InstanceHandle, raw_ctx: *mut TraitEvadeContext) {
     let ctx = unsafe { &mut *raw_ctx };
-    if ctx.drawn && handle != 0 && !combat_fx::has_skill(ctx.player, 95) {
+    if ctx.drawn && handle != 0 && !unsafe { combat_fx::has_skill(ctx.player, 95) } {
         // Restore 3 sharpness without blocking GU's native skill handler.
         ctx.restore_sharpness = ctx.restore_sharpness.saturating_add(3);
         ctx.handled_native = false;
@@ -131,19 +128,15 @@ static TPL_FRENZY_GUARD: TraitTemplate = {
 };
 
 pub fn init_custom_plugin() {
-    equipment_effect::when_ready(|reg| {
-        let _ = reg.register_template(&TPL_BLADE_PULSE);
-        let _ = reg.bind_state_provider(EXTENDED_WEAPON_ID, custom_weapon_states);
-    });
+    equipment::when_ready(register);
+}
 
-    equipment_trait::when_ready(|reg| {
-        let _ = reg.register_template(&TPL_FRENZY_GUARD);
-        // Optional series-level trait on newly added armor series 1300 (deduplicated per equipped series).
-        let _ = reg.attach_json(
-            EffectTarget::armor_part(1300, None, 0),
-            c"mhgu:deviant_gauge",
-            br#"{"art_gauge_multiplier": 1.1, "mark_named": false}"#,
-            false,
-        );
-    });
+extern "C" fn register() {
+    let Some(manager) = EquipmentManager::current() else {
+        return;
+    };
+    let effects = manager.effects();
+    let _ = effects.register_template(&TPL_BLADE_PULSE);
+    let _ = effects.bind_state_provider(EXTENDED_WEAPON_ID, custom_weapon_states);
+    let _ = manager.traits().register_template(&TPL_FRENZY_GUARD);
 }

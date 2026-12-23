@@ -219,7 +219,7 @@ unsafe fn update(owner: u32, place: Place, original: impl FnOnce() -> u32) -> Op
             return None;
         }
         if !place.category(owner) {
-            crate::weapon::model::preview(0);
+            crate::weapon::model::clear_preview();
             return None;
         }
         let loaded = crate::save::character_loaded();

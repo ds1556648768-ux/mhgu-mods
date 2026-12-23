@@ -127,18 +127,58 @@ impl WeaponRegistry {
 
     /// Read an independent weapon's WPN9 metadata. Native classes have no
     /// WeaponId and return None even when the ID has a registered level.
+    #[deprecated(note = "Use EquipmentManager::weapons().definition(id), which also supports GU weapon classes")]
     pub fn equipment(&self, id: EquipmentId) -> Option<&'static WeaponEquipment> {
         unsafe { (self.0.base)(id.get()).as_ref() }
     }
-    /// Common stats for a global equipment ID, including native classes.
+
+    #[deprecated(note = "Use EquipmentManager::weapons().level instead")]
     pub fn level(&self, id: EquipmentId, upgrade: u16) -> Option<&'static EquipmentLevel> {
-        unsafe { (self.0.level)(id.get(), upgrade).as_ref() }
+        self.0.level(id, upgrade)
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().model instead")]
+    pub fn model(&self, equipment: EquipmentId) -> Option<EquipmentModel> {
+        self.0.model(equipment)
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().grant instead")]
+    pub fn grant(&self, equipment: EquipmentId) -> Option<u32> {
+        self.0.grant(equipment)
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().upgrade instead")]
+    pub fn upgrade(&self, id: u32) -> bool {
+        self.0.upgrade(id)
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().instance instead")]
+    pub fn instance(&self, id: u32) -> Option<WeaponInstance> {
+        self.0.instance(id)
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().equipped_instance instead")]
+    pub fn equipped_instance(&self) -> Option<WeaponInstance> {
+        self.0.equipped_instance()
+    }
+
+    #[deprecated(note = "Use EquipmentManager::weapons().equipped instead")]
+    pub fn equipped(&self) -> Option<EquippedWeapon> {
+        self.0.equipped()
+    }
+}
+
+// WPN9 and the equipment manager use the same inventory operations.
+impl Service {
+    /// Common stats for a global equipment ID, including native classes.
+    pub(crate) fn level(&self, id: EquipmentId, upgrade: u16) -> Option<&'static EquipmentLevel> {
+        unsafe { (self.level)(id.get(), upgrade).as_ref() }
     }
 
     /// Registered 3D resources for this equipment, if supplied by its plugin.
-    pub fn model(&self, equipment: EquipmentId) -> Option<EquipmentModel> {
-        let archive = (self.0.model_path)(equipment.get(), true);
-        let model = (self.0.model_path)(equipment.get(), false);
+    pub(crate) fn model(&self, equipment: EquipmentId) -> Option<EquipmentModel> {
+        let archive = (self.model_path)(equipment.get(), true);
+        let model = (self.model_path)(equipment.get(), false);
         if archive.is_null() || model.is_null() {
             return None;
         }
@@ -149,27 +189,27 @@ impl WeaponRegistry {
     }
 
     /// Grant a new level-zero instance to the loaded character.
-    pub fn grant(&self, equipment: EquipmentId) -> Option<u32> {
-        let id = (self.0.grant)(equipment.get());
+    pub(crate) fn grant(&self, equipment: EquipmentId) -> Option<u32> {
+        let id = (self.grant)(equipment.get());
         (id != 0).then_some(id)
     }
 
     /// Increase an owned instance by one level, up to its definition's limit.
-    pub fn upgrade(&self, id: u32) -> bool {
-        (self.0.upgrade)(id)
+    pub(crate) fn upgrade(&self, id: u32) -> bool {
+        (self.upgrade)(id)
     }
 
-    pub fn instance(&self, id: u32) -> Option<WeaponInstance> {
+    pub(crate) fn instance(&self, id: u32) -> Option<WeaponInstance> {
         let mut instance = core::mem::MaybeUninit::uninit();
-        unsafe { (self.0.instance)(id, instance.as_mut_ptr()).then(|| instance.assume_init()) }
+        unsafe { (self.instance)(id, instance.as_mut_ptr()).then(|| instance.assume_init()) }
     }
 
-    pub fn equipped_instance(&self) -> Option<WeaponInstance> {
+    pub(crate) fn equipped_instance(&self) -> Option<WeaponInstance> {
         self.instance(0)
     }
 
-    pub fn equipped(&self) -> Option<EquippedWeapon> {
-        match (self.0.equipped)() {
+    pub(crate) fn equipped(&self) -> Option<EquippedWeapon> {
+        match (self.equipped)() {
             raw @ 0..=14 => Some(EquippedWeapon::Native(WeaponKind::from_gu(raw as u8)?)),
             raw @ 0x10010..=0x1ffff => Some(EquippedWeapon::Custom(WeaponId::new(raw as u16)?)),
             _ => None,

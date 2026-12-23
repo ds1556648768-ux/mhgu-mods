@@ -1,5 +1,6 @@
 //! Native weapon classes backed by SDK instances. Private rows are never inserted
 //! into GU's byte-indexed level/derivation tables or written to a retail slot.
+pub(crate) mod view;
 use super::{
     manifest::{self, ParsedNativeWeapon},
     scanner::pick_active_cstr,
@@ -19,7 +20,6 @@ use core::{
 };
 use mhgu_sdk::sync::Shared;
 use mhgu_sdk::{
-    equipment_effect::EquipmentTarget,
     weapon::{
         Element, EquipmentId, EquipmentLevel, EquipmentModel, EquippedWeapon, WeaponEquipment,
         native::NativePlayerWeaponListEntry,
@@ -40,13 +40,24 @@ pub(crate) struct Native {
     pub pwl: Option<NativePlayerWeaponListEntry>,
     pub signature: u32,
     pub trait_count: usize,
-    // A stable GU-owned address. Only equip initialization writes the model ID.
-    base: u32,
+    bases: view::Bases,
     levels: Box<[u32]>,
     stride: u32,
 }
 
 impl Native {
+    pub(super) fn set_special_skill(&self, variant: tables::BaseVariant, value: u8) {
+        unsafe { self.bases.write(variant.special_skill_offset() as u32, value) };
+    }
+
+    pub(super) fn current_model_id(&self) -> u16 {
+        unsafe { read(self.bases.at(0), 8) }
+    }
+
+    pub(super) fn model_assigned(&self) -> bool {
+        self.model_id.is_some() || self.current_model_id() != 0
+    }
+
     fn level(&self, upgrade: u16) -> u32 {
         self.levels.as_ptr() as u32 + self.stride * u32::from(upgrade)
     }
@@ -91,7 +102,7 @@ pub(super) fn append_models(
         let id = match n.model_id {
             Some(id) => usize::from(id),
             None => {
-                let old = unsafe { (n.base.wrapping_add(8) as *const u16).read() };
+                let old = n.current_model_id();
                 if old != 0 {
                     usize::from(old)
                 } else {
@@ -99,7 +110,7 @@ pub(super) fn append_models(
                         forge::log::prelude::warn!("No free model slot for weapon class {kind}");
                         continue;
                     };
-                    unsafe { set(n.base, 8, id) };
+                    unsafe { n.bases.write(8, id) };
                     next += 1;
                     usize::from(id)
                 }
@@ -154,7 +165,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
     // The GU constructors provide class-specific vtables. Use one private
     // base and a dense level array per ID; no allocation up to max(ID).
     let stride = desc.level_fns.stride;
-    let mut base = vec![0u32; desc.base_fns.stride / 4].into_boxed_slice();
+    let mut base = vec![0u32; desc.base_fns.stride / 4];
     let mut rows = vec![0u32; stride / 4 * w.levels.len()].into_boxed_slice();
     let ptr = base.as_mut_ptr() as u32;
     let mut levels = Vec::with_capacity(w.levels.len());
@@ -234,7 +245,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
     let native = Box::leak(Box::new(Native {
         kind,
         sort_id: if b.sort_id == 0 { b.index } else { b.sort_id },
-        base: Box::into_raw(base) as *mut u32 as u32,
+        bases: view::Bases::new(base, levels.len()),
         levels: rows,
         stride: stride as u32,
         model_id: (!w.auto_model_id).then_some(b.model_id),
@@ -271,6 +282,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
     inventory::EQUIPMENT.with(|db| db.insert(b.index, registered));
     if !INSTALLED.swap(true, Ordering::AcqRel) {
         let base = forge::mem::text_addr();
+        view::install(base);
         forge::install_hook!(base, base_for_record);
         forge::install_hook!(base, display_base);
         forge::install_hook!(base, level_for_record);
@@ -300,13 +312,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
             None,
         );
     }
-    let target = EquipmentTarget::extended_weapon(id);
-    for binding in w.effects {
-        super::effects::queue_binding(target, binding);
-    }
-    for binding in w.traits {
-        super::traits::queue_binding(target, binding);
-    }
+    super::manager::bind_weapon(registered.equipment.id, w.effects, w.traits);
     Ok(b.index)
 }
 
@@ -348,16 +354,16 @@ fn native(record: u32) -> Option<(&'static Native, u16)> {
 
 #[forge::hook(offset = 0x13f03c)]
 unsafe fn base_for_record(manager: u32, record: u32) -> u32 {
-    if let Some((n, _)) = native(record) {
-        return n.base;
+    if let Some((n, rank)) = native(record) {
+        return n.bases.at(rank);
     }
     original!(manager, record)
 }
 
 #[forge::hook(offset = 0x13f060)]
 unsafe fn display_base(manager: u32, record: u32) -> u32 {
-    if let Some((n, _)) = native(record) {
-        return n.base;
+    if let Some((n, rank)) = native(record) {
+        return n.bases.at(rank);
     }
     original!(manager, record)
 }

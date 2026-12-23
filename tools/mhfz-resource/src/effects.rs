@@ -1,4 +1,5 @@
 //! Shared Frontier emitter and particle mesh conversion.
+pub mod equipment;
 pub mod native;
 pub mod sheet;
 use crate::model;

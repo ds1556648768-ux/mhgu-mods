@@ -4,8 +4,8 @@ use super::{gu, icon, inventory, profile, read, set};
 use crate::equipment::sets;
 use mhgu_sdk::sync::Shared;
 
-/// GU equipment description layout (57FF24 and 58565C), populated from
-/// an SDK definition instead of indexing the native equipment catalogue.
+/// Native weapons use GU's own page builder. Independent classes have
+/// no corresponding GU pages and supply their own layout below.
 pub(crate) unsafe fn details(
     panel: u32,
     entry: Option<inventory::RegisteredEquipment>,
@@ -24,6 +24,30 @@ pub(crate) unsafe fn details_for_equipment(
 ) {
     if panel != 0 {
         unsafe {
+            if let Some(definition) = entry.filter(|w| w.native.is_some())
+                && let Some(rank) = level.checked_sub(1).filter(|&r| (r as usize) < definition.levels.len())
+            {
+                let shown = records::DisplayEquipment {
+                    definition: definition.at_upgrade(rank as u16),
+                    upgrade: rank as u16,
+                    jewels,
+                };
+                let mut scratch = [0u32; 11];
+                let ptr = scratch.as_mut_ptr() as u32;
+                gu!(0xdaba4, ptr);
+                records::with_record(ptr, shown, || {
+                    // 57F468 copies the record into the panel before drawing.
+                    // Keep the caller's aggregate intact and use its calculated stats.
+                    let flags = if equipment == 0 { 0x10048 } else { 0x18048 };
+                    let cursor = read::<u32>(panel, 76);
+                    if cursor != 0 {
+                        gu!(0x552988, ptr, 0, cursor, flags, read::<u32>(cursor, 24), 0);
+                    }
+                    gu!(0x57f468, panel, ptr, 0, equipment, 0, flags, 0, 0);
+                });
+                gu!(0xdad24, ptr);
+                return;
+            }
             gu!(0x57f468, panel, 0, 0, 0, 0, 0, 0, 0);
             set(panel, 80, 0u32);
             details_with_stats(
@@ -302,7 +326,7 @@ unsafe fn sharpness_bar(panel: u32, shown: records::DisplayEquipment, aggregate:
 }
 #[forge::hook(offset = 0x5859f4)]
 unsafe fn sharpness_detail(panel: u32, record: u32) -> u32 {
-    if let Some(w) = unsafe { records::for_record(record) } {
+    if let Some(w) = unsafe { records::for_record(record) } && w.definition.native.is_none() {
         unsafe {
             let flags = read::<u32>(panel, 80);
             let aggregate = if flags & 0x8000 != 0 { read(panel, 184) } else { 0 };
@@ -410,7 +434,7 @@ unsafe fn equipment_overview(ui: u32) -> u32 {
 
 #[forge::hook(offset = 0x57edac)]
 unsafe fn detail_page_count(record: u32, compared: u32, flags: u32) -> u32 {
-    unsafe { records::with_neutral_pair(record, compared, |a, b| original!(a, b, flags)) }
+    unsafe { records::with_display_pair(record, compared, |a, b| original!(a, b, flags)) }
 }
 
 // 674880 (pause menu) and 72AB38 (change equipment) pass a weapon record
@@ -428,13 +452,13 @@ unsafe fn status_weapon_details(
 ) -> u32 {
     let weapon = unsafe { records::for_record(record) };
     let out = unsafe {
-        records::with_neutral_pair(record, compared, |a, b| {
+        records::with_display_pair(record, compared, |a, b| {
             original!(panel, a, b, equipment, other, flags, player, other_player)
         })
     };
     unsafe {
         let page = read::<u32>(panel, 248);
-        if let Some(weapon) = weapon && matches!(page, 0..=2 | 5) {
+        if let Some(weapon) = weapon && weapon.definition.native.is_none() && matches!(page, 0..=2 | 5) {
             let compare = flags & 0x4000 != 0 && other != 0;
             details_with_stats(
                 panel,

@@ -6,7 +6,7 @@
 
 ## 原生类型和独立武器的装备 ID
 
-按[分配表](../../tools/weapon_ids.json)选定全局编号。顶层 `weapon` 决定类型，条目 `id` 决定装备。原生类型的高编号使用该类原生字段，独立武器使用自己的字段。两者都使用 SDK 实例、配方和角色 JSON。建议将原生高编号放在单独的文件中，以便旧运行时仍能加载旧行。模型号和装备号分别分配。
+按[编号约定](../content-ids.md)在插件源清单中分配全局编号。顶层 `weapon` 决定类型，条目 `id` 决定装备。原生类型的高编号使用该类原生字段，独立武器使用自己的字段。两者都使用 SDK 实例、配方和角色 JSON。建议将原生高编号放在单独的文件中，以便旧运行时仍能加载旧行。模型号和装备号分别分配。
 
 下面的示例只用于本地回放，发布前按系列分配实际编号。
 
@@ -24,6 +24,12 @@
 ```
 
 在武器商店的「购买武器」或工房的「武器生产」选中大剑，按 A 打开列表。示例中的「测试大剑」会排在原有大剑之后。商店按 `shop` 判断是否解锁，工房按 `forge_recipe` 登记生产。高编号原生武器的生产和强化使用固定素材。首造可在 `forge_recipe.keys` 对应素材的位置填 `2`，按 GU 取得记录解锁，其他位置填 `0`。派生两端需同类且都使用 SDK 实例，写 `derivations` 或 `derived_from`，可设七个目标。原生高编号派生附目标 Lv.1 配方。独立武器的反向派生可用 `target_level` 和 `steps` 指定起始等级与分段配方。旧行与高编号间的派生会在登记时被拒绝。详见[读写与联机](../design/weapon-equipment-ids.md)。
+
+### 模型与装备特效
+
+在武器条目的 `effects` 中直接声明[内建模板](../../plugins/mhgu-sdk-runtime/docs/equipment.md#特效与词条)。按 `part_slot` 选择主副手，用 `states` 和 `roles` 表达实际触发条件。等级切换用一基的 `weapon_levels`。常驻和收刀效果也要核对大厅、工房及名片展示。需要读取装备或注册自定义模板时，用[装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)。
+
+[边境装备](../../plugins/frontier-equipment/README.md)演示了按源武器行号和比例调用[通用转换器](../../tools/mhfz-weapon-port/README.md#装备模型与特效)，在清单中选取粒子、材质动画和绘制组。内容插件负责源行、等级对应和场景条件。
 
 ## 阶段与产物
 
@@ -57,6 +63,8 @@
 python3 plugins/mhgu-sdk-runtime/tests/verify_item_registry.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_registry.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_ids.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_manager.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_weapon_views.py
 python3 -m unittest tools.tests.test_weapon_ids tools.tests.test_package_release
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_effects.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_equipment_traits.py

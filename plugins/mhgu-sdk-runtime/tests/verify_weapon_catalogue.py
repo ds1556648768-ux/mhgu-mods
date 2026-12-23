@@ -28,7 +28,7 @@ def game(elf, mixed):
             row.update(archive="test/catalogue", model="test/high")
         rows.append(row)
     rows.append(dict(entry(12000), shop={"open_flag": 1, "open_flag2": 1}))
-    g, api, local = setup(elf, extra_rows=rows)
+    g, api, local = setup(elf, extra_rows={0: rows})
     trade = api_for(g, b"mhgu::WeaponTradeV3", b"WTR3")
     for ident in (SECOND, 0xFFFF):
         assert g.run(g.get(trade), ident, 0, 0) == 0
@@ -122,7 +122,9 @@ def panels(f, local):
     names = {}
 
     def native_name(panel, record, other, equipment):
-        names[panel] = f"GU {g.half(record + 6)}" if record else ""
+        # The retail detail entry consumes a typed high-ID record directly.
+        row = g.half(record + 6) if record else 0
+        names[panel] = (f"SDK {row}" if row > 255 else f"GU {row}") if record else ""
 
     def sdk_name(panel, group, part, ptr):
         if group == 17 and part == 3:

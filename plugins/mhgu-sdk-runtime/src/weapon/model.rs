@@ -1,7 +1,7 @@
 //! Bind the equipment's rModel at GU's weapon-part construction boundary.
 use super::{gu, guild, inventory, profile, resource, set};
 use crate::weapon::records;
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::weapon::EquipmentModel;
 use mhgu_sdk::{character::Character, hunter};
 
@@ -9,15 +9,22 @@ mod part_motion;
 mod parts;
 
 pub(super) use parts::{forget_actor, refresh_weapon};
+pub(crate) use part_motion::{bind_state_provider, install_gimmick_update, state_provider};
 
-static PREVIEW: AtomicU16 = AtomicU16::new(0);
+static PREVIEW: AtomicU32 = AtomicU32::new(0);
 
-pub(crate) fn preview(equipment: u16) {
-    PREVIEW.store(equipment, Ordering::Relaxed);
+pub(crate) fn clear_preview() {
+    PREVIEW.store(0, Ordering::Relaxed);
 }
 
-pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16) -> bool {
-    if PREVIEW.swap(equipment, Ordering::Relaxed) == equipment {
+fn trade_preview() -> Option<records::DisplayEquipment> {
+    let key = PREVIEW.load(Ordering::Relaxed);
+    (key != 0).then(|| records::DisplayEquipment::registered(key as u16, (key >> 16) as u16))?
+}
+
+pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16, upgrade: u16) -> bool {
+    let key = u32::from(equipment) | (u32::from(upgrade) << 16);
+    if PREVIEW.swap(key, Ordering::Relaxed) == key {
         return false;
     }
     // 4AD8CC skips building the preview hunter's equipment while +44 is 2.
@@ -29,15 +36,11 @@ pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16) -> bool {
 // Resolve its carrier only while this trade preview is selected. Do not store
 // an identity on the shared hunter, which also serves other menus.
 pub(super) unsafe fn native_preview(equipment: u32) -> Option<records::DisplayEquipment> {
-    let id = PREVIEW.load(Ordering::Relaxed);
-    if id == 0 {
-        return None;
-    }
+    let weapon = trade_preview()?;
     let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
     if manager == 0 || equipment != manager + 12508 {
         return None;
     }
-    let weapon = records::DisplayEquipment::registered(id, 0)?;
     weapon.definition.native?;
     let carrier = unsafe { read(equipment + 28) } & 0xffff001f;
     (carrier == weapon.carrier()).then_some(weapon)
@@ -61,14 +64,13 @@ fn request_mesh(model: EquipmentModel) -> resource::Load {
     }
 }
 
-unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEquipment> {
+unsafe fn display(manager: u32, actor: u32) -> Option<records::DisplayEquipment> {
     unsafe {
         let equipment = read(actor + 5060);
         if equipment == manager + 13884 {
-            guild::preview_equipment(manager, actor).map(|weapon| weapon.definition)
+            guild::preview_equipment(manager, actor)
         } else if equipment == manager + 12508 || actor == read(manager + 44) {
-            inventory::definition(PREVIEW.load(Ordering::Relaxed))
-                .or_else(|| records::display(equipment).map(|w| w.definition))
+            trade_preview().or_else(|| records::display(equipment))
         } else if (manager + 7004..manager + 12508).contains(&equipment)
             && read(actor + 5064) == 1 && read(equipment + 1292) != actor
         {
@@ -76,14 +78,16 @@ unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEqu
             // accepted its replacement's profile, before the new hunter binds.
             None
         } else {
-            records::display(equipment)
-                .or_else(|| profile::peer_model(actor, equipment))
-                .map(|weapon| weapon.definition)
+            records::display(equipment).or_else(|| profile::peer_model(actor, equipment))
         }
     }
 }
 
-pub(crate) unsafe fn active_extended_equipment(actor: u32) -> Option<(u16, u16)> {
+unsafe fn equipment(manager: u32, actor: u32) -> Option<inventory::RegisteredEquipment> {
+    unsafe { display(manager, actor) }.map(|w| w.definition)
+}
+
+pub(crate) unsafe fn active_display(actor: u32) -> Option<records::DisplayEquipment> {
     if actor == 0 {
         return None;
     }
@@ -91,7 +95,7 @@ pub(crate) unsafe fn active_extended_equipment(actor: u32) -> Option<(u16, u16)>
     if manager == 0 {
         return None;
     }
-    unsafe { equipment(manager, actor) }.map(|e| (e.equipment.id.get(), e.equipment.weapon.get()))
+    unsafe { display(manager, actor) }
 }
 
 // GU reapplies the copied equipment while constructing its preview hunter.

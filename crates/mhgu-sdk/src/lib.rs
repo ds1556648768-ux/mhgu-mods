@@ -11,8 +11,10 @@ pub mod armor;
 pub mod character;
 pub mod combat;
 pub mod entity;
-pub mod equipment_effect;
-pub mod equipment_trait;
+pub mod equipment;
+#[doc(hidden)]
+#[allow(deprecated)]
+pub use equipment::legacy::{equipment_effect, equipment_trait};
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod gather;
 pub mod geometry;

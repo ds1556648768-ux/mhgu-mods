@@ -17,7 +17,7 @@ TYPES = [i for i in range(15) if i != 5]
 FIRST = 10000
 SECOND = FIRST + 256
 SAMPLES = (0x13F03C, 0x13F060, 0x13F0F0)
-HOOKS = (*SAMPLES, 0xDF814, 0x13C630, 0xF4724)
+HOOKS = (*SAMPLES, 0x13C208, 0x13F0A0, 0xDF814, 0x13C630, 0xF4724)
 
 
 def entry(i, attack=223, kind=0):
@@ -25,17 +25,21 @@ def entry(i, attack=223, kind=0):
     if kind in (4, 6):
         level.update(load_shell_count=[12, 8], load_enable_shell=[1, 1], recoil=2)
     elif kind == 10:
-        level.update(charge_shots=[1, 2, 3, 4], coatings=[1] * 12)
+        level.update(charge_levels=3, charge_shots=[1, 2, 3, 4], coatings=[1] * 12)
     elif kind in (8, 9, 11, 12, 14):
         level.update(element_value2=7)
     w = dict(id=i, model_id=1, name=f"SDK {i}", details="High ID", rarity=2, price=100,
              levels=[dict(level, upgrade_recipe={"materials": [[100, 1]]}), dict(level, attack=attack+7)])
+    if kind in (4, 6):
+        w["levels"][0].update(load_shell_count=[2, 1], recoil=1)
+    elif kind == 10:
+        w["levels"][0].update(charge_levels=2, charge_shots=[4, 3, 2, 1], arc_shot=1)
     if kind == 11:
         w.update(element=1, element2=3)
     return w
 
 
-def setup(elf, *, many=False, equipped=FIRST, extra_rows=(), models=None):
+def setup(elf, *, many=False, equipped=FIRST, extra_rows=None, models=None):
     g = boot(elf, character_save({}, equipment=equipped), order=())
     from verify_equipment_registry import install_fake_heap
     install_fake_heap(g)
@@ -51,9 +55,10 @@ def setup(elf, *, many=False, equipped=FIRST, extra_rows=(), models=None):
             rows.append(dict(entry(SECOND, 305),
                              derived_from={"from": FIRST, "level": 1, "recipe": {"materials": [[100, 2]]}}))
             rows.extend(entry(i) for i in [256, 32768, 65534, 65535])
-            rows.extend(extra_rows)
             if many:
                 rows.extend(entry(11000 + i) for i in range(256))
+        if extra_rows:
+            rows.extend(extra_rows.get(kind, ()))
         g.romfs[f"app:/nativeNX/table/equipment/weapon/w{kind:02}.json"] = json.dumps(
             dict(weapon=kind, equipments=rows)).encode()
     if many:
@@ -179,6 +184,13 @@ def verify(elf):
         assert icons == [(0, expected)], (kind, icons, expected)
         base, view, lvl = [g.run(pc, 0, rec) for pc in SAMPLES]
         assert base and view == base and g.get(base+4) == id_
+        vt = g.get(base)
+        assert g.run(g.get(vt + 24), base) == 7 + kind
+        assert g.run(g.get(vt + 216), base, 1) == lvl
+        assert g.run(g.get(vt + 216), base, 0) != lvl
+        assert g.run(g.get(vt + 216), base, 255) == g.run(g.get(vt + 216), base, 0)
+        assert g.string(g.run(g.get(vt + 188), base, 1)) == f"SDK {id_}"
+        assert g.string(g.run(g.get(vt + 192), base, 1)) == "High ID"
         assert g.half(base+8) == 1 and g.half(rec+6) == 1
         assert lvl and g.cpu.mem_read(lvl+8, 2) == bytes((0, 2))
         assert g.half(lvl + (10 if kind in (4, 6, 10) else 12)) == 227 + kind

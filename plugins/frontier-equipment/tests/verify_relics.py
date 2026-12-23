@@ -10,6 +10,7 @@ NX = ROOT / "dist/frontier-equipment/romfs/nativeNX"
 sys.path.insert(0, str(REPO / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(REPO / "tools/tests"))
 from verify_equipment_registry import install_fake_heap, make_table_obj, PWL_FNS, WEAPON_CREATE_FNS
+from verify_equipment_effects import EFFECT_LAZY_HOOKS
 from verify_weapon_ids import HOOKS
 from verify_weapon_sockets import verify_sockets
 from frontier_weapon_trees import setup_smithy, supply_recipe
@@ -17,16 +18,20 @@ from verify_style import MANAGER, PROVIDER, api_for, boot, character_save, save_
 from verify_trade import A, B, LEFT, Facility
 
 
-def game(elf):
-    g = boot(elf, character_save({}), order=())
+EFFECT_PLUGIN = NX / "plugins/frontier_equipment.nro"
+
+
+def game(elf, *, order=("sdk", "effects"), equipped=None, upgrade=0):
+    g = boot(elf, character_save({}, equipment=equipped, upgrade=upgrade), order=())
     install_fake_heap(g)
-    g.inline_hooks = g.inline_hooks.union(HOOKS)
-    g.grid_hooks = g.grid_hooks.union(HOOKS)
-    # Mount the data before the SDK scans RomFS, with no weapon NRO.
+    parts = {0x3078B8, 0x307F18, 0x29B7D4}
+    g.inline_hooks = g.inline_hooks.union(HOOKS, EFFECT_LAZY_HOOKS, parts)
+    g.grid_hooks = g.grid_hooks.union(HOOKS, EFFECT_LAZY_HOOKS, parts)
     g.mount_equipment(NX)
-    plugin = g.load(PROVIDER, 0x9000000)
-    for callback in ("forge_onLoad", "forge_onInit"):
-        g.run(plugin[callback], MANAGER)
+    for key in order:
+        plugin = g.load(PROVIDER, 0x9000000) if key == "sdk" else g.load(EFFECT_PLUGIN, 0x9200000)
+        for callback in ("forge_onLoad", "forge_onInit"):
+            g.run(plugin[callback], MANAGER, count=50_000_000)
     api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
     select_character(g, 0)
     return g, api
@@ -154,7 +159,7 @@ def verify_tree(elf, kind, first, count):
 
 
 if __name__ == "__main__":
-    assert not list(NX.rglob("*.nro"))
+    assert list(NX.rglob("*.nro")) == [EFFECT_PLUGIN]
     assert (NX / "arc/frontier/relics.arc").is_file()
     elf = (REPO / "research/mhgu/main.elf").read_bytes()
     cases = []
@@ -164,7 +169,8 @@ if __name__ == "__main__":
             paths = [item[key] for key in ("model", "offhand_model") if key in item]
             cases.append((item["id"], table["weapon"], paths))
     assert len(cases) == 16
-    verify_sockets(game(elf)[0], cases)
-    print("All 16 relics: lobby sockets match the corresponding GU classes")
+    for order in (("sdk",), ("effects", "sdk"), ("sdk", "effects")):
+        verify_sockets(game(elf, order=order)[0], cases)
+        print(f"All 16 relics: lobby sockets match the corresponding GU classes ({order})")
     for args in [(0, 10106, 10), (1, 10116, 3), (11, 10119, 3)]:
         verify_tree(elf, *args)
