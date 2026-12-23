@@ -6,7 +6,7 @@ use super::{
     tables,
 };
 use crate::{
-    gu::{gu, set},
+    gu::{gu, read, set},
     weapon::{
         inventory::{self, Presentation, RegisteredEquipment},
         records, trade,
@@ -25,6 +25,10 @@ use mhgu_sdk::{
         native::NativePlayerWeaponListEntry,
     },
 };
+
+// GU 0x560C5C indexes the atlas-0 icon table by equipment class.
+const EQUIPMENT_ICONS: u32 = 0x162e7dc;
+const FIRST_WEAPON_CLASS: u32 = 7;
 
 pub(crate) struct Native {
     pub kind: u8,
@@ -247,12 +251,13 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
         pwl: w.pwl,
         signature,
     }));
+    let class = FIRST_WEAPON_CLASS + u32::from(kind);
     let registered = RegisteredEquipment {
         entry: None,
         custom: None,
         native: Some(native),
         kind: Presentation {
-            icon: kind,
+            icon: unsafe { read(forge::mem::text_addr(), EQUIPMENT_ICONS + class) },
             ranged: crate::weapon::menu::ranged(u32::from(kind)),
         },
         equipment: Box::leak(Box::new(equipment)),
@@ -322,7 +327,7 @@ extern "C" fn equipment_part_at(stats: u32, part: u32, caller: u32) -> u32 {
             let mut rows = [[0; 2]; 15];
             let mut i = 0;
             while i < rows.len() {
-                rows[i][1] = 7 + i as u32;
+                rows[i][1] = FIRST_WEAPON_CLASS + i as u32;
                 i += 1;
             }
             rows

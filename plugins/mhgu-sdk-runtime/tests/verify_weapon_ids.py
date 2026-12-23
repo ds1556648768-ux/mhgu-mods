@@ -5,6 +5,8 @@ from pathlib import Path
 import struct
 import sys
 
+from unicorn.arm_const import UC_ARM_REG_SP
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "plugins/great-sword-extreme/tests"))
@@ -98,6 +100,14 @@ def verify_api(g, api):
         assert g.run(g.get(native+4), edge) == expected, (parent, target)
 
 
+def verify_stock_icon(g):
+    # A retail record must still reach GU, even with high IDs registered.
+    record = g.alloc(1376) + 24
+    g.put(record + 4, 7 | (1 << 16))
+    g.stub(g.originals[0x56EA38], lambda _, group, part, rec: rec)
+    assert g.run(0x56EA38, g.alloc(128), 1, 2, record, 0, 1) == record
+
+
 def verify(elf):
     g, api, local = setup(elf, many=True)
     instance, query, grant = [g.get(api+i) for i in (16, 28, 8)]
@@ -144,6 +154,14 @@ def verify(elf):
         assert g.half(g.run(0x13F03C, tables, local+24)+8) == 200
     level = g.run(0x13F0F0, tables, local+24)
     assert [g.run(0xF4724, level, c) for c in range(7)] == [10, 20, 45, 96, 200, 322, 450]
+    verify_stock_icon(g)
+    # Capture atlas and slot at GU's draw boundary, after SDK record resolution.
+    icons = []
+    g.stub(g.originals[0x56E6A8], lambda _, group, part, atlas:
+           icons.append((atlas, g.get(g.cpu.reg_read(UC_ARM_REG_SP)))))
+    g.stub(0x560EF0, lambda *_: 0)
+    g.stub(0x56E6FC, lambda *_: 0)
+    panel = g.alloc(128)
     for kind in TYPES:
         id_ = FIRST + kind
         g.files[SAVE] = character_save({}, equipment=id_, upgrade=1, jewels=[2638])
@@ -152,6 +170,10 @@ def verify(elf):
         assert struct.unpack("<IHH", g.cpu.mem_read(out, 8)) == (1, id_, 1)
         assert g.run(g.get(api+4)) == kind
         rec = local+24
+        expected = g.run(0x560C5C, 0, 7 + kind)
+        icons.clear()
+        g.run(0x56EA38, panel, 1, 2, rec, 0, 1)
+        assert icons == [(0, expected)], (kind, icons, expected)
         base, view, lvl = [g.run(pc, 0, rec) for pc in SAMPLES]
         assert base and view == base and g.get(base+4) == id_
         assert g.half(base+8) == 1 and g.half(rec+6) == 1
@@ -178,7 +200,7 @@ def verify(elf):
     assert rows["2"]["upgrade"] == 1 and not rows["3"].get("upgrade")
     select_character(g, 0)
     assert g.run(instance, 2, out) and g.half(out+4) == FIRST
-    print("Native SDK equipment: 14 classes, 256+ rows, same low byte, V2 reload and duplicate instances")
+    print("Native SDK equipment: 14 class icons, GU fallback, 256+ rows, same low byte, V2 reload and duplicate instances")
 
 
 def strncpy(g, dst, src, n):
@@ -377,6 +399,7 @@ def verify_card(elf):
 
 def verify_trade(elf):
     g, api, local = setup(elf)
+    great_sword_icon = g.run(0x560C5C, 0, 7)
     g.put(0x188C670, g.alloc(27704))
     wallet = g.get(0x1897F78)
     g.put(wallet + 36, 1400)
@@ -391,6 +414,7 @@ def verify_trade(elf):
         assert g.half(shop.cursor + 20) == 14
         shop.press(A)
         assert shop.rows == {0: f"SDK {FIRST}"}, (smith, shop.rows)
+        assert g.half(shop.header + 16 + 4) == great_sword_icon
         shop.press(A)
         shop.press(A)
         assert g.run(g.get(api+16), 2 + int(smith), out) and g.half(out+4) == FIRST
@@ -403,6 +427,7 @@ def verify_trade(elf):
     g.put(wallet+36, 5000)
     shop.open_upgrades()
     assert g.half(shop.owner+11952+12) == SECOND
+    assert g.half(shop.owner + 11952 + 4) == great_sword_icon
     shop.press(A)
     shop.press(DOWN)
     shop.press(A)
@@ -452,7 +477,9 @@ if __name__ == "__main__":
     elf = (ROOT / "mhgu/main.elf").read_bytes()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--previous-sdk", type=Path)
-    verify_wire(elf, parser.parse_args().previous_sdk)
+    args = parser.parse_args()
+    verify_stock_icon(boot(elf, character_save({}), order=("registry",)))
+    verify_wire(elf, args.previous_sdk)
     verify_card(elf)
     verify_box(elf)
     verify_trade(elf)
