@@ -795,7 +795,9 @@ def check(plugin, arc, sdk, bindings):
     queued_cues, banks = observe_monster_audio(g, actor, pel)
 
     def shot_cues():
-        return [c for bank, c in queued_cues if bank == banks["plus"] and c in (12, 13, 14)]
+        shots = [c for bank, c in queued_cues if bank == banks["plus"] and c % 256 in (12, 13, 14)]
+        assert all(c >= 256 for c in shots), shots  # 818DDD36 writes tags before coalescing.
+        return [c - 256 for c in shots]
 
     scene_obj = g.alloc(96)
     try:
@@ -812,7 +814,7 @@ def check(plugin, arc, sdk, bindings):
         begin(182)
         burst_units = {u for u, k, _ in emitted[before:] if k in bugs}
         assert len(burst_units) == len(bugs)
-        assert any(c == 31 for _, c in queued_cues[before_q:]), queued_cues[before_q:]
+        assert (banks["plus"], 256 + 31) in queued_cues[before_q:], queued_cues[before_q:]
         volley(151, 72)
         sample(151, 72)
         assert shot_cues() == [12]

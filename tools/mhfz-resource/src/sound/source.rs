@@ -1,4 +1,5 @@
 //! Frontier 82031336 resolves request -> program key range -> Smpl -> Vagi.
+use super::Rule;
 use crate::pac;
 use anyhow::{Context, Result, ensure};
 use lewton::inside_ogg::OggStreamReader;
@@ -24,7 +25,9 @@ fn word(b: &[u8], p: usize) -> Result<usize> {
     ) as usize)
 }
 
+#[derive(Clone, Copy)]
 pub struct Voice {
+    pub(super) rule: Rule,
     pub wave: usize,
     pub gain: u8,
     pub cents: i16,
@@ -36,6 +39,7 @@ pub struct Wave {
 }
 pub struct Bank {
     pub voices: BTreeMap<u8, Voice>,
+    pub(super) releases: BTreeMap<u8, Rule>,
     pub waves: Vec<Wave>,
 }
 
@@ -185,12 +189,24 @@ impl Bank {
                 rate,
             });
         }
+        ensure!(
+            seq.len() >= 16
+                && (seq.len() - 16).is_multiple_of(32)
+                && (seq.len() - 16) / 32 == word(seq, 12)?,
+            "invalid dbsT length"
+        );
         let mut voices = BTreeMap::new();
+        let mut releases = BTreeMap::new();
         for cue in cues {
             let p = 16 + 32 * usize::from(cue);
-            let r = seq.get(p..p + 32).context("missing FZ sound request")?;
+            let r = seq
+                .get(p..)
+                .and_then(|tail| tail.first_chunk::<32>())
+                .with_context(|| format!("missing FZ sound request {cue}"))?;
+            let rule = Rule::parse(r).with_context(|| format!("dbsT request {cue}"))?;
             if fixed.is_none() && r[0] == 2 {
-                // 82031AF8 dispatches a voice release command.
+                // A release selects existing voices. There is no instrument to resolve.
+                releases.insert(cue, rule);
                 continue;
             }
             ensure!(
@@ -229,12 +245,26 @@ impl Bank {
                     + i16::from(instrument[5] as i8)
                     + i16::from(sample[9] as i8);
                 ensure!(
-                    voices.insert(cue, Voice { wave, gain, cents }).is_none(),
+                    voices
+                        .insert(
+                            cue,
+                            Voice {
+                                rule,
+                                wave,
+                                gain,
+                                cents
+                            }
+                        )
+                        .is_none(),
                     "layered Frontier voice"
                 );
             }
         }
-        Ok(Self { voices, waves })
+        Ok(Self {
+            voices,
+            waves,
+            releases,
+        })
     }
 }
 

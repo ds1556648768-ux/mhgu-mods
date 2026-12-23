@@ -141,37 +141,105 @@ def verify_frontier_shading(name, efl, resources):
 
 
 def sound_refs(data):
-    groups, count = struct.unpack_from("<2I", data, 8)
-    assert groups == 1
-    at = 32
+    assert data[:8] == b"SBKR\x04\0\0\0"
+    programs, count, mixes = struct.unpack_from("<3I", data, 8)
+    at = 20 + programs * 12
     for _ in range(count):
         end = data.index(0, at)
         yield data[at:end].decode(), data[end + 1:end + 81]
         at = end + 81
-    assert at == len(data)
+    assert at + mixes * 8 == len(data)
+
+
+def sound_requests(data):
+    assert data[:8] == b"SRQR\x05\0\0\0"
+    count, = struct.unpack_from("<I", data, 8)
+    table, = struct.unpack_from("<I", data, 32)
+    assert table == 52 + count * 132
+    rows = {}
+    for at in range(52, table, 132):
+        row = data[at:at + 132]
+        cue = struct.unpack_from("<H", row)[0] - 4096
+        assert 0 <= cue < 65535 - 4096 and cue not in rows and len(row) == 132
+        rows[cue] = row
+    return rows
 
 
 def verify_private_sounds(resources):
-    """Distinct wave/pitch pairs must survive simultaneous playback on one actor."""
+    """Check native lookup and channel scope independently of sample sharing."""
     banks = {name for name, kind in resources if kind == KINDS[".sbkr"]}
     assert banks and banks == {name for name, kind in resources if kind == KINDS[".srqr"]}
     for name in banks:
         bank = resources[name, KINDS[".sbkr"]]
         requests = resources[name, KINDS[".srqr"]]
         voices = list(sound_refs(bank))
-        assert struct.unpack_from("<4sII", requests) == (b"SRQR", 5, len(voices)), name
-        by_voice, by_key = {}, {}
-        for i, (wave, params) in enumerate(voices):
-            at = 52 + 132 * i
-            row = requests[at:at + 132]
-            assert row[2] == i + 1 and params[75:78] == bytes([i + 1]) * 3, (name, i)
-            assert row[30:32] == bank[20:22], (name, i)
-            assert row[12] == 0 and row[20:22] == bytes([100, 1]) and row[24] == 1, (name, i)
-            key = struct.unpack_from("<3h", row, 14)
-            assert -1 not in key, (name, i, "wildcard playback key")
-            voice = wave, struct.unpack_from("<h", params, 16)[0]
-            assert by_voice.setdefault(voice, key) == key, (name, i, "split alias", voice)
-            assert by_key.setdefault(key, voice) == voice, (name, i, "voice collision", key, voice)
+        rows = sound_requests(requests)
+        table, = struct.unpack_from("<I", requests, 32)
+        path, = struct.unpack_from("<I", requests, table)
+        assert requests[path:requests.index(0, path)].decode() == name
+        programs = {}
+        for i in range(struct.unpack_from("<I", bank, 8)[0]):
+            flags, first, _ = struct.unpack_from("<3I", bank, 20 + 12 * i)
+            program, count = flags & 65535, (flags >> 17) & 1023
+            assert program <= 0x7fff and program not in programs and first + count <= len(voices), name
+            programs[program] = range(first, first + count)
+        used = set()
+        role = name.rsplit("\\", 1)[1]
+        xr = name.startswith("sound\\se\\pl\\xr_ax\\")
+        for cue, row in rows.items():
+            command, mode, k1, k2, k3, priority, equal, cap = struct.unpack_from("<IBx3h2B2xB", row, 8)
+            nxt, program = struct.unpack_from("<2H", row, 28)
+            assert nxt == 65535 or nxt - 4096 in rows
+            assert mode <= 3 and equal <= 1 and row[84:96] == bytes(12)
+            if command == 1:
+                note = row[2]
+                matches = [i for i in programs[program] if voices[i][1][76] <= note <= voices[i][1][77]]
+                assert len(matches) == 1, (name, cue, program, note)
+                used.update(matches)
+            else:
+                assert command in (0, 2, 3) and row[2] == 255, (name, cue, command)
+            if xr:
+                assert role in ("common", "weapon")
+                assert command == (1 if cue else 2 if role == "common" else 0), (name, cue, command)
+                if role == "weapon":
+                    assert (mode, k1, k2, k3, priority, equal, cap) == (
+                        0, 0, 50 if cue in (4, 5) else 10, 0, 50, 1, 1 if cue in (4, 5) else 6
+                    )
+                elif cue >= 50:
+                    assert (mode, k1, k2, k3, priority, equal, cap) == (1, 123, 123, 0, 100, 1, 3)
+                else:
+                    assert (mode, k1, k3, equal) == (0, 0, 0, 1)
+                    if cue in (0, 11, 13):
+                        assert (k2, priority, cap) == (101, 110 if cue == 0 else 90, 1)
+                    elif cue in (14, 15, 16, 17, 18, 20, 21, 22, 23):
+                        assert k2 == 102 and cap == {15: 0, 22: 8}.get(cue, 1)
+                        assert priority == (120 if cue >= 21 else 110 if cue == 16 else 100)
+                continue
+            assert command in (1, 2) and cap > 0 and equal == 1
+            if role in ("base", "plus"):
+                local = cue % 256
+                assert cue < (512 if role == "plus" else 256)
+                if local < 100:
+                    assert (priority, cap) == (50 if local < 67 else 55, 22 if local < 70 else 1)
+                if role == "plus" and cue < 256:
+                    assert (mode, k1, k2, k3) == (1, 0x4606, 0, 0)
+                    alias = rows[cue + 256]
+                    assert row[2:12] == alias[2:12] and row[20:] == alias[20:]
+                else:
+                    shared = name.rsplit("\\", 1)[0] + r"\plus" in banks
+                    assert (mode, k1) == ((2, 0x4606) if shared else (0, 6))
+                    assert k2 > 0 and k3 == (30 if 70 <= local <= 99 else 0)
+                    if role == "plus":
+                        assert local in rows and row[2] == rows[local][2]
+            else:
+                expected = {"common": (1, 0x4601), "blade": (3, 0x460B)}.get(role, (2, 0x4602))
+                assert (mode, k1) == expected and k2 >= 0, (name, cue, mode, k1, k2, k3)
+                # Only the switch axe selects common01's two-tag request 2.
+                if name == r"sound\se\pl\frontier_sa\common" and cue == 2:
+                    assert (k2, k3) == (5, 6)
+                else:
+                    assert k3 == -1, (name, cue)
+        assert used == set(range(len(voices))), (name, "unreachable sound zones")
 
 
 def verify_model_effects(resources, ordered, namespace, expected):

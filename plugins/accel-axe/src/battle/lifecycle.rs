@@ -4,6 +4,7 @@ use super::{
     BATTLES, BattleState, BufferedInput, INIT, RAW_PAD, RawPad, action, fx, gauge, hunter, media,
     motion, sync_local_snap,
 };
+use crate::sound;
 use mhgu_sdk::character::Character;
 
 #[derive(Clone, Copy)]
@@ -11,7 +12,7 @@ pub(super) struct ActionCursor {
     pub id: u8,
     packed: Option<u16>,
     pub hit_mask: u32,
-    pub se_mask: u8,
+    pub audio: sound::Track,
     pub buf_cmd: BufferedInput,
     pub buf_ttl: f32,
     pub air_queued_cmd: u8,
@@ -22,18 +23,26 @@ impl ActionCursor {
         id: u8::MAX,
         packed: None,
         hit_mask: 0,
-        se_mask: 0,
+        audio: sound::Track::EMPTY,
         buf_cmd: BufferedInput::None,
         buf_ttl: 0.,
         air_queued_cmd: 0,
     };
 
-    pub fn begin(id: u8) -> Self {
-        Self { id, ..Self::EMPTY }
+    pub fn begin(id: u8, uppercut: bool) -> Self {
+        Self {
+            id,
+            audio: sound::Track::new(uppercut),
+            ..Self::EMPTY
+        }
     }
 
     pub unsafe fn play(&mut self, actor: u32, clip: u16, start: f32, blend: f32) -> Option<u16> {
         self.packed = unsafe { motion::play(actor, clip, start, blend) };
+        if self.packed.is_some() {
+            self.audio.begin(clip, start);
+            unsafe { self.audio.advance(start).play(actor) };
+        }
         self.packed
     }
 
@@ -50,6 +59,13 @@ impl ActionCursor {
 }
 
 impl BattleState {
+    pub(super) unsafe fn finish_action(&mut self, actor: u32) {
+        if self.actor == actor && self.cursor.audio.finish() {
+            unsafe { sound::common(actor, 0) };
+        }
+        self.cursor = ActionCursor::EMPTY;
+    }
+
     /// Only a fresh GU entry may start a new cursor. A previously interrupted
     /// slot stays invalid until GU returns control.
     pub(super) unsafe fn accepts(&mut self, actor: u32, custom: Option<u8>) -> bool {
@@ -72,6 +88,7 @@ impl BattleState {
         if self.interrupted {
             return;
         }
+        unsafe { self.finish_action(actor) };
         *self = BattleState {
             actor,
             interrupted: true,

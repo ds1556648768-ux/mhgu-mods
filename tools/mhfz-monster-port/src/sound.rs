@@ -5,7 +5,7 @@ use crate::{
     motion::Clips,
 };
 use anyhow::{Context, Result, ensure};
-use mhfz_resource::sound::MonsterRequests;
+use mhfz_resource::sound::{Channel, MonsterRequests};
 use mhgu_resource::arc::Asset;
 use std::{
     collections::BTreeSet,
@@ -54,13 +54,23 @@ pub(super) fn convert(
         extensions.unreachable_sounds,
     )?;
     let mut bindings = String::new();
-    for ((name, file), cues) in ["base", "plus"].into_iter().zip(banks).zip(timeline.cues) {
+    let channels = [
+        (
+            "base",
+            Channel::Monster {
+                species,
+                has_extra: banks[1].is_some(),
+            },
+        ),
+        ("plus", Channel::Extra { species }),
+    ];
+    for (((name, channel), file), cues) in channels.into_iter().zip(banks).zip(timeline.cues) {
         let Some(file) = file else { continue };
         let path = format!(r"sound\se\em\{}\{name}", monster.tag);
         let snp = fs::read(&file).with_context(|| format!("read {}", file.display()))?;
         assets.extend(
             requests
-                .assets(&snp, &path, &cues)
+                .assets(&snp, &path, &cues, channel)
                 .with_context(|| file.display().to_string())?,
         );
         writeln!(

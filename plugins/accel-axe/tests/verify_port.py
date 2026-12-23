@@ -8,7 +8,7 @@ import re
 import struct
 import sys
 
-from unicorn import UC_HOOK_CODE, arm_const as arm
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, arm_const as arm
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -18,7 +18,7 @@ sys.path[:0] = [str(REPO / subdir) for subdir in (
     "tools/tests", "plugins/mhgu-sdk-runtime/tests", "plugins/great-sword-extreme/tests",
     "plugins/magnet-spike/tests",
 )]
-from verify_packed_release import KINDS, assets, material_refs, sound_refs
+from verify_packed_release import KINDS, assets, material_refs, sound_refs, sound_requests, verify_private_sounds
 from verify_style import (
     CHANGE_ACTION, DECODE, ENCODE, INIT_HUNTER, MANAGER, PROVIDER, PROVIDER_BASE, WEAPON_DISPATCH,
     api_for, boot, character_save, pause_and_resume, select_character, setup_controller,
@@ -27,7 +27,7 @@ from verify_manual import expand
 from verify_native_fx import binding_stack
 from verify_inputs import NativePad
 from verify_dash import verify_air_landing, verify_recovery_poses, verify_recovery_tilt
-from verify_axe_contacts import verify_contacts
+from verify_axe_contacts import rig, verify_contacts
 from verify_axe_fx import verify_draw_timing, verify_followups, verify_models, verify_routes
 
 CATALOG = json.loads((NX / "table/equipment/weapon/w18/accel_axe.json").read_bytes())
@@ -117,18 +117,34 @@ def verify_assets():
         at += 160
     assert pel[at:] == bytes(4)
     verify_routes(effects, arc)
-    for bank, count in (("weapon", 5), ("common", 21)):
+    verify_private_sounds(arc)
+    for bank, expected, programs, zones, unique in (
+        ("weapon", set(range(7)), 5, 5, 5),
+        ("common", {*range(19), *range(20, 24), *range(50, 58)}, 19, 22, 20),
+    ):
         path = rf"sound\se\pl\xr_ax\{bank}"
-        srqr = arc[path, KINDS[".srqr"]]
-        assert struct.unpack_from("<4sII", srqr) == (b"SRQR", 5, count)
+        rows = sound_requests(arc[path, KINDS[".srqr"]])
+        assert rows.keys() == expected
         sbkr = path, KINDS[".sbkr"]
         waves = list(sound_refs(arc[sbkr]))
-        assert len(waves) == count
-        for i, (wave, _) in enumerate(waves):
+        assert struct.unpack_from("<2I", arc[sbkr], 8) == (programs, zones)
+        samples = {wave for wave, _ in waves}
+        assert len(samples) == unique
+        for wave in samples:
             key = wave, KINDS[".adpcm"]
             assert order[key] < order[sbkr] < order[path, KINDS[".srqr"]]
-            assert struct.unpack_from("<H", srqr, 52 + 132*i)[0] == 4096 + i
             verify_wave(wave, arc[key])
+        if bank == "weapon":
+            assert rows[0][8] == 0
+            assert [struct.unpack_from("<i", rows[i], 44)[0] for i in (1, 6)] == [0, -200]
+            assert rows[1][30:32] == rows[6][30:32]
+        else:
+            assert rows[0][8] == 2 and rows[0][12:20] == rows[11][12:20] == rows[13][12:20]
+            assert [struct.unpack_from("<i", rows[i], 44)[0] for i in (2, 3)] == [0, 200]
+            assert rows[2][30:32] == rows[3][30:32]
+            assert waves[5][0] == waves[10][0] and rows[6][12:20] != rows[11][12:20]
+            assert [rows[i][24] for i in (6, 11, 15, 20, 21, 22, 23)] == [3, 1, 0, 1, 1, 8, 1]
+            assert [(rows[i][30], rows[i][2]) for i in range(20, 24)] == [(18, i) for i in range(4)]
     for name, expected in {
         r"player\mot\xr_ax\0": {1, 2, 3, 4, 9, 11, 12, 13, 21, 22, 23, 25, 26, 27},
         r"player\mot\xr_ax\2": {1, 2, 3},
@@ -156,7 +172,7 @@ def verify_assets():
         size, = struct.unpack_from("<I", tex, 8)
         assert tex[:4] == b"TEX\0" and (size >> 6 & 8191, size >> 19) == dims
         assert len(tex) == 24 + dims[0]*dims[1]*4 and any(tex[24:])
-    print(f"XR archive: {len(arc)} resources, six models, four motion banks, 16 HTS files, 37 routes, 26 cues and HUD")
+    print(f"XR archive: {len(arc)} resources, six models, four motion banks, 16 HTS files, 37 routes, 38 requests, 25 waves and HUD")
     return arc, effects
 
 
@@ -283,7 +299,7 @@ def verify_trade(elf, save, smith):
     print("Shop, smith, six previews, legacy ID upgrade, potion costs and save reload passed")
 
 
-def preload(g, actor, arc):
+def preload(g, actor, arc, positions=None):
     # Parse the real HTS data in GU and emulate the resource manager's
     # rMotionList headers, request tables and ready flags.
     for addr in (0x7AF37C, 0x7AF3A0):
@@ -343,7 +359,17 @@ def preload(g, actor, arc):
 
     g.stub(load, resource)
     g.put(0x1896F5C, g.alloc(512))
-    g.stub(0x4EEAA4, lambda _, group, bank, cue: sounds.append((banks[bank], cue)) or 1)
+
+    def enqueue(_, group, bank, cue):
+        assert group == 7
+        stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+        source = g.get(stack)
+        if positions is not None:
+            positions.append(struct.unpack("<3f", g.cpu.mem_read(g.get(stack + 4), 12)))
+        sounds.append((source, banks[bank], cue))
+        return 1
+
+    g.stub(0x4EEAA4, enqueue)
     submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
     def observe_strike(cpu, *_):
         hits.append((cpu.reg_read(arm.UC_ARM_REG_R0), g.half(cpu.reg_read(arm.UC_ARM_REG_R1) + 8),
@@ -1602,7 +1628,205 @@ def verify_protection(g, actor, set_action):
     print("XR Evasion, fixed push clocks, no refresh, four armor windows and Guard Up passed")
 
 
-def verify_battle(g, callbacks, arc):
+def verify_sound_track(g, actor, set_action, press, owner, sounds, positions):
+    """Inspect requests submitted by the ARM controller, including silent commands."""
+    def expect(*expected, points=None):
+        assert all(source == actor for source, _, _ in sounds)
+        if points is not None:
+            assert len(positions) == len(points)
+            for actual, target in zip(positions, points, strict=True):
+                assert all(abs(a - b) < 0.01 for a, b in zip(actual, target, strict=True)), (actual, target)
+        positions.clear()
+        actual = [(path.rsplit("\\", 1)[1], cue - 4096) for _, path, cue in sounds]
+        assert actual == list(expected), (actual, expected)
+        sounds.clear()
+
+    def start(state, clip):
+        g.put(actor + 10057, 1)
+        set_action(16, 0x8000 + state)
+        g.run(WEAPON_DISPATCH, actor)
+        assert g.half(actor + 1204) == clip
+
+    def sample(frame, end=310):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, end))
+        g.run(WEAPON_DISPATCH, actor)
+
+    def weapon(cue):
+        return "weapon", cue
+
+    def common(cue):
+        return "common", cue
+
+    set_action(1, 0)
+    press(0)
+    sounds.clear()
+    positions.clear()
+    body, hand8, hand12, muzzle = (50, 80, 20), (-300, 90, 0), (300, 90, 0), (-48, 100, 120)
+    rig(g, actor, {2: body, 8: hand8, 12: hand12})
+    part = g.alloc(1600)
+    # The pose is bound, but this fixture has no weapon particle parent.
+    vt, parent = g.alloc(308), g.alloc(4)
+    g.put(part, vt)
+    g.put(vt + 304, parent)
+    g.stub(parent, lambda *_: 0)
+    g.put(actor + 9120, part)
+    g.put(part + 48, actor)
+    g.put(part + 240, g.alloc(384))
+    rig(g, part, {5: muzzle})
+    start(4, 1404)
+    sample(23)
+    expect()
+    sample(39)
+    sample(39)
+    expect(weapon(6), common(5), weapon(6), points=[hand12, muzzle, hand12])
+    start(10, 1414)
+    sample(49)
+    expect(common(2), weapon(1), common(5), weapon(6))
+    sample(50)
+    sample(50)
+    expect(common(6))
+
+    # The drawn dash enters 1025 at frame 8, after its frame 6 sound.
+    start(22, 1442)
+    sample(23, 23)
+    assert g.half(actor + 1204) == 1025
+    sample(12)
+    expect(weapon(2), common(7))
+    start(16, 1409)
+    sample(14)
+    expect(common(2), common(10), weapon(1))
+    sample(18, 18)
+    assert g.half(actor + 1204) == 1410
+    expect(common(11), points=[body])
+    start(17, 1411)
+    sample(4)
+    expect(common(0), weapon(1), common(1), common(8))
+    start(18, 1422)
+    sample(19)
+    expect(weapon(4), common(3))
+    sample(20)
+    expect(common(20))
+    start(19, 1452)
+    sample(69)
+    expect(common(21), weapon(2), common(2), weapon(1), weapon(2), weapon(5), weapon(1), common(9))
+    sample(70)
+    expect(common(22))
+    sample(143)
+    expect(*[weapon(1)] * 7, common(23), common(15))
+
+    # 33CD578: the uppercut entry selects the enhanced charge and release.
+    for state, opener in ((11, 1415), (23, 1418)):
+        start(state, opener)
+        sample(69, 69)
+        assert g.half(actor + 1204) == 1419
+        if state == 11:
+            expect(weapon(4), common(2), weapon(3), common(12))
+        else:
+            expect(weapon(4), weapon(4), common(2), common(12))
+        for frame in range(0, 44, 2):
+            g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 60))
+            press(0x120, elapsed=2.)
+        press(0)
+        assert g.half(actor + 9482) == 0x800c
+        g.run(WEAPON_DISPATCH, actor)
+        if state == 11:
+            expect(common(17))
+            trail, finish = common(18), common(8)
+        else:
+            expect(common(13), common(0), common(14))
+            trail, finish = common(15), common(16)
+        sample(105)
+        expect(weapon(1), trail, weapon(1), trail, weapon(6), trail, weapon(1))
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 10, 20, 30))
+        g.put(actor + 4076, 0x4000)
+        sample(106)
+        expect(finish, points=[(110, 20, 30)])
+
+    # GU handles ordinary draw / sheathe and roll separately from WEAPON_DISPATCH.
+    for slot, request, end, cues in ((1, 5002, 53, [2, 3]), (2, 5003, 17, [5]),
+                                     (3, 5009, 40, [5]), (6, 5012, 21, [4])):
+        set_action(1, slot)
+        packed = g.run(ENCODE, actor, request)
+        g.cpu.mem_write(actor + 1204, struct.pack("<H", packed))
+        for frame in (0, end, end):
+            g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 95.))
+            press(0)
+        expect(*(weapon(cue) for cue in cues), points=[hand8 if slot == 6 else hand12] * len(cues))
+
+    # Suspending an active sound group stops it once. Retired addresses
+    # may only be used as keys, even if this same cursor needs a stop.
+    for retired in (False, True):
+        start(16, 1409)
+        sample(18)
+        expect(common(2), common(10), weapon(1), common(11))
+        if retired:
+            reads = []
+            hook = g.cpu.hook_add(UC_HOOK_MEM_READ, lambda _, __, addr, *_args, out=reads: out.append(addr),
+                                  begin=actor, end=actor + 13999)
+            g.run(g.get(owner + 4), actor, 5)  # ExitReason::Retired
+            g.cpu.hook_del(hook)
+            assert not reads, reads
+            expect()
+        else:
+            g.run(g.get(owner + 24), actor)
+            g.run(g.get(owner + 24), actor)
+            expect(common(0))
+    print("XR sound order, joint positions, skipped and repeated frames, mid-clip start, stop, suspension and retirement passed")
+
+
+def verify_peer_sound(g, sounds):
+    """Use GU's remote equipment tag and dispatch. Never read a remote pad."""
+    from verify_hunter_party import Hunt, action, replace
+
+    h = Hunt(g)
+    h.occupied.add(3)
+    g.put(0x18843F0, g.alloc(0x16280))
+    for address in (0x4D31E8, 0x4D399C, 0xE174C, 0x561F44, 0x2861C4):
+        replace(g, address, lambda *_: 0)
+    replace(g, 0x13EFE3C, lambda dst, src, n, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    packet = g.alloc(1472)
+    g.cpu.mem_write(packet + 8, bytes(g.cpu.mem_read(h.record(3), 1376)))
+    g.put(packet + 1400, 0x98000000 | (4609 << 1))
+    g.run(0x202894, g.alloc(128), packet, 3)
+    # Spawn uses the party fixture's model builder. Restore the audio and
+    # motion resources for dispatch once both actors exist.
+    manager = g.get(0x2126A64)
+    g.put(0x2126A64, 0)
+    h.spawn(0, h.record(0))
+    peer = h.spawn(3, h.record(3))
+    g.put(0x2126A64, manager)
+    assert h.party.style_id(peer) == 18 and h.party.identity(peer)[3] == 0
+    replace(g, 0x53A06C, lambda a, _, clip, __: g.put(a + 1204, clip & 0xffff) or 1)
+
+    def start(state, clip):
+        action(g, peer, 16, 0x8000 + state)
+        g.run(WEAPON_DISPATCH, peer)
+        assert g.half(peer + 1204) == clip
+
+    def frame(at):
+        g.cpu.mem_write(peer + 1280, struct.pack("<ff", at, 310))
+        g.run(WEAPON_DISPATCH, peer)
+
+    start(4, 1404)
+    frame(26)
+    g.put(peer + 1204, 5001)
+    frame(30)
+    assert g.half(peer + 1204) == 1404
+    frame(26)
+    frame(39)
+    start(16, 1409)
+    frame(20)
+    start(17, 1411)
+    frame(1)
+    assert all(actor == peer for actor, _, _ in sounds)
+    assert [(path.rsplit("\\", 1)[1], cue - 4096) for _, path, cue in sounds] == [
+        ("weapon", 6), ("common", 5), ("weapon", 6),
+        ("common", 2), ("common", 10), ("weapon", 1), ("common", 11), ("common", 0), ("weapon", 1),
+    ], sounds
+    print("XR remote sound ownership, repaired motion cursor and stop passed")
+
+
+def verify_battle(g, callbacks, arc, *, sound_only=False):
     desc = callbacks["WeaponRegistryV9"]
     assert g.get(desc) == 18 and g.get(desc + 4) == 0x10012
     # Style.actions keeps the later network slots intact and retires 24.
@@ -1645,8 +1869,8 @@ def verify_battle(g, callbacks, arc):
     g.stub(0x13EFD7C, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))
     g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
     set_action(1, 0)
-    hits, sounds, shapes = preload(g, actor, arc)
-    verify_recovery_poses(arc, g, actor, g.get(callbacks["WeaponPartMotion"] + 12))
+    positions = [] if sound_only else None
+    hits, sounds, shapes = preload(g, actor, arc, positions)
     pad = NativePad(g, actor)
     sample = g.alloc(400)
 
@@ -1664,6 +1888,13 @@ def verify_battle(g, callbacks, arc):
     def press(held, **kw):
         pad.poll(held, **kw)
         pad.dispatch()
+
+    if sound_only:
+        verify_sound_track(g, actor, set_action, press, owner, sounds, positions)
+        verify_peer_sound(g, sounds)
+        return
+
+    verify_recovery_poses(arc, g, actor, g.get(callbacks["WeaponPartMotion"] + 12))
 
     def attack(held, state, clip, *, drawn=True):
         set_action(1, 0)
@@ -1723,7 +1954,7 @@ def verify_battle(g, callbacks, arc):
         g.run(WEAPON_DISPATCH, actor)
         assert len(hits) == int(frame >= 26.) and len(sounds) == int(frame >= 24.), (frame, hits, sounds)
     assert hits == [(actor, 18, shapes[r"player\hit\xr_ax\melee_1"], 0)]
-    assert sounds == [(r"sound\se\pl\xr_ax\weapon", 4096)]
+    assert sounds == [(actor, r"sound\se\pl\xr_ax\weapon", 4097)]
     attack(0x100, 4, 1404)
     assert meter() == (90, 0), meter()
     for _ in range(3):
@@ -1802,6 +2033,7 @@ def verify_battle(g, callbacks, arc):
     g.run(WEAPON_DISPATCH, actor)
     assert g.half(actor + 1204) == 1415 and meter()[0] == 70
     g.cpu.mem_write(actor + 1280, struct.pack("<ff", 69., 69.))
+    charging_at = len(sounds)
     press(0x920)
     for frame in range(0, 80, 2):
         g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 90.))
@@ -1810,6 +2042,8 @@ def verify_battle(g, callbacks, arc):
     press(0)
     assert changes[-1] == (16, 0x8013)
     attack(0x120, 19, 1452)
+    charge = [cue - 4096 for _, path, cue in sounds[charging_at:] if path.endswith(r"\common")]
+    assert charge == [2, 12, 20, 21], charge
     assert meter()[1] == 0 and not g.run(position, actor) & 0x200
     assert hud_frames()[-1] == 64
     print("Plan D HUD: five layers, partial refill, ready, Full Accel and finisher passed")
@@ -1849,11 +2083,19 @@ def verify_battle(g, callbacks, arc):
 
 def replay():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all-weapons", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all-weapons", action="store_true")
+    mode.add_argument("--sound-only", action="store_true", help="Check the packed banks and ARM sound dispatch")
     args = parser.parse_args()
     arc, effects = verify_assets()
     elf = (REPO / "mhgu/main.elf").read_bytes()
     save = character_save({}, equipment=4865)
+    # Use a fresh controller so the deliberate retirement and the contact/FX
+    # stubs from the combat replays cannot affect each other.
+    g, _, callbacks = load(elf, (PROVIDER, PLUGIN), save)
+    verify_battle(g, callbacks, arc, sound_only=True)
+    if args.sound_only:
+        return
     g, api, _ = load(elf, (PLUGIN, PROVIDER), save)
     verify_manual(g)
     models = [name.encode() for name, kind in arc if kind == KINDS[".mod"] and name.startswith("effect\\xr_ax\\")]

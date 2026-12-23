@@ -195,11 +195,7 @@ impl GroundBolt {
                     }
                 }
                 if wide && tick % 15 == 0 {
-                    crate::BASE.play_monster_at(
-                        ctx,
-                        63 + (unsafe { random_u32() } & 3) as u8,
-                        position,
-                    );
+                    crate::AUDIO.base_at(ctx, 63 + (unsafe { random_u32() } & 3) as u8, position);
                 }
             }
         }
@@ -352,12 +348,12 @@ pub fn tick(ctx: &mut MonsterContext<'_>, clip: u16, stamp: u32, frame: f32) {
             attached(ctx, ATTACK_SHELL_30.0, elapsed);
         }
         (120, 16) if charged => {
-            crate::BASE.play_monster(ctx, 60);
+            crate::AUDIO.base(ctx, 60);
             if let Some(head) = ctx.character().joint_position(JOINT_51 as u16) {
-                crate::BASE.play_monster_at(ctx, 67, head);
+                crate::AUDIO.base_at(ctx, 67, head);
             }
         }
-        (120, 20) if charged => crate::BASE.play_monster(ctx, 57),
+        (120, 20) if charged => crate::AUDIO.base(ctx, 57),
         (120, 46) if !charged => {
             attached(ctx, ATTACK_SHELL_31.0, elapsed);
         }

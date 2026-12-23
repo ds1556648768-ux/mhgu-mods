@@ -92,11 +92,11 @@
 
 ## 多实例
 
-通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定爆速斧。燃料槽、爆速槽、Full Accel、翻滚方向与持续喷射效果按猎人保存，HUD 只显示玩家的双槽。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
+通过[任务猎人接口](../mhgu-sdk-runtime/docs/hunter-party.md)可为模拟猎人指定爆速斧。燃料槽、爆速槽、Full Accel、翻滚方向、动作音轨与持续喷射效果按猎人保存，HUD 只显示玩家的双槽。[四槽回放](../mhgu-sdk-runtime/tests/verify_hunter_party.py)覆盖同武器交错输入和退场复用。
 
 ## 构建与验证
 
-按[本地环境](../../docs/build.md)准备 Forge、Unicorn、GU 1.4 RomFS 和本地 MHXR 资源。转换器内置 Android FWSE 解码。更新判定或特效时请同时替换 `plugins/accel_axe.nro` 和 `arc/xr/accel_axe.arc`。打包优先使用位置参数，然后读取已导出的环境变量，最后读取仓库根目录的 `.env`。文件内的相对路径以仓库为基准。
+按[本地环境](../../docs/build.md)准备 Forge、Unicorn、GU 1.4 RomFS 和本地 MHXR 资源。转换器内置 Android FWSE 解码。更新音效、判定或特效时请同时替换 `plugins/accel_axe.nro` 和 `arc/xr/accel_axe.arc`。打包优先使用位置参数，然后读取已导出的环境变量，最后读取仓库根目录的 `.env`。文件内的相对路径以仓库为基准。
 
 ```dotenv
 MHXR_DAT="game_resources/mhxr"
@@ -113,6 +113,8 @@ python3 plugins/accel-axe/package.py
 python3 plugins/accel-axe/tests/verify_port.py
 ```
 
-显式路径写法为 `python3 plugins/accel-axe/package.py "$MHXR_DAT" "$MHGU_ROMFS"`。已构建其余八把武器时，执行 `python3 plugins/accel-axe/tests/verify_port.py --all-weapons` 追加混合加载顺序检查。每次修改资源或路由后要重新打包，首次构建需要生成 `target/assets/routes.bin` 和 `routes.rs`。
+显式路径写法为 `python3 plugins/accel-axe/package.py "$MHXR_DAT" "$MHGU_ROMFS"`。已构建其余八把武器时，执行 `python3 plugins/accel-axe/tests/verify_port.py --all-weapons` 追加混合加载顺序检查。每次修改资源或路由后要重新打包，首次构建需要生成 `target/assets/` 下的 `routes.bin`、`routes.rs` 和 `sounds.rs`。
+
+只查音效时可运行 `python3 plugins/accel-axe/tests/verify_port.py --sound-only`。回放按[原请求](docs/implementation.md#音频)检查两种蓄力、开合、爆破、大回旋、动作中断和远端猎人的停声。用分开的双手、身体与武器关节位置核对入队坐标，转身后还要检查收尾音的前方偏移。
 
 散装使用当前 SDK 与 `plugins/accel-axe/dist/accel-axe/`。合包时给[打包和验证命令](../../docs/build.md#整合包与归档)都加 `--include-accel-axe`，对应 `4-xr-weapons/`。升级前备份存档，停用旧版 `9-accel-axe`、重复的 SDK 和同名插件。联机各端使用相同版本。

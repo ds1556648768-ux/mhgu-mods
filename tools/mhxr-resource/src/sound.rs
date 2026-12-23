@@ -1,10 +1,10 @@
 //! Decode Android FWSE or MHXR iOS CAFF (Apple IMA4 ADPCM) -> mono i16 PCM -> Switch DSP ADPCM + SBKR v4 + SRQR v5.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use anyhow::{Context, Result, ensure};
-use mhgu_resource::{arc::Asset, sound};
-use std::path::Path;
-
-const REQUEST_BASE: u16 = 4096;
+mod bank;
+mod sequence;
+pub use bank::{ConvertedBank, build_bank};
+pub use sequence::{WeaponEvent, weapon_events};
 
 const IMA_INDEX_TABLE: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 const IMA_STEP_TABLE: [i32; 89] = [
@@ -181,24 +181,6 @@ fn put(b: &mut [u8], p: usize, x: usize) {
     b[p..p + 4].copy_from_slice(&(x as u32).to_le_bytes());
 }
 
-/// Linearly pitch-shift mono PCM by `pitch_ratio` (`>1.0` = brighter/higher, `<1.0` = deeper/lower).
-fn pitch_shift_pcm(pcm: &[i16], pitch_ratio: f32) -> Vec<i16> {
-    if (pitch_ratio - 1.0).abs() < 0.005 || pcm.len() < 2 {
-        return pcm.to_vec();
-    }
-    let out_len = ((pcm.len() as f32) / pitch_ratio).round().max(14.0) as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let pos = (i as f32) * pitch_ratio;
-        let idx = pos.floor() as usize;
-        let frac = pos - (idx as f32);
-        let a = f32::from(pcm[idx.min(pcm.len() - 1)]);
-        let b = f32::from(pcm[(idx + 1).min(pcm.len() - 1)]);
-        out.push((a + (b - a) * frac).round().clamp(-32768.0, 32767.0) as i16);
-    }
-    out
-}
-
 /// MHXR Android rSoundSourceADPCM::decodeMono (0x2716260). The predictor
 /// keeps its full precision. NativeVoiceSeAndroid (0x25bfcbc) scales the output.
 fn decode_fwse(raw: &[u8]) -> Result<(u32, Vec<i16>)> {
@@ -241,42 +223,6 @@ fn decode_fwse(raw: &[u8]) -> Result<(u32, Vec<i16>)> {
         pcm.push((predictor / 15).clamp(-32768, 32767) as i16);
     }
     Ok((rate, pcm))
-}
-
-/// Build Switch sound bank (`ADPCM` waves + `SBKR v4` + `SRQR v5`) from a list of `(sample path, pitch_ratio)`.
-/// Cue IDs are `0..entries.len()` (addressed in GU via `4096 + cue`).
-pub fn build_bank(entries: &[(&Path, f32)], bank_path: &str, group: u16) -> Result<Vec<Asset>> {
-    ensure!(
-        !entries.is_empty() && entries.len() < 128,
-        "invalid cue count"
-    );
-    let mut assets = Vec::new();
-    let mut voices = Vec::with_capacity(entries.len());
-
-    for (i, &(p, pitch)) in entries.iter().enumerate() {
-        let raw = std::fs::read(p).with_context(|| format!("read sample {}", p.display()))?;
-        let (rate, pcm_raw) = if raw.starts_with(b"FWSE") {
-            decode_fwse(&raw).with_context(|| format!("decode {}", p.display()))?
-        } else {
-            decode_caff_ima4(&raw)?
-        };
-        let mut pcm = pitch_shift_pcm(&pcm_raw, pitch);
-        reserve_dsp_headroom(&mut pcm);
-        let wave = format!(r"{bank_path}\w{i:02}");
-        assets.push(Asset {
-            name: wave.clone(),
-            kind: sound::WAVE,
-            data: encode_switch_adpcm(&pcm, rate),
-        });
-        voices.push(sound::Voice {
-            request: REQUEST_BASE + i as u16,
-            wave,
-            gain: 115,
-            cents: 0, // pitch was applied to the PCM
-        });
-    }
-    assets.extend(sound::private_bank(bank_path, group, &voices)?);
-    Ok(assets)
 }
 
 #[cfg(test)]

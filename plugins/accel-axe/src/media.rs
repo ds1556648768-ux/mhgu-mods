@@ -1,4 +1,4 @@
-//! Accel Axe hit shapes (we15_hit_data00..08 + burst) and converted MHXR sound banks.
+//! Accel Axe hit shapes (we15_hit_data00..08 + burst).
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use crate::{battle, motion};
 use mhgu_sdk::{
@@ -8,10 +8,9 @@ use mhgu_sdk::{
         melee::{BLADE_CONTACT_OFFSETS, DamageKind, MonsterReaction, Strike, StrikePower},
     },
     geometry::Angle,
+    hunter,
     hunter::party::HunterStates,
-    hunter::{self, Hunter},
     motion::MotionFrame,
-    sound::Bank,
     weapon::style::{action, movement},
 };
 
@@ -51,30 +50,14 @@ static SHAPES: [CachedHitShape; 16] = [
     CachedHitShape::new(cr"player\hit\xr_ax\slam"),
 ];
 
-static WEAPON_SE: Bank = Bank::new(cr"sound\se\pl\xr_ax\weapon");
-static COMMON_SE: Bank = Bank::new(cr"sound\se\pl\xr_ax\common");
-
 pub unsafe fn preload() {
     for s in &SHAPES {
         unsafe { s.preload() };
     }
     unsafe {
-        WEAPON_SE.preload();
-        COMMON_SE.preload();
+        crate::sound::preload();
         crate::fx::preload();
         crate::gauge::ART.preload();
-    }
-}
-
-pub unsafe fn play_weapon_se(actor: u32, cue: u8) {
-    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
-        WEAPON_SE.play_hunter(hunter, cue);
-    }
-}
-
-pub unsafe fn play_common_se(actor: u32, cue: u8) {
-    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
-        COMMON_SE.play_hunter(hunter, cue);
     }
 }
 
@@ -117,7 +100,7 @@ unsafe fn serial(hit: u32) -> u16 {
     unsafe { ((hit + 52) as *const u16).read() }
 }
 
-unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
+pub(super) unsafe fn blast_center(actor: u32, shape: usize) -> Option<[f32; 3]> {
     let joint = match shape {
         SHAPE_SHOT => 5,
         SHAPE_RISING_SHOT | SHAPE_HEAVY_SHOT => 4,

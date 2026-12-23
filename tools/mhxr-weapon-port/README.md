@@ -8,8 +8,8 @@
 cargo run --release --manifest-path plugins/accel-axe/assets/Cargo.toml -- "$MHXR_DAT" "$MHGU_ROMFS" "$OUT"
 ```
 
-- Android 资源根包含 `arc_cmn` 和 `arc_adrd`。工具只在临时目录展开所需的 ARCC v7，按[探险原版的解码方式](../../plugins/accel-axe/docs/implementation.md#音频)读取单声道 FWSE v3。源表中 5 个武器音和 20 个共用音按文件名排序，开合音用同一采样的两种音高，最终音库分别为 5、21 个请求。
-- 也接受已展开的 `weapon/acaxe`、`player/mot/w15`、`effect` 和 `sound`，支持原工具的 `ios_v0316` 与 `android_v0282` 贴图补充目录，以及 CAFF 音频。
+- Android 资源根包含 `arc_cmn` 和 `arc_adrd`。工具在临时目录展开所需的 ARCC v7，读取武器 001 和公共库的 SRQR、SBKR、FWSE 以及 `pl_wp15.mss`。沿用 001 的 5 份录音和公共库的 20 份录音。两库保留原来的 7、31 条请求。
+- 也接受已展开的 `weapon/acaxe`、`player/mot/w15`、`effect` 和 `sound`，支持原工具的 `ios_v0316` 与 `android_v0282` 贴图补充目录，以及 CAFF 音频。展开目录须含 `sound/se/pl/wp/acaxe/001/snd_wp_acaxe001` 与 `sound/se/pl/wp/acaxe/com/snd_wp_acaxe_com` 各自的 `.srqr`、`.sbkr`，对应采样和 `sound/call/pl/pl_wp15.mss`。仅有采样文件时无法恢复请求表。
 - GU 1.4 RomFS 的 `nativeNX/arc/enemy/em030_00.arc` 提供装备材质，`nativeNX/arc/player/quest/w00.arc` 提供 PEL 记录。
 - 转换器编译时嵌入 [64×64 类型图标](icon_64x64.rgba) 和 [Plan D 双槽图集](hud_plan_d_atlas.rgba)。如需自定义 HUD，可用 `$MHXR_DAT/hud_plan_d_atlas.rgba` 覆盖内置图集。格式为 1280×1024 的无头 RGBA8，按 8 列、16 行排列 160×64 的单元。
 
@@ -37,12 +37,20 @@ cargo run --release --manifest-path plugins/accel-axe/assets/Cargo.toml -- "$MHX
 
 ## 输出与特效
 
-生成 `accel_axe.arc`、`icon.tex`、`routes.bin` 和 `routes.rs`。打包器将后两份放在插件 `target/assets/`，由 Rust 编译进 NRO。更新路由或判定后同批替换 NRO 与 ARC。游戏文件和生成资源只留本地。
+生成 `accel_axe.arc`、`icon.tex`、`routes.bin`、`routes.rs` 和 `sounds.rs`。打包器将后三份放在插件 `target/assets/`，由 Rust 编译进 NRO。更新声音、路由或判定后同批替换 NRO 与 ARC。游戏文件和生成资源只留本地。
+
+[音效入口](src/sound.rs)将 MSS 的原武器调用映射到移植片段，按帧合入状态函数触发的请求。音区、命令和并发规则见[原生请求](../../docs/reference/sound-requests.md#探险)。`python3 plugins/accel-axe/tests/verify_port.py --sound-only` 检查两张成品请求表、25 份 ADPCM 和本地及远端的实际入队顺序。
 
 [爆速斧插件](../../plugins/accel-axe/assets/src/main.rs)声明路由、选择器、发生器遮罩、接入帧和局部调整。[转换器](src/fx_gen.rs)按路径和变体分别收集依赖，按贴图、动画、材质、模型、EFL、PEL 的顺序入包。输出使用 `particles`、`e编号`、`m编号`、`t编号` 和 `a编号`。每条路由写入两个小端 u16，分别为首个选择器与数量。选择器 31–35 按动作接入帧缩短四份 EFL 的关节等待，拔刀爆破的两种遮罩共用同一份。
 
 模型粒子按 MOD 材质名查找 [XR MRL](../mhxr-resource/src/mrl.rs)，由 [GU 粒子材质写入器](../../crates/mhgu-resource/src/mrl/particle.rs)直接生成贴图绑定、采样、剔除、透明度和自发光。XR `0x26C5EB0` 在提交时用粒子颜色写入漫反射，转换后保留 EFL 的动态颜色，光照、混合和深度由 GU 的模型粒子绘制处理。转换器不再对贴图、发生器或顶点施加全局亮度和透明度预设。
 
 MOD v5 的顶点地址为缓冲起点加流的字节偏移，再加流内首顶点序号乘步长。`particle_rgba` 将线性颜色编码为 GU 顶点色，`particle_parts` 保留各组及材质索引。冲刺气流、喷口和月牙的调整及对应回放见[爆速斧粒子时序与模型](../../plugins/accel-axe/docs/implementation.md#粒子时序与模型)。
+
+使用 Android 09.03.06 数据设置 `MHXR_DAT` 后，可用以下命令逐库核对 25 个型号和公共库。检查 206 条原请求的命令、分组、优先级、并发上限、音区选择字段和变调值。测试在临时目录转换，插件选库保持不变。
+
+```sh
+cargo test --release --manifest-path tools/mhxr-weapon-port/Cargo.toml all_local_w15_sound_banks -- --ignored
+```
 
 运行 `cargo test --manifest-path tools/mhxr-resource/Cargo.toml` 检查 MRL 材质绑定、FWSE 采样数、预测值、截断输入和 DSP 编码。成品检查见 [verify_port.py](../../plugins/accel-axe/tests/verify_port.py)。扩展素材时要同时检查材质引用、判定挂点、音库请求、私有命名空间和实际加载顺序。

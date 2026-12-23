@@ -6,7 +6,7 @@ use lifecycle::ActionCursor;
 
 use crate::{
     fx::{self, Route as Fx},
-    gauge, media, motion,
+    gauge, media, motion, sound,
 };
 use mhgu_sdk::{
     character::Character,
@@ -450,6 +450,8 @@ pub unsafe extern "C" fn in_place_guard(actor: u32) -> *const InPlaceGuard {
 // ---------------------------------------------------------------------------
 
 struct PeerState {
+    audio: sound::Track,
+    charge_time: f32,
     dash_age: f32,
     active_id: u8,
     sub_phase: u8,
@@ -464,6 +466,8 @@ struct PeerState {
 impl PeerState {
     fn new() -> Self {
         Self {
+            audio: sound::Track::EMPTY,
+            charge_time: 0.,
             dash_age: 0.,
             active_id: u8::MAX,
             sub_phase: 0,
@@ -595,8 +599,12 @@ unsafe extern "C" fn observe_hunters(local: u32) {
             .unwrap_or(0);
         let mut need_bind = false;
         let mut need_stop_fx = false;
-        let is_custom = actor != 0
-            && unsafe { !action::forced(actor) && axe_action(action::current(actor)).is_some() };
+        let current = (actor != 0 && !unsafe { action::forced(actor) })
+            .then(|| unsafe { action::current(actor) });
+        let is_custom = current.and_then(axe_action).is_some();
+        let ground = current.map(|action| unsafe { sound::ground_motion(actor, action) });
+        let mut stop_audio = false;
+        let mut due = sound::Due::default();
         PEERS.update(index, actor, |slot, changed| {
             // PeerStates clears the previous slot before calling us.
             need_stop_fx = changed;
@@ -612,7 +620,10 @@ unsafe extern "C" fn observe_hunters(local: u32) {
             if !is_custom {
                 if p.active_id != u8::MAX {
                     need_stop_fx = true;
+                    stop_audio = p.audio.finish();
                 }
+                let (clip, frame) = ground.unwrap_or_default();
+                due = p.audio.ground(clip, frame);
                 p.active_id = u8::MAX;
                 p.sub_phase = 0;
                 p.packed = None;
@@ -626,6 +637,12 @@ unsafe extern "C" fn observe_hunters(local: u32) {
         }
         if need_bind && actor != 0 {
             unsafe { motion::bind_peer_banks(actor) };
+        }
+        if stop_audio {
+            unsafe { sound::common(actor, 0) };
+        }
+        if actor != 0 {
+            unsafe { due.play(actor) };
         }
     }
 }
@@ -689,6 +706,8 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
     let elapsed = character.scene_frames().clamp(0., 4.);
     let mut run_rate = None;
     let mut peer_wake = None;
+    let mut stop_audio = false;
+    let mut due = sound::Due::default();
 
     PEERS.update(index, actor, |slot, _| {
         let p = slot.get_or_insert_with(PeerState::new);
@@ -697,6 +716,25 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             need_bind = true;
         }
         let starting = waiting || p.active_id != state;
+        if starting {
+            stop_audio = p.audio.finish();
+            p.audio =
+                sound::Track::new(state == ACT_FULL_BURST && p.active_id == ACT_BURST_CHARGE_COMBO);
+            p.charge_time = 0.;
+        } else if p.packed == Some(cur_packed) {
+            if state == ACT_BURST_CHARGE_COMBO && p.sub_phase == 1 {
+                // 1419 loops. Its second stage uses elapsed time, just like
+                // the local charge, without requiring the remote pad state.
+                let previous = p.charge_time;
+                p.charge_time +=
+                    elapsed * charge_rate(state) * if p.full_accel { 1.10 } else { 1. };
+                if previous < CHARGE_CHANGE && p.charge_time >= CHARGE_CHANGE {
+                    due = p.audio.charge_change();
+                }
+            } else {
+                due = p.audio.advance(mf.frame);
+            }
+        }
         if state == ACT_JET_DASH_LOOP {
             let old = DashSpeed::at(p.dash_age).wake_mask();
             p.dash_age = if starting {
@@ -833,6 +871,11 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
     if let Some((old, wanted)) = peer_wake {
         unsafe { fx::wake(actor, old, wanted) };
     }
+    if stop_audio {
+        unsafe { sound::common(actor, 0) };
+    }
+    unsafe { due.play(actor) };
+    let mut audio_start = None;
     let new_packed = match todo {
         PeerAction::None => None,
         PeerAction::Level => {
@@ -850,6 +893,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             }
             unsafe { start_movement(actor, state) };
             let (clip, start, blend) = initial_clip_start_blend(state, combo3_left, 0.);
+            audio_start = Some((clip, start));
             let packed = unsafe { motion::play(actor, clip, start, blend) };
             if packed.is_none() {
                 return;
@@ -912,6 +956,7 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
             blend,
             emit_fx,
         } => {
+            audio_start = Some((clip, start));
             if state == ACT_AIR_DASH_SLASH && clip == 1023 {
                 unsafe { action::start_weapon_state(actor) };
             }
@@ -926,11 +971,19 @@ unsafe extern "C" fn peer_tick(actor: u32, state: u8) {
         unsafe { action::set_running_layer_rate(actor, rate, 0.05) };
     }
     if let Some(packed) = new_packed {
+        let mut first = sound::Due::default();
         PEERS.update(index, actor, |slot, _| {
-            if let Some(p) = slot {
+            if let Some(p) = slot.as_mut().filter(|p| p.active_id == state) {
                 p.packed = Some(packed);
+                // A replay repairs the motion layer only. Keep the existing
+                // cursor so it cannot fire the same swing or burst twice.
+                if let Some((clip, start)) = audio_start {
+                    p.audio.begin(clip, start);
+                    first = p.audio.advance(start);
+                }
             }
         });
+        unsafe { first.play(actor) };
     }
 }
 
@@ -942,6 +995,7 @@ pub fn peer_is_full_accel(actor: u32) -> bool {
 struct BattleState {
     actor: u32,
     cursor: ActionCursor,
+    ground_audio: sound::Track,
     interrupted: bool,
     sub_phase: u8,
     phase_timer: f32,
@@ -1003,6 +1057,7 @@ struct BattleState {
 const INIT: BattleState = BattleState {
     actor: 0,
     cursor: ActionCursor::EMPTY,
+    ground_audio: sound::Track::EMPTY,
     interrupted: false,
     sub_phase: 0,
     phase_timer: 0.0,
@@ -1135,20 +1190,10 @@ fn initial_hatch_slot(id: u8) -> u8 {
     }
 }
 
-/// Transition wg15 axe hatch state and play DISTINCT MHXR SFX for
-/// OPEN (common cue 5, bright 1.08x pitch) vs CLOSE (common cue 20, deeper 0.76x mechanical lock)!
-unsafe fn set_hatch(actor: u32, new_slot: u8, b: &mut BattleState) {
-    let prev = b.hatch_slot;
+// The two hatch pitches are source requests 2 and 3 on the motion track.
+fn set_hatch(actor: u32, new_slot: u8, b: &mut BattleState) {
     b.hatch_slot = new_slot;
     SNAPSHOTS.with(actor, |s| s.hatch = new_slot);
-    let was_open = matches!(prev, HATCH_OPENING | HATCH_STATIC_OPEN);
-    let now_opening = matches!(new_slot, HATCH_OPENING | HATCH_STATIC_OPEN);
-    let now_closing = new_slot == HATCH_CLOSING || (was_open && new_slot == HATCH_CLOSED);
-    if !was_open && now_opening {
-        unsafe { media::play_common_se(actor, 5) };
-    } else if was_open && now_closing {
-        unsafe { media::play_common_se(actor, 20) };
-    }
 }
 
 // Keep GU's terrain alignment through the attack. Allow up to 60 motion
@@ -1696,6 +1741,9 @@ unsafe fn enter_spin(actor: u32, entry: SpinEntry, b: &mut BattleState) -> bool 
     unsafe { enter_next(actor, ACT_HYPER_DASH_SLASH, blend, b) }
 }
 
+const MAX_CHARGE_LOOP: f32 = 60.0;
+const CHARGE_CHANGE: f32 = MAX_CHARGE_LOOP * 0.5;
+
 fn charge_rate(id: u8) -> f32 {
     if id == ACT_BURST_CHARGE_COMBO {
         1.20
@@ -1706,11 +1754,9 @@ fn charge_rate(id: u8) -> f32 {
 
 /// Release the private action only after GU accepts the roll or moving sheathe.
 unsafe fn leave_for_ground_action(actor: u32, b: &mut BattleState) {
-    unsafe {
-        fx::stop(actor);
-        set_hatch(actor, HATCH_CLOSED, b);
-    }
-    b.cursor = ActionCursor::EMPTY;
+    fx::stop(actor);
+    set_hatch(actor, HATCH_CLOSED, b);
+    unsafe { b.finish_action(actor) };
     b.roll_buf = BufferedInput::None;
     b.r_tap_armed = false;
 }
@@ -1837,9 +1883,13 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.second_dash = b.actor == actor
         && b.cursor.id == id
         && matches!(id, ACT_GROUND_DASH_SLASH | ACT_AIR_DASH_SLASH);
+    let uppercut =
+        id == ACT_FULL_BURST && b.actor == actor && b.cursor.id == ACT_BURST_CHARGE_COMBO;
     b.resume_dash = false;
+    unsafe { b.finish_action(actor) };
     b.actor = actor;
-    b.cursor = ActionCursor::begin(id);
+    b.ground_audio = sound::Track::EMPTY;
+    b.cursor = ActionCursor::begin(id, uppercut);
     b.entered_from_neutral = from_neutral;
     b.entered_as_draw_lunge = id == ACT_DASH_SLASH && draw_lunge;
     b.free_360_turn = free_360;
@@ -1872,7 +1922,7 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
     b.charge_full_ready = false;
     b.charge_loop_timer = 0.0;
     b.charge_convert_spinning = false;
-    unsafe { set_hatch(actor, initial_hatch_slot(id), b) };
+    set_hatch(actor, initial_hatch_slot(id), b);
     b.action_speed_mult = action_speed;
     b.mv_mult = mv_mult;
     let (hit_fuel, hit_accel) = hit_profile_for(id);
@@ -2013,15 +2063,12 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
             fx::emit(actor, Fx::RisingA2);
         },
         ACT_JET_DASH_START => unsafe {
-            media::play_common_se(actor, 0);
             fx::emit(actor, Fx::JetDashStart);
         },
         ACT_DRAW_JET_DASH => unsafe {
-            media::play_common_se(actor, 0);
             fx::emit(actor, Fx::DrawJetDash);
         },
         ACT_DASH_PIVOT => unsafe {
-            media::play_common_se(actor, 0);
             fx::emit(actor, Fx::DashPivot);
         },
         ACT_JET_DASH_LOOP => unsafe {
@@ -2044,20 +2091,16 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
             let _ = fx::start_loop(actor, route, 0);
         },
         ACT_FULL_ACCEL => unsafe {
-            media::play_common_se(actor, 17);
             fx::emit(actor, Fx::FullAccel);
         },
         ACT_SPINNING_BURST => unsafe {
-            media::play_common_se(actor, 19);
             fx::emit(actor, Fx::ChargeReleaseFlash);
             let _ = fx::start_loop(actor, Fx::SpinningBurst, 0);
         },
         ACT_HYPER_DASH_SLASH => unsafe {
-            media::play_common_se(actor, 1);
             let _ = fx::start_loop(actor, Fx::HyperDashSlash, 0);
         },
         ACT_BACK_AVOID => unsafe {
-            media::play_common_se(actor, 1);
             fx::emit(actor, Fx::BackAvoid);
         },
         ACT_JET_JUMP => unsafe {
@@ -2067,11 +2110,9 @@ unsafe fn start_custom(actor: u32, id: u8, pad: &RawPad, b: &mut BattleState) {
             fx::emit(actor, Fx::AirSlashX);
         },
         ACT_AIR_DASH_SLASH | ACT_GROUND_DASH_SLASH => unsafe {
-            media::play_common_se(actor, 0);
             fx::emit(actor, Fx::AirDashSlash);
         },
         ACT_BURST_FALL_LOOP => unsafe {
-            media::play_common_se(actor, 2);
             let _ = fx::start_loop(actor, Fx::AirBurstHover, 1);
         },
         ACT_BURST_FALL_LAND => unsafe {
@@ -2274,6 +2315,8 @@ unsafe fn tick_custom(
     b.phase_timer += dt;
     let mf = unsafe { MotionFrame::sample(actor) };
     let frame = mf.frame;
+    let full_accel = gauge::is_full_accel(actor);
+    unsafe { b.cursor.audio.advance(frame).play(actor) };
     if returning_upright(id, b.sub_phase, mf) {
         unsafe { movement::keep_upright(actor) };
     }
@@ -2315,18 +2358,6 @@ unsafe fn tick_custom(
             }
         }
     };
-    let mut once_se = |bit: u8, at_frame: f32, common: bool, cue: u8| {
-        if (b.cursor.se_mask & (1 << bit)) == 0 && frame >= at_frame {
-            b.cursor.se_mask |= 1 << bit;
-            if common {
-                unsafe { media::play_common_se(actor, cue) };
-            } else {
-                unsafe { media::play_weapon_se(actor, cue) };
-            }
-        }
-    };
-    let full_accel = gauge::is_full_accel(actor);
-
     let cmd = b.cursor.buf_cmd;
     let x_still_holding = pad.held(X) && !pad.held(A) && !pad.held(R);
     let a_still_holding = pad.held(A) && !pad.held(X) && !pad.held(R);
@@ -2345,7 +2376,6 @@ unsafe fn tick_custom(
     {
         b.sub_phase = 1;
         b.cursor.hit_mask = 0;
-        b.cursor.se_mask = 0;
         if unsafe { b.cursor.play(actor, clip, route.start_frame(), 0.0) }.is_some() {
             unsafe { fx::emit(actor, route) };
         } else {
@@ -2371,7 +2401,6 @@ unsafe fn tick_custom(
                 }
             }
             // Aligned to 1401 arm peak f30; MV 26 * 0.7 = 18!
-            once_se(0, 24.0, false, 0);
             once_hit(0, 26.0, l_std, 18, 12.0, 0, 2, false);
             if frame >= 48.0 {
                 if try_art(48.0) {
@@ -2411,7 +2440,6 @@ unsafe fn tick_custom(
                 return;
             }
             // Aligned to 1402 arm peak f40; MV 30 * 0.7 = 21!
-            once_se(0, 32.0, false, 1);
             once_hit(0, 35.0, l_std, 21, 13.0, 0, 3, false);
             // Only Full Accel affects recovery speed. It may expire mid-swing.
             if frame >= 56.0 {
@@ -2482,8 +2510,6 @@ unsafe fn tick_custom(
         }
         ACT_COMBO_3 | ACT_LATE_SLAM => {
             // Aligned to 1403 arm peak f77; MV 68 * 0.7 = 48!
-            once_se(0, 68.0, false, 2);
-            once_se(1, 74.0, true, 3);
             once_hit(0, 72.0, l_heavy, 48, 16.0, 15, 5, false);
             if frame >= 88.0 {
                 if try_art(88.0) {
@@ -2529,7 +2555,6 @@ unsafe fn tick_custom(
                 return;
             }
             // MV 28 * 0.7 = 20!
-            once_se(0, 24.0, false, 0);
             once_hit(0, 26.0, l_std, 20, 12.0, 0, 2, false);
             if frame >= 48.0 {
                 if try_art(48.0) {
@@ -2589,9 +2614,6 @@ unsafe fn tick_custom(
                 }
             }
             // MHXR we15_atk003 checks frame 26, including the draw entry at frame 22.
-            once_se(0, 20.0, false, 3);
-            once_se(1, 34.0, false, 1);
-            once_se(2, 50.0, true, 6);
             once_hit(0, 26.0, media::SHAPE_SHOT, 21, 10.0, 15, 3, true);
             once_hit(1, 34.0, l_std, 27, 14.0, 10, 4, false);
             once_hit(2, 50.0, l_heavy, 25, 14.0, 15, 4, false);
@@ -2646,8 +2668,6 @@ unsafe fn tick_custom(
             // A2 (`1405`, 177f):
             // Hold X+A for accelerated charge (1418).
             // Aligned to 1405 peaks f14 / f29; MVs (34, 24)*0.7 = (24, 17)!
-            once_se(0, 14.0, false, 1);
-            once_se(1, 26.0, true, 6);
             once_hit(0, 16.0, r_std, 24, 14.0, 8, 3, false);
             once_hit(1, 28.0, media::SHAPE_RISING_SHOT, 17, 10.0, 10, 3, true);
             if frame >= 64.0 {
@@ -2874,7 +2894,7 @@ unsafe fn tick_custom(
         }
         ACT_JET_DASH_BRAKE => {
             if b.phase_timer >= 12.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSED, b) };
+                set_hatch(actor, HATCH_CLOSED, b);
             }
             if frame >= 24.0 {
                 if try_art(24.0) {
@@ -2919,13 +2939,11 @@ unsafe fn tick_custom(
                 unsafe { enter_next(actor, ACT_DRAW_JET_DASH, 4.0, b) };
                 return;
             }
-            once_se(0, 26.0, false, 2);
-            once_se(1, 32.0, true, 3);
             once_hit(0, 30.0, l_std, 25, 16.0, 0, 3, false);
             if frame >= 54.0 {
                 b.hatch_slot = HATCH_CLOSED;
             } else if frame >= 42.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             }
             if frame >= 54.0 {
                 if try_art(54.0) {
@@ -2982,10 +3000,6 @@ unsafe fn tick_custom(
             } else {
                 b.prev_pos = unsafe { Character::from_raw(actor).expect("live hunter").position() };
             }
-            once_se(0, 16.0, true, 1);
-            once_se(1, 36.0, false, 2);
-            once_se(2, 50.0, true, 6);
-            once_se(3, 86.0, true, 7);
             // V5 0.7x aligned 6-hit cadence (1414, 130f, L-hand Joint 8, NEVER >2 concurrent slots!)
             once_hit(0, 18.0, l_std, 17, 10.0, 0, 2, false);
             once_hit(1, 18.0, media::SHAPE_HEAVY_SHOT, 14, 8.0, 8, 2, true);
@@ -2996,7 +3010,7 @@ unsafe fn tick_custom(
             if frame < 95.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 107.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             } else {
                 b.hatch_slot = HATCH_CLOSED;
             }
@@ -3041,7 +3055,7 @@ unsafe fn tick_custom(
         ACT_BURST_CHARGE | ACT_BURST_CHARGE_COMBO => {
             // V5 Items 1, 2, 17, 26, 27:
             // - ZERO turning during charge; Roll (`B` without `R`) interrupts anytime!
-            // - Hatch opens ONLY at crouch (`1415 @ f52`, `1418 @ f30`) with distinct open SFX (cue 5),
+            // - Hatch opens ONLY at crouch (`1415 @ f52`, `1418 @ f30`) with the opening request (cue 2),
             //   floor ring ONLY (`acaxe_001` G04), and 3 crisp orange nozzle flames (`acaxe_000` mask=1)!
             // - Stage flashes play in tracked loop slot `2` (ZERO persistent pink sphere ever!).
             // - ANY Burst Charge when Full Accel is ready/active can hold ZR >= 0.5s (`30f`)
@@ -3066,7 +3080,7 @@ unsafe fn tick_custom(
                 if b.charge_convert_spinning {
                     gauge::set_charge_primed_spin(actor, true);
                     unsafe {
-                        media::play_common_se(actor, 17);
+                        sound::common(actor, 20);
                         let _ = fx::start_loop(actor, Fx::ChargeFullFlash, 2);
                         if b.charge_hatch_opened {
                             let _ = fx::start_loop(actor, Fx::BurnerFullAccel, 1);
@@ -3087,7 +3101,6 @@ unsafe fn tick_custom(
                     b.charge_stage = 1;
                     unsafe {
                         set_hatch(actor, HATCH_OPENING, b);
-                        media::play_common_se(actor, 8);
                         let _ = fx::start_loop(actor, Fx::ChargeStageFlash, 2);
                         let _ = fx::start_loop(
                             actor,
@@ -3121,7 +3134,6 @@ unsafe fn tick_custom(
                         b.charge_stage = 1;
                         unsafe {
                             set_hatch(actor, HATCH_STATIC_OPEN, b);
-                            media::play_common_se(actor, 8);
                             let _ = fx::start_loop(actor, Fx::ChargeStageFlash, 2);
                             let _ = fx::start_loop(
                                 actor,
@@ -3155,12 +3167,13 @@ unsafe fn tick_custom(
 
             b.hatch_slot = HATCH_STATIC_OPEN;
             b.charge_loop_timer += raw_dt * b.current_rate;
-            const MAX_CHARGE_LOOP: f32 = 60.0;
 
-            if b.charge_stage < 2 && b.charge_loop_timer >= MAX_CHARGE_LOOP * 0.5 {
+            if b.charge_stage < 2 && b.charge_loop_timer >= CHARGE_CHANGE {
                 b.charge_stage = 2;
                 unsafe {
-                    media::play_common_se(actor, 9);
+                    if id == ACT_BURST_CHARGE_COMBO {
+                        b.cursor.audio.charge_change().play(actor);
+                    }
                     let _ = fx::start_loop(actor, Fx::ChargeStageFlash, 2);
                     let _ = fx::start_loop(actor, Fx::BurnerFullAccel, 1);
                 }
@@ -3169,8 +3182,6 @@ unsafe fn tick_custom(
                 b.charge_full_ready = true;
                 b.charge_stage = 3;
                 unsafe {
-                    media::play_common_se(actor, 10);
-                    media::play_common_se(actor, 11);
                     let _ = fx::start_loop(actor, Fx::ChargeFullFlash, 2);
                     let _ = fx::start_loop(actor, Fx::BurnerFullAccel, 1);
                 }
@@ -3193,21 +3204,15 @@ unsafe fn tick_custom(
         }
         ACT_FULL_BURST => {
             // Aligned strictly to measured `1420` LMT impact peaks!
-            // - f17: rising slash -> Hit 0 @ f18, SFX @ f16
-            // - f62: flip launch -> SFX @ f58
             // - f104: massive overhead cleave (209.8°/2f, pelvY drops 261 -> 70.8!) -> Hit 1 @ f98, Crescent Hit 2 @ f104!
             // MVs (36, 72, 95) * 0.7 = (25, 50, 67)!
-            once_se(0, 16.0, false, 4);
-            once_se(1, 58.0, true, 14);
-            once_se(2, 98.0, true, 13);
-            once_se(3, 104.0, true, 12);
             once_hit(0, 18.0, l_std, 25, 14.0, 10, 3, false);
             once_hit(1, 98.0, l_fin, 50, 16.0, 25, 6, false);
             once_hit(2, 104.0, media::SHAPE_CRESCENT, 67, 18.0, 35, 7, true);
             if frame < 130.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 142.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             } else {
                 b.hatch_slot = HATCH_CLOSED;
             }
@@ -3242,8 +3247,6 @@ unsafe fn tick_custom(
                 unsafe { hunter::grant_super_armor(actor, 8.0) };
             }
             // Aligned to 1421 peak f15; MVs (32, 26)*0.7 = (22, 18)!
-            once_se(0, 12.0, false, 3);
-            once_se(1, 15.0, true, 6);
             once_hit(0, 14.0, l_std, 22, 12.0, 10, 3, false);
             once_hit(1, 16.0, media::SHAPE_HEAVY_SHOT, 18, 12.0, 10, 3, true);
             if frame >= 76.0 {
@@ -3276,7 +3279,6 @@ unsafe fn tick_custom(
         ACT_JET_JUMP => {
             match b.sub_phase {
                 0 => {
-                    once_se(0, 12.0, true, 2); // `acaxe_com_bomjamp`
                     if mf.complete() {
                         b.sub_phase = 1;
                         b.phase_timer = 0.0;
@@ -3287,7 +3289,6 @@ unsafe fn tick_custom(
                         b.air_vel_y = if full_accel { 32.833 } else { 31.305 };
                         unsafe {
                             action::start_airborne_weapon_state(actor);
-                            media::play_common_se(actor, 6);
                         }
                         if unsafe { b.cursor.play(actor, 1022, 0.0, 4.0) }.is_none() {
                             unsafe { action::finish_weapon_state_with_blend(actor, 8) };
@@ -3392,7 +3393,6 @@ unsafe fn tick_custom(
             if b.sub_phase == 0 {
                 unsafe { steer_towards_stick(actor, 0x0034) };
                 // Aligned to 1407 peak f21; MV 42 * 0.7 = 29!
-                once_se(0, 16.0, false, 2);
                 once_hit(0, 18.0, l_std, 29, 16.0, 12, 4, false);
                 let step = unsafe {
                     movement::advance_airborne(
@@ -3466,8 +3466,6 @@ unsafe fn tick_custom(
                 b.hatch_slot = HATCH_STATIC_OPEN;
                 if b.sub_phase == 0 {
                     // Aligned to 1451 peak f23; MVs (38, 26)*0.7 = (27, 18)!
-                    once_se(0, 14.0, false, 2);
-                    once_se(1, 20.0, true, 6);
                     once_hit(0, 18.0, l_std, 27, 16.0, 10, 3, false);
                     once_hit(1, 24.0, media::SHAPE_SHOT, 18, 12.0, 12, 3, true);
                 }
@@ -3586,14 +3584,12 @@ unsafe fn tick_custom(
         }
         ACT_GROUND_DASH_SLASH => {
             // 1453 owns the full ground stride and planted recovery.
-            once_se(0, 14.0, false, 2);
-            once_se(1, 20.0, true, 6);
             once_hit(0, 18.0, l_std, 27, 16.0, 10, 3, false);
             once_hit(1, 24.0, media::SHAPE_SHOT, 18, 12.0, 12, 3, true);
             if frame < 52.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 64.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             } else {
                 b.hatch_slot = HATCH_CLOSED;
             }
@@ -3645,10 +3641,6 @@ unsafe fn tick_custom(
                 unsafe { steer_towards_stick(actor, 0x0280) };
                 // MV 18 * 0.7 = 13!
                 once_hit(0, 14.0, media::SHAPE_HEAVY_SHOT, 13, 8.0, 8, 1, true);
-                if (b.cursor.se_mask & 1) == 0 && frame >= 12.0 {
-                    b.cursor.se_mask |= 1;
-                    unsafe { media::play_common_se(actor, 6) };
-                }
                 let _ = unsafe {
                     movement::advance_airborne(
                         actor,
@@ -3665,7 +3657,6 @@ unsafe fn tick_custom(
                     b.air_vel_y = -22.0;
                     let rate = gauge::speed_rate(actor);
                     unsafe {
-                        media::play_common_se(actor, 1);
                         let _ = fx::start_loop(actor, Fx::AirBurstDive, 0);
                         apply_motion_rate(actor, rate, b);
                     }
@@ -3714,13 +3705,12 @@ unsafe fn tick_custom(
         }
         ACT_BURST_FALL_LAND => {
             // Aligned to 1411 slam peaks f3..f13; MVs (54, 72)*0.7 = (38, 50)!
-            once_se(0, 3.0, true, 7);
             once_hit(0, 4.0, l_fin, 38, 14.0, 20, 5, false);
             once_hit(1, 6.0, media::SHAPE_SLAM, 50, 14.0, 30, 6, true);
             if frame < 45.0 {
                 b.hatch_slot = HATCH_STATIC_OPEN;
             } else if frame < 57.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             } else {
                 b.hatch_slot = HATCH_CLOSED;
             }
@@ -3761,7 +3751,6 @@ unsafe fn tick_custom(
         }
         ACT_FULL_ACCEL => {
             // MV 24 * 0.7 = 17!
-            once_se(0, 20.0, true, 16);
             once_hit(0, 24.0, media::SHAPE_BURST, 17, 12.0, 15, 2, true);
             if frame >= 64.0 {
                 match cmd {
@@ -3785,10 +3774,6 @@ unsafe fn tick_custom(
         }
         ACT_SPINNING_BURST => {
             // Aligned to 1452 peaks f23 / f61..125 / f145 slam; MVs * 0.7 = (17, 12x8, 36, 60)!
-            once_se(0, 20.0, false, 4);
-            once_se(1, 61.0, true, 18);
-            once_se(2, 97.0, true, 18);
-            once_se(3, 142.0, true, 16);
             once_hit(0, 22.0, l_std, 17, 8.0, 10, 3, false);
             const SPIN_FRAMES: [f32; 12] = [
                 61.0, 66.0, 72.0, 78.0, 85.0, 91.0, 97.0, 105.0, 111.0, 114.0, 120.0, 125.0,
@@ -3799,7 +3784,7 @@ unsafe fn tick_custom(
             once_hit(13, 140.0, l_fin, 36, 15.0, 25, 5, false);
             once_hit(14, 143.0, media::SHAPE_CRESCENT, 60, 18.0, 40, 8, true);
             if frame >= 158.0 && frame < 170.0 {
-                unsafe { set_hatch(actor, HATCH_CLOSING, b) };
+                set_hatch(actor, HATCH_CLOSING, b);
             } else if frame >= 170.0 {
                 b.hatch_slot = HATCH_CLOSED;
             }
@@ -3867,35 +3852,41 @@ unsafe fn tick_custom(
                 return;
             }
         }
-        unsafe {
-            fx::stop(actor);
-            set_hatch(actor, HATCH_CLOSED, b);
-        }
-        b.cursor = ActionCursor::EMPTY;
+        fx::stop(actor);
+        set_hatch(actor, HATCH_CLOSED, b);
+        unsafe { b.finish_action(actor) };
         b.xa_hold_frames = 0.0;
         sync_local_snap(b);
         unsafe { action::finish_weapon_state_with_blend(actor, 8) };
     }
 }
 
-fn reset_action(actor: u32) {
+/// On retirement the address is only a key. Never re-resolve its owner here.
+fn reset_action(actor: u32) -> bool {
+    let stop = BATTLES
+        .take(actor)
+        .is_some_and(|mut b| b.actor == actor && b.cursor.audio.finish());
     media::clear_contacts(actor);
     motion::ROLL.clear_for(actor);
     RAW_PAD.remove(actor);
-    BATTLES.remove(actor);
     SNAPSHOTS.remove(actor);
     fx::stop(actor);
+    stop
 }
 
 /// A controller takeover cancels the action but preserves both gauges.
 pub unsafe extern "C" fn suspend(actor: u32) {
-    reset_action(actor);
+    if reset_action(actor) {
+        unsafe { sound::common(actor, 0) };
+    }
     gauge::set_hit_profile(actor, 0., 0.);
     gauge::set_charge_primed_spin(actor, false);
 }
 
-pub unsafe extern "C" fn exit(actor: u32, _: mhgu_sdk::weapon::controller::ExitReason) {
-    reset_action(actor);
+pub unsafe extern "C" fn exit(actor: u32, reason: mhgu_sdk::weapon::controller::ExitReason) {
+    if reset_action(actor) && reason != mhgu_sdk::weapon::controller::ExitReason::Retired {
+        unsafe { sound::common(actor, 0) };
+    }
     gauge::remove(actor);
 }
 
@@ -3961,6 +3952,11 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
         return 0;
     }
 
+    // Draw, sheathe and side roll use GU's ordinary action dispatcher.
+    let (clip, frame) = unsafe { sound::ground_motion(actor, current) };
+    let due = BATTLES.with(actor, |b| b.ground_audio.ground(clip, frame));
+    unsafe { due.play(actor) };
+
     // GU can complete a climb without dispatching the weapon during the climb.
     let ground = movement::ground_idle(current);
     let resume = BATTLES.with(actor, |b| {
@@ -4010,7 +4006,7 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
             b.actor = actor;
             if b.cursor.id != u8::MAX {
                 fx::stop(actor);
-                b.cursor = ActionCursor::EMPTY;
+                unsafe { b.finish_action(actor) };
             }
             if !pad.held(Zl) {
                 let r_any = pad.held(R) || pad.pressed(R);
@@ -4085,7 +4081,7 @@ pub unsafe extern "C" fn update(actor: u32, input_ref: &Input) -> u32 {
                 fx::stop(actor);
             }
             b.hatch_slot = HATCH_CLOSED;
-            b.cursor = ActionCursor::EMPTY;
+            unsafe { b.finish_action(actor) };
             b.roll_buf = BufferedInput::None;
         } else {
             b.actor = actor;

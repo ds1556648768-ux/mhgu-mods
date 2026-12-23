@@ -125,30 +125,44 @@ impl Default for Clock {
 /// Converted Frontier monster motion-sound entry: `(frame, extra_bank, cue, joint)`.
 pub type MonsterSoundEvent = (u16, bool, u8, u16);
 
+/// The original entry point determines whether this row receives new tags.
+/// Both explicit programs may use 818DDBB4 / 818DDD36. Raw program calls
+/// through 818DCBC2 reuse the most recent tags instead.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MonsterCall {
+    Base,
+    TaggedExtra,
+    InheritedExtra,
+}
+
 /// Per-instance cursor over a monster clip's sorted [`MonsterSoundEvent`] slice.
 #[derive(Clone, Copy, Default)]
 pub struct MonsterAudio {
     pub clip: u16,
     next: usize,
     end: usize,
+    tagged: [u32; 8],
 }
 
 impl MonsterAudio {
     /// Reset the cursor for `clip` over `[first, end)` in motion frames.
-    pub fn begin(
-        &mut self,
-        clip: u16,
-        events: &[MonsterSoundEvent],
-        first: u32,
-        end: Option<u32>,
-    ) {
-        *self = Self {
-            clip,
-            next: events.partition_point(|e| u32::from(e.0) < first),
-            end: end.map_or(events.len(), |cut| {
-                events.partition_point(|e| u32::from(e.0) < cut)
-            }),
-        };
+    pub fn begin(&mut self, clip: u16, events: &[MonsterSoundEvent], first: u32, end: Option<u32>) {
+        self.clip = clip;
+        self.next = events.partition_point(|e| u32::from(e.0) < first);
+        self.end = end.map_or(events.len(), |cut| {
+            events.partition_point(|e| u32::from(e.0) < cut)
+        });
+    }
+
+    /// Keep 820304F6's row writes local to this spawn, across clip changes.
+    pub fn request(&mut self, call: MonsterCall, cue: u8) -> u16 {
+        let word = &mut self.tagged[usize::from(cue / 32)];
+        let bit = 1 << (cue % 32);
+        if call != MonsterCall::InheritedExtra {
+            *word |= bit;
+        }
+        let tagged = call != MonsterCall::Base && *word & bit != 0;
+        u16::from(cue) + if tagged { 256 } else { 0 }
     }
 
     /// Row index within the current clip, including distinct events at the same frame.
@@ -188,15 +202,82 @@ pub fn play_monster_event(
     base: &Bank,
     plus: &Bank,
 ) {
+    let bank = if extra { plus } else { base };
+    bank.play_monster_at(ctx, cue, event_position(ctx, joint));
+}
+
+fn event_position(ctx: &MonsterContext<'_>, joint: u16) -> [f32; 3] {
     let character = ctx.character();
-    let position = character
+    character
         .joint_position(joint)
-        .unwrap_or_else(|| character.position());
-    (if extra { plus } else { base }).play_monster_at(ctx, cue, position);
+        .unwrap_or_else(|| character.position())
 }
 
 /// Play one of two equally weighted monster cues at `position`.
 pub fn play_random(ctx: &MonsterContext<'_>, bank: &Bank, cues: [u8; 2], position: [f32; 3]) {
     let index = unsafe { random_u32() } & 1;
     bank.play_monster_at(ctx, cues[index as usize], position);
+}
+
+/// The same cue in the additional program can be requested before or after a
+/// tag write. Resolve the immutable SRQR variant after species substitutions.
+pub struct MonsterBanks {
+    base: Bank,
+    extra: Bank,
+    resolve: fn(&MonsterContext<'_>, MonsterCall, u8) -> u16,
+}
+
+impl MonsterBanks {
+    pub const fn new(
+        base: &'static core::ffi::CStr,
+        extra: &'static core::ffi::CStr,
+        resolve: fn(&MonsterContext<'_>, MonsterCall, u8) -> u16,
+    ) -> Self {
+        Self {
+            base: Bank::new(base),
+            extra: Bank::new(extra),
+            resolve,
+        }
+    }
+
+    fn play_at(&self, ctx: &MonsterContext<'_>, call: MonsterCall, cue: u8, position: [f32; 3]) {
+        let id = (self.resolve)(ctx, call, cue);
+        let bank = if call == MonsterCall::Base {
+            &self.base
+        } else {
+            &self.extra
+        };
+        bank.play_monster_cue_at(ctx, id, position);
+    }
+
+    pub fn base(&self, ctx: &MonsterContext<'_>, cue: u8) {
+        self.base_at(ctx, cue, ctx.character().position());
+    }
+
+    pub fn base_at(&self, ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
+        self.play_at(ctx, MonsterCall::Base, cue, position);
+    }
+
+    pub fn inherited_extra(&self, ctx: &MonsterContext<'_>, cue: u8) {
+        self.inherited_extra_at(ctx, cue, ctx.character().position());
+    }
+
+    pub fn inherited_extra_at(&self, ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
+        self.play_at(ctx, MonsterCall::InheritedExtra, cue, position);
+    }
+
+    pub fn tagged_extra_at(&self, ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
+        self.play_at(ctx, MonsterCall::TaggedExtra, cue, position);
+    }
+
+    pub fn event(&self, ctx: &MonsterContext<'_>, (_, extra, cue, joint): MonsterSoundEvent) {
+        // 816A1844 / 816A1ACA bind base cues. The plus branch in
+        // 81D93B1C selects the program and calls 818DCBC2 directly.
+        let call = if extra {
+            MonsterCall::InheritedExtra
+        } else {
+            MonsterCall::Base
+        };
+        self.play_at(ctx, call, cue, event_position(ctx, joint));
+    }
 }

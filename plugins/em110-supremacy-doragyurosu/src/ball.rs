@@ -1,7 +1,7 @@
 //! Independent clip-110 projectile, from Vita 81E59578 / 81E596E0.
 
 use crate::particle::Effect;
-use crate::{BASE, port::*};
+use crate::{AUDIO, port::*};
 use mhgu_sdk::{
     geometry::Angle,
     monster::{context::MonsterContext, world::WorldAttack},
@@ -122,7 +122,7 @@ impl Ball {
                     EFFECTS.emit(FX_COMMON_74, Anchor::World(position, yaw));
                     EFFECTS.emit(FX_COMMON_139, Anchor::World(position, yaw));
                 }
-                BASE.play_monster_at(ctx, 54, position);
+                AUDIO.base_at(ctx, 54, position);
                 if let Some(id) = self.contact {
                     ctx.cancel_world_attack(id);
                 }

@@ -111,7 +111,8 @@ GP 成功后被击飞时，沿 GU `16B15C` 检查后续接触的序号和猎人 
 | 现象 | 已有案例与排查方法 |
 | --- | --- |
 | 空挥无声，或只有最后一段蓄力有声 | 先核对合成包的 SRQR/SBKR/ADPCM 是否和 NRO 一起安装，再查片段编号、事件标记、跨帧和循环触发。各蓄力阶段的事件单独检查。挥刀声应在空挥时可触发，命中和弹刀声由 GU 处理。 |
-| 长音已入队，下一次脚步或挥击就停了 | 跟踪 `0x4EEAA4` 入队后的实际播放采样数。GU `0xBF3050 → 0xBF3F18` 在模式 0 下匹配请求资源、角色和 SRQR 行的三个有符号短整数 `+14/+16/+18`。共用分组且 `+24` 上限为 1 时，下一条请求可能抢占前一条。`+30` 选择 SBKR 音库组。用[整合包验证](../tools/tests/verify_packed_release.py)查分组冲突，再按正常速度复现[炎角龙长吼与脚步](../plugins/em007_11-varusaburosu/docs/research.md#开场与重燃)，核对播放结束时的采样数。 |
+| 长音已入队，下一次脚步或挥击就停了 | 从 `0x4EEAA4` 追到 `0xBF3070`。按[请求表](reference/sound-requests.md#gu-请求与声部)核对新请求的匹配模式、三键、优先级和平级策略、上限。另查音区重播保护和停声命令。炎角龙主吼 49 和脚步 1 应在同一组共享 22 个名额，89 与 49 共用录音但分组不同。运行[原生回放](reference/sound-requests.md#验证)后在客户端复核[实际采样数](../plugins/em007_11-varusaburosu/docs/research.md#开场与重燃)。 |
+| 爆速斧动作和声音错位、开盖音高异常或半途被打断后仍有持续音 | 核对 NRO 的 `sounds.rs` 和 ARC 来自同一批构建。武器 0 为空操作，公共 0 是停声，开合由公共 2、3 的请求变调控制。核对换片起始帧、同帧顺序和声音所有者。见[爆速斧音频回放](../plugins/accel-axe/docs/implementation.md#音频)。 |
 | 动作有音轨但部分音效无声 | 对每条可播放音轨核对成品 SRQR 请求、SBKR 音区和波形增益，并解码 ADPCM 检查有效信号。铳枪参考音库的 20、28 缺音区，3、12、13 有音区却指向仅 91 个采样的近静音波形。也要分别回放每个发射方向和动作阶段。全弹由原版状态函数提交声音，GU w09 炮弹的 FUP 音轨为空。见[铳枪离线回放](../plugins/gunlance-extreme/tests/verify_port.py)。 |
 | 地面烟尘或水花在场景交界处有硬边，穿过地面时突然被切掉 | 先确认 FZ 源层启用了场景深度淡化，再核对安装的 EFL 是否包含 `FZF` 标记及该层的正阈值（常见 `0.03` 或 `0.01`）。确认模型路径位于 `effect/frontier_<tag>/`，以及风格注册器已加载。主通道有深度图时，每层一次提交。检查 `tDepthMap`、`CBMaterial+28` 及 `DSZTest`。阈值 0.01、0.03、0.05 对应距离 50、150、250。无深度图时再检查回退绘制。见[FZ 模型粒子绘制](../crates/mhfz-sdk/src/effects/model.rs)及[片手粒子离线回放](../plugins/sword-shield-extreme/tests/verify_particles.py)。 |
 | 粒子过亮、过淡或透明度失效 | 分别查贴图和顶点色、粒子 Alpha、MRL 技法、混合状态、重复发射与叠层。核对 MOD 顶点布局和绘制常量，正常粒子使用 `CBPrimEflEmu`，曾误选 `CBTest.fDummyColor`。[共用渲染器](../crates/mhfz-sdk/src/effects/model.rs)保留采样 RGB，固定染色层使用白色。边境 HD 在场景合成后恢复亮度，单独移植粒子着色器的衰减会让龙气等特效偏淡。触发双采样回退时，普通 Alpha 混合要核对两次绘制合成后的覆盖率。先对照源帧与成品颜色，再判断是哪一层失真。[大剑材质检查](../plugins/great-sword-extreme/tests/verify_native_material.py) |

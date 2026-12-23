@@ -6,17 +6,15 @@ mod hts_gen;
 mod hud;
 mod lmt64_to_32;
 mod mod_v5;
-use mhxr_resource::{sound, tex_v9};
+mod sound;
+use mhxr_resource::tex_v9;
 
 use anyhow::{Context, Result, ensure};
 use mhgu_resource::{
     arc::{self, Asset},
     mrl, tex,
 };
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 const MODELS: [usize; 6] = [1, 2, 3, 5, 6, 7];
 
@@ -166,53 +164,6 @@ fn build_motions(extracted_ios: &Path) -> Result<Vec<Asset>> {
     ])
 }
 
-fn collect_audio(dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut list = Vec::new();
-    if dir.exists() {
-        for ent in fs::read_dir(dir)? {
-            let p = ent?.path();
-            if matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("caff" | "fwse")
-            ) {
-                list.push(p);
-            }
-        }
-    }
-    list.sort();
-    Ok(list)
-}
-
-fn build_sounds(extracted_ios: &Path) -> Result<Vec<Asset>> {
-    let mut assets = Vec::new();
-    let weapon = collect_audio(&extracted_ios.join("sound/se/pl/wp/acaxe/001/wav"))?;
-    let common = collect_audio(&extracted_ios.join("sound/se/pl/wp/acaxe/com/wav"))?;
-
-    ensure!(
-        weapon.len() == 5 && common.len() == 20,
-        "expected 5 weapon and 20 common samples, found {} and {}",
-        weapon.len(),
-        common.len()
-    );
-    let refs: Vec<_> = weapon.iter().map(|p| (p.as_path(), 1.)).collect();
-    assets.extend(sound::build_bank(&refs, r"sound\se\pl\xr_ax\weapon", 10)?);
-    ensure!(
-        common[5]
-            .file_stem()
-            .is_some_and(|s| s == "acaxe_com_hatch"),
-        "unexpected common sound order"
-    );
-    // The two pitches share the same hatch recording, in slots 5 and 20.
-    let mut refs: Vec<_> = common
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.as_path(), if i == 5 { 1.08 } else { 1. }))
-        .collect();
-    refs.push((common[5].as_path(), 0.76));
-    assets.extend(sound::build_bank(&refs, r"sound\se\pl\xr_ax\common", 11)?);
-    Ok(assets)
-}
-
 fn build_icon(out_path: &Path) -> Result<()> {
     // 64x64 MHGU-style monochrome (white/gray + crisp black outline + alpha) Accel Axe icon,
     // calibrated against native Tonfa & Magnet Spike icons so MHGU rarity tinting renders cleanly.
@@ -272,7 +223,7 @@ pub fn build(
     assets.extend(hit_assets);
 
     // Convert weapon/common sounds -> Switch DSP ADPCM + SBKR v4 + SRQR v5
-    assets.extend(build_sounds(&extracted_ios)?);
+    assets.extend(sound::build(&extracted_ios, out_dir)?);
 
     // Port native MHXR Accel Axe EFLs, 3D FX MODs/MRLs, EANs, FX TEXs -> Switch PEL
     assets.extend(effects.build(&extracted_ios, &extracted_and, romfs_root, out_dir)?);

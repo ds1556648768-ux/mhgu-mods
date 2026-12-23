@@ -39,13 +39,20 @@ def verify_sound_assets(raw):
         sr = requests[name]
         assert sb[:4] == b"SBKR" and sr[:4] == b"SRQR"
         assert struct.unpack_from("<2I", sb, 8) == (1, 100)
-        assert struct.unpack_from("<I", sr, 8)[0] == 100
+        extra = name.endswith(b"\\plus")
+        assert struct.unpack_from("<I", sr, 8)[0] == (200 if extra else 100)
         cursor, samples = 32, set()
         for cue in range(100):
             end = sb.index(0, cursor)
             path = sb[cursor:end]
             assert path in waves and struct.unpack_from("<H", sr, 52 + 132 * cue)[0] == 4096 + cue
             assert sr[54 + 132 * cue] == cue + 1
+            offset = 52 + 132 * cue
+            if extra:
+                assert struct.unpack_from("<Bx3h", sr, offset + 12) == (1, 0x4606, 0, 0)
+                offset += 132 * 100
+                assert struct.unpack_from("<HB", sr, offset) == (4096 + 256 + cue, cue + 1)
+            assert struct.unpack_from("<Bx3h", sr, offset + 12) == (2, 0x4606, 146, 30 if cue >= 70 else 0)
             samples.add(path)
             cursor = end + 81
         assert cursor == len(sb)
@@ -656,6 +663,8 @@ def observe_monster_audio(g, actor, fallback=0):
     def queue(_, group, resource, cue):
         owner = g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP))
         assert group == 8 and owner == actor
+        tagged = (cue - 4096) // 256
+        assert tagged == 0 or (tagged == 1 and resource == banks["plus"])
         audio.append((resource, cue - 4096))
 
     g.stub(0x4EEAA4, queue)
@@ -2380,7 +2389,9 @@ def verify_lightning(
     previous_engine = g.get(0x1896F5C)
     g.put(0x1896F5C, engine)
     g.stub(0x4DF890, lambda _, area, *__: int(area == same[0]))
-    allowed = lambda resource, cue: resource == plus and cue == 4112
+    # 818DDBB4 and 818DDD36 tag pose and aura calls even on their first use.
+    tagged = 4096 + 256
+    allowed = lambda resource, cue: resource == plus and cue == tagged + 16
     g.stub(0xB68280, lambda resource, cue, *_: int(allowed(resource, cue)))
     g.put(clock + 104, 0)
     begin(140)
@@ -2390,10 +2401,10 @@ def verify_lightning(
     sample(102)
     queue = engine + 236
     assert bytes(g.cpu.mem_read(queue, 4)) == bytes((1, 0, 8, 1))
-    assert g.get(queue + 16) == 4112 and g.get(queue + 20) == actor and g.get(queue + 36) == 0
+    assert g.get(queue + 16) == tagged + 16 and g.get(queue + 20) == actor and g.get(queue + 36) == 0
     assert g.get(queue + 32) == plus
     g.cpu.mem_write(queue, bytes(72))
-    allowed = lambda resource, cue: resource == plus and cue in (4100, 4118)
+    allowed = lambda resource, cue: resource == plus and cue in (tagged + 4, tagged + 22)
     # Exactly 24 full level-3 cycles of cue 22, 23 of cue 4 at 30 Hz.
     # This crosses the original visual-only clock wrap repeatedly.
     heard = {}
@@ -2406,15 +2417,29 @@ def verify_lightning(
             cue = g.get(row + 16)
             heard[cue] = heard.get(cue, 0) + 1
         g.cpu.mem_write(queue, bytes(108))
-    assert heard == {4118: 24, 4100: 23}, heard
+    assert heard == {tagged + 22: 24, tagged + 4: 23}, heard
     g.put(clock + 104, 0)
     allowed = lambda resource, cue: resource in (base, plus)
-    begin(165)  # 195 starts at frame 20, skipping the request at 8
-    sample(30)
-    sample(30)
-    actual = [(g.get(queue + 36*i + 32), g.get(queue + 36*i + 16) - 4096)
-              for i in range(6) if g.cpu.mem_read(queue + 36*i, 1)[0]]
-    assert actual == [(base,20), (base,4), (plus,35), (base,12), (plus,3)], actual
+
+    def entrance_requests():
+        g.cpu.mem_write(queue, bytes(216))
+        begin(165)  # 195 starts at frame 20, skipping the request at 8
+        sample(30)
+        sample(30)
+        return [(g.get(row + 32), g.get(row + 16) - 4096)
+                for row in range(queue, queue + 216, 36) if g.cpu.mem_read(row, 1)[0]]
+
+    # The preceding storm wrote 35 through 818DDD36. Simulate a fresh
+    # roster slot with the same pose, then switch back to the original.
+    inherited = [(base, 20), (base, 4), (plus, 256 + 35), (base, 12), (plus, 256 + 3)]
+    assert entrance_requests() == inherited
+    g.put(roster + 28, 0)
+    g.put(roster + 32, actor)
+    fresh = entrance_requests()
+    assert fresh == [(base, 20), (base, 4), (plus, 35), (base, 12), (plus, 3)], fresh
+    g.put(roster + 32, 0)
+    g.put(roster + 28, actor)
+    assert entrance_requests() == inherited
     g.put(0x1896F5C, previous_engine)
     # Exactly one SDT 9 insect on a 300-unit path. Launch uses the owner's
     # ground height. SDT 8 keeps that XZ and resamples the current owner's floor.

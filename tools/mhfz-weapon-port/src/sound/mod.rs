@@ -1,7 +1,7 @@
 //! Bind FZ sound events while allocating GU motion slots, before the ARC is encoded.
 mod gs;
 use anyhow::{Context, Result, ensure};
-use mhfz_resource::sound::{Bank, bank_assets};
+use mhfz_resource::sound::{Bank, Channel};
 use mhgu_resource::arc::Asset;
 use std::{collections::BTreeSet, path::Path};
 
@@ -45,22 +45,21 @@ fn pad_bank(namespace: &str) -> Asset {
 pub fn great_sword(dat: &Path) -> Result<(Vec<Asset>, Vec<u8>)> {
     let mut assets = vec![pad_bank("frontier_gs")];
     let (timeline, [_, common, _]) = gs::timeline(dat, 0)?;
-    for (name, bank) in [
-        ("blade", Bank::player(&dat.join("sound/we00.snd"), 0..35)?),
+    for (name, channel, bank) in [
+        (
+            "blade",
+            Channel::Blade,
+            Bank::player(&dat.join("sound/we00.snd"), 0..35)?,
+        ),
         (
             "common",
+            Channel::Common,
             Bank::player(&dat.join("sound/common01.snd"), common)?,
         ),
-        ("iron", gs::iron(dat)?),
+        ("iron", Channel::Model, gs::iron(dat)?),
     ] {
         let path = format!(r"sound\se\pl\frontier_gs\{name}");
-        assets.extend(bank_assets(
-            &bank,
-            bank.voices.keys().copied().collect(),
-            &path,
-            1,
-            |i| format!(r"{path}\w{i:02}"),
-        )?);
+        assets.extend(bank.assets(&path, channel)?);
     }
     Ok((assets, timeline))
 }
@@ -139,31 +138,28 @@ fn model_voice_banks(
     if weapon == 13 {
         assets.push(pad_bank(namespace));
     }
-    for (name, bank) in [
+    for (name, channel, bank) in [
         (
             "blade",
+            Channel::Blade,
             Bank::player(&dat.join(format!("sound/we{weapon:02}.snd")), blade)?,
         ),
         (
             "common",
+            Channel::Common,
             Bank::player(&dat.join("sound/common01.snd"), common)?,
         ),
-        ("weapon", effects(file)?),
+        ("weapon", Channel::Model, effects(file)?),
         (
             "trial",
+            Channel::Model,
             effects(mhfz_resource::pac::mha_member(trial, trial_member)?)?,
         ),
-        ("voice_m", voice("vom00.snd")?),
-        ("voice_f", voice("vof00.snd")?),
+        ("voice_m", Channel::Model, voice("vom00.snd")?),
+        ("voice_f", Channel::Model, voice("vof00.snd")?),
     ] {
         let path = format!(r"sound\se\pl\{namespace}\{name}");
-        assets.extend(bank_assets(
-            &bank,
-            bank.voices.keys().copied().collect(),
-            &path,
-            1,
-            |i| format!(r"{path}\w{i:02}"),
-        )?);
+        assets.extend(bank.assets(&path, channel)?);
     }
     Ok((assets, timeline))
 }
@@ -218,34 +214,28 @@ fn hunter_banks(
                 "missing w09 voice zone"
             );
             let path = format!(r"sound\se\pl\{namespace}\{name}");
-            assets.extend(bank_assets(&bank, cues.collect(), &path, 1, |i| {
-                format!(r"{path}\w{i:02}")
-            })?);
+            assets.extend(bank.assets(&path, Channel::Model)?);
         }
     }
 
-    for (name, bank) in [
+    for (name, channel, bank) in [
         (
             "blade",
+            Channel::Blade,
             Bank::player(&dat.join(format!("sound/we{id:02}.snd")), blade)?,
         ),
         (
             "common",
+            Channel::Common,
             Bank::player(&dat.join("sound/common01.snd"), common)?,
         ),
-        ("weapon", model_bank),
+        ("weapon", Channel::Model, model_bank),
     ] {
         if bank.voices.is_empty() {
             continue;
         }
         let path = format!(r"sound\se\pl\{namespace}\{name}");
-        assets.extend(bank_assets(
-            &bank,
-            bank.voices.keys().copied().collect(),
-            &path,
-            1,
-            |i| format!(r"{path}\w{i:02}"),
-        )?);
+        assets.extend(bank.assets(&path, channel)?);
     }
     Ok((assets, timeline))
 }

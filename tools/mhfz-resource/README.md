@@ -24,9 +24,9 @@ cargo test --release --manifest-path tools/mhfz-resource/Cargo.toml
 
 `sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/docs/presentation.md#怪物音效)。
 
-怪物和武器通过 [bank_assets](src/sound/mod.rs) 将请求号、最终波形路径、音量和音高交给 [GU 私有音库写入器](../../crates/mhgu-resource/src/sound.rs)。每个请求各有一个 SBKR 音区。同一音库内，波形路径和音高都相同的请求共用一个播放组，各自保留原增益。不同音效可以在同一角色上重叠播放，重复请求同一声音时仍限一个声部。这样也适用于从多个源音库合并出的武器音效。
+[请求解析](src/sound/source.rs)保留 `dbsT` 的匹配标志、优先级、两个标签和并发上限。[Bank::assets](src/sound/mod.rs)按调用方提供的 `Channel` 生成每条请求的 GU 原生匹配模式与三键。[GU 写入器](../../crates/mhgu-resource/src/sound.rs)分别写录音、音区和请求。释放命令没有音区。上限为零的播放、未知标志和带后继的边境请求会中止转换，详见[适用范围](../../docs/reference/sound-requests.md#表达范围)。
 
-[整合包验证](../tests/verify_packed_release.py)检查 SRQR 和 SBKR 的对应关系、并发上限、分组冲突和别名。修改写入器后，重新转换并核对音效所在的 ARC。定位提前停播见[声音和渲染](../../docs/troubleshooting.md#声音和渲染)。
+[整合包验证](../tests/verify_packed_release.py)检查 SRQR、SBKR 和 ADPCM 的引用。[并发回放](../../docs/reference/sound-requests.md#验证)用合包后的请求核对跨库声部、抢占与释放。修改写入器后，重新转换音效所在的 ARC。定位提前停播见[声音和渲染](../../docs/troubleshooting.md#声音和渲染)。
 
 ## 粒子转换与换模验证
 

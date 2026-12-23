@@ -106,9 +106,15 @@ def sound_bank(game, arc, path, requests, resource, actor):
         assert matches(cue) == 1
         assert matches(cue, owner=actor + 4) == matches(cue, bank_id=resource + 4) == 0
         for other in following:
-            assert matches(other) == 0, (cue, other)
+            # The roar and footsteps share 22 slots, not one slot per recording.
+            assert matches(other) == 1, (cue, other)
         if cue == 49:
-            assert matches(89) == 1  # same recording and pitch
+            assert rows[49][0] == rows[89][0] and matches(89) == 0
+    for cue in range(100):
+        assert limit(cue) == (0, 6, 130, 30 if cue >= 70 else 0)
+        pos = 52 + 132 * cue
+        assert requests[pos + 20] == (50 if cue < 67 else 55)
+        assert requests[pos + 24] == (22 if cue < 70 else 1)
     print(
         "GU 100 requests, 69 waves, rock impacts, roar lengths and native playback limits verified"
     )

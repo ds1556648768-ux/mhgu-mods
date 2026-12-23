@@ -1,10 +1,13 @@
 //! Explicit positional sound requests from the variant's Vita callbacks.
 use crate::port;
-use mhfz_sdk::sound::{MonsterAudio, play_monster_events, play_random};
-use mhgu_sdk::{monster::context::MonsterContext, sound::Bank};
+use mhfz_sdk::sound::{MonsterAudio, MonsterBanks};
+use mhgu_sdk::{monster::context::MonsterContext, scene::random_u32};
 
-static BASE: Bank = Bank::new(port::SOUND_BASE);
-static PLUS: Bank = Bank::new(port::SOUND_PLUS);
+static AUDIO: MonsterBanks =
+    MonsterBanks::new(port::SOUND_BASE, port::SOUND_PLUS, |ctx, call, cue| {
+        crate::lightning::with_audio(ctx, |audio| audio.request(call, cue))
+            .unwrap_or_else(|| MonsterAudio::default().request(call, cue))
+    });
 
 pub(super) type Cursor = MonsterAudio;
 
@@ -28,16 +31,20 @@ pub(super) fn sample(ctx: &MonsterContext<'_>, frame: f32) {
     }) else {
         return;
     };
-    play_monster_events(ctx, due, &BASE, &PLUS);
+    for &event in due {
+        AUDIO.event(ctx, event);
+    }
 }
 
 pub(super) fn plus(ctx: &MonsterContext<'_>, cue: u8, position: [f32; 3]) {
-    PLUS.play_monster_at(ctx, cue, position);
+    // Direct pose and shell callbacks use 818DDBB4 / 818DDD36 with
+    // program 243. Even the first such request writes the actor tags.
+    AUDIO.tagged_extra_at(ctx, cue, position);
 }
 
 /// The source chooses these two variants independently of the attack pattern.
 pub(super) fn one_of(ctx: &MonsterContext<'_>, cues: [u8; 2], position: [f32; 3]) {
-    play_random(ctx, &PLUS, cues, position);
+    plus(ctx, cues[(unsafe { random_u32() } & 1) as usize], position);
 }
 
 pub(super) const fn marked(frame: u32) -> bool {

@@ -1,6 +1,6 @@
 //! Class 62. 81E5CF94 binds the shell to the current motion. 81E67718
 //! advances its length track independently of playback speed.
-use crate::{BASE, PLUS, combat::at_floor, particle::Effect, port::*, with_state};
+use crate::{AUDIO, combat::at_floor, particle::Effect, port::*, with_state};
 use alloc::vec::Vec;
 use mhgu_sdk::{
     geometry::{Angle, Bearing},
@@ -143,7 +143,7 @@ impl Beam {
             self.sparks = tail;
         }
         if sound {
-            BASE.play_monster_at(ctx, 60, end);
+            AUDIO.base_at(ctx, 60, end);
         }
     }
 
@@ -196,6 +196,6 @@ pub fn fan(ctx: &mut MonsterContext<'_>, stamp: u32, elapsed: f32) {
     let route = [FX_164_3, FX_164_4, FX_164_5][unsafe { random_u32() } as usize % 3];
     unsafe { EFFECTS.emit(route, Anchor::World(position, 0)) };
     if stamp == 290 || stamp == 350 {
-        PLUS.play_monster_at(ctx, 13, position);
+        AUDIO.inherited_extra_at(ctx, 13, position);
     }
 }

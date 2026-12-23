@@ -46,7 +46,7 @@ def package(mhxr: Path, romfs: Path) -> Path:
         ], cwd=TOOLS, check=True)
         assets = ROOT / "target/assets"
         assets.mkdir(parents=True, exist_ok=True)
-        for name in ("routes.bin", "routes.rs"):
+        for name in ("routes.bin", "routes.rs", "sounds.rs"):
             shutil.copy2(stage / name, assets)
         build_forge(ROOT)
 

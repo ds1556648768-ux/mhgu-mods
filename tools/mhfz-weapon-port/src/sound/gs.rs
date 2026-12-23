@@ -15,14 +15,13 @@ fn word(b: &[u8], at: usize) -> Result<usize> {
 // the actual equipped model name to its native MOMO, including aliased files.
 pub(super) fn iron(dat: &Path) -> Result<Bank> {
     let mut bank = model_bank(dat, "we000snd.abn", b"we010.snd\0", 0..32)?;
-    let accent = bank
+    // The three additional charge accents are aliases of the full request.
+    let accent = *bank
         .voices
         .get(&14)
         .context("missing great sword charge accent")?;
-    let (wave, gain, cents) = (accent.wave, accent.gain, accent.cents);
     for cue in 128..=130 {
-        bank.voices
-            .insert(cue, mhfz_resource::sound::Voice { wave, gain, cents });
+        bank.voices.insert(cue, accent);
     }
     Ok(bank)
 }

@@ -5,7 +5,7 @@ use crate::target::Target;
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhfz_sdk::monster::register_port;
 use mhfz_sdk::monster::target::{Targeting, Tracking};
-use mhfz_sdk::sound::{MonsterAudio, play_monster_event};
+use mhfz_sdk::sound::{MonsterAudio, MonsterBanks};
 use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
 use mhgu_sdk::{
     combat::collision::{hurt::MonsterSpawn, scene_frames},
@@ -18,7 +18,6 @@ use mhgu_sdk::{
     },
     particle::Anchor,
     scene::random_u32,
-    sound::Bank,
     sync::Shared,
 };
 
@@ -100,8 +99,10 @@ static DEFINITION: MonsterDefinition = MonsterDefinition {
     }],
     on_destroy: Some(destroyed),
 };
-static BASE: Bank = Bank::new(port::SOUND_BASE);
-static PLUS: Bank = Bank::new(port::SOUND_PLUS);
+static AUDIO: MonsterBanks =
+    MonsterBanks::new(port::SOUND_BASE, port::SOUND_PLUS, |ctx, call, cue| {
+        with_state(ctx, |s| s.audio.request(call, cue))
+    });
 
 #[derive(Default)]
 struct State {
@@ -397,7 +398,7 @@ fn play_clip_audio(ctx: &MonsterContext<'_>, sample: f32) {
         } else {
             request
         };
-        play_monster_event(ctx, (frame, extra, cue, joint), &BASE, &PLUS);
+        AUDIO.event(ctx, (frame, extra, cue, joint));
     }
 }
 
@@ -414,12 +415,12 @@ fn wake_wait(ctx: &mut MonsterContext<'_>) {
         (first, previous, remaining)
     });
     if first {
-        BASE.play_monster(ctx, 66);
+        AUDIO.base(ctx, 66);
         effect(ctx, port::FX_142_26);
     }
     for (stamp, cue) in [(90., 64), (60., 65), (30., 63), (0., 59), (0., 53)] {
         if previous > stamp && remaining <= stamp {
-            BASE.play_monster(ctx, cue);
+            AUDIO.base(ctx, cue);
         }
     }
     if remaining == 0. {
@@ -591,13 +592,13 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
     }
     if action == ActionId::new(3, 131 + 40) {
         if ctx.entering_action() {
-            BASE.play_monster(ctx, 56);
-            BASE.play_monster(ctx, 62);
+            AUDIO.base(ctx, 56);
+            AUDIO.base(ctx, 62);
         } else {
             let elapsed = with_state(ctx, |s| s.motion.charge_elapsed);
             for (stamp, cue) in [(84., 62), (128., 65)] {
                 if elapsed < stamp && elapsed + frames >= stamp {
-                    BASE.play_monster(ctx, cue);
+                    AUDIO.base(ctx, cue);
                 }
             }
             with_state(ctx, |s| s.motion.charge_elapsed += frames);
@@ -651,7 +652,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
         let position = ctx.character().position();
         let crosses = |period: f32| (before % period) + frames >= period;
         if crosses(150.) {
-            PLUS.play_monster_at(ctx, 12, position);
+            AUDIO.inherited_extra_at(ctx, 12, position);
         }
         if crosses(90.) {
             let cues: &[u8] = match charge {
@@ -662,7 +663,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
                 _ => &[],
             };
             for &cue in cues {
-                PLUS.play_monster_at(ctx, cue, position);
+                AUDIO.inherited_extra_at(ctx, cue, position);
             }
         }
         if crosses(74.) {
@@ -673,7 +674,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
                 _ => None,
             };
             if let Some(cue) = cue {
-                PLUS.play_monster_at(ctx, cue, position);
+                AUDIO.inherited_extra_at(ctx, cue, position);
             }
         }
         if let Some(count) = aura
@@ -717,7 +718,7 @@ fn tick_action(ctx: &mut MonsterContext<'_>, action: ActionId) {
                     194 => Some(37),
                     _ => None,
                 } {
-                    BASE.play_monster(ctx, cue);
+                    AUDIO.base(ctx, cue);
                 }
             },
             advance,

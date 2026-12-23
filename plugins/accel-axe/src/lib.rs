@@ -8,6 +8,7 @@ mod fx;
 mod gauge;
 mod media;
 mod motion;
+mod sound;
 
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
