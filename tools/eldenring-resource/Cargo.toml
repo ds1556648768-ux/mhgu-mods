@@ -1,0 +1,11 @@
+[package]
+name = "eldenring-resource"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+binrw = "0.15"
+flate2 = "1"
+oozextract = "0.5.8"
