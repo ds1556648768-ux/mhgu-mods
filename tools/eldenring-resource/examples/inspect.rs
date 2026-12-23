@@ -4,7 +4,7 @@ use binrw::{BinRead, BinWrite};
 use eldenring_resource::{
     bnd4::Binder,
     dcx::{Dcx, Header},
-    hkx::{Compendium, Hkx},
+    hkx::{Compendium, Hkx, animation::SplineAnimation},
     tae::Tae,
 };
 use std::{
@@ -43,7 +43,41 @@ fn inspect_tae(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn inspect_binder(data: &[u8]) -> Result<()> {
+fn inspect_samples(animation: &SplineAnimation<'_>, name: &str) -> Result<()> {
+    let clip = animation.decode()?;
+    for issue in clip.invalid_components() {
+        eprintln!("{name}   neutral component {issue:?}");
+    }
+    for (index, frame) in clip.frames().enumerate() {
+        let frame = frame.with_context(|| format!("frame {index}"))?;
+        ensure!(
+            frame.transforms.iter().all(|v| v.translation.is_finite()
+                && v.scale.is_finite()
+                && v.rotation.is_normalized())
+                && frame.floats.iter().all(|f| f.is_finite()),
+            "invalid track value in frame {index}"
+        );
+        if let Some(motion) = frame.root_motion {
+            ensure!(
+                motion.translation.is_finite() && motion.rotation.is_normalized(),
+                "invalid root motion in frame {index}"
+            );
+        }
+        ensure!(
+            frame == clip.sample(frame.time)?,
+            "frame and time disagree at {index}"
+        );
+    }
+    println!(
+        "  sampled {} frames, {} float tracks, {} neutral replacements",
+        clip.frame_count(),
+        clip.float_track_count(),
+        clip.invalid_components().len()
+    );
+    Ok(())
+}
+
+fn inspect_binder(data: &[u8], sample: bool) -> Result<()> {
     let b = Binder::parse(data)?;
     ensure!(b.to_bytes()? == data, "BND4 reconstruction mismatch");
     println!("BND4   {} members", b.members.len());
@@ -51,7 +85,7 @@ fn inspect_binder(data: &[u8]) -> Result<()> {
         .members
         .iter()
         .filter(|m| m.path().to_ascii_lowercase().ends_with(".compendium"))
-        .map(|m| m.unpack(LIMIT))
+        .map(|m| m.unpack(LIMIT).with_context(|| m.path()))
         .collect::<Result<Vec<_>>>()?;
     let compendia = tables
         .iter()
@@ -69,9 +103,10 @@ fn inspect_binder(data: &[u8]) -> Result<()> {
         let lower = path.to_ascii_lowercase();
         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
         if lower.ends_with(".tae") {
-            inspect_tae(&m.unpack(LIMIT)?).with_context(|| path.clone())?;
+            let data = m.unpack(LIMIT).with_context(|| path.clone())?;
+            inspect_tae(&data).with_context(|| path.clone())?;
         } else if lower.ends_with(".hkx") {
-            let data = m.unpack(LIMIT)?;
+            let data = m.unpack(LIMIT).with_context(|| path.clone())?;
             let hkx = Hkx::parse(&data, &compendia).with_context(|| path.clone())?;
             ensure!(
                 hkx.file.to_bytes()? == data.as_ref(),
@@ -113,13 +148,16 @@ fn inspect_binder(data: &[u8]) -> Result<()> {
                     h.animation.transform_tracks,
                     h.block_count
                 );
+                if sample {
+                    inspect_samples(&animation, name).with_context(|| path.clone())?;
+                }
             }
         }
     }
     Ok(())
 }
 
-fn inspect(data: &[u8]) -> Result<()> {
+fn inspect(data: &[u8], sample: bool) -> Result<()> {
     let unpacked;
     let data = if data.starts_with(b"DCX\0") {
         let dcx = Dcx::parse(data)?;
@@ -130,39 +168,51 @@ fn inspect(data: &[u8]) -> Result<()> {
         data
     };
     match data.get(..4) {
-        Some(b"BND4") => inspect_binder(data),
+        Some(b"BND4") => inspect_binder(data, sample),
         Some(b"TAE ") => inspect_tae(data),
         _ => bail!("expected a PC animation binder or TAE"),
     }
 }
 
+fn inspect_file(file: &mut File, sample: bool) -> Result<()> {
+    ensure!(
+        file.metadata()?.len() <= LIMIT as u64,
+        "large archive requires explicit DCX offsets"
+    );
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    inspect(&bytes, sample)
+}
+
+fn inspect_offset(file: &mut File, offset: u64, sample: bool) -> Result<()> {
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; Dcx::HEADER_SIZE];
+    file.read_exact(&mut bytes).context("reading DCX header")?;
+    let header = Header::read_be(&mut Cursor::new(&bytes))?;
+    let size = header.packed_size as usize;
+    ensure!(size <= LIMIT, "DCX input too large");
+    bytes.resize(Dcx::HEADER_SIZE + size, 0);
+    file.read_exact(&mut bytes[Dcx::HEADER_SIZE..])
+        .context("reading DCX payload")?;
+    inspect(&bytes, sample)
+}
+
 fn main() -> Result<()> {
-    let mut args = env::args().skip(1);
-    let path = args
-        .next()
-        .context("usage: inspect <ANIBND[.dcx] | TAE | BDT> [decimal DCX offsets ...]")?;
-    let mut file = File::open(&path)?;
+    let mut args = env::args().skip(1).peekable();
+    let sample = args.next_if(|s| s == "--sample").is_some();
+    let path = args.next().context(
+        "usage: inspect [--sample] <ANIBND[.dcx] | TAE | BDT> [decimal DCX offsets ...]",
+    )?;
+    let mut file = File::open(&path).with_context(|| path.clone())?;
     if args.len() == 0 {
-        ensure!(
-            file.metadata()?.len() <= LIMIT as u64,
-            "large archive requires explicit DCX offsets"
-        );
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        return inspect(&bytes);
+        return inspect_file(&mut file, sample).context(path);
     }
     for arg in args {
-        let offset = arg.parse::<u64>()?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut bytes = vec![0; Dcx::HEADER_SIZE];
-        file.read_exact(&mut bytes)?;
-        let header = Header::read_be(&mut Cursor::new(&bytes))?;
-        let size = header.packed_size as usize;
-        ensure!(size <= LIMIT, "DCX input too large");
-        bytes.resize(Dcx::HEADER_SIZE + size, 0);
-        file.read_exact(&mut bytes[Dcx::HEADER_SIZE..])?;
+        let offset = arg
+            .parse::<u64>()
+            .with_context(|| format!("invalid offset {arg} for {path}"))?;
         println!("{path} @ {offset}");
-        inspect(&bytes).with_context(|| format!("DCX at {offset}"))?;
+        inspect_offset(&mut file, offset, sample).with_context(|| format!("{path} @ {offset}"))?;
     }
     Ok(())
 }

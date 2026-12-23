@@ -1,7 +1,6 @@
 //! Optional projections of event bank 37. Field names describe the source data.
 //! Trigger conditions and GU mappings belong to a consumer.
-use super::{Event, Raw};
-use anyhow::Result;
+use super::{Event, Raw, Result, TaeError};
 use binrw::{BinRead, BinWrite};
 use std::io::Cursor;
 
@@ -115,7 +114,14 @@ impl<'a> Event<'a> {
         let fields = if event_bank == 37
             && matches!(id, 0..=2 | 16 | 66 | 67 | 96 | 129 | 198 | 224 | 792)
         {
-            Some(Fields::read_le_args(&mut cursor, (id,))?)
+            Some(Fields::read_le_args(&mut cursor, (id,)).map_err(|source| {
+                TaeError::Parameters {
+                    bank: event_bank,
+                    event_type: id,
+                    offset: self.parameters.offset,
+                    source,
+                }
+            })?)
         } else {
             None
         };

@@ -1,5 +1,7 @@
 //! Havok 2018 tagfiles. Section sizes are big-endian, object records are little-endian.
 pub mod animation;
+mod error;
+pub mod sample;
 pub mod spline;
 pub mod types;
 
@@ -7,7 +9,8 @@ use crate::{
     Raw,
     layout::{Layout, read, records, slice},
 };
-use anyhow::{Context, Result, ensure};
+pub use error::HkxError;
+type Result<T> = std::result::Result<T, HkxError>;
 use binrw::{BinRead, BinWrite};
 use std::io::Cursor;
 use types::Types;
@@ -34,10 +37,14 @@ pub enum Content<'a> {
 
 impl<'a> Section<'a> {
     fn parse(data: &'a [u8], offset: u64, depth: u8) -> Result<Self> {
-        ensure!(depth <= 16, "excessive HKX nesting");
+        if depth > 16 {
+            return Err(HkxError::Nesting { offset });
+        }
         let header: SectionHeader = read(slice(data, 0, 8)?)?;
         let size = header.size_and_flags & 0x3fff_ffff;
-        ensure!(size >= 8, "invalid HKX section length at {offset:#x}");
+        if size < 8 {
+            return Err(HkxError::SectionSize { offset, size });
+        }
         let bytes = slice(data, 8, (size - 8).into())?;
         let content = if header.size_and_flags >> 30 == 0
             && matches!(&header.tag, b"TAG0" | b"TCM0" | b"INDX" | b"TYPE")
@@ -72,13 +79,14 @@ impl<'a> Section<'a> {
     }
 
     pub fn require(&self, tag: &[u8; 4]) -> Result<&Self> {
-        self.child(tag)
-            .with_context(|| format!("missing HKX section {}", String::from_utf8_lossy(tag)))
+        self.child(tag).ok_or(HkxError::MissingSection(*tag))
     }
 
     pub fn bytes(&self) -> Result<&'a [u8]> {
         match self.content {
-            Content::Children(_) => anyhow::bail!("expected HKX leaf"),
+            Content::Children(_) => Err(HkxError::ExpectedLeaf {
+                offset: self.offset,
+            }),
             Content::Bytes(bytes) => Ok(bytes),
         }
     }
@@ -94,10 +102,14 @@ impl<'a> Section<'a> {
             }
             Content::Bytes(bytes) => bytes.write_le(out)?,
         }
-        ensure!(
-            out.position() - start == self.size() as u64,
-            "HKX section size changed"
-        );
+        let actual = out.position() - start;
+        if actual != self.size() as u64 {
+            return Err(HkxError::SectionSizeChanged {
+                offset: self.offset,
+                expected: self.size(),
+                actual,
+            });
+        }
         Ok(())
     }
 }
@@ -111,10 +123,12 @@ pub struct TagFile<'a> {
 impl<'a> TagFile<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let root = Section::parse(bytes, 0, 0)?;
-        ensure!(
-            matches!(&root.header.tag, b"TAG0" | b"TCM0"),
-            "not a Havok tagfile"
-        );
+        if !matches!(&root.header.tag, b"TAG0" | b"TCM0") {
+            return Err(HkxError::RootTag {
+                expected: "TAG0 or TCM0",
+                actual: root.header.tag,
+            });
+        }
         Ok(Self {
             trailing: &bytes[root.size()..],
             root,
@@ -140,7 +154,12 @@ pub struct Compendium<'a> {
 impl<'a> Compendium<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let file = TagFile::parse(bytes)?;
-        ensure!(file.root.header.tag == *b"TCM0", "expected TCM0");
+        if file.root.header.tag != *b"TCM0" {
+            return Err(HkxError::RootTag {
+                expected: "TCM0",
+                actual: file.root.header.tag,
+            });
+        }
         let ids = records(file.root.require(b"TCID")?.bytes()?, 8)?;
         let types = Types::parse(file.root.require(b"TYPE")?)?;
         Ok(Self { file, ids, types })
@@ -213,12 +232,19 @@ impl<'a> Hkx<'a> {
     ) -> Result<Self> {
         let file = TagFile::parse(bytes)?;
         let root = &file.root;
-        ensure!(root.header.tag == *b"TAG0", "expected TAG0");
+        if root.header.tag != *b"TAG0" {
+            return Err(HkxError::RootTag {
+                expected: "TAG0",
+                actual: root.header.tag,
+            });
+        }
         let sdk_version = read(root.require(b"SDKV")?.bytes()?)?;
-        ensure!(sdk_version == *b"20180100", "unsupported Havok SDK version");
+        if sdk_version != *b"20180100" {
+            return Err(HkxError::UnsupportedVersion(sdk_version));
+        }
         let reference = root
             .child(b"TCRF")
-            .map(|c| read::<TypeReference>(c.bytes()?))
+            .map(|c| -> Result<_> { Ok(read::<TypeReference>(c.bytes()?)?) })
             .transpose()?;
         let inline_types = root.child(b"TYPE").map(Types::parse).transpose()?;
         let types = match (&reference, &inline_types) {
@@ -226,11 +252,11 @@ impl<'a> Hkx<'a> {
                 let c = compendia
                     .into_iter()
                     .find(|c| c.ids.contains(&r.id))
-                    .with_context(|| format!("unmatched HKX compendium id {:#x}", r.id))?;
+                    .ok_or(HkxError::MissingCompendium { id: r.id })?;
                 &c.types
             }
             (None, Some(types)) => types,
-            _ => anyhow::bail!("expected one TYPE or TCRF section"),
+            _ => return Err(HkxError::TypeSource),
         };
         let index = root.require(b"INDX")?;
         let data = root.require(b"DATA")?.bytes()?;
@@ -238,23 +264,29 @@ impl<'a> Hkx<'a> {
         let mut objects = Vec::new();
         for item in records::<Item>(index.require(b"ITEM")?.bytes()?, 12)? {
             let (class, bytes) = if objects.is_empty() {
-                ensure!(
-                    item.type_and_flags == 0 && item.count == 0,
-                    "missing ITEM null slot"
-                );
+                if item.type_and_flags != 0 || item.count != 0 {
+                    return Err(HkxError::NullItem);
+                }
                 (String::new(), layout.take(item.offset.into(), 0)?)
             } else {
                 let id = item.type_index();
                 let class = types.name(id)?.to_owned();
                 let len = u64::from(types.stride(id)?) * u64::from(item.count);
-                let bytes = layout
-                    .take(item.offset.into(), len)
-                    .with_context(|| format!("ITEM {} {class}", objects.len()))?;
+                let bytes =
+                    layout
+                        .take(item.offset.into(), len)
+                        .map_err(|source| HkxError::ItemData {
+                            index: objects.len(),
+                            class: class.clone(),
+                            source,
+                        })?;
                 (class, bytes)
             };
             objects.push(Object { item, class, bytes });
         }
-        ensure!(!objects.is_empty(), "empty HKX index");
+        if objects.is_empty() {
+            return Err(HkxError::NullItem);
+        }
         let mut remaining = index.require(b"PTCH")?.bytes()?;
         let mut patches = Vec::new();
         while !remaining.is_empty() {
@@ -264,10 +296,9 @@ impl<'a> Hkx<'a> {
             let offsets = records::<u32>(values, 4)?;
             for &offset in &offsets {
                 let target: u64 = read(slice(data, offset.into(), 8)?)?;
-                ensure!(
-                    target < objects.len() as u64,
-                    "bad PTCH reference {target} at {offset:#x}"
-                );
+                if target >= objects.len() as u64 {
+                    return Err(HkxError::Patch { target, offset });
+                }
             }
             remaining = &remaining[8 + values.len()..];
             patches.push(Patch { header, offsets });

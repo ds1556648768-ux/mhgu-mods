@@ -1,8 +1,7 @@
 //! Typed DATA objects in the HK2018 Win64 animation container.
 //! Array lengths come from ITEM. The in-memory size/capacity words are kept independently.
-use super::Hkx;
+use super::{Hkx, HkxError, Result};
 use crate::layout::{read, records};
-use anyhow::{Context, Result, ensure};
 use binrw::{BinRead, BinWrite};
 
 #[derive(Debug, Clone, BinRead, BinWrite)]
@@ -181,23 +180,25 @@ pub struct SplineAnimation<'a> {
 }
 
 impl<'a> Hkx<'a> {
-    fn bytes(&self, id: u64, class: &str) -> Result<&'a [u8]> {
-        let obj = self
-            .objects
-            .get(usize::try_from(id)?)
-            .context("invalid ITEM reference")?;
-        ensure!(
-            obj.class == class,
-            "ITEM {id} expected {class}, found {}",
-            obj.class
-        );
+    fn bytes(&self, id: u64, class: &'static str) -> Result<&'a [u8]> {
+        let obj = usize::try_from(id)
+            .ok()
+            .and_then(|i| self.objects.get(i))
+            .ok_or(HkxError::ItemReference(id))?;
+        if obj.class != class {
+            return Err(HkxError::Class {
+                id,
+                expected: class,
+                actual: obj.class.clone(),
+            });
+        }
         Ok(obj.bytes)
     }
 
     fn array<T: for<'b> BinRead<Args<'b> = ()>>(
         &self,
         arr: &Array,
-        class: &str,
+        class: &'static str,
         stride: usize,
     ) -> Result<Vec<T>> {
         if arr.item == 0 {
@@ -205,11 +206,15 @@ impl<'a> Hkx<'a> {
         }
         let bytes = self.bytes(arr.item, class)?;
         let count = self.objects[arr.item as usize].item.count as usize;
-        ensure!(
-            count.checked_mul(stride) == Some(bytes.len()),
-            "unexpected {class} stride"
-        );
-        records(bytes, stride)
+        if count.checked_mul(stride) != Some(bytes.len()) {
+            return Err(HkxError::ArraySize {
+                id: arr.item,
+                count,
+                stride,
+                size: bytes.len(),
+            });
+        }
+        Ok(records(bytes, stride)?)
     }
 
     fn string(&self, id: u64) -> Result<&'a str> {
@@ -217,7 +222,7 @@ impl<'a> Hkx<'a> {
         Ok(std::str::from_utf8(
             bytes
                 .strip_suffix(&[0])
-                .context("unterminated HKX string")?,
+                .ok_or(HkxError::UnterminatedString(id))?,
         )?)
     }
 
@@ -229,11 +234,13 @@ impl<'a> Hkx<'a> {
             self.array::<NamedVariant>(&variants, "hkRootLevelContainer::NamedVariant", 24)?
         {
             if self.string(variant.class_name)? == "hkaAnimationContainer" {
-                ensure!(found.is_none(), "multiple animation containers");
+                if found.is_some() {
+                    return Err(HkxError::MultipleContainers);
+                }
                 found = Some(variant);
             }
         }
-        let variant = found.context("missing hkaAnimationContainer")?;
+        let variant = found.ok_or(HkxError::MissingContainer)?;
         let header: ContainerHeader = read(self.bytes(variant.object, "hkaAnimationContainer")?)?;
         let refs = |a: &Array| self.array::<u64>(a, "hkRefPtr", 8);
         let skeletons = refs(&header.skeletons)?
@@ -252,13 +259,16 @@ impl<'a> Hkx<'a> {
             let animation = animations
                 .iter()
                 .find(|a| a.item == binding.header.animation)
-                .context("unresolved bound animation")?;
-            ensure!(
-                binding.transform_track_to_bone.is_empty()
-                    || binding.transform_track_to_bone.len()
-                        == animation.header.animation.transform_tracks as usize,
-                "track binding length mismatch"
-            );
+                .ok_or(HkxError::UnresolvedAnimation(binding.header.animation))?;
+            let tracks = animation.header.animation.transform_tracks;
+            let bindings = binding.transform_track_to_bone.len();
+            if bindings != 0 && bindings != tracks as usize {
+                return Err(HkxError::BindingCount {
+                    id: animation.item,
+                    tracks,
+                    bindings,
+                });
+            }
         }
         Ok(Container {
             variants,
@@ -281,16 +291,19 @@ impl<'a> Hkx<'a> {
             .collect::<Result<_>>()?;
         let reference_pose = self.array(&header.reference_pose, "hkQsTransform", 48)?;
         let reference_floats = self.array(&header.reference_floats, "hkReal", 4)?;
-        ensure!(
-            parents.len() == bones.len() && reference_pose.len() == bones.len(),
-            "inconsistent skeleton arrays"
-        );
-        ensure!(
-            parents
-                .iter()
-                .all(|&p| p == -1 || (p as usize) < bones.len()),
-            "invalid bone parent"
-        );
+        if parents.len() != bones.len() || reference_pose.len() != bones.len() {
+            return Err(HkxError::SkeletonSize {
+                id,
+                bones: bones.len(),
+                parents: parents.len(),
+                poses: reference_pose.len(),
+            });
+        }
+        for (bone, &parent) in parents.iter().enumerate() {
+            if parent != -1 && parent as usize >= bones.len() {
+                return Err(HkxError::BoneParent { id, bone, parent });
+            }
+        }
         Ok(Skeleton {
             header,
             name,
@@ -335,19 +348,24 @@ impl<'a> Hkx<'a> {
         let transform_offsets = offsets(&header.transform_offsets)?;
         let float_offsets = offsets(&header.float_offsets)?;
         let data = self.bytes(header.data.item, "hkUint8")?;
-        ensure!(
-            block_offsets.len() == header.block_count as usize
-                && float_block_offsets.len() == block_offsets.len(),
-            "invalid spline block count"
-        );
-        ensure!(
-            block_offsets.first() == Some(&0)
-                && block_offsets.windows(2).all(|p| p[0] < p[1])
-                && block_offsets
-                    .last()
-                    .is_some_and(|&p| (p as usize) < data.len()),
-            "invalid spline block offsets"
-        );
+        if block_offsets.len() != header.block_count as usize
+            || float_block_offsets.len() != block_offsets.len()
+        {
+            return Err(HkxError::BlockCount {
+                item,
+                count: header.block_count,
+                transforms: block_offsets.len(),
+                floats: float_block_offsets.len(),
+            });
+        }
+        if block_offsets.first() != Some(&0)
+            || block_offsets.windows(2).any(|p| p[0] >= p[1])
+            || block_offsets
+                .last()
+                .is_none_or(|&p| p as usize >= data.len())
+        {
+            return Err(HkxError::BlockOffsets(item));
+        }
         Ok(SplineAnimation {
             item,
             header,

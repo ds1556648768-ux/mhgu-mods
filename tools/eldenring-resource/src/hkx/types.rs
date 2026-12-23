@@ -1,7 +1,6 @@
 //! Reflection metadata. Retain encoded widths, high bits of member counts and section tails.
-use super::Section;
+use super::{HkxError, Result, Section};
 use crate::layout::records;
-use anyhow::{Context, Result, ensure};
 use binrw::{BinRead, BinWrite};
 use std::io::Cursor;
 
@@ -117,17 +116,19 @@ impl<'a> Types<'a> {
         let mut c = Cursor::new(bytes(b"TNA1")?);
         let type_count = Packed::read_le(&mut c)?;
         let count = type_count.value() as usize;
-        ensure!(
-            count > 0 && count - 1 <= tail(&c).len() / 2,
-            "invalid TNA1 count"
-        );
+        if count == 0 || count - 1 > tail(&c).len() / 2 {
+            return Err(HkxError::TypeCount(count));
+        }
         let mut names = Vec::new();
         for _ in 1..count {
             let name = TypeName::read_le(&mut c)?;
-            ensure!(
-                (name.name_index.value() as usize) < type_strings.len(),
-                "bad TSTR index"
-            );
+            let index = name.name_index.value() as usize;
+            if index >= type_strings.len() {
+                return Err(HkxError::TypeIndex {
+                    table: "TSTR",
+                    index,
+                });
+            }
             names.push(name);
         }
         let names_tail = tail(&c);
@@ -137,17 +138,29 @@ impl<'a> Types<'a> {
         while tail(&c).first().is_some_and(|&b| b != 0) {
             let body = TypeBody::read_le(&mut c)?;
             let index = body.index.value() as usize;
-            ensure!(
-                index > 0 && index < count && by_index[index].is_none(),
-                "bad TBDY index {index}"
-            );
-            ensure!((body.parent.value() as usize) < count, "bad TBDY parent");
+            if index == 0 || index >= count || by_index[index].is_some() {
+                return Err(HkxError::TypeIndex {
+                    table: "TBDY",
+                    index,
+                });
+            }
+            let parent = body.parent.value() as usize;
+            if parent >= count {
+                return Err(HkxError::TypeIndex {
+                    table: "TBDY parent",
+                    index: parent,
+                });
+            }
             for field in &body.fields {
-                ensure!(
-                    (field.name_index.value() as usize) < field_strings.len()
-                        && (field.type_index.value() as usize) < count,
-                    "bad TBDY field reference"
-                );
+                let name = field.name_index.value();
+                let field_type = field.type_index.value();
+                if name as usize >= field_strings.len() || field_type as usize >= count {
+                    return Err(HkxError::Field {
+                        owner: index,
+                        name,
+                        field_type,
+                    });
+                }
             }
             by_index[index] = Some(bodies.len());
             bodies.push(body);
@@ -158,7 +171,13 @@ impl<'a> Types<'a> {
         let mut hashes = Vec::new();
         for _ in 0..hash_count.value() {
             let hash = TypeHash::read_le(&mut c)?;
-            ensure!((hash.index.value() as usize) < count, "bad THSH index");
+            let index = hash.index.value() as usize;
+            if index >= count {
+                return Err(HkxError::TypeIndex {
+                    table: "THSH",
+                    index,
+                });
+            }
             hashes.push(hash);
         }
         let hashes_tail = tail(&c);
@@ -181,11 +200,20 @@ impl<'a> Types<'a> {
     }
 
     pub fn name(&self, index: usize) -> Result<&'a str> {
-        let i = index.checked_sub(1).context("null type")?;
-        let name = self.names.get(i).context("unknown type")?;
-        Ok(std::str::from_utf8(
-            self.type_strings[name.name_index.value() as usize],
-        )?)
+        let name =
+            index
+                .checked_sub(1)
+                .and_then(|i| self.names.get(i))
+                .ok_or(HkxError::TypeIndex {
+                    table: "TNA1",
+                    index,
+                })?;
+        let index = name.name_index.value() as usize;
+        let bytes = self.type_strings.get(index).ok_or(HkxError::TypeIndex {
+            table: "TSTR",
+            index,
+        })?;
+        Ok(std::str::from_utf8(bytes)?)
     }
 
     pub fn body(&self, index: usize) -> Option<&TypeBody> {
@@ -194,15 +222,15 @@ impl<'a> Types<'a> {
 
     pub fn stride(&self, mut index: usize) -> Result<u32> {
         for _ in 0..self.bodies.len() {
-            let body = self
-                .body(index)
-                .with_context(|| format!("no size for type {index}"))?;
+            let body = self.body(index).ok_or(HkxError::Stride { index })?;
             if let Some(size) = &body.size {
-                ensure!(size.value() > 0, "zero HKX item stride");
+                if size.value() == 0 {
+                    return Err(HkxError::Stride { index });
+                }
                 return Ok(size.value());
             }
             index = body.parent.value() as usize;
         }
-        anyhow::bail!("cyclic HKX type inheritance")
+        Err(HkxError::InheritanceCycle { index })
     }
 }

@@ -1,7 +1,8 @@
 use binrw::BinWrite;
 use eldenring_resource::{
-    bnd4::Binder,
-    dcx::{Dcx, Header},
+    Error, LayoutError,
+    bnd4::{Binder, Bnd4Error},
+    dcx::{Dcx, DcxError, Header},
 };
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{Cursor, Write};
@@ -45,7 +46,10 @@ fn dcx_preserves_the_stream_and_enforces_size_limit() {
     assert!(Dcx::parse(&truncated).unwrap().unpack(4).is_err());
     assert_eq!(d.trailing, [0xcc, 0xdd]);
     assert_eq!(d.unpack(4).unwrap(), b"BND4");
-    assert!(d.unpack(3).is_err());
+    assert!(matches!(
+        d.unpack(3),
+        Err(DcxError::SizeLimit { size: 4, limit: 3 })
+    ));
     assert_eq!(d.to_bytes().unwrap(), bytes);
     assert!(
         Dcx::parse(&dcx(*b"DFLT", &packed, 3))
@@ -62,7 +66,7 @@ fn dcx_reads_uncompressed_kraken_block_and_keeps_unknown_codec() {
     assert_eq!(Dcx::parse(&bytes).unwrap().unpack(4).unwrap(), b"TAE ");
     let bytes = dcx(*b"TEST", b"raw", 10);
     let file = Dcx::parse(&bytes).unwrap();
-    assert!(file.unpack(10).is_err());
+    assert!(matches!(file.unpack(10),Err(DcxError::UnsupportedCodec(codec)) if codec==*b"TEST"));
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
 
@@ -124,4 +128,80 @@ fn binder_rejects_bad_hash_member_and_unbounded_counts() {
         bytes[offset] = value;
         assert!(Binder::parse(&bytes).is_err(), "offset {offset:#x}");
     }
+}
+
+#[test]
+fn cross_format_result_retains_the_failing_stage() {
+    fn unpack(bytes: &[u8]) -> eldenring_resource::Result<usize> {
+        let data = Dcx::parse(bytes)?.unpack(1024)?;
+        Ok(Binder::parse(&data)?.members.len())
+    }
+    fn assert_public_error<T: std::error::Error + Send + Sync + 'static>() {}
+    assert_public_error::<Error>();
+    assert!(matches!(
+        unpack(&[]),
+        Err(Error::Dcx(DcxError::Layout(LayoutError::OutOfBounds {
+            offset: 0,
+            size: 76,
+            len: 0
+        })))
+    ));
+    let mut bytes = binder();
+    bytes[0x84] = 1;
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(&bytes).unwrap();
+    let input = dcx(*b"DFLT", &encoder.finish().unwrap(), bytes.len() as u32);
+    assert!(matches!(
+        unpack(&input),
+        Err(Error::Bnd4(Bnd4Error::HashIndex(1)))
+    ));
+}
+
+#[test]
+fn compressed_member_preserves_the_id_and_codec_failure() {
+    use std::error::Error as _;
+    let mut bytes = binder();
+    bytes[0x40] = 0xc0;
+    bytes[0x90..0x94].copy_from_slice(b"DCX\0");
+    let b = Binder::parse(&bytes).unwrap();
+    let err = b.members[0].unpack(4).unwrap_err();
+    assert!(matches!(err, Bnd4Error::Compression { id: 42, .. }));
+    assert!(matches!(
+        err.source().and_then(|e| e.downcast_ref::<DcxError>()),
+        Some(DcxError::Layout(LayoutError::OutOfBounds {
+            size: 76,
+            len: 4,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn record_errors_retain_binary_causes_and_byte_ranges() {
+    use std::error::Error as _;
+    let mut data = binder();
+    data[0] = 0;
+    let err = Binder::parse(&data).unwrap_err();
+    assert!(matches!(
+        err,
+        Bnd4Error::Layout(LayoutError::Read { offset: 0, .. })
+    ));
+    assert!(err.source().is_some_and(|e| e.is::<binrw::Error>()));
+    data[0] = b'B';
+    data[0x60] = 0x44;
+    assert!(matches!(
+        Binder::parse(&data),
+        Err(Bnd4Error::Layout(LayoutError::Overlap {
+            offset: 0x44,
+            start: 0x40,
+            ..
+        }))
+    ));
+    data[0x60] = 0x64;
+    let mut b = Binder::parse(&data).unwrap();
+    b.members[0].record.data_offset = 0x95;
+    assert!(matches!(
+        b.to_bytes(),
+        Err(Bnd4Error::Layout(LayoutError::Write { offset: 0x95, .. }))
+    ));
 }

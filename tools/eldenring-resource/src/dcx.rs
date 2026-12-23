@@ -1,8 +1,38 @@
 //! Big-endian DCX envelopes. Keep the original compressed stream, even for unknown codecs.
 use crate::layout::{read, slice};
-use anyhow::{Context, Result, bail, ensure};
 use binrw::{BinRead, BinWrite};
 use std::io::Cursor;
+use thiserror::Error;
+
+type Result<T> = std::result::Result<T, DcxError>;
+
+#[derive(Debug, Error)]
+pub enum DcxError {
+    #[error(transparent)]
+    Layout(#[from] crate::LayoutError),
+    #[error("cannot write DCX header")]
+    HeaderWrite(#[from] binrw::Error),
+    #[error("unsupported DCX section offsets or lengths")]
+    UnsupportedLayout,
+    #[error("unsupported DCX codec {}",String::from_utf8_lossy(.0))]
+    UnsupportedCodec([u8; 4]),
+    #[error("DCX expands to {size} bytes, limit {limit}")]
+    SizeLimit { size: usize, limit: usize },
+    #[error("DCX packed length {actual} differs from declared length {expected}")]
+    PackedSize { expected: usize, actual: usize },
+    #[error("{codec} output length {actual} differs from declared length {expected}")]
+    OutputSize {
+        codec: &'static str,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("KRAK decompression failed")]
+    Kraken(#[from] oozextract::OozError),
+    #[error("zlib decompression failed")]
+    Zlib(#[from] flate2::DecompressError),
+    #[error("truncated zlib stream at {offset:#x}")]
+    TruncatedZlib { offset: usize },
+}
 
 #[derive(Debug, Clone, BinRead, BinWrite)]
 #[brw(big, magic = b"DCX\0")]
@@ -40,17 +70,17 @@ impl<'a> Dcx<'a> {
 
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let header: Header = read(slice(bytes, 0, Self::HEADER_SIZE as u64)?)?;
-        ensure!(
-            (
-                header.dcs_offset,
-                header.dcp_offset,
-                header.dca_offset,
-                header.payload_offset,
-                header.dcp_size,
-                header.dca_size
-            ) == (0x18, 0x24, 0x44, 0x4c, 0x20, 8),
-            "unsupported DCX layout"
-        );
+        if (
+            header.dcs_offset,
+            header.dcp_offset,
+            header.dca_offset,
+            header.payload_offset,
+            header.dcp_size,
+            header.dca_size,
+        ) != (0x18, 0x24, 0x44, 0x4c, 0x20, 8)
+        {
+            return Err(DcxError::UnsupportedLayout);
+        }
         let packed = slice(
             bytes,
             header.payload_offset.into(),
@@ -65,29 +95,38 @@ impl<'a> Dcx<'a> {
 
     pub fn unpack(&self, max_size: usize) -> Result<Vec<u8>> {
         let size = self.header.unpacked_size as usize;
-        ensure!(
-            size <= max_size,
-            "DCX expands to {size} bytes, limit {max_size}"
-        );
+        if size > max_size {
+            return Err(DcxError::SizeLimit {
+                size,
+                limit: max_size,
+            });
+        }
         match &self.header.codec {
             b"KRAK" => {
                 let mut out = vec![0; size];
-                let n = oozextract::Extractor::new()
-                    .read_from_slice(self.packed, &mut out)
-                    .context("DCX KRAK")?;
-                ensure!(n == size, "unexpected KRAK output length {n}");
+                let n = oozextract::Extractor::new().read_from_slice(self.packed, &mut out)?;
+                if n != size {
+                    return Err(DcxError::OutputSize {
+                        codec: "KRAK",
+                        expected: size,
+                        actual: n,
+                    });
+                }
                 Ok(out)
             }
             b"DFLT" => inflate(self.packed, size),
-            codec => bail!("unsupported DCX codec {codec:?}"),
+            codec => Err(DcxError::UnsupportedCodec(*codec)),
         }
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        ensure!(
-            self.packed.len() == self.header.packed_size as usize,
-            "DCX packed size changed"
-        );
+        let expected = self.header.packed_size as usize;
+        if self.packed.len() != expected {
+            return Err(DcxError::PackedSize {
+                expected,
+                actual: self.packed.len(),
+            });
+        }
         let mut out = Cursor::new(Vec::new());
         self.header.write_be(&mut out)?;
         let mut bytes = out.into_inner();
@@ -107,16 +146,20 @@ pub(crate) fn inflate(bytes: &[u8], size: usize) -> Result<Vec<u8>> {
         let status =
             decoder.decompress(&bytes[start..], &mut chunk, flate2::FlushDecompress::None)?;
         let end = decoder.total_out() as usize;
-        ensure!(end <= size, "zlib output exceeds declared size");
+        if end > size || (status == flate2::Status::StreamEnd && end != size) {
+            return Err(DcxError::OutputSize {
+                codec: "zlib",
+                expected: size,
+                actual: end,
+            });
+        }
         let produced = end - out.len();
         out.extend_from_slice(&chunk[..produced]);
         if status == flate2::Status::StreamEnd {
-            ensure!(end == size, "zlib output length {end} != {size}");
             return Ok(out);
         }
-        ensure!(
-            produced > 0 || decoder.total_in() as usize > start,
-            "truncated zlib stream"
-        );
+        if produced == 0 && decoder.total_in() as usize == start {
+            return Err(DcxError::TruncatedZlib { offset: start });
+        }
     }
 }

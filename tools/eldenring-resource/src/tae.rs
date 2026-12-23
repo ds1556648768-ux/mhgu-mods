@@ -4,8 +4,80 @@ use crate::{
     Raw,
     layout::{Image, Layout, utf16},
 };
-use anyhow::{Context, Result, ensure};
 use binrw::{BinRead, BinWrite};
+use thiserror::Error;
+
+type Result<T> = std::result::Result<T, TaeError>;
+
+#[derive(Debug, Error)]
+pub enum TaeError {
+    #[error(transparent)]
+    Layout(#[from] crate::LayoutError),
+    #[error(
+        "unsupported TAE version {version:#x}, endian flag {big_endian}, offset flag {wide_offsets:#x}"
+    )]
+    UnsupportedLayout {
+        version: u32,
+        big_endian: u8,
+        wide_offsets: u8,
+    },
+    #[error("unsupported TAE header offsets")]
+    HeaderOffsets,
+    #[error("TAE file size {actual} differs from declared size {expected}")]
+    FileSize { expected: u32, actual: usize },
+    #[error("invalid TAE animation range at record {record}")]
+    Range { record: usize },
+    #[error("TAE record {record} does not match range ID {id}")]
+    RangeId { record: usize, id: i32 },
+    #[error("TAE range table covers {covered} of {total} animation records")]
+    RangeCount { covered: usize, total: usize },
+    #[error("TAE animation {id}")]
+    Animation {
+        id: i64,
+        #[source]
+        source: Box<TaeError>,
+    },
+    #[error("invalid TAE {kind} extent {start:#x}..{end:#x}")]
+    Extent {
+        kind: &'static str,
+        start: u64,
+        end: u64,
+    },
+    #[error("invalid TAE file details at {offset:#x}")]
+    FileDetails {
+        offset: u64,
+        #[source]
+        source: binrw::Error,
+    },
+    #[error(
+        "bad TAE reference {offset:#x} into table at {base:#x} ({count} records of {stride} bytes)"
+    )]
+    Reference {
+        offset: u64,
+        base: u64,
+        stride: u64,
+        count: usize,
+    },
+    #[error("unexpected event parameter pointer {actual:#x}, expected {expected:#x} or zero")]
+    ParameterPointer { expected: u64, actual: u64 },
+    #[error("cannot read TAE event {event_type} in bank {bank} at {offset:#x}")]
+    Parameters {
+        bank: u64,
+        event_type: i32,
+        offset: u64,
+        #[source]
+        source: binrw::Error,
+    },
+}
+
+impl TaeError {
+    fn in_animation(self, id: i64) -> Self {
+        Self::Animation {
+            id,
+            source: Box::new(self),
+        }
+    }
+}
 
 #[derive(Debug, Clone, BinRead, BinWrite)]
 #[brw(little, magic = b"TAE ")]
@@ -195,31 +267,39 @@ pub struct Tae<'a> {
 }
 
 fn index(offset: u64, base: u64, stride: u64, count: usize) -> Result<usize> {
-    let delta = offset.checked_sub(base).context("reference before table")?;
-    let i = usize::try_from(delta / stride)?;
-    ensure!(
-        delta % stride == 0 && i < count,
-        "bad TAE reference {offset:#x} into table at {base:#x}"
-    );
-    Ok(i)
+    offset
+        .checked_sub(base)
+        .filter(|delta| delta % stride == 0)
+        .and_then(|delta| usize::try_from(delta / stride).ok())
+        .filter(|&i| i < count)
+        .ok_or(TaeError::Reference {
+            offset,
+            base,
+            stride,
+            count,
+        })
 }
 
 impl<'a> Tae<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let mut layout = Layout::new(bytes);
         let h: Header = layout.one(0, 0xd0)?;
-        ensure!(
-            (h.big_endian, h.wide_offsets, h.version) == (0, 0xff, 0x1000d),
-            "unsupported TAE layout"
-        );
-        ensure!(
-            (h.flags_offset, h.directory_offset, h.names_offset) == (0x40, 0x50, 0xb0),
-            "unsupported TAE header offsets"
-        );
-        ensure!(
-            h.file_size as usize == bytes.len(),
-            "TAE file size mismatch"
-        );
+        if (h.big_endian, h.wide_offsets, h.version) != (0, 0xff, 0x1000d) {
+            return Err(TaeError::UnsupportedLayout {
+                version: h.version,
+                big_endian: h.big_endian,
+                wide_offsets: h.wide_offsets,
+            });
+        }
+        if (h.flags_offset, h.directory_offset, h.names_offset) != (0x40, 0x50, 0xb0) {
+            return Err(TaeError::HeaderOffsets);
+        }
+        if h.file_size as usize != bytes.len() {
+            return Err(TaeError::FileSize {
+                expected: h.file_size,
+                actual: bytes.len(),
+            });
+        }
         let size = u64::from(h.file_size);
         let mut name = |offset| (offset != 0).then(|| layout.name(offset, size)).transpose();
         let skeleton_utf16le = name(h.skeleton_name_offset)?;
@@ -231,23 +311,34 @@ impl<'a> Tae<'a> {
             layout.table(range_table.offset, range_table.count, 16)?;
         let mut covered = 0;
         for range in &ranges {
-            ensure!(
-                range.first_id <= range.last_id
-                    && range.first_record_offset == h.animations_offset + 16 * covered as u64,
-                "invalid TAE animation range at record {covered}"
-            );
+            if range.first_id > range.last_id
+                || range.first_record_offset != h.animations_offset + 16 * covered as u64
+            {
+                return Err(TaeError::Range { record: covered });
+            }
             for id in range.first_id..=range.last_id {
-                ensure!(
-                    records.get(covered).is_some_and(|r| r.id == i64::from(id)),
-                    "TAE range and record {covered} disagree on ID {id}"
-                );
+                if records.get(covered).map(|r| r.id) != Some(i64::from(id)) {
+                    return Err(TaeError::RangeId {
+                        record: covered,
+                        id,
+                    });
+                }
                 covered += 1;
             }
         }
-        ensure!(covered == records.len(), "incomplete TAE range table");
+        if covered != records.len() {
+            return Err(TaeError::RangeCount {
+                covered,
+                total: records.len(),
+            });
+        }
         let bodies = records
             .iter()
-            .map(|r| layout.one::<Body>(r.body_offset, 48))
+            .map(|r| {
+                layout
+                    .one::<Body>(r.body_offset, 48)
+                    .map_err(|e| TaeError::from(e).in_animation(r.id))
+            })
             .collect::<Result<Vec<_>>>()?;
         let mut animations = Vec::new();
         let mut entries = records.into_iter().zip(bodies).peekable();
@@ -255,8 +346,7 @@ impl<'a> Tae<'a> {
             let end = entries.peek().map_or(size, |(_, b)| b.file_offset);
             let id = record.id;
             animations.push(
-                Animation::parse(&mut layout, record, body, end)
-                    .with_context(|| format!("TAE animation {id}"))?,
+                Animation::parse(&mut layout, record, body, end).map_err(|e| e.in_animation(id))?,
             );
         }
         Ok(Self {
@@ -304,21 +394,38 @@ impl<'a> Animation<'a> {
         end: u64,
     ) -> Result<Self> {
         let b = &body;
-        ensure!(b.file_offset < end, "invalid animation extent");
+        if b.file_offset >= end {
+            return Err(TaeError::Extent {
+                kind: "animation",
+                start: b.file_offset,
+                end,
+            });
+        }
         let file: FileHeader = layout.one(b.file_offset, 16)?;
         let mut name_utf16le = None;
         let details = if file.details_offset == 0 {
             None
         } else {
             let mut cursor = std::io::Cursor::new(layout.take(file.details_offset, 32)?);
-            let d = FileDetails::read_le_args(&mut cursor, (file.kind,))?;
+            let d = FileDetails::read_le_args(&mut cursor, (file.kind,)).map_err(|source| {
+                TaeError::FileDetails {
+                    offset: file.details_offset,
+                    source,
+                }
+            })?;
             // With no name, this pointer may equal the next table, next file or EOF.
             let limit = [b.times_offset, b.events_offset, b.groups_offset, end]
                 .into_iter()
                 .filter(|&p| p != 0)
                 .min()
-                .context("missing animation extent")?;
-            ensure!(d.name_offset <= limit, "name beyond animation metadata");
+                .unwrap_or(end);
+            if d.name_offset > limit {
+                return Err(TaeError::Extent {
+                    kind: "name",
+                    start: d.name_offset,
+                    end: limit,
+                });
+            }
             if d.name_offset != 0 && d.name_offset < limit {
                 name_utf16le = Some(layout.name(d.name_offset, limit)?);
             }
@@ -339,12 +446,20 @@ impl<'a> Animation<'a> {
             let end_seconds = time(record.end_offset)?;
             let data: EventData = layout.one(record.data_offset, 16)?;
             let offset = record.data_offset + 16;
-            ensure!(
-                data.parameters_offset == offset || data.parameters_offset == 0,
-                "unsupported event parameter pointer"
-            );
+            if data.parameters_offset != offset && data.parameters_offset != 0 {
+                return Err(TaeError::ParameterPointer {
+                    expected: offset,
+                    actual: data.parameters_offset,
+                });
+            }
             let next = records.peek().map_or(data_end, |r| r.data_offset);
-            ensure!(next <= end && next >= offset, "invalid event extent");
+            if next > end || next < offset {
+                return Err(TaeError::Extent {
+                    kind: "event",
+                    start: offset,
+                    end: next,
+                });
+            }
             let parameters = Raw {
                 offset,
                 bytes: layout.take(offset, next - offset)?,

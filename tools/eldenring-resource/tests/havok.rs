@@ -1,6 +1,6 @@
 use binrw::{BinRead, BinWrite};
 use eldenring_resource::hkx::{
-    Compendium, Hkx, TagFile,
+    Compendium, Hkx, HkxError, TagFile,
     animation::{SplineAnimation, SplineHeader},
     spline::{Axis, Quaternions, Scalars},
     types::Packed,
@@ -97,7 +97,10 @@ fn external_types_require_a_matching_id() {
     reference[0] = 42;
     reference[16] = 7;
     let bytes = file(section(b"TCRF", &reference), 4);
-    assert!(Hkx::parse(&bytes, []).is_err());
+    assert!(matches!(
+        Hkx::parse(&bytes, []),
+        Err(HkxError::MissingCompendium { id: 42 })
+    ));
     let hk = Hkx::parse(&bytes, [&c]).unwrap();
     assert_eq!(hk.reference.unwrap().unknown_10, 7);
     reference[0] = 43;
@@ -106,7 +109,18 @@ fn external_types_require_a_matching_id() {
 
 #[test]
 fn malformed_lengths_and_encoded_integers_do_not_desynchronize() {
-    assert!(Hkx::parse(&file(types(), 5), []).is_err());
+    assert!(matches!(
+        Hkx::parse(&file(types(), 5), []),
+        Err(HkxError::ItemData {
+            index: 1,
+            source: eldenring_resource::LayoutError::OutOfBounds {
+                offset: 5,
+                size: 4,
+                len: 8
+            },
+            ..
+        })
+    ));
     let mut x = file(types(), 4);
     x[8..12].fill(0);
     assert!(TagFile::parse(&x).is_err());
@@ -175,4 +189,23 @@ fn relative_block_offsets_knots_and_nonzero_padding() {
     assert_eq!(b.transform_tail, [9, 8, 7, 6]);
     assert!(a.block(2).is_err());
     assert!(animation(&bytes[..47]).block(1).is_err());
+}
+
+#[test]
+fn hkx_distinguishes_missing_sections_wrong_classes_and_invalid_type_indices() {
+    let bytes = section(b"TAG0", &[]);
+    assert!(matches!(Hkx::parse(&bytes,[]),Err(HkxError::MissingSection(tag)) if tag==*b"SDKV"));
+    let bytes = file(types(), 4);
+    let hk = Hkx::parse(&bytes, []).unwrap();
+    assert!(matches!(hk.animation_container(),Err(HkxError::Class{
+        id:1,expected:"hkRootLevelContainer",ref actual
+    }) if actual=="unit"));
+    let t = hk.inline_types.unwrap();
+    assert!(matches!(
+        t.name(10),
+        Err(HkxError::TypeIndex {
+            table: "TNA1",
+            index: 10
+        })
+    ));
 }

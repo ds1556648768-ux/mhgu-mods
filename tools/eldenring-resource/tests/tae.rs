@@ -1,4 +1,4 @@
-use eldenring_resource::tae::{Source, Tae, params::Fields};
+use eldenring_resource::tae::{Source, Tae, TaeError, params::Fields};
 
 fn fixture() -> Vec<u8> {
     let mut x = vec![0; 0x200];
@@ -179,7 +179,15 @@ fn short_known_payloads_are_not_reinterpreted_as_other_events() {
     x[0x198] = 198;
     let t = Tae::parse(&x).unwrap();
     let e = &t.animations[0].events[0];
-    assert!(e.decode(37).is_err());
+    assert!(matches!(
+        e.decode(37),
+        Err(TaeError::Parameters {
+            bank: 37,
+            event_type: 198,
+            offset: 0x1a8,
+            ..
+        })
+    ));
     assert_eq!(t.to_bytes().unwrap(), x);
     for ty in [112, 700] {
         x[0x198..0x19c].copy_from_slice(&i32::to_le_bytes(ty));
@@ -187,4 +195,37 @@ fn short_known_payloads_are_not_reinterpreted_as_other_events() {
         let e = &t.animations[0].events[0];
         assert_eq!(e.decode(37).unwrap().tail, e.parameters);
     }
+}
+
+#[test]
+fn animation_failure_keeps_the_animation_id_and_inner_offset() {
+    let mut x = fixture();
+    x[0x180] = 0x71;
+    let err = Tae::parse(&x).unwrap_err();
+    let TaeError::Animation { id, source } = err else {
+        panic!("expected animation error")
+    };
+    assert_eq!(id, 12);
+    assert!(matches!(
+        *source,
+        TaeError::Reference {
+            offset: 0x171,
+            base: 0x170,
+            stride: 4,
+            count: 2
+        }
+    ));
+    x[0x180] = 0x70;
+    x[0x11f] = 0xff;
+    let err = Tae::parse(&x).unwrap_err();
+    let TaeError::Animation { id: 12, source } = err else {
+        panic!("expected animation error")
+    };
+    assert!(matches!(
+        *source,
+        TaeError::Extent {
+            kind: "animation",
+            ..
+        }
+    ));
 }

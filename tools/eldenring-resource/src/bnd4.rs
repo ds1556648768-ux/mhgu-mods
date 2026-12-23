@@ -3,9 +3,45 @@ use crate::{
     Raw, dcx,
     layout::{Image, Layout, utf16},
 };
-use anyhow::{Result, ensure};
 use binrw::{BinRead, BinWrite};
 use std::borrow::Cow;
+use thiserror::Error;
+
+type Result<T> = std::result::Result<T, Bnd4Error>;
+
+#[derive(Debug, Error)]
+pub enum Bnd4Error {
+    #[error(transparent)]
+    Layout(#[from] crate::LayoutError),
+    #[error("unsupported BND4 layout (format {format:#x}, record size {record_size:#x})")]
+    UnsupportedLayout { format: u8, record_size: u64 },
+    #[error("unsupported BND4 extended mode {0}")]
+    UnsupportedMode(u8),
+    #[error("invalid BND4 directory end {end:#x} for {count} records")]
+    Directory { end: u64, count: u32 },
+    #[error("BND4 member {id} at {offset:#x} points into the directory")]
+    MemberOffset { id: i32, offset: u32 },
+    #[error("BND4 member {id} expands to {size} bytes, limit {limit}")]
+    SizeLimit { id: i32, size: u64, limit: usize },
+    #[error("BND4 member {id} has length {actual}, expected {expected}")]
+    MemberSize {
+        id: i32,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("cannot decompress BND4 member {id}")]
+    Compression {
+        id: i32,
+        #[source]
+        source: dcx::DcxError,
+    },
+    #[error("hash table outside BND4 directory")]
+    HashTable,
+    #[error("invalid BND4 hash bucket {index}")]
+    HashBucket { index: usize },
+    #[error("invalid BND4 hash file index {0}")]
+    HashIndex(u32),
+}
 
 #[derive(Clone, Debug, BinRead, BinWrite)]
 #[brw(little, magic = b"BND4")]
@@ -84,24 +120,35 @@ impl<'a> Member<'a> {
     }
 
     pub fn unpack(&self, max_size: usize) -> Result<Cow<'a, [u8]>> {
-        let size = usize::try_from(self.record.unpacked_size)?;
-        ensure!(
-            size <= max_size,
-            "BND4 member {} exceeds limit",
-            self.record.id
-        );
-        // 0x74 uses reversed bit order on disk.
-        if self.record.flags & 0x80 == 0 {
-            ensure!(size == self.stored.len(), "BND4 stored length mismatch");
-            return Ok(Cow::Borrowed(self.stored));
+        let id = self.record.id;
+        let size = self.record.unpacked_size;
+        if size > max_size as u64 {
+            return Err(Bnd4Error::SizeLimit {
+                id,
+                size,
+                limit: max_size,
+            });
         }
-        let data = if self.stored.starts_with(b"DCX\0") {
-            dcx::Dcx::parse(self.stored)?.unpack(size)?
+        let size = size as usize;
+        // 0x74 uses reversed bit order on disk.
+        let data = if self.record.flags & 0x80 == 0 {
+            Cow::Borrowed(self.stored)
         } else {
-            dcx::inflate(self.stored, size)?
+            let decoded = if self.stored.starts_with(b"DCX\0") {
+                dcx::Dcx::parse(self.stored).and_then(|file| file.unpack(size))
+            } else {
+                dcx::inflate(self.stored, size)
+            };
+            Cow::Owned(decoded.map_err(|source| Bnd4Error::Compression { id, source })?)
         };
-        ensure!(data.len() == size, "BND4 unpacked length mismatch");
-        Ok(Cow::Owned(data))
+        if data.len() != size {
+            return Err(Bnd4Error::MemberSize {
+                id,
+                expected: size,
+                actual: data.len(),
+            });
+        }
+        Ok(data)
     }
 }
 
@@ -118,31 +165,38 @@ impl<'a> Binder<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let mut layout = Layout::new(bytes);
         let h: Header = layout.one(0, 0x40)?;
-        ensure!(
-            (
-                h.big_endian,
-                h.reverse_bits,
-                h.unicode,
-                h.format,
-                h.header_size,
-                h.record_size
-            ) == (0, 1, 1, 0x74, 0x40, 0x24),
-            "unsupported BND4 layout"
-        );
-        ensure!(
-            h.directory_end <= bytes.len() as u64
-                && h.header_size + h.record_size * u64::from(h.file_count) <= h.directory_end,
-            "bad BND4 directory"
-        );
+        if (
+            h.big_endian,
+            h.reverse_bits,
+            h.unicode,
+            h.format,
+            h.header_size,
+            h.record_size,
+        ) != (0, 1, 1, 0x74, 0x40, 0x24)
+        {
+            return Err(Bnd4Error::UnsupportedLayout {
+                format: h.format,
+                record_size: h.record_size,
+            });
+        }
+        if h.directory_end > bytes.len() as u64
+            || h.header_size + h.record_size * u64::from(h.file_count) > h.directory_end
+        {
+            return Err(Bnd4Error::Directory {
+                end: h.directory_end,
+                count: h.file_count,
+            });
+        }
         let records: Vec<FileRecord> =
             layout.table(h.header_size, h.file_count.into(), h.record_size)?;
         let mut members = Vec::new();
         for record in records {
-            ensure!(
-                record.stored_size == 0 || u64::from(record.data_offset) >= h.directory_end,
-                "BND4 member {} points into directory",
-                record.id
-            );
+            if record.stored_size != 0 && u64::from(record.data_offset) < h.directory_end {
+                return Err(Bnd4Error::MemberOffset {
+                    id: record.id,
+                    offset: record.data_offset,
+                });
+            }
             let name_utf16le = layout.name(record.name_offset.into(), h.directory_end)?;
             let stored = layout.take(record.data_offset.into(), record.stored_size)?;
             members.push(Member {
@@ -151,32 +205,28 @@ impl<'a> Binder<'a> {
                 stored,
             });
         }
-        ensure!(
-            matches!(h.extended, 0 | 4),
-            "unsupported BND4 extended mode {}",
-            h.extended
-        );
+        if !matches!(h.extended, 0 | 4) {
+            return Err(Bnd4Error::UnsupportedMode(h.extended));
+        }
         let hashes = if h.extended == 4 {
             let header: HashHeader = layout.one(h.hash_offset, 16)?;
             let buckets: Vec<Bucket> =
                 layout.table(h.hash_offset + 16, header.bucket_count.into(), 8)?;
             let entries: Vec<PathHash> =
                 layout.table(header.entries_offset, h.file_count.into(), 8)?;
-            ensure!(
-                header.entries_offset + 8 * u64::from(h.file_count) <= h.directory_end
-                    && h.hash_offset + 16 + 8 * u64::from(header.bucket_count) <= h.directory_end,
-                "hash table outside BND4 directory"
-            );
-            for b in &buckets {
-                ensure!(
-                    b.first <= h.file_count && b.count <= h.file_count - b.first,
-                    "invalid BND4 hash bucket"
-                );
+            if header.entries_offset + 8 * u64::from(h.file_count) > h.directory_end
+                || h.hash_offset + 16 + 8 * u64::from(header.bucket_count) > h.directory_end
+            {
+                return Err(Bnd4Error::HashTable);
             }
-            ensure!(
-                entries.iter().all(|e| e.file_index < h.file_count),
-                "invalid BND4 hash file index"
-            );
+            for (index, b) in buckets.iter().enumerate() {
+                if b.first > h.file_count || b.count > h.file_count - b.first {
+                    return Err(Bnd4Error::HashBucket { index });
+                }
+            }
+            if let Some(e) = entries.iter().find(|e| e.file_index >= h.file_count) {
+                return Err(Bnd4Error::HashIndex(e.file_index));
+            }
             Some(HashTable {
                 header,
                 buckets,
