@@ -222,6 +222,18 @@ def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unb
         print("SDK with unconfigured style: retail template kept native weights")
     elif template:
         check_templates(g, actor, weapon, shape, settle, samples)
+        if weapon == 11:
+            # w11's 11BAD38 selects the offhand by the shape's joint (8).
+            # A failed poison roll must leave that hand empty, never dragon.
+            g.cpu.mem_write(equip + 834, struct.pack("<hh", 4, 6))
+            g.cpu.mem_write(equip + 804, struct.pack("<hh", 38, 25))
+            g.stub(0x302208, lambda *_: roll)
+            attack = template_attacks(g, actor, weapon, shape)
+            for joint, roll, expected in ((7, 1, (0x80, 38)), (8, 1, (2, 25)), (8, 0, (0, 0))):
+                g.put(entry, joint)
+                hit = attack(10, 2 if joint == 8 else 1, joint == 8)
+                actual = (g.get(hit + 72), g.half(hit + 80))
+                assert actual == expected, (joint, roll, actual)
     elif samples:
         # Use fixed power to isolate the physical channel from action bonuses.
         for state, kind, expected, zones in samples:
@@ -295,7 +307,15 @@ def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unb
             settle(second, 20, 60, (100., 0.), 21, (0, 21), 0)
             settle(first, 60, 20, (0., 100.), 21, (0, 21), 0)
             assert g.get(first + 64) & 3 == SLASH
-        print(plugin, "content first" if reverse else "SDK first", "melee hitzones passed")
+        # Both independent submission APIs must keep the primary channel,
+        # even if another nonzero element is present in the hunter stats.
+        g.cpu.mem_write(equip + 834, struct.pack("<hh", 1, 4))
+        g.cpu.mem_write(equip + 804, struct.pack("<hh", 40, 16))
+        for group in (None, 0):
+            g.run(0x1687A8, first)
+            arm(first, IMPACT, group)
+            assert (g.get(first + 72), g.half(first + 80)) == (0x10, 40)
+        print(plugin, "content first" if reverse else "SDK first", "melee hitzones and attributes passed")
 
 
 if __name__ == "__main__":

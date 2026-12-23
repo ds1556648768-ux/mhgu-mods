@@ -22,7 +22,7 @@
 ### 清单字段与模型
 
 - **共同字段**。使用完整字段名。未知字段会被拒绝。`id` 不能省略、为 `null` 或 0。价格由 `price`、`price_change_level`、`limit_level` 与 `shop` 推导。`shop` 可用布尔值或 `{ open_flag, open_flag2 }`。旧的 `purchase_price`、`levels[].sale_price`、`recipe.zenny` 均无效。
-- **武器**。顶层 `archive` 只接受字符串。用 `element` / `element2` 和 `element_value` / `element_value2` 分别指定两路属性。瓶、炮击、猎虫和旋律等按类型填写 `bin_type`、`bin_element_value`、`shoot_type`、`shoot_level`、`insect_type`、`music_type` 或 `extra`。原生武器等级的 `sharpness` 填七色累计边界，末值为 450。省略时沿用 `sharpness_type`。
+- **武器**。顶层 `archive` 只接受字符串。用 `element` 和各等级的 `element_value` 指定[武器属性](#武器属性)。瓶、炮击、猎虫和旋律等按类型填写 `bin_type`、`bin_element_value`、`shoot_type`、`shoot_level`、`insect_type`、`music_type` 或 `extra`。原生武器等级的 `sharpness` 填七色累计边界，末值为 450。省略时沿用 `sharpness_type`。
 - **配方**。生产用 `forge_recipe`，强化用 `levels[].upgrade_recipe`。新增武器间的派生可由父武器填 `derivations`，也可由子武器填 `derived_from`（对象或数组）。跨清单的父武器晚到时延迟挂接。原有 GU 武器的派生槽受保护。
 - **防具**。单件的 `part` 按 0–4 指定头、胸、手、腰、脚。同 `id` 的不同部位可跨文件合并，重复部位或系列字段冲突会报错。`levels` 有 1–21 项，`defense` 不能降低，`limit: true` 只能从第 2 级或之后连续延伸到末级。非末级可有强化配方。运行时由等级推导 `mMaxLv`、`mMaxLvForLimit`、`mDef` 和去重后的成长表。
 - **资源**。防具 `archive`、`model`、`chain` 接受单路径或 `{ male, female }`。原生武器或防具带自定义资源时，省略 `model_id` 或填 `null` 可自动分配。`w14` 从 150 起，其他原生武器从 200 起，防具从 800 起。显式指定更小的编号（含 0）不能覆盖模型、ARC、链或 PWL。
@@ -234,11 +234,11 @@ V1 没有给原生装备保存独立指纹。第一次迁移只能按当时的�
 
 [存档字段](../src/save/styles.rs) · [切换与恢复](../src/weapon/style/arts.rs) · [风格和组合回放](../../great-sword-extreme/tests/verify_menu.py)
 
-## 独立近战同击双属性
+## 武器属性
 
-扩展武器的 Strike 与 StrikePart 使用现有 element、element2 和各等级的 element_value、element_value2。双元素或元素搭配毒、麻痹、睡眠、爆破时，各取实战数值的 100%。异常沿用 GU 触发判定，未触发时仍保留元素伤害。不改变单属性、原生武器、固定伤害、场地攻击或双异常组合。联机双方应使用相同运行时。
+原生双剑（`w11`）用 `element2` 和各等级的 `element_value2` 指定另一只手的属性。GU 按命中的刀身选择一路。其他原生武器保留各类别的专属字段，不要用第二属性字段覆盖瓶、炮击、猎虫或旋律参数。
 
-GU 1.4 的 2B76CC 完成主通道后，调用 2ACFB8 以同一随机序号读取副通道。命中 +72 保留组合位，+80 优先存异常值。角色、接触槽和 +52 序号关联独立伤害比例。176AD0 中 173944 已按五种肉质计算各项，在 17708C 修正相应元素项，再沿用原生求和、会心和积蓄。仅新增这一处两指令 Hook，恢复 vldr s30 与 mov r0 后在 177094 继续。没有再次提交碰撞。回放入口为 plugins/tonfa/tests/verify_port.py 的 verify_hyper_dragon_energy。
+独立武器的装备资料仍能读取两路数值。`Strike` 和 `StrikePart` 只使用 GU 为主属性生成的命中结果。主属性为异常且本击未触发时，不追加另一属性。联机双方应使用相同运行时。[双剑与独立近战回放](../tests/verify_strike_hitzones.py) · [穿龙棍异常与肉质回放](../../tonfa/tests/verify_port.py)
 
 ## 指定派生起始等级
 

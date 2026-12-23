@@ -1283,41 +1283,41 @@ def verify_hyper_dragon_energy(g, actor, set_action, previous):
         resolved_damage_pass(g, monster, clock, 100.)
         assert g.half(status + 1160 + 2 * 6) == 20, hyper
         assert scale_calls == [zone_id] * (22 if hyper else 0), (hyper, scale_calls)
-    # Native melee contact and actual GU 176AD0 elemental sum, with controlled
-    # hunter stats and hitzones. Keep both status outcomes deterministic.
+    # StrikePart keeps GU's primary channel even if the equipment exposes
+    # another stat. A failed status roll must not substitute an element.
     from unicorn import arm_const as arm
     attr = {}
     getter, old = g.alloc(4), g.get(hunter_table + 348)
     g.put(hunter_table + 348, getter)
     g.stub(getter, lambda obj, key, *_: attr.get(key, 0))
     stub(0x173944, lambda mgr, obj, value, *_: value)
-    stub(0x302208, lambda *_: roll)
+    rolls = []
+    stub(0x302208, lambda seed, index, *_: rolls.append((seed, index)) or roll)
     g.cpu.mem_write(monster + 46880, bytes(1))
     g.cpu.mem_write(row + 6, bytes(1))
     g.cpu.mem_write(zone + 3, bytes([25, 40, 50, 75, 100]))
     sums = []
-    failures = []
     def sample(cpu, *_):
         def scalar(reg):
             return struct.unpack("<f", struct.pack("<I", cpu.reg_read(reg)))[0]
         sums.append((scalar(arm.UC_ARM_REG_S20), scalar(arm.UC_ARM_REG_S30)))
     token = g.cpu.hook_add(UC_HOOK_CODE, sample, begin=0x1770D4, end=0x1770D4)
     for first, second, roll, mask, power, expected in (
-        (3, 4, 0, 192, 40, 46), (1, 4, 0, 144, 40, 26),
-        (3, 5, 0, 576, 40, 38), (2, 3, 0, 96, 40, 28),
-        (6, 1, 1, 18, 40, 4), (6, 1, 0, 16, 16, 4),
-        (1, 7, 1, 20, 16, 10), (1, 7, 0, 16, 40, 10),
-        (4, 9, 1, 0x20080, 16, 40), (8, 2, 1, 33, 40, 6.4),
         (1, 0, 0, 16, 40, 10),
+        (1, 4, 0, 16, 40, 10), (3, 5, 0, 64, 40, 30),
+        (1, 7, 1, 16, 40, 10), (4, 9, 1, 128, 40, 40),
+        (6, 1, 1, 2, 40, 0), (6, 1, 0, 0, 0, 0),
+        (9, 4, 1, 0x20000, 40, 0), (9, 4, 0, 0, 0, 0),
     ):
         attr.update({17: first, 18: second, 2: 40, 3: 16 if second else 0})
         sums.clear()
+        rolls.clear()
         hit(36)
         actual = g.get(blade + 72), g.half(blade + 80)
-        if (actual != (mask, power) or len(sums) != 1 or sums[0][1] <= 0
-                or not math.isclose(sums[0][0], expected * sums[0][1], abs_tol=0.001)):
-            failures.append((first, second, roll, actual, sums.copy()))
-    assert not failures, failures
+        assert actual == (mask, power), (first, second, roll, actual)
+        assert len(rolls) == int(first > 5), (first, second, rolls)
+        assert len(sums) == 1 and sums[0][1] > 0, sums
+        assert math.isclose(sums[0][0], expected * sums[0][1], abs_tol=0.001), (first, second, sums)
     g.cpu.hook_del(token)
     g.put(hunter_table + 348, old)
     g.put(g.get(0x1851FE0) + 28, previous)

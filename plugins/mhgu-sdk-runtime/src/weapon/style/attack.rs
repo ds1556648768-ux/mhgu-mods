@@ -17,7 +17,6 @@ use mhgu_sdk::{
     weapon::style::action::{self, Attack},
 };
 
-mod attributes;
 mod reaction;
 pub(super) mod stop;
 pub(super) mod stun;
@@ -40,10 +39,9 @@ struct BladeContact {
     strike: Option<RegisteredStrike>,
 }
 
-// Template-based Attack contacts keep GU's own attribute and reaction logic.
+// Template-based Attack contacts keep GU's own reaction logic.
 #[derive(Clone, Copy)]
 struct RegisteredStrike {
-    correction: Option<attributes::Correction>,
     power: StrikePower,
     reaction: MonsterReaction,
     targeted: bool,
@@ -619,7 +617,6 @@ unsafe fn submit_row(
             }
         });
         let strike = registered.map(|melee| RegisteredStrike {
-            correction: attributes::combine(actor, hit),
             power: melee.power,
             reaction: melee.reaction,
             targeted: melee.targeted,
@@ -649,7 +646,6 @@ unsafe fn submit_row(
 
 pub(super) fn install(base: u32) {
     self::stun::install();
-    attributes::install(base);
     reaction::install(base);
     forge::install_hook!(base, intersect_monster);
     use mhgu_sdk::weapon::style::action::stun;
