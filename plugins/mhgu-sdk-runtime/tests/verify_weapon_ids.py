@@ -35,7 +35,7 @@ def entry(i, attack=223, kind=0):
     return w
 
 
-def setup(elf, *, many=False, equipped=FIRST, extra_rows=()):
+def setup(elf, *, many=False, equipped=FIRST, extra_rows=(), models=None):
     g = boot(elf, character_save({}, equipment=equipped), order=())
     from verify_equipment_registry import install_fake_heap
     install_fake_heap(g)
@@ -43,6 +43,9 @@ def setup(elf, *, many=False, equipped=FIRST, extra_rows=()):
     g.grid_hooks.update(HOOKS)
     for kind in TYPES:
         rows = [entry(FIRST + kind, 220 + kind, kind)]
+        if models:
+            rows[0].pop("model_id")
+            rows[0].update(models[kind])
         if not kind:
             rows[0].update(shop=True, forge_recipe={"materials": [[100, 1]]})
             rows.append(dict(entry(SECOND, 305),

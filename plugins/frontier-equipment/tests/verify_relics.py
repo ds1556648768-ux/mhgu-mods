@@ -11,6 +11,7 @@ sys.path.insert(0, str(REPO / "plugins/mhgu-sdk-runtime/tests"))
 sys.path.insert(0, str(REPO / "tools/tests"))
 from verify_equipment_registry import install_fake_heap, make_table_obj, PWL_FNS, WEAPON_CREATE_FNS
 from verify_weapon_ids import HOOKS
+from verify_weapon_sockets import verify_sockets
 from frontier_weapon_trees import setup_smithy, supply_recipe
 from verify_style import MANAGER, PROVIDER, api_for, boot, character_save, save_character, select_character
 from verify_trade import A, B, LEFT, Facility
@@ -156,5 +157,14 @@ if __name__ == "__main__":
     assert not list(NX.rglob("*.nro"))
     assert (NX / "arc/frontier/relics.arc").is_file()
     elf = (REPO / "research/mhgu/main.elf").read_bytes()
+    cases = []
+    for manifest in sorted((NX / "table/equipment/weapon").glob("*/frontier_relics.json")):
+        table = json.loads(manifest.read_bytes())
+        for item in table["equipments"]:
+            paths = [item[key] for key in ("model", "offhand_model") if key in item]
+            cases.append((item["id"], table["weapon"], paths))
+    assert len(cases) == 16
+    verify_sockets(game(elf)[0], cases)
+    print("All 16 relics: lobby sockets match the corresponding GU classes")
     for args in [(0, 10106, 10), (1, 10116, 3), (11, 10119, 3)]:
         verify_tree(elf, *args)

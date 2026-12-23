@@ -618,7 +618,15 @@ pub(crate) unsafe fn with_effective_weapon_kind<T>(f: impl FnOnce() -> T) -> T {
         return f();
     }
     let projected = definition.native.map_or(if kind.ranged { 10 } else { 0 }, |n| n.kind);
+    unsafe { with_weapon_kind(equipment, projected, f) }
+}
+
+/// Only the owning cEquip is relevant for a part callback (including previews).
+pub(super) unsafe fn with_weapon_kind<T>(equipment: u32, projected: u8, f: impl FnOnce() -> T) -> T {
     let native_kind = unsafe { read::<u8>(equipment + 1236) };
+    if native_kind == projected {
+        return f();
+    }
     unsafe { super::set(equipment, 1236, projected) };
     let result = f();
     unsafe { super::set(equipment, 1236, native_kind) };

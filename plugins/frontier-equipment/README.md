@@ -27,6 +27,6 @@ python3 plugins/frontier-equipment/tests/verify_relics.py
 
 [打包脚本](package.py)检查编号和派生，再从本地客户端[转换模型](../../tools/mhfz-weapon-port/README.md#边境名剑)。`dist/frontier-equipment/romfs/nativeNX/` 下有 `arc/frontier/relics.arc` 和 `table/equipment/weapon/` 下的三份清单。每条路线按 GU 类型放入 `w00`、`w01` 或 `w11`，清单名为 `frontier_relics.json`。
 
-[离线回放](tests/verify_relics.py)只加载 SDK 和本包清单，核对模型登记、关键素材、商店余额边界、生产、25 次强化与派生、终强斩味和存档回读。模型显示效果需在游戏内确认。
+[离线回放](tests/verify_relics.py)只加载 SDK 和本包清单，核对 16 款武器从铳枪切换后主副手挂点和背负姿势与同类 GU 武器一致，并检查模型登记、关键素材、商店余额边界、生产、25 次强化与派生、终强斩味和存档回读。模型显示效果需在游戏内确认。
 
 [整合包](../../docs/build.md#整合包与归档)用 `--include-frontier-equipment` 选择本包，打包和验证使用相同开关。资源放入 `1-frontier-weapons`，可独立于磁斩锤和穿龙棍选用。

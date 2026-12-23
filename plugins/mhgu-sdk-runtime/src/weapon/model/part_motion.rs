@@ -357,9 +357,37 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
     }
 }
 
+// 3084C4 reads cEquip again for the sheathed joint and scale. During
+// asynchronous swaps keep the old part on its own path until its mesh matches.
+unsafe fn bound_native(part: u32, actor: u32) -> Option<(u32, u8)> {
+    if !crate::equipment::wide::enabled() || actor == 0 || part == 0 {
+        return None;
+    }
+    unsafe {
+        let manager = read(forge::mem::text_addr() + 0x1885b58);
+        let source = read(actor + 5060);
+        if manager == 0 || source == 0 || read(part + 48) != actor || read(actor + 5068) & 8 != 0 {
+            return None;
+        }
+        let weapon = equipment(manager, actor)?;
+        let kind = weapon.native?.kind;
+        if crate::gu::read::<u8>(source, 1236) == kind {
+            return None;
+        }
+        let index = (0..2).find(|i| read(actor + 9120 + 4 * i) == part)?;
+        let model = weapon.part_model(index as usize)?;
+        let mesh = resource::cached_ready(0x21251c8, model.model)?;
+        (read(part + 240) == mesh).then_some((source, kind))
+    }
+}
+
 #[forge::hook(offset = 0x3078b8)]
 unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
-    let result = original!(part, actor, kind);
+    let result = if let Some((source, native)) = unsafe { bound_native(part, actor) } {
+        unsafe { inventory::with_weapon_kind(source, native, || original!(part, actor, kind)) }
+    } else {
+        original!(part, actor, kind)
+    };
     unsafe { track(part, actor) };
     unsafe { crate::equipment::effects::on_extended_weapon_part_update(part, actor) };
     result

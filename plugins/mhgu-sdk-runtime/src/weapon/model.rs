@@ -192,6 +192,13 @@ unsafe fn offhand(actor: u32) -> u32 {
     }
 }
 
+// 3094D4 initializes 48-byte carry rows per weapon class. 30899C and
+// 3084C4 index them with carry_type - 1 without a bounds check.
+fn carry_type(kind: u8, requested: u32) -> u32 {
+    const ROWS: [u32; 15] = [6, 3, 0, 3, 2, 0, 1, 1, 1, 1, 8, 14, 5, 1, 0];
+    if requested <= ROWS[usize::from(kind)] { requested } else { 0 }
+}
+
 #[forge::hook(offset = 0x307f18)]
 unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
     unsafe {
@@ -243,8 +250,26 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
             0
         };
         let primary_slot = binding[0] as u8;
+        // 288D10 normally fills these from rPlayerWeaponList. A registered
+        // mesh bypasses that lookup, so don't reuse a previous model's row.
+        if let Some(native) = definition.native {
+            let pwl = native.pwl.unwrap_or_default();
+            binding[1] = pwl.gmk_mot_no;
+            binding[2] = pwl.disp_type;
+            binding[3] = carry_type(native.kind, pwl.carry_type);
+        }
         binding[5..].fill(0);
-        let result = original!(part, &binding);
+        // 307F18 calls 277830 before sizing motion layers and binding the mesh.
+        // Project the actual class for both slots, including a late offhand.
+        let bind_slot = |owner: u32, args: &[u32; 10]| {
+            let source = read(actor + 5060);
+            if let Some(native) = definition.native && source != 0 && args[4] != 0 {
+                inventory::with_weapon_kind(source, native.kind, || original!(owner, args))
+            } else {
+                original!(owner, args)
+            }
+        };
+        let result = bind_slot(part, &binding);
         if part_motion::registered(definition, usize::from(primary_slot)).is_some() {
             // The registered track runs after 3078B8. Skip the fallback
             // weapon's track and visual effects in the rest of 3077F0.
@@ -256,11 +281,16 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
             && let Some(ready) = resolve(model)
         {
             let other = offhand(actor);
-            if other != 0 && read(other + 240) != ready {
+            if other != 0 && (read(other + 240) != ready || definition.native.is_some_and(|n| {
+                read(other + 5072) != gu!(0x277830, manager, u32::from(n.kind), 1)
+                    || read(other + 5112) != binding[3]
+            })) {
                 binding[0] = 1;
                 binding[4] = ready;
-                original!(other, &binding);
-                enable_part_motion(other, definition);
+                bind_slot(other, &binding);
+                if definition.native.is_none() {
+                    enable_part_motion(other, definition);
+                }
                 gu!(0x306e98, other, 7);
                 crate::equipment::effects::on_part_rebound(actor, other, 1);
             }
