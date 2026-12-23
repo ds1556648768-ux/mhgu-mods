@@ -9,5 +9,6 @@ pub mod mrl;
 pub mod quest;
 pub mod sbc;
 pub mod sdl;
+pub mod sound;
 pub mod stage;
 pub mod tex;

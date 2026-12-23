@@ -20,7 +20,13 @@ cargo test --release --manifest-path tools/mhfz-resource/Cargo.toml
 
 `effects` 模块供[武器转换器](../mhfz-weapon-port/README.md)和[怪物转换器](../mhfz-monster-port/docs/presentation.md#粒子与原生回调)使用，可将 Frontier 发射器、粒子网格及纹理写成 GU PEL、EFL 及其依赖。特效网格省略 FMOD 渲染参数块时，导出为线性过滤、重复寻址的 GU 材质。
 
-`sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM，同时生成 SBKR 和 SRQR。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/docs/presentation.md#怪物音效)。
+## 私有音库
+
+`sound::MonsterRequests` 解码共用请求表，在各怪物 SNP 中定位唯一有效的程序并按音符查找音区。每条波形按自身采样率编码为 GU 单声道 DSP ADPCM。极吼的私有路径、绑定和原版触发时序见[怪物音效](../mhfz-monster-port/docs/presentation.md#怪物音效)。
+
+怪物和武器通过 [bank_assets](src/sound/mod.rs) 将请求号、最终波形路径、音量和音高交给 [GU 私有音库写入器](../../crates/mhgu-resource/src/sound.rs)。每个请求各有一个 SBKR 音区。同一音库内，波形路径和音高都相同的请求共用一个播放组，各自保留原增益。不同音效可以在同一角色上重叠播放，重复请求同一声音时仍限一个声部。这样也适用于从多个源音库合并出的武器音效。
+
+[整合包验证](../tests/verify_packed_release.py)检查 SRQR 和 SBKR 的对应关系、并发上限、分组冲突和别名。修改写入器后，重新转换并核对音效所在的 ARC。定位提前停播见[声音和渲染](../../docs/troubleshooting.md#声音和渲染)。
 
 ## 粒子转换与换模验证
 

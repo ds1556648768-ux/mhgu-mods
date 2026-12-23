@@ -42,12 +42,12 @@ pub fn encode(pcm: &[i16], rate: u32) -> Vec<u8> {
                 peak = peak.max((x - ((a * h[0] + b * h[1] + 1024) >> 11)).abs());
                 h = [x, h[0]];
             }
-            let scale: i32 = (0..=12).find(|s| peak <= 7 << s).unwrap_or(12);
-            for exp in scale.saturating_sub(1i32)..=scale {
+            let scale = (0u8..=12).find(|s| peak <= 7 << s).unwrap_or(12);
+            for exp in scale.saturating_sub(1)..=scale {
                 let step = 1 << exp;
                 let mut h = history;
                 let mut data = [0u8; 8];
-                data[0] = (pred as u8) << 4 | exp as u8;
+                data[0] = (pred as u8) << 4 | exp;
                 let mut err = 0i64;
                 for (i, &x) in block.iter().enumerate() {
                     let base = (a * h[0] + b * h[1] + 1024) >> 11;
@@ -68,4 +68,18 @@ pub fn encode(pcm: &[i16], rate: u32) -> Vec<u8> {
     }
     out.resize(120 + size.next_multiple_of(256), 0);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_and_quiet_samples_use_zero_exponent() {
+        let mut pcm = vec![0; 14];
+        pcm.extend([1, -1, 7, -7]);
+        let wave = encode(&pcm, 48000);
+        assert_eq!(&wave[120..128], &[0; 8]);
+        assert_eq!(&wave[128..131], &[0, 0x1f, 0x79]);
+    }
 }

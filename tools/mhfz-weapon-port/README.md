@@ -11,6 +11,8 @@ cargo test --release --manifest-path tools/mhfz-weapon-port/Cargo.toml
 
 武器资源的选择、动作编排、[自定义粒子](src/hunter_fx/weapon.rs)、音效映射和手柄震动在本工具中实现。底层格式、通用模型与动作转换、音库和[粒子编译](../mhfz-resource/README.md#粒子转换与换模验证)由 [mhfz-resource](../mhfz-resource/README.md) 提供。
 
+[武器音效](src/sound/mod.rs)在合并模型音库和补充请求后，按[私有音库规则](../mhfz-resource/README.md#私有音库)生成播放组。大剑蓄力的请求 128–130 沿用请求 14 的波形与音高，共用并发上限。不同音高的请求各自播放。验收时还要检查整合包将波形移入 `common.arc` 后的 SBKR 引用。
+
 武器构建使用各插件的打包脚本，输入为 Frontier 的 `dat` 目录及 GU RomFS。见[开发指引](../../docs/build.md#本地输入和构建)和[武器风格移植流程](../../docs/reference/weapon-runtime.md#动作资源与时序)。
 
 ## 主要子命令与模块

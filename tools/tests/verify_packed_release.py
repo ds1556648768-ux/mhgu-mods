@@ -151,6 +151,29 @@ def sound_refs(data):
     assert at == len(data)
 
 
+def verify_private_sounds(resources):
+    """Distinct wave/pitch pairs must survive simultaneous playback on one actor."""
+    banks = {name for name, kind in resources if kind == KINDS[".sbkr"]}
+    assert banks and banks == {name for name, kind in resources if kind == KINDS[".srqr"]}
+    for name in banks:
+        bank = resources[name, KINDS[".sbkr"]]
+        requests = resources[name, KINDS[".srqr"]]
+        voices = list(sound_refs(bank))
+        assert struct.unpack_from("<4sII", requests) == (b"SRQR", 5, len(voices)), name
+        by_voice, by_key = {}, {}
+        for i, (wave, params) in enumerate(voices):
+            at = 52 + 132 * i
+            row = requests[at:at + 132]
+            assert row[2] == i + 1 and params[75:78] == bytes([i + 1]) * 3, (name, i)
+            assert row[30:32] == bank[20:22], (name, i)
+            assert row[12] == 0 and row[20:22] == bytes([100, 1]) and row[24] == 1, (name, i)
+            key = struct.unpack_from("<3h", row, 14)
+            assert -1 not in key, (name, i, "wildcard playback key")
+            voice = wave, struct.unpack_from("<h", params, 16)[0]
+            assert by_voice.setdefault(voice, key) == key, (name, i, "split alias", voice)
+            assert by_key.setdefault(key, voice) == voice, (name, i, "voice collision", key, voice)
+
+
 def verify_model_effects(resources, ordered, namespace, expected):
     key = (rf"effect\{namespace}\particles", KINDS[".pel"])
     pel = resources[key]
@@ -184,6 +207,7 @@ def verify_monster_effects(native, plugin, species, banks):
     totals = Counter(int(name.split("_")[0]) for name in routes if not name.startswith("COMMON_"))
     assert totals == banks, (species, totals)
     resources = assets(native / f"arc/enemy/{species}.arc")
+    verify_private_sounds(resources)
     verify_model_effects(resources, list(resources), f"frontier_{species}", sum(map(len, routes.values())))
 
 
@@ -407,6 +431,7 @@ def verify_payloads(
         for relative in files:
             assert (xr / relative).read_bytes() == (source / relative).read_bytes(), relative
         resources = assets(xr / "arc/xr/accel_axe.arc")
+        verify_private_sounds(resources)
         assert any(kind == KINDS[".mrl"] and name.startswith("effect\\xr_ax\\")
                    for name, kind in resources)
         expected_files += len(files)
@@ -418,6 +443,7 @@ def verify_payloads(
                          "table/equipment/weapon/w17/tonfa.json"):
             assert (destination / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(destination / "arc/frontier/tonfa.arc")
+        verify_private_sounds(resources)
         table = json.loads((destination / "table/equipment/weapon/w17/tonfa.json").read_bytes())
         assert [r["id"] for r in table["equipments"]] == [4353, 4354]
         assert {name for name, kind in resources if kind == KINDS[".mod"] and name.startswith("weapon")} == {
@@ -438,6 +464,7 @@ def verify_payloads(
                          "romfs/nativeNX/table/equipment/weapon/w16/magnet_spike.json"):
             assert (magnet / relative).read_bytes() == (source / relative).read_bytes()
         resources = assets(magnet / arc)
+        verify_private_sounds(resources)
         ordered = list(resources)
         table = json.loads((magnet / native / "table/equipment/weapon/w16/magnet_spike.json").read_bytes())
         assert [r["id"] for r in table["equipments"]] == [4097, 4098]
@@ -508,6 +535,7 @@ def verify_payloads(
         plugin = f"plugins/{package.replace('-', '_')}.nro"
         assert (release / WEAPONS_FOLDER / "romfs/nativeNX" / plugin).read_bytes() == (nx / plugin).read_bytes()
         private = assets(release / WEAPONS_FOLDER / path / f"{tag}.arc")
+        verify_private_sounds(private)
         if name == "gunlance":
             hit = private[r"player\hit\frontier_gl\shell", KINDS[".hts"]]
             assert struct.unpack_from("<4s5I4H", hit) == (

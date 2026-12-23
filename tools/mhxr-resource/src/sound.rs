@@ -1,12 +1,9 @@
 //! Decode Android FWSE or MHXR iOS CAFF (Apple IMA4 ADPCM) -> mono i16 PCM -> Switch DSP ADPCM + SBKR v4 + SRQR v5.
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use anyhow::{Context, Result, ensure};
-use mhgu_resource::arc::Asset;
+use mhgu_resource::{arc::Asset, sound};
 use std::path::Path;
 
-const REQUEST: u32 = 0x1bcc4966;
-const BANK: u32 = 0x15d782fb;
-const WAVE: u32 = 0x79c47b59;
 const REQUEST_BASE: u16 = 4096;
 
 const IMA_INDEX_TABLE: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
@@ -179,6 +176,7 @@ pub fn encode_switch_adpcm(pcm: &[i16], rate: u32) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
 fn put(b: &mut [u8], p: usize, x: usize) {
     b[p..p + 4].copy_from_slice(&(x as u32).to_le_bytes());
 }
@@ -253,7 +251,7 @@ pub fn build_bank(entries: &[(&Path, f32)], bank_path: &str, group: u16) -> Resu
         "invalid cue count"
     );
     let mut assets = Vec::new();
-    let mut wave_paths = Vec::with_capacity(entries.len());
+    let mut voices = Vec::with_capacity(entries.len());
 
     for (i, &(p, pitch)) in entries.iter().enumerate() {
         let raw = std::fs::read(p).with_context(|| format!("read sample {}", p.display()))?;
@@ -264,99 +262,20 @@ pub fn build_bank(entries: &[(&Path, f32)], bank_path: &str, group: u16) -> Resu
         };
         let mut pcm = pitch_shift_pcm(&pcm_raw, pitch);
         reserve_dsp_headroom(&mut pcm);
-        let wp = format!(r"{bank_path}\w{i:02}");
+        let wave = format!(r"{bank_path}\w{i:02}");
         assets.push(Asset {
-            name: wp.clone(),
-            kind: WAVE,
+            name: wave.clone(),
+            kind: sound::WAVE,
             data: encode_switch_adpcm(&pcm, rate),
         });
-        wave_paths.push(wp);
+        voices.push(sound::Voice {
+            request: REQUEST_BASE + i as u16,
+            wave,
+            gain: 115,
+            cents: 0, // pitch was applied to the PCM
+        });
     }
-
-    // SBKR v4
-    let mut sb = b"SBKR\x04\0\0\0".to_vec();
-    for n in [1u32, entries.len() as u32, 0] {
-        sb.extend(n.to_le_bytes());
-    }
-    sb.extend(group.to_le_bytes());
-    sb.extend([(entries.len() * 2) as u8, 8]);
-    sb.extend([0; 8]);
-    for (i, wp) in wave_paths.iter().enumerate() {
-        sb.extend(wp.bytes());
-        sb.push(0);
-        let mut row = [0u8; 80];
-        row[..4].copy_from_slice(&WAVE.to_le_bytes());
-        row[5] = 87;
-        row[9] = 115; // gain
-        row[10..12].fill(127);
-        row[13..15].copy_from_slice(&[0xc1, 0x3f]);
-        row[25] = 127;
-        row[27] = 127;
-        row[28..32].copy_from_slice(&(1f32 / 3.).to_le_bytes());
-        row[32..36].copy_from_slice(&(2f32 / 3.).to_le_bytes());
-        row[42..44].copy_from_slice(&350u16.to_le_bytes());
-        row[52] = 127;
-        row[64..66].copy_from_slice(&u16::MAX.to_le_bytes());
-        row[67] = 24;
-        row[70..72].copy_from_slice(&2000u16.to_le_bytes());
-        row[75..78].fill((i + 1) as u8);
-        sb.extend(row);
-    }
-    assets.push(Asset {
-        name: bank_path.to_owned(),
-        kind: BANK,
-        data: sb,
-    });
-
-    // SRQR v5
-    let mut sr = vec![0u8; 52];
-    sr[..8].copy_from_slice(b"SRQR\x05\0\0\0");
-    put(&mut sr, 8, entries.len());
-    put(&mut sr, 28, 0x0291df77);
-    for i in 0..entries.len() {
-        let mut row = [0u8; 132];
-        row[..2].copy_from_slice(&(REQUEST_BASE + i as u16).to_le_bytes());
-        row[2] = (i + 1) as u8;
-        row[3] = 127;
-        for (index, value) in [
-            (8, 1),
-            (16, 100),
-            (18, 1),
-            (20, 100),
-            (21, 1),
-            (24, 1),
-            (104, 100),
-        ] {
-            row[index] = value;
-        }
-        row[28..30].fill(255);
-        row[30..32].copy_from_slice(&group.to_le_bytes());
-        row[32..34].fill(255);
-        row[36..40].copy_from_slice(&(-2.1f32).to_le_bytes());
-        row[40..44].copy_from_slice(&(-2.1f32).to_le_bytes());
-        row[56] = 47;
-        row[60] = 47;
-        row[96..100].copy_from_slice(&(-96f32).to_le_bytes());
-        row[100..104].fill(255);
-        row[124..128].fill(255);
-        sr.extend(row);
-    }
-    let table = sr.len();
-    put(&mut sr, 32, table);
-    sr.extend(((table + 4) as u32).to_le_bytes());
-    sr.extend(bank_path.bytes());
-    sr.push(0);
-    sr.resize(sr.len().next_multiple_of(4), 0);
-    let end = sr.len();
-    for at in (36..52).step_by(4) {
-        put(&mut sr, at, end);
-    }
-    assets.push(Asset {
-        name: bank_path.to_owned(),
-        kind: REQUEST,
-        data: sr,
-    });
-
+    assets.extend(sound::private_bank(bank_path, group, &voices)?);
     Ok(assets)
 }
 
