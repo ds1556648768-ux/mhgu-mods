@@ -228,6 +228,8 @@ pub struct SkinMaps<'a> {
     pub secondary_albedo: BTreeMap<u32, usize>,
     pub normal: BTreeMap<u32, NormalMappedSkin>,
     pub unlit: BTreeMap<u32, UnlitSkin>,
+    /// Per-material CBMaterial diffuse multipliers for the standard skin.
+    pub diffuse: BTreeMap<u32, [f32; 4]>,
     pub specular: BTreeMap<u32, usize>,
     pub constant_fog: std::collections::BTreeSet<u32>,
 }
@@ -241,6 +243,7 @@ impl<'a> SkinMaps<'a> {
             secondary_albedo: BTreeMap::new(),
             normal: BTreeMap::new(),
             unlit: BTreeMap::new(),
+            diffuse: BTreeMap::new(),
             specular: BTreeMap::new(),
             constant_fog: Default::default(),
         }
@@ -401,7 +404,13 @@ pub fn encode_skin_with_maps(
         if let Some(color) = surface
             .map(|s| s.diffuse)
             .or_else(|| overlay.map(|s| s.color))
+            .or_else(|| maps.and_then(|m| m.diffuse.get(&index).copied()))
         {
+            ensure!(
+                color.iter().all(|v| v.is_finite()),
+                "invalid skin color for {}",
+                m.name
+            );
             let n = (word(t.row, 24)? & 0xfff) as usize;
             let offset = t.cb_material.context("missing skin CBMaterial")?;
             ensure!(
@@ -961,6 +970,46 @@ mod tests {
             out.u32(SAMPLER_ALBEDO_HASH);
         }
         out
+    }
+
+    #[test]
+    fn skin_diffuse_is_finite_and_local_to_one_material() -> Result<()> {
+        let mut tpl = synthetic_template_mrl(&[(MAT_STAGE_STD, 0x8c80_0000, &[], true)]);
+        let row = word(&tpl, 24)? as usize;
+        let block = word(&tpl, row + 52)? as usize;
+        tpl.resize(block + 0xb0, 0);
+        tpl.patch(row + 8, 0xb0);
+        let materials = ["plain", "glowing"].map(|name| Material {
+            name: name.into(),
+            albedo: 0,
+            cutout: false,
+        });
+        let mut maps = SkinMaps::new(&tpl);
+        let encode = |maps: &SkinMaps<'_>| {
+            encode_skin_with_maps(
+                &tpl,
+                &["skin".into()],
+                &materials,
+                0,
+                &BTreeMap::new(),
+                None,
+                Some(maps),
+            )
+        };
+        let plain = encode(&maps)?;
+        let rgba = [2.0, 1.4, 0.0, 1.0];
+        maps.diffuse.insert(1, rgba);
+        let mut colored = encode(&maps)?;
+        let root = word(&colored, 24)? as usize;
+        let target = word(&colored, root + 60 + 52)? as usize + 0xa0;
+        for (i, value) in rgba.iter().enumerate() {
+            assert_eq!(word(&colored, target + 4 * i)?, value.to_bits());
+        }
+        colored[target..target + 16].copy_from_slice(&plain[target..target + 16]);
+        assert_eq!(colored, plain);
+        maps.diffuse.insert(1, [f32::NAN; 4]);
+        assert!(encode(&maps).is_err());
+        Ok(())
     }
 
     #[test]

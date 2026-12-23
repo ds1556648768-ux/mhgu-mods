@@ -115,6 +115,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 | [极吼雷狼龙](../../plugins/em057_11-howling-zinogre/src/network.rs) | 蓄雷门槛、转身、换位落点、开场倒计时与起扑目标 |
 | [霸种冥雷龙](../../plugins/em110-supremacy-doragyurosu/src/network.rs) | 觉醒与蓄积、积怒、转身宏和受击方向 |
 | [红莲狮子](../../plugins/em111-voljang/src/network.rs) | 积怒、冷却和倒地侧，快照补充显隐、发光与当前阶段 |
+| [炎角龙](../../plugins/em007_11-varusaburosu/src/network.rs) | 体温、宏位置、冷却和播种占位随动作传递。主果实和三株小仙人掌各用一个快照序列，先到的快照按所属动作合并。另验[搬运与交接](../../plugins/em007_11-varusaburosu/docs/research.md#搬运与交接)、竞抢裁定和滚动途中换主控 |
 | [蛇王龙与蛇帝龙](../../plugins/em090-dalamadur/src/common/network.rs) | 本体与尾部同步体力、姿态、断尾、怒气计时、骑乘累积和硬直。尾部按控制权代次提交累计增量，丢包重发后只结算差值 |
 
 ## 5. 接入战斗与表现
@@ -161,4 +162,4 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_emc.py
 python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
 ```
 
-[资源目录回归](../../tools/mhfz-monster-port/README.md#验证转换结果)使用已构建的两只参考怪物。新物种另补自己的样本和期望值。交付前按[整合包与归档](../build.md#整合包与归档)同时启用物种和所需地图，核对安装文件，再从柜台完成一次完整狩猎。更新插件首页并附上[验收记录](../validation.md#验收记录)，列出未实测的招式、场地或联机路径。
+[资源目录回归](../../tools/mhfz-monster-port/README.md#验证转换结果)使用已构建的极吼、霸种、红莲狮子和[炎角龙](../../plugins/em007_11-varusaburosu/README.md#验证)。新物种另补自己的样本和期望值。交付前按[整合包与归档](../build.md#整合包与归档)同时启用物种和所需地图，核对安装文件，再从柜台完成一次完整狩猎。更新插件首页并附上[验收记录](../validation.md#验收记录)，列出未实测的招式、场地或联机路径。

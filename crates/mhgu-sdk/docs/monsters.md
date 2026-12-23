@@ -38,6 +38,8 @@
 
 怪物的部位进度由 GU 保存。`MonsterContext::part_break_state(part)` 读取部位 0–7 的硬直次数，`part_break_stage(part)` 读取第二耐久对应的破坏或切断阶段，`break_reaction_part()` 读取本次反应选择的部位。
 
+`MonsterContext::set_static_hit_zone(slot, row)` 将当前个体的 `status + 1048 + 4 × slot` 指向常驻的十字节 GU 肉质行。槽位 0–7 有效，缺少 DTT 或槽位越界时不写入。共享 DTT 保持原样。插件按需调用 `reset_hit_zones()` 恢复默认行，或用 `set_hit_zone` 选择 DTT 备用组。
+
 常规破坏条件写入 `ResourceSlot::Parts` 绑定的 [DTP](../../../tools/monster-port/README.md#部位破坏)。GU 在硬直结算和联机补齐次数时执行 `99F98`，按条件登记报酬。`part_break_reward_mask()` 返回 `status + 23742` 的位 1–5，`part_break_reward_reported(slot)` 查询单个槽。槽 0 用于无素材的阶段。仅在 DTP 无法表示的特殊条件下，由主控调用 `report_part_break_reward(slot)`，通过 GU `9D458` 登记一次。
 
 `broken_parts_mask()` 读取另一个字段 `status + 948`。物种用 `mark_broken_parts(mask)` 经 `A3C94` 追加自己的标志，保留已有的断尾位。不能把报酬字段的位 0 当作断尾位。
@@ -51,6 +53,8 @@
 `on_create` 接受安全的 `extern "C" fn(&mut MonsterContext<'_>)`，在 GU 写完出场参数（含 `actor + 46576` 打包 ID、`+46580` `base_kind` 与 `+46581` `sub_kind`）后、挂入场景前执行。行为回调可通过 `MonsterSelector::for_species(id)` 精确匹配单个变种，或通过 `MonsterSelector::for_base(base_id)` 通配整族变种。见[物种接口](../src/monster/species.rs)和[极吼样例](../../../plugins/em057_11-howling-zinogre/README.md)。
 
 ### 私有粒子库
+
+按挂点需要选择 [`Anchor`](../src/particle.rs)。`Joint` 随关节位置，`JointPose` 还继承关节旋转，适合偏移已经刻在网格里的效果。`ScaledJoint` 用 GU 属性 30 乘粒子尺寸，局部偏移仍只受父骨变换一次。模型旋转后若网格飘离，先核对 PEL 的关节模式和生成器姿态。装备与怪物通过同一段代码写入原生粒子参数。
 
 将 PEL 登记到 `ResourceSlot::EffectUnique`，让 GU 随物种加载。用同一路径和路由表声明 `const EFFECTS: particle::BankSource`。直接调用 `emit`、`emit_tracked` 或 `emit_layers` 时，每批只查找一次 PEL。粒子管理器取得句柄后，SDK 归还临时引用。未就绪、加载失败和句柄不足时也会归还查找所得的引用。
 
@@ -167,6 +171,8 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 世界攻击、独立绑骨攻击和扫掠都由各端显式提交。只交接 AI 控制权时保留同一个体的活动判定和命中序号，换区、死亡、个体替换或移出名单时撤销。更新这套行为时须一并重建运行时和调用接口的物种插件。
 
 每行球体或胶囊使用自己的半径。延迟和已过时间使用 GU 帧。句柄可用于续时、移动或撤销，伤害归属和命中序号由 GU 管理。换片回调可用只读上下文调用 `cancel_world_attack(id)` 撤销本个体的旧判定。
+
+`set_world_sphere_radius(id, radius)` 用游戏单位设置已有单球 HDE 的绝对半径。保留中心、原生命中序号、计时与命中历史。独立服务 `mhgu::MonsterWorldAttack::Radius`（`MWR1`）缺失，或拥有者、句柄、形状、正有限半径不符合要求时返回 `false`。有未完成的扫掠时须先让该轮碰撞扫描完成。
 
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
 

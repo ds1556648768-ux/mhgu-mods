@@ -161,7 +161,13 @@ pub struct Plan {
     pub breaks: Vec<PartBreak>,
     pub visibility: BTreeMap<Slot, Visibility>,
     pub opacity: BTreeMap<Slot, &'static [(u32, f32)]>,
+    /// Alpha-blended FMOD objects whose solid surfaces need GU depth
+    /// writes. Keep texture holes via the standard alpha-test template.
+    pub cutout_objects: BTreeSet<usize>,
     pub textures: Option<TextureBanks>,
+    /// Object-local (phase mask, linear diffuse RGBA) alternatives.
+    /// Phase masks share the same bits as texture banks.
+    pub colors: BTreeMap<usize, &'static [(u8, [f32; 4])]>,
     pub bindings: String,
 }
 
@@ -173,6 +179,7 @@ pub(super) struct Layout {
     pub blends: BTreeMap<u32, SkinBlend>,
     pub opacity: BTreeMap<u32, &'static [(u32, f32)]>,
     pub inverse_images: BTreeSet<usize>,
+    pub diffuse: BTreeMap<u32, [f32; 4]>,
     pub bindings: String,
 }
 
@@ -262,7 +269,9 @@ pub(super) fn build(
         breaks,
         mut visibility,
         mut opacity,
+        mut cutout_objects,
         textures,
+        mut colors,
         bindings,
     } = plan.unwrap_or_default();
     let mut layout = Layout {
@@ -271,6 +280,7 @@ pub(super) fn build(
         ..Default::default()
     };
     let group_count = groups.len();
+    let all_phases = if colors.is_empty() { 1 } else { u8::MAX };
     let mut extra = BTreeMap::new();
     let mut original = Vec::new();
     let mut states = BTreeMap::new();
@@ -286,7 +296,14 @@ pub(super) fn build(
     );
     for ((source, obj), (body, group)) in objects.zip(groups.iter_mut().enumerate()) {
         let palette = palette(obj)?;
-        let mode = blend(obj).with_context(|| format!("object {source}"))?;
+        let mut mode = blend(obj).with_context(|| format!("object {source}"))?;
+        if cutout_objects.remove(&source) {
+            ensure!(
+                mode == Some(SkinBlend::Alpha),
+                "expected alpha blending on cutout object {source}"
+            );
+            mode = None;
+        }
         let inverse = mode == Some(SkinBlend::InverseSourceColor);
         if inverse {
             // GU uses RGB and alpha from the same vertex intensity.
@@ -302,8 +319,20 @@ pub(super) fn build(
         }
         let (whole, rules) = material_rules(source, palette, group, &mut visibility)?;
         let tracks = by_material(source, palette, group, &mut opacity)?;
+        let tints = colors.remove(&source);
+        if let Some(tints) = tints {
+            let mut seen = 0;
+            for &(phase, rgba) in tints {
+                ensure!(
+                    phase != 0 && seen & phase == 0 && rgba.iter().all(|v| v.is_finite()),
+                    "invalid color bank for object {source}"
+                );
+                seen |= phase;
+            }
+            ensure!(seen != 0, "empty color bank for object {source}");
+        }
         if native && textures.is_none() {
-            original.push((whole.condition(1)?, u16::try_from(body)?));
+            original.push((whole.condition(all_phases)?, u16::try_from(body)?));
         }
         for (base_id, strip) in std::mem::take(&mut group.strips) {
             let rule = rules.get(&base_id).copied().unwrap_or_default();
@@ -315,11 +344,37 @@ pub(super) fn build(
             let selected = if let Some(select) = textures {
                 banks(select(source, image)?)?
             } else {
-                BTreeMap::from([(image, 1)])
+                BTreeMap::from([(image, all_phases)])
             };
+            let mut choices = Vec::new();
             for (texture, phases) in selected {
+                if let Some(tints) = tints {
+                    for &(mask, rgba) in tints {
+                        if phases & mask != 0 {
+                            choices.push((texture, phases & mask, Some(rgba)));
+                        }
+                    }
+                } else {
+                    choices.push((texture, phases, None));
+                }
+            }
+            ensure!(
+                !choices.is_empty(),
+                "no shared texture/color phase for object {source}"
+            );
+            for (texture, phases, tint) in choices {
                 ensure!(texture < image_count, "missing body texture {texture}");
-                let mat = if texture == image {
+                let mat = if let Some(rgba) = tint {
+                    let id = u32::try_from(materials.len())?;
+                    let name = format!("{}_c{id}", materials[base_id as usize].name);
+                    materials.push(Material {
+                        name,
+                        albedo: texture,
+                        cutout: false,
+                    });
+                    layout.diffuse.insert(id, rgba);
+                    id
+                } else if texture == image {
                     base_id
                 } else if let Some(&id) = variants.get(&(base_id, texture)) {
                     id
@@ -347,7 +402,7 @@ pub(super) fn build(
                     layout.opacity.insert(mat, keys);
                 }
                 group.strips.insert(mat, strip.clone());
-                if textures.is_some() || rule != whole {
+                if tint.is_some() || textures.is_some() || rule != whole {
                     let key = rule.condition(phases)?;
                     let next = u16::try_from(group_count + extra.len())?;
                     layout
@@ -378,6 +433,15 @@ pub(super) fn build(
         opacity.is_empty(),
         "missing opacity slots {:?}",
         opacity.keys()
+    );
+    ensure!(
+        colors.is_empty(),
+        "missing tinted objects {:?}",
+        colors.keys()
+    );
+    ensure!(
+        cutout_objects.is_empty(),
+        "missing cutout objects {cutout_objects:?}"
     );
     ensure!(
         regular_images.is_disjoint(&layout.inverse_images),

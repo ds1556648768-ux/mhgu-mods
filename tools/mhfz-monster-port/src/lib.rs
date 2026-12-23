@@ -56,6 +56,8 @@ pub struct Extensions {
     pub behavior: Option<PrepareBehavior>,
     /// Bind native attack calls, hitzone selection and GU area priority.
     pub combat: Option<PrepareCombat>,
+    /// Optional additional BDD gate controlled by the actor, e.g. underground.
+    pub body_gate: u16,
     pub prepare_particles: Option<PrepareParticles>,
     pub particles: Option<ExtraParticles>,
     /// Primary MOT clips whose type-2 particle events the plugin consumes.
@@ -64,6 +66,8 @@ pub struct Extensions {
     pub sound_bank_suffix: &'static str,
     /// Descriptor index in the alternate mhfdat motion-sound directory (81D93642).
     pub motion_sound_table: Option<u16>,
+    /// Known unreachable (clip, frame, cue) rows beyond the final sample.
+    pub unreachable_sounds: &'static [(usize, u16, u16)],
 }
 
 #[derive(Parser)]
@@ -506,13 +510,16 @@ fn build(
     let unlit = (!layout.inverse_images.is_empty())
         .then(|| template("stage/m02d/a00.arc", r"stage\m02d\m02a00d\m02a00d"))
         .transpose()?;
-    let mut material = mrl::encode_skin(
+    let mut maps = mrl::SkinMaps::new(&diffuse);
+    maps.diffuse = layout.diffuse;
+    let mut material = mrl::encode_skin_with_maps(
         &diffuse,
         &paths,
         &materials,
         specular,
         &layout.blends,
         unlit.as_deref(),
+        (!maps.diffuse.is_empty()).then_some(&maps),
     )?;
     for (&index, &keys) in &layout.opacity {
         mrl::animate_opacity(&mut material, index, keys)?;
@@ -568,6 +575,8 @@ fn build(
                 .first_chunk()
                 .context("short sever joint")?,
         );
+        // 81F9189E uses the standard sever joint when the descriptor is zero.
+        let joint = if joint == 0 { 43 } else { joint };
         let joint = *rig.by_id.get(&joint).context("missing tail joint")?;
         ensure!(joint < 255, "unrepresentable tail joint");
         tail_bindings.push_str(&format!(
@@ -600,6 +609,7 @@ fn build(
             params,
             native,
             has_tail,
+            extensions.body_gate,
             vita.context("combat conversion requires --vita")?,
             &tables,
             &mut assets,

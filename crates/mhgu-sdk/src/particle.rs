@@ -236,6 +236,13 @@ pub enum Anchor {
         joint: i16,
         offset: Option<[f32; 3]>,
     },
+    /// Like Joint, with a local multiplier on the particle size only.
+    ScaledJoint {
+        parent: u32,
+        joint: i16,
+        offset: Option<[f32; 3]>,
+        scale: f32,
+    },
     /// Follow the live joint basis even when the PEL defaults to world orientation.
     JointPose {
         parent: u32,
@@ -256,6 +263,97 @@ pub enum Anchor {
         offset: Option<[f32; 3]>,
         angles: [u16; 3],
     },
+}
+
+impl Anchor {
+    /// Fill GU's proof override after unit initialization, before 3267D0.
+    pub(crate) fn write_proof(self, proof: Object<'_>) {
+        let world = |position: [f32; 3], angles: [u16; 3]| {
+            proof.set(Field::at(4), 0xau32);
+            proof.set(Field::at(12), 1u32);
+            proof.set(Field::at(70), 3u8);
+            proof.set(Field::at(176), position);
+            proof.set(
+                Field::at(32),
+                angles.map(|angle| f32::from(angle) * 360. / 65536.),
+            );
+        };
+        match self {
+            Anchor::World(position, yaw) => world(position, [0, yaw, 0]),
+            Anchor::RotatedWorld(position, angles) => world(position, angles),
+            Anchor::ScaledWorld {
+                position,
+                angles,
+                scale,
+            } => {
+                world(position, angles);
+                // Override the PEL Euler order for 32AA44 and 327608.
+                // Property 30 makes 31C3A8 multiply the scales.
+                proof.set(Field::at(4), 0xau32 | (1 << 4) | (1 << 30));
+                proof.set(Field::at(71), 4u8);
+                proof.set(Field::at(48), [scale; 3]);
+            }
+            Anchor::Joint {
+                parent,
+                joint,
+                offset,
+            }
+            | Anchor::ScaledJoint {
+                parent,
+                joint,
+                offset,
+                ..
+            }
+            | Anchor::JointPose {
+                parent,
+                joint,
+                offset,
+            }
+            | Anchor::JointYaw {
+                parent,
+                joint,
+                offset,
+                ..
+            }
+            | Anchor::JointAngles {
+                parent,
+                joint,
+                offset,
+                ..
+            } => {
+                if let Some(offset) = offset {
+                    proof.set(Field::at(16), offset);
+                }
+                let mut properties = 0x28u32 | u32::from(offset.is_some());
+                if let Anchor::ScaledJoint { scale, .. } = self {
+                    // 31C3A8 multiplies the PEL scale. 31D92C still applies the
+                    // parent scale once, independently of the joint-local offset.
+                    properties |= 1 << 30;
+                    proof.set(Field::at(48), [scale; 3]);
+                }
+                if matches!(self, Anchor::JointPose { .. }) {
+                    // GU 31CC6C keeps explicitly supplied PEL property 7.
+                    properties |= 1 << 7;
+                    proof.set(Field::at(72), 0u8);
+                }
+                let angles = match self {
+                    Anchor::JointYaw { yaw, .. } => Some([0, yaw, 0]),
+                    Anchor::JointAngles { angles, .. } => Some(angles),
+                    _ => None,
+                };
+                if let Some(angles) = angles {
+                    properties |= (1 << 1) | (1 << 7);
+                    proof.set(Field::at(32), angles.map(|a| f32::from(a) * 360. / 65536.));
+                    proof.set(Field::at(72), 2u8);
+                }
+                proof.set(Field::at(4), properties);
+                proof.set(Field::at(12), 2u32);
+                proof.set(Field::at(66), joint);
+                proof.set(Field::at(70), 0u8);
+                proof.set(Field::at(192), parent);
+            }
+        }
+    }
 }
 
 pub fn transform_offset(m: &[f32; 16], offset: [f32; 3]) -> [f32; 3] {
@@ -477,81 +575,7 @@ impl<R: Resource> Emitter<R> {
                     continue;
                 };
                 init(unit.addr());
-                let proof = unit.embedded(128);
-                let world = |position: [f32; 3], angles: [u16; 3]| {
-                    proof.set(Field::at(4), 0xau32);
-                    proof.set(Field::at(12), 1u32);
-                    proof.set(Field::at(70), 3u8);
-                    proof.set(Field::at(176), position);
-                    proof.set(
-                        Field::at(32),
-                        angles.map(|angle| f32::from(angle) * 360. / 65536.),
-                    );
-                };
-                let anchor = anchor(selector);
-                match anchor {
-                    Anchor::World(position, yaw) => world(position, [0, yaw, 0]),
-                    Anchor::RotatedWorld(position, angles) => world(position, angles),
-                    Anchor::ScaledWorld {
-                        position,
-                        angles,
-                        scale,
-                    } => {
-                        world(position, angles);
-                        // Override the PEL Euler order for 32AA44 and 327608.
-                        // Property 30 makes 31C3A8 multiply the scales.
-                        proof.set(Field::at(4), 0xau32 | (1 << 4) | (1 << 30));
-                        proof.set(Field::at(71), 4u8);
-                        proof.set(Field::at(48), [scale; 3]);
-                    }
-                    Anchor::Joint {
-                        parent,
-                        joint,
-                        offset,
-                    }
-                    | Anchor::JointPose {
-                        parent,
-                        joint,
-                        offset,
-                    }
-                    | Anchor::JointYaw {
-                        parent,
-                        joint,
-                        offset,
-                        ..
-                    }
-                    | Anchor::JointAngles {
-                        parent,
-                        joint,
-                        offset,
-                        ..
-                    } => {
-                        if let Some(offset) = offset {
-                            proof.set(Field::at(16), offset);
-                        }
-                        let mut properties = 0x28u32 | u32::from(offset.is_some());
-                        if matches!(anchor, Anchor::JointPose { .. }) {
-                            // GU 31CC6C keeps explicitly supplied PEL property 7.
-                            properties |= 1 << 7;
-                            proof.set(Field::at(72), 0u8);
-                        }
-                        let angles = match anchor {
-                            Anchor::JointYaw { yaw, .. } => Some([0, yaw, 0]),
-                            Anchor::JointAngles { angles, .. } => Some(angles),
-                            _ => None,
-                        };
-                        if let Some(angles) = angles {
-                            properties |= (1 << 1) | (1 << 7);
-                            proof.set(Field::at(32), angles.map(|a| f32::from(a) * 360. / 65536.));
-                            proof.set(Field::at(72), 2u8);
-                        }
-                        proof.set(Field::at(4), properties);
-                        proof.set(Field::at(12), 2u32);
-                        proof.set(Field::at(66), joint);
-                        proof.set(Field::at(70), 0u8);
-                        proof.set(Field::at(192), parent);
-                    }
-                }
+                anchor(selector).write_proof(unit.embedded(128));
                 if spawn(manager.addr(), unit.addr(), id, 1, u32::from(selector), 0) == 0 {
                     let vtable: *const usize = unit.get(Field::at(0));
                     let destroy: unsafe extern "C" fn(u32) =

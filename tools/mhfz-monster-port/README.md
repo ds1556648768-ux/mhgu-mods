@@ -37,7 +37,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 
 独立资源检查见[模型与动作](docs/model.md#动作通道与空槽)。按[构建说明](../../docs/build.md)导出 `MHFZ_DAT` 和 `MHGU_ROMFS`，用对应插件的 `package.py` 生成开发成品。
 
-第一项检查三份成品绑定的 `BankSource` 路径与 `EffectUnique` 一致，并核对源 PAC 的可绘制编号和各层发射延时。动作特效回归独立扫描 PAC，比对极吼雷狼龙 5 个片段的 32 条事件、霸种冥雷龙 6 个片段的 69 条事件和红莲狮子 17 个主通道片段的 99 条事件。
+第一项检查四份成品绑定的 `BankSource` 路径与 `EffectUnique` 一致，并核对源 PAC 的可绘制编号和各层发射延时。动作特效回归独立扫描 PAC，比对极吼雷狼龙 5 个片段的 32 条事件、霸种冥雷龙 6 个片段的 69 条事件、红莲狮子 17 个主通道片段的 99 条事件和[炎角龙](../../plugins/em007_11-varusaburosu/README.md#验证)进食片段 147 的 7 条事件。
 
 ```sh
 cargo test --manifest-path tools/mhfz-monster-port/Cargo.toml --test effect_catalog -- --ignored

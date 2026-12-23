@@ -128,6 +128,27 @@ class ReleaseSelection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Conflicting monster material ID"):
             release.package(include_supremacy_doragyurosu=True, include_voljang=True)
 
+    def test_varusaburosu_is_optional_and_uses_the_native_arena(self):
+        self.howling_overlay()
+        monster = self.overlay(release.VARUSABUROSU)
+        manifest = "table/quest/varusaburosu.json"
+        (monster / manifest).parent.mkdir(parents=True)
+        (monster / manifest).write_text('[{"quest_id":11000013,"required_species":2823}]')
+        materials = (Path(__file__).resolve().parents[2] / "plugins" / release.VARUSABUROSU / "materials.json").read_bytes()
+        (release.PLUGINS / release.VARUSABUROSU / "materials.json").write_bytes(materials)
+        item = monster / "table/item/varusaburosu.json"
+        item.parent.mkdir(parents=True)
+        item.write_bytes(materials)
+        for enabled, howling in ((True, False), (True, True), (False, True)):
+            with self.subTest(enabled=enabled, howling=howling):
+                output = release.package(include_varusaburosu=enabled, include_howling_zinogre=howling)
+                packed = output / release.MONSTERS_FOLDER / "romfs/nativeNX"
+                self.assertEqual((packed / "plugins/em007_11_varusaburosu.nro").exists(), enabled)
+                self.assertEqual((packed / manifest).exists(), enabled)
+                self.assertEqual((packed / item.relative_to(monster)).exists(), enabled)
+                self.assertEqual((packed / "table/quest/howling_zinogre.json").exists(), howling)
+                self.assertFalse((output / release.MAPS_FOLDER).exists())
+
     def test_stygian_uses_only_the_mh4u_monster_folder(self):
         self.howling_overlay()
         stygian = self.overlay(release.STYGIAN_ZINOGRE)

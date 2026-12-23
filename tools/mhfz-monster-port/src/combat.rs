@@ -76,6 +76,7 @@ pub struct Attack {
     legacy: Option<LegacyStrikes>,
     duration: Option<u16>,
     shell_joint: Option<u16>,
+    world_endpoints: bool,
     windup: bool,
     radius_scale: Option<f32>,
     power_bonus: i16,
@@ -90,6 +91,7 @@ impl Attack {
             legacy: None,
             duration: None,
             shell_joint: None,
+            world_endpoints: false,
             windup: false,
             radius_scale: None,
             power_bonus: 0,
@@ -105,6 +107,13 @@ impl Attack {
 
     pub fn at_shell_joint(mut self, joint: u16) -> Self {
         self.shell_joint = Some(joint);
+        self
+    }
+
+    /// For shell classes that use both endpoints, a coincident pair is a
+    /// sphere. Preserve the source kind for all other classes.
+    pub fn with_world_endpoints(mut self) -> Self {
+        self.world_endpoints = true;
         self
     }
 
@@ -172,7 +181,7 @@ fn attack_reaction(source: u16, promoted: bool) -> Result<u8> {
         2 | 3 | 31 | 48 | 52 | 76 | 128 | 150 => Ok(2),
         // 156 -> 81749dfa (2:0x94/0x95 -> 818038F2) and 170 -> 817473d4 (2:0xC1) launch upward.
         156 | 170 => Ok(3),
-        4 | 18 | 21 | 34 | 50 | 53 => Ok(18),
+        4 | 18 | 20 | 21 | 34 | 50 | 53 => Ok(18),
         38 => Ok(43),
         151 => Ok(24),
         _ => bail!("SDT reaction {source} requires a GU mapping"),
@@ -245,7 +254,7 @@ fn shapes<'a>(bytes: &'a [u8], rig: &Rig, body: bool) -> Result<Vec<Shape<'a>>> 
             continue;
         }
         ensure!(
-            flags & !0x0800 == 0
+            flags & !(if body { 0x0802 } else { 0x0800 }) == 0
                 && half(s, 2) <= 1
                 && (id < 118 || !body && matches!(id, 121 | 126 | 127) && flags == 0 && mask == 0),
             "unsupported FZ volume joint {id} type {} flags {flags:#06x}",
@@ -523,6 +532,36 @@ fn append_ailments(
     Ok(())
 }
 
+// 81D93444 selects one bank per actor. Keep the same conversion for DTT and
+// additional banks supplied by a content plugin through the GU status pointers.
+pub(super) fn hitzone_bank(
+    b: &[u8],
+    species: u8,
+    rank: usize,
+    bank: u8,
+) -> Result<[[u8; 10]; ZONES]> {
+    ensure!(rank < 12, "invalid EMD rank");
+    let meta = word(b, 12)? + 192 * usize::from(species);
+    let record = b
+        .get(meta..meta + 192)
+        .context("missing species parameters")?;
+    let base = word(record, 12 + 4 * rank)?;
+    ensure!(base != 0, "missing hitzone bank for rank {rank}");
+    ensure!(bank < record[60 + rank], "missing hitzone bank {bank}");
+    let width = 10 * ZONES;
+    let start = base + usize::from(bank) * width;
+    let rows = b.get(start..start + width).context("short hitzone bank")?;
+    let mut result = [[0; 10]; ZONES];
+    for (dst, row) in result.iter_mut().zip(rows.chunks_exact(10)) {
+        ensure!(
+            row[4..9].iter().all(|v| *v < 128),
+            "signed FZ absorption requires a runtime rule"
+        );
+        dst[..9].copy_from_slice(&row[1..10]);
+    }
+    Ok(result)
+}
+
 fn tune_data(
     b: &[u8],
     p: &Parameters,
@@ -548,8 +587,6 @@ fn tune_data(
     let parts = b
         .get(parts..parts + 18)
         .context("missing EMD stagger thresholds")?;
-    let base = word(record, 12 + 4 * p.rank)?;
-    ensure!(base != 0, "missing hitzone bank for rank {}", p.rank);
     // GU 57740: 10 section counts and 35 inverted presence flags at header +8/+18.
     let mut dtt = vec![0; 56];
     dtt[..4].copy_from_slice(b"DTT\0");
@@ -586,24 +623,8 @@ fn tune_data(
         dtt.extend([1, 255, 255]); // 710F0 can inspect all three channel slots
     }
     for bank in hitzones {
-        ensure!(bank < record[60 + p.rank], "missing hitzone bank {bank}");
-        let width = 10 * ZONES;
-        let start = usize::from(bank)
-            .checked_mul(width)
-            .and_then(|i| base.checked_add(i))
-            .context("invalid hitzone bank")?;
-        let rows = b
-            .get(start..)
-            .and_then(|s| s.get(..width))
-            .context("short hitzone bank")?;
-        for row in rows.as_chunks::<10>().0 {
-            // FZ row starts with hit priority; GU starts with cut/impact/shot.
-            ensure!(
-                row[4..9].iter().all(|v| *v < 128),
-                "signed FZ absorption requires a runtime rule"
-            );
-            dtt.extend(&row[1..10]);
-            dtt.push(0);
+        for row in hitzone_bank(b, source, p.rank, bank)? {
+            dtt.extend(row);
         }
         dtt.resize(dtt.len() + (8 - ZONES) * 10, 0);
     }
@@ -934,6 +955,7 @@ fn attack_shapes(
     rows: &[Shape<'_>],
     shell_joint: Option<u16>,
     radius_scale: f32,
+    world_endpoints: bool,
 ) -> Result<Vec<[u8; 48]>> {
     let mut group = Vec::with_capacity(rows.len());
     ensure!(
@@ -953,7 +975,10 @@ fn attack_shapes(
         };
         g[..2].copy_from_slice(&joint.to_le_bytes());
         g[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-        let kind = if half(r.source, 0) == 126 && r.source[16..28] == r.source[28..40] {
+        let kind = if world_endpoints {
+            ensure!(joint >= 0xfffe, "expected a world-space shell");
+            u16::from(r.source[16..28] != r.source[28..40])
+        } else if half(r.source, 0) == 126 && r.source[16..28] == r.source[28..40] {
             0
         } else {
             half(r.source, 2)
@@ -1020,11 +1045,13 @@ fn hit_record(
     Ok(row)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn convert(
     monster: &super::Monster<'_>,
     params: &Parameters,
     native: Option<Combat>,
     has_tail: bool,
+    body_gate: u16,
     vita: &Vita<'_>,
     tables: &MonsterTables,
     assets: &mut Vec<Asset>,
@@ -1042,7 +1069,16 @@ pub(super) fn convert(
     let mut bindings = String::new();
     tables.action_bindings(&mut bindings)?;
     let descriptor = super::body_descriptor(species);
-    let body = shapes(vita.at(vita.ptr(descriptor)?)?, rig, true)?;
+    let mut body = shapes(vita.at(vita.ptr(descriptor)?)?, rig, true)?;
+    if body_gate != 0 {
+        ensure!(
+            body_gate.is_power_of_two() && body.iter().all(|s| s.gate & body_gate == 0),
+            "overlapping body gate"
+        );
+        for shape in &mut body {
+            shape.gate |= body_gate;
+        }
+    }
     let mut cut_part = None;
     if has_tail {
         let rule = vita
@@ -1052,7 +1088,7 @@ pub(super) fn convert(
         ensure!(rule[0] < 8 && rule[1] == 2, "unsupported sever rule");
         ensure!(
             body.iter()
-                .any(|s| s.gate == 1 && half(s.source, 6) == u16::from(rule[0])),
+                .any(|s| s.gate & 1 != 0 && half(s.source, 6) == u16::from(rule[0])),
             "missing gated tail volume"
         );
         cut_part = Some(rule[0]);
@@ -1122,7 +1158,7 @@ impl Combat {
         hde.extend([0; 4]);
         let mut names = BTreeSet::new();
         let mut directions = Vec::with_capacity(attacks.len());
-        let mut scales = String::new();
+        let mut scales = None;
 
         for (index, atk) in attacks.iter().enumerate() {
             ensure!(
@@ -1168,11 +1204,17 @@ impl Combat {
                 1.
             };
             let shell_joint = atk.shell_joint;
-            let geometry = (id, bytes.as_ptr(), radius_scale.to_bits(), shell_joint);
+            let geometry = (
+                id,
+                bytes.as_ptr(),
+                radius_scale.to_bits(),
+                shell_joint,
+                atk.world_endpoints,
+            );
             let group = if let Some(i) = geo_ids.iter().position(|v| *v == geometry) {
                 i
             } else {
-                let group = attack_shapes(&rows, shell_joint, radius_scale)?;
+                let group = attack_shapes(&rows, shell_joint, radius_scale, atk.world_endpoints)?;
                 groups.push(group);
                 geo_ids.push(geometry);
                 groups.len() - 1
@@ -1207,13 +1249,11 @@ impl Combat {
                         .context("shell windup overflow")?;
                     row[..2].copy_from_slice(&windup.to_le_bytes());
                 }
-                if scales.is_empty() {
-                    scales.push_str("pub const fn shell_scale(attack: (u16, u32)) -> f32 {\n    match attack.0 {\n");
-                }
+                let rows = scales.get_or_insert_with(String::new);
                 // Centred shells carry their source scale. HTS already contains the
                 // scaled radius of offset capsules, so those use the unit default.
                 if radius_scale == 1. && params.scale != 1. {
-                    writeln!(scales, "        {index} => {:?},", params.scale)?;
+                    writeln!(rows, "        {index} => {:?},", params.scale)?;
                 }
             }
             hde.extend(row);
@@ -1230,9 +1270,16 @@ impl Combat {
             )?;
         }
         writeln!(bindings, "];")?;
-        if !scales.is_empty() {
-            bindings.push_str(&scales);
-            bindings.push_str("        _ => 1.,\n    }\n}\n");
+        if let Some(rows) = scales {
+            if rows.is_empty() {
+                bindings.push_str("pub const fn shell_scale(_: (u16, u32)) -> f32 { 1. }\n");
+            } else {
+                bindings.push_str(
+                    "pub const fn shell_scale(attack: (u16, u32)) -> f32 {\n    match attack.0 {\n",
+                );
+                bindings.push_str(&rows);
+                bindings.push_str("        _ => 1.,\n    }\n}\n");
+            }
         }
         assets.push(Asset {
             kind: 0x70bb64ba,
@@ -1251,6 +1298,40 @@ impl Combat {
 #[cfg(test)]
 mod tests {
     use super::{attack_direction, attack_guard_fields, attack_reaction, damage_flags};
+
+    #[test]
+    fn endpoint_geometry_is_opt_in_and_world_only() {
+        fn kind(
+            id: u16,
+            source_kind: u16,
+            end: f32,
+            joint: u16,
+            infer: bool,
+        ) -> anyhow::Result<u16> {
+            let mut row = [0; 40];
+            row[..2].copy_from_slice(&id.to_le_bytes());
+            row[2..4].copy_from_slice(&source_kind.to_le_bytes());
+            row[12..16].copy_from_slice(&100f32.to_le_bytes());
+            row[28..32].copy_from_slice(&end.to_le_bytes());
+            let volumes = super::attack_shapes(
+                &[super::Shape {
+                    source: &row,
+                    joint,
+                    gate: 0,
+                }],
+                None,
+                1.,
+                infer,
+            )?;
+            Ok(super::half(&volumes[0], 4))
+        }
+        assert_eq!(kind(127, 1, 0., 0xffff, false).unwrap(), 1);
+        assert_eq!(kind(127, 1, 0., 0xffff, true).unwrap(), 0);
+        assert_eq!(kind(121, 0, 30., 0xfffe, false).unwrap(), 0);
+        assert_eq!(kind(121, 0, 30., 0xfffe, true).unwrap(), 1);
+        assert_eq!(kind(126, 1, 0., 0xffff, false).unwrap(), 0);
+        assert!(kind(43, 0, 0., 43, true).is_err());
+    }
 
     #[test]
     fn attack_guard_fields_map_knockback_and_guard_bits() {

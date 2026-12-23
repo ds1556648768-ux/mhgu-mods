@@ -14,7 +14,7 @@ from package_release import (
     ACCEL_AXE, DALAMADUR, FRONTIER_EQUIPMENT, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
     PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
-    VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
+    VARUSABUROSU, VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -258,12 +258,12 @@ def verify_payloads(
     release, *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False,
     include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_voljang=False, include_frontier_maps=False, include_utilities=False,
+    include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     path = "romfs/nativeNX/arc/frontier"
     folders = [SDK_FOLDER, WEAPONS_FOLDER]
-    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang:
+    if include_howling_zinogre or include_supremacy_doragyurosu or include_voljang or include_varusaburosu:
         folders.append(MONSTERS_FOLDER)
     if include_frontier_maps:
         folders.append(MAPS_FOLDER)
@@ -325,16 +325,23 @@ def verify_payloads(
         for relative in files:
             assert (destination / relative).read_bytes() == (source / relative).read_bytes(), relative
         monster_files.update(files)
-    if include_voljang:
-        source = PLUGINS / VOLJANG / "dist" / VOLJANG / native
+    for enabled, plugin, tag, name, banks, first in (
+        (include_voljang, VOLJANG, "em111_00", "voljang", {1310: 84}, 11000010),
+        (include_varusaburosu, VARUSABUROSU, "em007_11", "varusaburosu",
+         {1140: 21, 1141: 19, 1142: 41}, 11000013),
+    ):
+        if not enabled:
+            continue
+        source = PLUGINS / plugin / "dist" / plugin / native
         files = {
-            "plugins/em111_voljang.nro", "arc/enemy/em111_00.arc",
-            "GUI/frontier/species/em111_00.tex", "enemy/em111_00/main.emc",
-            "table/quest/voljang.json",
-            "table/item/voljang.json",
+            f"plugins/{plugin.replace('-', '_')}.nro", f"arc/enemy/{tag}.arc",
+            f"GUI/frontier/species/{tag}.tex", f"enemy/{tag}/main.emc",
+            f"table/quest/{name}.json", f"table/item/{name}.json",
         }
-        verify_monster_effects(destination, VOLJANG, "em111_00", {1310: 84})
-        for quest in (11000010, 11000011, 11000012):
+        if (PLUGINS / plugin / "rewards.json").exists():
+            files.add(f"table/monster_reward/{name}.json")
+        verify_monster_effects(destination, plugin, tag, banks)
+        for quest in range(first, first + 3):
             files.update((f"loc/arc/quest/q{quest}.arc", f"loc/quest/questData/questData_{quest}.ext",
                           f"loc/quest/questLink/questLink_{quest}.qdl"))
             files.update(f"{lang}/quest/questData/questData_{quest}_{lang}.gmd"
@@ -770,6 +777,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
+    parser.add_argument("--include-varusaburosu", action="store_true")
     parser.add_argument("--include-voljang", action="store_true")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true")
     parser.add_argument("--include-stygian-zinogre", action="store_true")

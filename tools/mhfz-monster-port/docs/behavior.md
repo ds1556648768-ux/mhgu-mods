@@ -6,7 +6,7 @@
 
 仅在插件构建入口注册行为时生成命令表。独立 CLI 的产物用于检查资源。[两种构建方式](../README.md)
 
-`Extensions::behavior` 接收 [`behavior::Source`](../src/behavior.rs)，返回含 GU 主状态、宏、动作映射及物种绑定的 `Program`。转换器共用 EMD、Vita 和 PAC 物种号，按原版目录读取描述符、距离阈值、动作表和子脚本，校验片段、入场帧、续段帧与动作槽，并编码 EMC。两个插件都从 ARC 命令成员生成 `main.emc`。
+`Extensions::behavior` 接收 [`behavior::Source`](../src/behavior.rs)，返回含 GU 主状态、宏、动作映射及物种绑定的 `Program`。转换器共用 EMD、Vita 和 PAC 物种号，按原版目录读取描述符、距离阈值、动作表和子脚本，校验片段、入场帧、续段帧与动作槽，并编码 EMC。怪物插件从 ARC 命令成员生成 `main.emc`。
 
 行为构建回调可以用 `Source::action_row(species, row)` 读取原生调用明确指定的物种动作行。参数布局与 `MonsterTables::action_row` 相同。`Source::rage()` 按当前物种及 `port.toml` 中该实体的 `combat.rank` 从 EMD 描述符 `+72 + 4 × 等级` 读取阈值、逻辑刻数、基础速度、怒态攻击倍率和 11 档积怒系数。缺少等级、原表或有效行时返回错误。选择哪些参数写入成品绑定由插件决定。
 
@@ -35,6 +35,8 @@ base_hp = 7200
 
 物种成品通过 `Extensions::combat` 注册实际调用的攻击、肉质组、GU 同区优先级和 `8183F4DE` 的反应升级条件。请求的行必须能够完整转换，否则构建失败。`Attack::lasting` 接受创建回调结束后剩余的 30 Hz 逻辑刻，HDE 写入双倍样本数。壳体初始化读取准备时间时，`with_windup` 将 SDT 壳体 +16 的等待刻数折算后加到原延迟。局部关节随壳体移动时用 `at_shell_joint` 指明锚点。回调负责动作帧、派生和回收。完整构建使用各插件的 `package.py`。
 
+`behavior::Source::hitzones(bank)` 按本实体的 EMD 等级读取额外肉质组，和 DTT 使用同一转换。`Extensions::body_gate` 可给全部受击体增加一个未占用的单独开关位，零值保留原门。身体形状允许源标志 `0x02`。SDT 反应 20 对应 GU 18。对按两个端点确定几何的世界壳体，用 `Attack::with_world_endpoints()` 将重合端点转成球，分开端点转成胶囊。该选项拒绝绑骨形状。
+
 GU 首次更新 `A5198 → BADAC` 在 EMC 表号不为 3 时直接解引用 `rEnemyDtTune + 132`（`BB154`）。转换器将 DTT 偏移 19、20 置零，在感知行后写入 Vita 物种表的四个递增距离阈值，保留偏移 21 的缺省权重。回放须覆盖出生时的表号 0，并检查同区猎人的五档增量。
 
 Vita `8168D472` 从 `mhfemd.bin` 的 `root[2]` 按物种号取 52 字节公共行。独立 CLI 和插件共用同一次解析，读取推挤档位（+11）、捕获开关（+38）、猎人识别时长（+44）和落穴时长（+48）。
@@ -58,3 +60,4 @@ Vita `8168D472` 从 `mhfemd.bin` 的 `root[2]` 按物种号取 52 字节公共�
 - [极吼的 EMD 和前置动作](../../../plugins/em057_11-howling-zinogre/docs/behavior.md)
 - [霸种的变种描述符与旧式攻击表](../../../plugins/em110-supremacy-doragyurosu/docs/research.md)
 - [红莲狮子的 8 桶选招与壳体链](../../../plugins/em111-voljang/docs/research.md)
+- [炎角龙的三组肉质、体温时钟与 36 个动作宏](../../../plugins/em007_11-varusaburosu/docs/research.md)

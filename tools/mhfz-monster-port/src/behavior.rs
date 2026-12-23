@@ -35,6 +35,16 @@ impl<'a> Source<'a> {
         crate::ActionRow::for_species(self.emd, species, row)
     }
 
+    /// Convert one rank-specific EMD bank into GU hitzone rows.
+    pub fn hitzones(&self, bank: u8) -> Result<[[u8; 10]; 7]> {
+        super::combat::hitzone_bank(
+            self.emd,
+            self.species,
+            self.rank.context("hitzones require combat.rank")?,
+            bank,
+        )
+    }
+
     /// 81699812 / 81699828 use the rank-specific pointer at descriptor +72.
     pub fn rage(&self) -> Result<Rage> {
         let rank = self.rank.context("rage requires an EMD rank in [combat]")?;

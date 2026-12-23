@@ -1,5 +1,6 @@
 """Replay a monster world sweep through GU's native capsule and hit dispatch."""
 
+import math
 import struct
 from pathlib import Path
 
@@ -160,6 +161,10 @@ def verify(elf):
     assert not collect_head()
     create = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1"))
     move = g.get(find_service(g, b"mhgu::MonsterWorldAttack::HdeSweep", b"MWH2"))
+    resize = g.get(find_service(g, b"mhgu::MonsterWorldAttack::Radius", b"MWR1"))
+
+    def set_radius(actor, handle, radius):
+        return g.run(resize, actor, handle, struct.unpack("<I", struct.pack("<f", radius))[0])
     for off in (148, 152, 360, 432, 436, 440, 520, 528, 548, 624, 1704):
         g.put(methods + off, noop)
     write(cfg, "<32s", bytes(32))
@@ -169,10 +174,14 @@ def verify(elf):
     write(arg, "<HH3ffffI", 0, 0, -260., 0., 180., 1., 0., 0., 0)
     shot = g.run(create, owner, arg)
     assert shot and g.run(contact, owner, shot) == 0xffffffff
+    assert not set_radius(target, shot, 50.)
+    for radius in (0., -1., math.inf, math.nan):
+        assert not set_radius(owner, shot, radius)
     for x, z in [(-260., 0.), (260., 0.), (260., 180.)]:
         write(arg, "<3f", x, 0., z)
         assert g.run(move, owner, shot, arg)
     first = collect_head()
+    assert not set_radius(owner, shot, 80.)
     middle = g.get(first + 44)
     last = g.get(middle + 44)
     assert last and not g.get(last + 44)
@@ -197,7 +206,22 @@ def verify(elf):
     write(target + 12768, "<164s", bytes(164))
     scan(used=1, reset_list=False)
     assert g.run(contact, owner, shot) == 255
+    serial = g.half(last + 52)
+    timing = bytes(g.cpu.mem_read(last + 92, 8))
+    assert set_radius(owner, shot, 80.)
+    assert collect_head() == last and g.half(last + 52) == serial
+    assert bytes(g.cpu.mem_read(last + 92, 8)) == timing
+    g.put(manager + 10288, 0)
+    assert g.run(g.hooks[0x1696FC], last) == 1
+    assert struct.unpack("<B3x4f", g.cpu.mem_read(manager + 8240, 20)) == (1, 80., 260., 0., 180.)
     g.run(cancel, owner, shot)
+    assert not set_radius(owner, shot, 80.)
+    write(arg, "<HH3ffffI", 0, 0, 0., 0., 0., 1., 0., 0., 0)
+    write(shape + 4, "<H", 1)
+    capsule_id = g.run(create, owner, arg)
+    assert capsule_id and not set_radius(owner, capsule_id, 80.)
+    g.run(cancel, owner, capsule_id)
+    write(shape + 4, "<H", 0)
     assert g.run(contact, owner, shot) == 0xffffffff
     assert not collect_head()
     print("SDK only: HDE contact on a middle segment, subsequent miss and cancellation OK")
@@ -205,6 +229,7 @@ def verify(elf):
     write(shape, "<H", 0)
     g.cpu.reg_write(arm.UC_ARM_REG_S0, 0)
     handle = g.run(tracked, owner, 0)
+    assert not set_radius(owner, handle, 80.)
     native = collect_head()
     assert handle and native and g.half(native + 56) == 40
     g.run(cancel, target, handle)

@@ -47,6 +47,7 @@
 | [极吼雷狼龙](em057_11-howling-zinogre/README.md) | 146，变种 11，`em146_b.pac` | `em057_11`，`0x0B39` | [选招](em057_11-howling-zinogre/docs/behavior.md) · [攻击](em057_11-howling-zinogre/docs/combat.md) · [验收](em057_11-howling-zinogre/docs/validation.md) |
 | [霸种冥雷龙](em110-supremacy-doragyurosu/README.md) | 95，变种 9，`em095_c.pac` | `em110_09`，`0x096E` | [原版调查](em110-supremacy-doragyurosu/docs/research.md) · [验收](em110-supremacy-doragyurosu/README.md#验证) |
 | [红莲狮子](em111-voljang/README.md) | 158，变种 0，`em158.pac` | `em111_00`，`0x006F` | [原版调查](em111-voljang/docs/research.md) · [验收](em111-voljang/README.md#验证) |
+| [炎角龙](em007_11-varusaburosu/README.md) | 130，标准 `em130.pac` | 角龙族 `em007_11`，`0x0B07` | [原版调查](em007_11-varusaburosu/docs/research.md) · [任务与打法](em007_11-varusaburosu/README.md#任务与打法) · [验收](em007_11-varusaburosu/README.md#验证) |
 | [狱狼龙](em057_01-stygian-zinogre/README.md) | MH4U `em049` | `em057_01`，`0x0139` | [原版调查](em057_01-stygian-zinogre/docs/research.md) · [验收](em057_01-stygian-zinogre/README.md#验收) |
 | [蛇王龙与蛇帝龙](em090-dalamadur/README.md) | MH4U `em024 / em083`、`em110 / em111` | `em096_00 / em097_00`、`em096_01 / em097_01` | [原版调查](em090-dalamadur/docs/research.md) · [验收](em090-dalamadur/docs/validation.md) |
 | [边境地图](frontier-maps/README.md) | `st460`、`st461` | `m70` 古迹 | [区域、石柱、碰撞与材质](frontier-maps/docs/ancient-ruins.md) |

@@ -17,11 +17,12 @@ fn word(row: &[u8], i: usize) -> usize {
 }
 
 #[test]
-#[ignore = "requires MHFZ_DAT and the three packaged monster plugins"]
+#[ignore = "requires MHFZ_DAT and the packaged monster plugins"]
 fn packed_selectors_match_pac() -> Result<()> {
     let dat = env::var_os("MHFZ_DAT").context("set MHFZ_DAT to the Frontier dat directory")?;
     let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
     for (plugin, tag, delayed_depth, motion_events) in [
+        ("em007_11-varusaburosu", "em007_11", 28, 7),
         ("em057_11-howling-zinogre", "em057_11", 0, 32),
         ("em110-supremacy-doragyurosu", "em110_09", 14, 69),
         ("em111-voljang", "em111_00", 0, 99),
@@ -71,6 +72,7 @@ fn packed_selectors_match_pac() -> Result<()> {
                         // Scan source records independently of the runtime index.
                         let motion = half(row, 12);
                         let used = match tag {
+                            "em007_11" => motion == 1147,
                             "em057_11" => matches!(motion, 1156 | 1174 | 1177 | 1178 | 1193),
                             "em110_09" => matches!(motion, 1136 | 1137 | 1143 | 1165..=1167),
                             // Voljang exports all main-channel clips (1000 + clip).

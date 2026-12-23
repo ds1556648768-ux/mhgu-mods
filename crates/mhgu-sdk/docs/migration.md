@@ -94,9 +94,9 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_monster_services.py --sdk plugins/
 
 ### 猎人交互
 
-动态地面和远端搬运只使用 [`HunterInteractionV1`（`HIN1`）](scene.md#猎人交互)，旧服务名不再发布或查询。[蛇王龙与蛇帝龙](../../../plugins/em090-dalamadur/src/common/walk.rs)调用 `hunter::interaction::register_ground`，远端搬运调用 `hunter::interaction::register_peer_carry`。搬运动作句柄、名册和网络数据布局不变。
+动态地面和远端搬运只使用 [`HunterInteractionV1`（`HIN1`）](scene.md#猎人交互)，旧服务名不再发布或查询。[蛇王龙与蛇帝龙](../../../plugins/em090-dalamadur/src/common/walk.rs)调用 `hunter::interaction::register_ground`，[炎角龙](../../../plugins/em007_11-varusaburosu/src/lib.rs)调用 `hunter::interaction::register_peer_carry`。搬运动作句柄、名册和网络数据布局不变。
 
-同批构建并替换 `mhgu-sdk.nro` 和正在使用的 `em090_dalamadur.nro`。安装蛇王龙插件后，在整合目录上运行 [猎人交互回放](../../../plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py)。
+同批构建并替换 `mhgu-sdk.nro` 和正在使用的 `em090_dalamadur.nro`、`em007_11_varusaburosu.nro`。同时安装两种插件时，在整合目录上运行 [猎人交互回放](../../../plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py)。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py --mods dist/mods

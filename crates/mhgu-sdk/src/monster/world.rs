@@ -79,6 +79,12 @@ const SWEEP_HDE_SERVICE: service::Endpoint<SweepHdeService> =
 #[repr(transparent)]
 struct SweepHdeService(unsafe extern "C" fn(u32, u32, &[f32; 3]) -> bool);
 
+// Keep both the legacy attack table and MonsterWorldV1 binary compatible.
+const RADIUS_SERVICE: service::Endpoint<RadiusService> =
+    service::Endpoint::new(c"mhgu::MonsterWorldAttack::Radius", *b"MWR1");
+#[repr(transparent)]
+struct RadiusService(extern "C" fn(u32, u32, f32) -> bool);
+
 #[repr(C)]
 struct MonsterWorldV1 {
     world: &'static Service,
@@ -191,6 +197,16 @@ impl MonsterContext<'_> {
             && lookup(|api| api.swept, &SWEEP_HDE_SERVICE)
                 .is_some_and(|s| unsafe { (s.0)(self.actor_address(), id, &position) })
     }
+    /// Set the absolute radius of one live HDE world sphere in game units.
+    /// Keeps its center, timing, serial and hit history. A pending swept path
+    /// must be consumed before resizing, so each leg retains its own geometry.
+    /// Returns false for unsupported providers, handles or radii.
+    pub fn set_world_sphere_radius(&self, id: u32, radius: f32) -> bool {
+        radius.is_finite()
+            && radius > 0.
+            && unsafe { RADIUS_SERVICE.find_on_game_thread() }
+                .is_some_and(|s| (s.0)(self.actor_address(), id, radius))
+    }
     pub fn cancel_world_attack(&self, id: u32) {
         if let Some(s) = lookup(|api| api.world, &SERVICE) {
             unsafe { (s.cancel)(self.actor_address(), id) }
@@ -259,12 +275,14 @@ pub unsafe fn publish() {
     static ATTACHED_HANDLE: AttachedHandleService = AttachedHandleService(create_attached_handle);
     static PITCHED: PitchedService = PitchedService(create_pitched);
     static SWEEP_HDE: SweepHdeService = SweepHdeService(keep_swept);
+    static RADIUS: RadiusService = RadiusService(set_radius);
     unsafe {
         PITCHED_SERVICE.publish(&PITCHED);
         SERVICE.publish(&SERVICE_API);
         ATTACHED_SERVICE.publish(&ATTACHED);
         ATTACHED_HANDLE_SERVICE.publish(&ATTACHED_HANDLE);
         SWEEP_HDE_SERVICE.publish(&SWEEP_HDE);
+        RADIUS_SERVICE.publish(&RADIUS);
         sweep::publish();
         static API: MonsterWorldV1 = MonsterWorldV1 {
             world: &SERVICE_API,
@@ -284,6 +302,40 @@ unsafe extern "C" fn keep(actor: u32, id: u32, pos: &[f32; 3]) {
 
 unsafe extern "C" fn keep_swept(actor: u32, id: u32, pos: &[f32; 3]) -> bool {
     move_world(actor, id, pos, true)
+}
+
+extern "C" fn set_radius(actor: u32, id: u32, radius: f32) -> bool {
+    if !radius.is_finite() || radius <= 0. {
+        return false;
+    }
+    SLOTS.with(|slots| {
+        let Some(slot) = slots
+            .iter_mut()
+            .find(|s| s.id == id && matches!(s.geometry, Geometry::World { .. }))
+        else {
+            return false;
+        };
+        let hit = slot.storage.iter().next().unwrap();
+        if !hit.enabled()
+            || hit.owner_address() != actor
+            || !owner_is_live(actor, slot.spawn, slot.area)
+        {
+            return false;
+        }
+        let Geometry::World {
+            shapes,
+            sweep_from: None,
+            ..
+        } = &mut slot.geometry
+        else {
+            return false;
+        };
+        let [(1, _, _, current)] = shapes.as_mut_slice() else {
+            return false;
+        };
+        *current = radius;
+        true
+    })
 }
 
 fn move_world(actor: u32, id: u32, pos: &[f32; 3], swept: bool) -> bool {

@@ -1,0 +1,40 @@
+{
+  "rewards": [
+    {
+      "species": 2823,
+      "rank": 1,
+      "groups": [
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 31188, "quantity": 1, "weight": 100}
+          ]
+        }
+      ]
+    },
+    {
+      "species": 2823,
+      "rank": 2,
+      "groups": [
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 31188, "quantity": 1, "weight": 100}
+          ]
+        }
+      ]
+    },
+    {
+      "species": 2823,
+      "rank": 4,
+      "groups": [
+        {
+          "condition": "part_break_1",
+          "entries": [
+            {"item": 31194, "quantity": 1, "weight": 100}
+          ]
+        }
+      ]
+    }
+  ]
+}

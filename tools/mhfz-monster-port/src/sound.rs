@@ -51,6 +51,7 @@ pub(super) fn convert(
         table,
         banks[1].is_some(),
         extensions.needs_sound(),
+        extensions.unreachable_sounds,
     )?;
     let mut bindings = String::new();
     for ((name, file), cues) in ["base", "plus"].into_iter().zip(banks).zip(timeline.cues) {
@@ -154,6 +155,7 @@ fn read_timeline(
     table: usize,
     has_plus: bool,
     strict: bool,
+    unreachable: &[(usize, u16, u16)],
 ) -> Result<Timeline> {
     let mut timeline = Timeline::default();
     let bindings = &mut timeline.bindings;
@@ -185,7 +187,10 @@ fn read_timeline(
                 continue;
             }
             if u32::from(frame) >= motion.frames {
-                ensure!(!strict, "sound frame {frame} outside clip {clip}");
+                ensure!(
+                    !strict || unreachable.contains(&(clip, frame, cue)),
+                    "sound frame {frame} outside clip {clip}"
+                );
                 continue;
             }
             let parameter = i16::from_le_bytes([row[12], row[13]]);
@@ -320,13 +325,13 @@ mod tests {
         data[80..86].copy_from_slice(&[4, 0, 10, 0, 3, 0]);
         data[96..102].copy_from_slice(&[4, 0, 115, 0, 3, 1]);
         data[110] = 1;
-        let timeline = read_timeline(&monster, &data, &clips, 8, true, true)?;
+        let timeline = read_timeline(&monster, &data, &clips, 8, true, true, &[])?;
         assert!(timeline.bindings.contains("7 => &[(4, true, 115, 7)]"));
         assert_eq!(timeline.cues, [BTreeSet::new(), BTreeSet::from([115])]);
-        assert!(read_timeline(&monster, &data, &clips, 8, false, true).is_err());
+        assert!(read_timeline(&monster, &data, &clips, 8, false, true, &[]).is_err());
         data[100] = 58;
-        assert!(read_timeline(&monster, &data, &clips, 8, true, true).is_err());
-        let standalone = read_timeline(&monster, &data, &clips, 8, true, false)?;
+        assert!(read_timeline(&monster, &data, &clips, 8, true, true, &[]).is_err());
+        let standalone = read_timeline(&monster, &data, &clips, 8, true, false, &[])?;
         assert!(
             standalone
                 .bindings
@@ -334,8 +339,15 @@ mod tests {
         );
         assert_eq!(standalone.cues, timeline.cues);
         data[100] = 3;
+        data[96] = 12;
+        assert!(read_timeline(&monster, &data, &clips, 8, true, true, &[(7, 12, 114)]).is_err());
+        assert!(
+            read_timeline(&monster, &data, &clips, 8, true, true, &[(7, 12, 115)])?.cues[1]
+                .is_empty()
+        );
+        data[96] = 4;
         data[102] = 50;
-        assert!(read_timeline(&monster, &data, &clips, 8, true, true).is_err());
+        assert!(read_timeline(&monster, &data, &clips, 8, true, true, &[]).is_err());
         Ok(())
     }
 }

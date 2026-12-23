@@ -35,6 +35,7 @@ UTILITIES = "mhgu-utilities"
 UTILITIES_FOLDER = "5-mhgu-utilities"
 HOWLING_ZINOGRE = "em057_11-howling-zinogre"
 SUPREMACY_DORAGYUROSU = "em110-supremacy-doragyurosu"
+VARUSABUROSU = "em007_11-varusaburosu"
 VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
 MH4U_MONSTERS_FOLDER = "6-mh4u-monsters"
@@ -177,7 +178,7 @@ def write_arc(path, resources):
 def package(
     *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
-    include_voljang=False, include_frontier_maps=False, include_utilities=False,
+    include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
 ):
     weapons = {tag: read_overlay(f"{name}-extreme") for name, tag in WEAPONS.items()}
@@ -262,6 +263,7 @@ def package(
         for enabled, plugin, manifest, target_nx in (
             (include_howling_zinogre, HOWLING_ZINOGRE, "howling_zinogre", monsters_nx),
             (include_supremacy_doragyurosu, SUPREMACY_DORAGYUROSU, "supremacy_doragyurosu", monsters_nx),
+            (include_varusaburosu, VARUSABUROSU, "varusaburosu", monsters_nx),
             (include_voljang, VOLJANG, "voljang", monsters_nx),
             (include_stygian_zinogre, STYGIAN_ZINOGRE, "stygian_zinogre", mh4u_monsters_nx),
             (include_dalamadur, DALAMADUR, "dalamadur", mh4u_monsters_nx),
@@ -373,6 +375,8 @@ if __name__ == "__main__":
                              "(add --include-frontier-maps to bundle the map)")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true",
                         help="include Supremacy Doragyurosu and its three Hub quests")
+    parser.add_argument("--include-varusaburosu", action="store_true",
+                        help="include Varusaburosu and its three Hub quests")
     parser.add_argument("--include-voljang", action="store_true",
                         help="include Voljang and its three Hub quests")
     parser.add_argument("--include-frontier-maps", "--include-ancient-ruins", action="store_true",
@@ -398,6 +402,7 @@ if __name__ == "__main__":
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,
         include_voljang=args.include_voljang,
+        include_varusaburosu=args.include_varusaburosu,
         include_frontier_maps=args.include_frontier_maps,
         include_stygian_zinogre=args.include_stygian_zinogre,
         include_dalamadur=args.include_dalamadur,

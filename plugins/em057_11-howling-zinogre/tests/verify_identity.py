@@ -667,7 +667,7 @@ def decode(game, payload, number=11000001, *, map_id=70, species=HOWLING, native
     return decode_boss(game, payload, number, map_id=map_id, species=species, native=native, position=position)
 
 
-def create(g, species, *, common_large=False):
+def create(g, species, *, common_large=False, secondary=False):
     # Resolve the original DTI and execute its actual allocator, derived
     # constructor, factory, and initializer. Stub MT allocation and scene linkage.
     g.put(g.get(0x1731E2C + 44 * 4), 0x17324E8)
@@ -701,7 +701,12 @@ def create(g, species, *, common_large=False):
         assert g.cpu.mem_read(actor_table - 8, 28) == g.cpu.mem_read(template - 8, 28)
         # Slot 133 may route EMC queries. With no handler, the wrapper
         # must reach the original method with the same actor and selector.
-        for first, end in ((6, 133), (134, 286)):
+        ranges = [(6, 133), (134, 286)]
+        if secondary:
+            # Species-specific secondary break predicate replaces only slot 140.
+            assert g.get(actor_table + 140 * 4) != g.get(template + 140 * 4)
+            ranges[1:] = [(134, 140), (141, 286)]
+        for first, end in ranges:
             size = (end - first) * 4
             assert g.cpu.mem_read(actor_table + first * 4, size) == g.cpu.mem_read(template + first * 4, size)
         query, original = (g.get(table + 133 * 4) for table in (actor_table, template))

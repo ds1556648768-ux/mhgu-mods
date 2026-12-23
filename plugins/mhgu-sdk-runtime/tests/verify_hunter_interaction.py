@@ -1,4 +1,4 @@
-"""Check HIN1 in the GU ARM32 runtime and with the dynamic ground client."""
+"""Check HIN1 in the GU ARM32 runtime and with both field interaction clients."""
 
 import argparse
 import struct
@@ -15,6 +15,7 @@ HOOKS = {GROUND, RAY, CARRY}
 PLUGINS = {
     "sdk": ("0-mhgu-sdk", "mhgu-sdk"),
     "ground": ("6-mh4u-monsters", "em090_dalamadur"),
+    "carry": ("2-frontier-monsters", "em007_11_varusaburosu"),
 }
 
 
@@ -40,6 +41,8 @@ def boot(mods, order):
         expected = set()
         if {"sdk", "ground"} <= ready:
             expected.update((GROUND, RAY))
+        if {"sdk", "carry"} <= ready:
+            expected.add(CARRY)
         assert HOOKS & g.hooks.keys() == expected, (order, key, g.logs)
     assert not find(g, "HunterGroundV1") and not find(g, "FieldCarryV1")
     table = g.get(descriptor(g, ("HunterInteractionV1", "HIN1")) + 36)
@@ -122,5 +125,5 @@ if __name__ == "__main__":
     for order in permutations(PLUGINS):
         boot(mods, order)
     print(
-        "HIN1: per-hook opt-in, thread guard, deduplication, native fallback and both load orders passed"
+        "HIN1: per-hook opt-in, thread guard, deduplication, native fallback and six load orders passed"
     )

@@ -1,0 +1,256 @@
+{
+  "items": [
+    {
+      "id": 31183,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 4800,
+      "buy_price": 48000,
+      "icon_type": 12,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の甲殻",
+        "eng": "Varusaburosu Shell",
+        "chT": "炎角龍的甲殼",
+        "chS": "炎角龙的甲壳"
+      },
+      "description": {
+        "jpn": "剥ぎ取ってもなお高熱を放つ\n炎角竜の甲殻。その熱さゆえ\nに工房の金槌が変形したとか。",
+        "eng": "A Varusaburosu shell that stays hot\neven after carving. They say its heat\nonce warped a smith's hammer.",
+        "chT": "即使剝下後也依然散發高熱的\n炎角龍甲殼。據說就連工房的\n鐵鎚都被這股熱氣烤變了形。",
+        "chS": "即使剥下后也依然散发高热的\n炎角龙甲壳。据说就连工房的\n铁锤都被这股热气烤变了形。"
+      }
+    },
+    {
+      "id": 31184,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 5300,
+      "buy_price": 53000,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の牙",
+        "eng": "Varusaburosu Fang",
+        "chT": "炎角龍的牙",
+        "chS": "炎角龙的牙"
+      },
+      "description": {
+        "jpn": "炎角竜の頑丈な牙。\n鋭く重量感のあるこの牙は\nほのかに熱を帯びている。",
+        "eng": "A sturdy Varusaburosu fang. Sharp\nand heavy, it gives off a faint warmth.",
+        "chT": "炎角龍堅固的牙。\n這顆牙鋒利而沉重，\n還微微帶著熱氣。",
+        "chS": "炎角龙坚固的牙。\n这颗牙锋利而沉重，\n还微微带着热气。"
+      }
+    },
+    {
+      "id": 31185,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 13500,
+      "buy_price": 135000,
+      "icon_type": 22,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の血",
+        "eng": "Varusaburosu Blood",
+        "chT": "炎角龍的血",
+        "chS": "炎角龙的血"
+      },
+      "description": {
+        "jpn": "炎角竜の身体に流れる血液。\n地面に垂らすと、わずかだが\n煙が発生する。",
+        "eng": "Blood that flows through the veins\nof a Varusaburosu. A drop on the\nground gives off a wisp of smoke.",
+        "chT": "流淌在炎角龍體內的血液。\n滴在地面上時，\n會冒出一縷輕煙。",
+        "chS": "流淌在炎角龙体内的血液。\n滴在地面上时，\n会冒出一缕轻烟。"
+      }
+    },
+    {
+      "id": 31186,
+      "rarity": 7,
+      "max_carry": 99,
+      "sell_price": 32000,
+      "buy_price": 320000,
+      "icon_type": 15,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の朱玉",
+        "eng": "Varusaburosu Scarlet Gem",
+        "chT": "炎角龍的朱玉",
+        "chS": "炎角龙的朱玉"
+      },
+      "description": {
+        "jpn": "炎角竜の体内で生成される\n美しい玉石。衝撃を与えると\n爆発する危険性がある。",
+        "eng": "A beautiful gem formed inside a\nVarusaburosu. A blow to the gem\ncould make it explode.",
+        "chT": "在炎角龍體內形成的美麗寶玉。\n受到衝擊時，\n有發生爆炸的危險。",
+        "chS": "在炎角龙体内形成的美丽宝玉。\n受到冲击时，\n有发生爆炸的危险。"
+      }
+    },
+    {
+      "id": 31187,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 8800,
+      "buy_price": 88000,
+      "icon_type": 13,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の尻尾",
+        "eng": "Varusaburosu Tail",
+        "chT": "炎角龍的尾巴",
+        "chS": "炎角龙的尾巴"
+      },
+      "description": {
+        "jpn": "特徴的な見た目をした炎角竜\nの尻尾。どういう仕組みで\n火が出ているかは不明。",
+        "eng": "The distinctive tail of a Varusaburosu.\nJust how it produces flames remains\na mystery.",
+        "chT": "外形獨特的炎角龍尾巴。\n究竟是如何噴出火焰的，\n至今仍是個謎。",
+        "chS": "外形独特的炎角龙尾巴。\n究竟是如何喷出火焰的，\n至今仍是个谜。"
+      }
+    },
+    {
+      "id": 31188,
+      "rarity": 6,
+      "max_carry": 99,
+      "sell_price": 15500,
+      "buy_price": 155000,
+      "icon_type": 10,
+      "icon_color": 10,
+      "name": {
+        "jpn": "炎角竜の角",
+        "eng": "Varusaburosu Horn",
+        "chT": "炎角龍的角",
+        "chS": "炎角龙的角"
+      },
+      "description": {
+        "jpn": "逞しく発達した炎角竜の角。\nより固い地面を掘るために\nこの形になったと推測される。",
+        "eng": "A powerful Varusaburosu horn. Its\nshape is thought to help it dig\nthrough harder ground.",
+        "chT": "炎角龍發達而粗壯的角。\n據推測，之所以長成這種形狀，\n是為了掘開更堅硬的地面。",
+        "chS": "炎角龙发达而粗壮的角。\n据推测，之所以长成这种形状，\n是为了掘开更坚硬的地面。"
+      }
+    },
+    {
+      "id": 31189,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 59,
+      "buy_price": 590,
+      "icon_type": 12,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の烈殻",
+        "eng": "Varusaburosu Fierce Shell",
+        "chT": "炎角龍的烈殼",
+        "chS": "炎角龙的烈壳"
+      },
+      "description": {
+        "jpn": "炎角竜の甲殻の中でも、より\n上質で高温、硬質なもの。\n冷やさなければ加工は不可能。",
+        "eng": "A finer Varusaburosu shell, hotter\nand harder than most. It must be\ncooled before it can be worked.",
+        "chT": "炎角龍甲殼中的上品，\n溫度更高，也更為堅硬。\n不先冷卻就無法加工。",
+        "chS": "炎角龙甲壳中的上品，\n温度更高，也更为坚硬。\n不先冷却就无法加工。"
+      }
+    },
+    {
+      "id": 31190,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 59,
+      "buy_price": 590,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の烈牙",
+        "eng": "Varusaburosu Fierce Fang",
+        "chT": "炎角龍的烈牙",
+        "chS": "炎角龙的烈牙"
+      },
+      "description": {
+        "jpn": "鋭さと太さが増した炎角竜の\n牙。素手で触れないほど熱い\nため、冷ましてから加工する。",
+        "eng": "A sharper, thicker Varusaburosu fang.\nToo hot to touch with bare hands, it\nmust cool before it can be worked.",
+        "chT": "更加鋒利粗大的炎角龍之牙。\n燙得無法徒手觸碰，\n要等冷卻後才能加工。",
+        "chS": "更加锋利粗大的炎角龙之牙。\n烫得无法徒手触碰，\n要等冷却后才能加工。"
+      }
+    },
+    {
+      "id": 31191,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 1300,
+      "buy_price": 13000,
+      "icon_type": 22,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の灼血",
+        "eng": "Varusaburosu Searing Blood",
+        "chT": "炎角龍的灼血",
+        "chS": "炎角龙的灼血"
+      },
+      "description": {
+        "jpn": "より上質な炎角竜の血液。\n通常のものより高温で\n外気に触れると発火する。",
+        "eng": "Superior Varusaburosu blood. Hotter\nthan ordinary blood, it ignites on\ncontact with the air.",
+        "chT": "品質更好的炎角龍血液。\n溫度比普通的血液更高，\n一接觸外界空氣就會起火。",
+        "chS": "品质更好的炎角龙血液。\n温度比普通的血液更高，\n一接触外界空气就会起火。"
+      }
+    },
+    {
+      "id": 31192,
+      "rarity": 9,
+      "max_carry": 99,
+      "sell_price": 3500,
+      "buy_price": 35000,
+      "icon_type": 15,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の緋玉",
+        "eng": "Varusaburosu Crimson Gem",
+        "chT": "炎角龍的緋玉",
+        "chS": "炎角龙的绯玉"
+      },
+      "description": {
+        "jpn": "朱玉の中でもさらに大きく\n上質なもの。ただしその分\n爆発の危険性も増している。",
+        "eng": "A larger, finer specimen of the\nscarlet gem. Unfortunately, it is\nalso more likely to explode.",
+        "chT": "朱玉中個頭更大、品質更好的\n珍品。不過，發生爆炸的危險\n也隨之增加了。",
+        "chS": "朱玉中个头更大、品质更好的\n珍品。不过，发生爆炸的危险\n也随之增加了。"
+      }
+    },
+    {
+      "id": 31193,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 600,
+      "buy_price": 6000,
+      "icon_type": 13,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の焔獄尾",
+        "eng": "Varusaburosu Inferno Tail",
+        "chT": "炎角龍的焰獄尾",
+        "chS": "炎角龙的焰狱尾"
+      },
+      "description": {
+        "jpn": "炎角竜の尻尾がさらに大きく\n発達したもの。内部では燃え\nやすい気体が生成されていた。",
+        "eng": "A particularly well-developed\nVarusaburosu tail. A flammable gas\nwas found to form inside it.",
+        "chT": "炎角龍的尾巴長得更加碩大。\n其內部產生了\n易燃的氣體。",
+        "chS": "炎角龙的尾巴长得更加硕大。\n其内部产生了\n易燃的气体。"
+      }
+    },
+    {
+      "id": 31194,
+      "rarity": 8,
+      "max_carry": 99,
+      "sell_price": 1250,
+      "buy_price": 12500,
+      "icon_type": 10,
+      "icon_color": 1,
+      "name": {
+        "jpn": "炎角竜の双角",
+        "eng": "Varusaburosu Twin Horns",
+        "chT": "炎角龍的雙角",
+        "chS": "炎角龙的双角"
+      },
+      "description": {
+        "jpn": "炎角竜の角を根元から剥ぎ\n取ることに成功した。加工\nするより、飾っておきたい。",
+        "eng": "Varusaburosu horns, carved intact\nright down to the base. I'd sooner\ndisplay them than take them to a smith.",
+        "chT": "成功從根部剝下了炎角龍的角。\n比起拿去加工，\n更想把它擺起來欣賞。",
+        "chS": "成功从根部剥下了炎角龙的角。\n比起拿去加工，\n更想把它摆起来欣赏。"
+      }
+    }
+  ]
+}

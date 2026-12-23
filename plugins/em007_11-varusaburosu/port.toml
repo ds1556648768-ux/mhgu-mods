@@ -1,0 +1,7 @@
+source = "em130"
+target = 7
+target_variant = 11
+
+[combat]
+rank = 7
+base_hp = 7000

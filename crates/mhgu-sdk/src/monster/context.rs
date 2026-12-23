@@ -1588,6 +1588,16 @@ impl<'a> MonsterContext<'a> {
         unsafe { select(self.actor.addr(), u32::from(slot), u32::from(alt_row)) };
     }
 
+    /// Point a single live hitzone at a resident GU ten-byte row. Like BABB8,
+    /// this updates a per-actor pointer, leaving the shared DTT untouched.
+    /// Call reset_hit_zones to return to the native table.
+    pub fn set_static_hit_zone(&mut self, slot: u8, row: &'static [u8; 10]) {
+        if slot < 8 && self.actor.get::<u32>(Field::at(30188)) != 0 {
+            self.status
+                .set(Field::at(1048 + 4 * usize::from(slot)), row.as_ptr() as u32);
+        }
+    }
+
     /// Check GU's native rage flag (`0x81744`: `actor+5129 & 0x40 == 0 && status+1304 == 1`,
     /// used by Challenger skills `0x694D0` and EMC opcode `0x1C`).
     pub fn is_native_enraged(&self) -> bool {

@@ -1,0 +1,85 @@
+{
+  "main_rewards": [
+    {"item": 31189, "quantity": 1, "weight": 32},
+    {"item": 31190, "quantity": 1, "weight": 30},
+    {"item": 31191, "quantity": 1, "weight": 15},
+    {"item": 31192, "quantity": 1, "weight": 3},
+    {"item": 31193, "quantity": 1, "weight": 10},
+    {"item": 31194, "quantity": 1, "weight": 10}
+  ],
+  "quests": [
+    {
+      "quest_id": 11000013,
+      "category": "hub",
+      "star": 3,
+      "prowler": false,
+      "group": [
+        0,
+        0,
+        0
+      ],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10334
+      },
+      "required_species": 2823,
+      "icons": [
+        10130
+      ],
+      "main_rewards": [
+        {"item": 31183, "quantity": 1, "weight": 32},
+        {"item": 31184, "quantity": 1, "weight": 30},
+        {"item": 31185, "quantity": 1, "weight": 15},
+        {"item": 31186, "quantity": 1, "weight": 3},
+        {"item": 31187, "quantity": 1, "weight": 10},
+        {"item": 31188, "quantity": 1, "weight": 10}
+      ]
+    },
+    {
+      "quest_id": 11000014,
+      "category": "hub",
+      "star": 7,
+      "prowler": false,
+      "group": [
+        0,
+        0,
+        0
+      ],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 10701
+      },
+      "required_species": 2823,
+      "icons": [
+        10130
+      ],
+      "main_rewards": [
+        {"item": 31183, "quantity": 1, "weight": 32},
+        {"item": 31184, "quantity": 1, "weight": 30},
+        {"item": 31185, "quantity": 1, "weight": 15},
+        {"item": 31186, "quantity": 1, "weight": 3},
+        {"item": 31187, "quantity": 1, "weight": 10},
+        {"item": 31188, "quantity": 1, "weight": 10}
+      ]
+    },
+    {
+      "quest_id": 11000015,
+      "category": "hub",
+      "star": 14,
+      "prowler": false,
+      "group": [
+        0,
+        0,
+        1
+      ],
+      "unlock": {
+        "kind": "mirror",
+        "quest_id": 11408
+      },
+      "required_species": 2823,
+      "icons": [
+        10130
+      ]
+    }
+  ]
+}

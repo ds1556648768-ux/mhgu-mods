@@ -46,9 +46,8 @@ pub(super) fn model_assets(
     // The child faces its landing point. Rebase the Frontier vertices from the
     // release joint into that frame, preserving their offset from the carve.
     let [x, y, z] = carve_offset.map(f32::from);
-    let heading = Vec2::new(x, z)
-        .try_normalize()
-        .context("zero tail landing distance")?;
+    // At a zero offset the release and carve points coincide. Keep the local axes.
+    let heading = Vec2::new(x, z).try_normalize().unwrap_or(Vec2::Y);
     let rotate = |p: Vec3| {
         Vec3::new(
             heading.y * p.x - heading.x * p.z,
