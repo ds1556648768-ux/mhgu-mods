@@ -148,9 +148,9 @@ impl Transfer {
 pub struct Graph {
     pub idle: u8,
     pub walk: u8,
-    /// Positive and negative local X, respectively.
-    pub side_rolls: [u8; 2],
     pub charge: Option<Charge>,
+    /// GU scene frames refreshed while an attack in this set is active.
+    pub super_armor_frames: u16,
     /// Action and total guard duration, including the entry blend.
     pub opening_guard: Option<(u8, u16)>,
     pub transfer: Transfer,

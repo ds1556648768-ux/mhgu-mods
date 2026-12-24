@@ -1,37 +1,11 @@
 use crate::{battle, equipment, starscourge};
-use mhgu_sdk::{
-    hunter::party::HunterStates,
-    weapon::style::{
-        PASS, action,
-        action::NO_MOTION,
-        part_motion::{Clip, Motions, OffhandTemplate, Pose, Socket},
-    },
+use mhgu_sdk::weapon::style::{
+    PASS,
+    action::NO_MOTION,
+    part_motion::{Clip, Motions, OffhandTemplate, Pose, Socket},
 };
 
 pub const PRIVATE: u32 = 1 << 16;
-
-// GU can request motion 28 while changing actions, before the controller
-// releases its state. Keep this selection available to the motion encoder.
-static SIDE: HunterStates<Option<usize>> = HunterStates::new(|| None);
-
-pub fn clear_roll(actor: u32) {
-    SIDE.remove(actor);
-}
-
-pub unsafe fn roll(actor: u32, yaw: u16) -> bool {
-    // Facing minus aim. In the hunter's model space positive X is left.
-    let side = match yaw {
-        0xa000..=0xe000 => Some(0),
-        0x2000..=0x6000 => Some(1),
-        _ => None,
-    };
-    SIDE.with(actor, |saved| *saved = side);
-    let accepted = unsafe { action::transition_to(actor, 1, 6) };
-    if !accepted {
-        clear_roll(actor);
-    }
-    accepted
-}
 
 pub unsafe extern "C" fn preload(actor: u32) {
     battle::clear(actor);
@@ -49,7 +23,7 @@ pub unsafe extern "C" fn preload(actor: u32) {
 pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     let private = request >> 16 == 1;
     let fallback = if private { NO_MOTION } else { PASS };
-    if !private && !matches!(request, 28 | 5001..=5004) {
+    if !private && !(5001..=5004).contains(&request) {
         return PASS;
     }
     let Some(binding) = (unsafe { equipment::resolve(actor) }) else {
@@ -57,15 +31,6 @@ pub unsafe extern "C" fn encode(actor: u32, request: u32) -> u32 {
     };
     let set = binding.set;
     let slot = match request {
-        28 => {
-            let Some(side) = SIDE.with(actor, |saved| *saved) else {
-                return PASS;
-            };
-            if unsafe { action::current(actor) } != (1, 6) {
-                return PASS;
-            }
-            set.graph.side_rolls[side]
-        }
         5001 => set.graph.idle,
         5002 => set.graph.transfer.draw,
         5003 => set.graph.transfer.sheathe,
@@ -103,8 +68,6 @@ pub unsafe extern "C" fn decode(actor: u32, packed: u32) -> u32 {
         5003
     } else if slot == set.graph.walk {
         5004
-    } else if set.graph.side_rolls.contains(&slot) {
-        28
     } else if set.graph.find(set.graph.transfer.base(slot)).is_some() {
         PRIVATE | u32::from(slot)
     } else {

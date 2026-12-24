@@ -251,8 +251,6 @@ mod tests {
             "skeleton.hkx",
             "a26.tae",
             "a832.tae",
-            "a000_027102.hkx",
-            "a000_027103.hkx",
             "a002_020100.hkx",
             "a002_029106.hkx",
             "a002_029102.hkx",
@@ -266,6 +264,8 @@ mod tests {
         }
         assert!(!selected("a000_003012.hkx"));
         assert!(!selected("a000_003016.hkx"));
+        assert!(!selected("a000_027102.hkx"));
+        assert!(!selected("a000_027103.hkx"));
         assert!(!selected("a026_032505.hkx"));
     }
 }

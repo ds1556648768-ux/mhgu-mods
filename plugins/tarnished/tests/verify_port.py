@@ -40,9 +40,10 @@ X, A, R, B, Y, ZL = 0x20, 0x100, 0x40, 0x80, 0x10, 0x200
 BLADE_RADIUS = 20.8
 PULL_RADIUS, SHOCK_RADIUS = 876.928, 438.464
 DRAW_CUTS, DRAW_DASH, DRAW_CRY = 15, 16, 17
+SUPER_ARMOR = 10288
 CS_MAIN = [
     (337360267, 48000), (494448665, 48000), (961144889, 48000), (526556379, 44100),
-    (556509778, 44100), (890051266, 44100), (972366766, 44100), (778193425, 44100),
+    (890051266, 44100), (972366766, 44100), (778193425, 44100),
     (187768499, 44100), (348036303, 44100), (522904447, 44100), (657220531, 44100),
     (940890873, 44100), (52829672, 48000), (709866910, 48000), (87829957, 48000),
 ]
@@ -73,6 +74,16 @@ def set_attack(g, actor, attack):
     g.run(0xE174C, g.get(actor + 5060) + 4, 0, attack)
 
 
+def check_super_armor(g, actor, frames):
+    timer, = struct.unpack("<f", g.cpu.mem_read(actor + SUPER_ARMOR, 4))
+    assert timer == frames, (timer, frames)
+    assert g.run(0x2F4EE0, actor) == bool(frames)
+    assert g.get(actor + 10296) == 0  # No separate impact resistance.
+    assert g.run(0x2F147C, actor, 2) == 0
+    assert g.run(0x2F147C, actor, 7) == 0
+    assert g.get(actor + 11072) == 0
+
+
 def verify_assets():
     assert MANIFEST.read_bytes() == (ROOT / "equipment.json").read_bytes()
     assert CATALOG["weapon"] == 100 and ITEM["id"] == 40000
@@ -95,10 +106,14 @@ def verify_assets():
     assert motion[:6] == b"LMT\0C\0"
     count, = struct.unpack_from("<H", motion, 6)
     slots = struct.unpack_from(f"<{count}I", motion, 8)
-    frames = [181, 45, 169, 173, 187, 139, 175, 163, 239, 253, 211, 59, 59, 45, 61, 175, 163, 239]
-    assert [i for i, offset in enumerate(slots) if offset] == [i + body for body in (0, 128) for i in range(len(frames))]
+    frames = [181, 45, 135, 139, 150, 111, 140, 131, 191, 203, 169, 0, 0, 45, 61, 140, 131, 191]
+    assert [i for i, offset in enumerate(slots) if offset] == [
+        i + body for body in (0, 128) for i, length in enumerate(frames) if length
+    ]
     for body in (0, 128):
         for i, length in enumerate(frames):
+            if not length:
+                continue
             n, ticks, repeat = struct.unpack_from("<3I", motion, slots[body + i] + 4)
             assert n == 21 and ticks == length and repeat == (0 if i < 2 else 0xFFFFFFFF)
         def travel(i):
@@ -106,9 +121,11 @@ def verify_assets():
 
         x, y, z = travel(1)
         assert x == y == 0 and 351 < z * 60 / (frames[1] - 1) < 353
-        for slot, sign in ((11, 1), (12, -1)):
-            x, y, z = travel(slot)
-            assert 457 < sign * x < 458 and y == z == 0, (slot, travel(slot))
+        # Faster attacks keep the full step and the draw variants use the same root.
+        for slot, distance in enumerate((156.16, 159.40, 159.40, 186.07, 314.07, 334.44, 41.51, 37.90, 141.03), 2):
+            assert abs(travel(slot)[2] - distance) < .01
+        for slot, variant in ((6, DRAW_CUTS), (7, DRAW_DASH), (8, DRAW_CRY)):
+            assert travel(slot) == travel(variant)
     shapes = arc[SHAPE, KINDS[".hts"]]
     groups = [struct.unpack_from("<II", shapes, 16 + 8 * i) for i in range(5)]
     assert [n for n, _ in groups] == [4, 4, 8, 1, 1]
@@ -122,22 +139,28 @@ def verify_assets():
         model = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
         scale = model + struct.unpack_from("<H", efl, model + 306)[0]
         frame, diameter = struct.unpack_from("<If", efl, scale + 4 + 28)
-        assert frame == 4 and abs(.4 * diameter - radius) < .001, (group, frame, diameter)
+        assert frame == (3 if group == 3 else 4) and abs(.4 * diameter - radius) < .001, (group, frame, diameter)
+        if group == 3:
+            end, = struct.unpack_from("<I", efl, scale + 4 + 2 * 28)
+            assert end - frame == 16  # Contraction runs from motion frame 72 through 88.
     for name, kind in arc:
         if kind == KINDS[".efl"]:
             assert name.encode() in arc[PEL, KINDS[".pel"]]
     assert sum(k == KINDS[".efl"] for _, k in arc) == 8
     requests = sound_requests(arc[SOUND, KINDS[".srqr"]])
-    assert set(requests) == set(range(len(CS_MAIN)))
-    waves = list(sound_refs(arc[SOUND, KINDS[".sbkr"]]))
+    assert set(requests) == set(range(16)) - {4}
+    assert (r"sound\se\pl\tarnished\556509778", KINDS[".adpcm"]) not in arc
+    bank = arc[SOUND, KINDS[".sbkr"]]
+    waves = list(sound_refs(bank))
     assert len(waves) == sum(k == KINDS[".adpcm"] for _, k in arc) == len(CS_MAIN)
-    for i, (media, rate) in enumerate(CS_MAIN):
+    for i, (cue, (media, rate)) in enumerate(zip(sorted(requests), CS_MAIN, strict=True)):
         name, params = waves[i]
         assert name == rf"sound\se\pl\tarnished\{media}"
         assert params[75:78] == bytes([60]*3) and params[16:18] == bytes(2)
-        assert struct.unpack_from("<H", requests[i], 30)[0] == i
+        assert struct.unpack_from("<H", requests[cue], 30)[0] == cue
+        assert struct.unpack_from("<II", bank, 20 + 12 * i) == (cue | (1 << 17), i)
         assert struct.unpack_from("<I", arc[name, KINDS[".adpcm"]], 100)[0] == rate
-    print("Verified paired blades, five HTS groups, 36 LMT slots, eight EFL layers and 16 cs_main recordings")
+    print("Verified paired blades, five HTS groups, 32 LMT slots, eight EFL layers and 15 cs_main recordings")
     return arc
 
 
@@ -209,7 +232,7 @@ def setup_hunt(g, arc, callbacks):
     # Draw entries must update GU's actual drawn bit before a follow-up R.
     g.cpu.hook_del(g.traps.pop(0x2A2560))
     for addr in (0x3F8398, 0x2A8B34, 0x27D5C4, 0x3A5ED0, 0x5584A0, 0x27FE18,
-                 0x27DB78, 0x887648, 0x887660, 0x2864D4):
+                 0x27DB78, 0x887648, 0x887660, 0x2864D4, 0x2864E0):
         g.stub(addr, lambda *_: 0)
     idle = g.alloc(4)
     g.put(vt + 792, idle)
@@ -291,7 +314,12 @@ def setup_hunt(g, arc, callbacks):
 
     g.stub(load_file, resource)
     g.put(0x1896F5C, g.alloc(512))
-    g.stub(0x4EEAA4, lambda _, group, bank, cue: events["sounds"].append(cue) or 1)
+    def play_sound(_, group, bank, cue):
+        assert cue != 4100, "unexpected sword return sound"
+        events["sounds"].append(cue)
+        return 1
+
+    g.stub(0x4EEAA4, play_sound)
     def emit(_, unit, *_args):
         events["fx"].append(g.get(g.cpu.reg_read(arm.UC_ARM_REG_SP)))
         if g.get(unit + 140) == 2:
@@ -396,67 +424,69 @@ def verify_combat(g, arc, callbacks):
     reset(False)
     tick(0, X | A)
     start(6, variant=DRAW_CUTS)
-    tick(42)
-    tick(60)
-    assert hits == [(0, 24, 6.), (1, 24, 6.)]
+    tick(34)
+    tick(48)
+    assert hits == [(0, 24, 4.), (1, 24, 5.)]
     reset(False)
     tick(0, X, 96)
     start(7, variant=DRAW_DASH)
     assert events["changes"][-1][2] & 0x80
-    for frame in (42, 44, 48, 52):
+    for frame in (34, 35, 38, 42):
         tick(frame)
-    assert hits == [(0, 31, 10.), (1, 39, 10.)], hits
+    assert hits == [(0, 31, 8.), (1, 39, 8.)], hits
     reset()
     tick(0, X)
     start(2, previous=0, blend=3)
-    for frame in (40, 42, 42, 48, 50, 54):
+    for frame in (32, 34, 34, 38, 40, 43):
         tick(frame)
-    assert hits == [(1, 16, 6.), (0, 18, 4.)], events
+    assert hits == [(1, 16, 4.), (0, 18, 3.)], events
     assert sounds[0] == 4098 and {sounds[1], sounds[3]} == {4096, 4097}
     assert sounds[2] == sounds[5] == 4099 and sounds[1] == sounds[4] and len(sounds) == 6
-    assert tick(70, X) == (16, 0x8002)
-    assert tick(81) == (16, 0x8002)
-    tick(82)
+    assert tick(56, X) == (16, 0x8002)
+    assert tick(65) == (16, 0x8002)
+    tick(66)
     start(3, previous=2, blend=5)
-    tick(50)
-    tick(78, X)
+    tick(40)
+    tick(62, X)
     start(4, previous=3, blend=5)
-    tick(64)
-    tick(68)
-    assert hits[2:] == [(0, 19, 8.), (1, 19, 6.), (1, 34, 8.), (0, 34, 4.)], hits
-    assert tick(122, X) == (16, 0x8004)
-    tick(133)
+    tick(51)
+    tick(54)
+    assert hits[2:] == [(0, 19, 6.), (1, 19, 5.), (1, 34, 7.), (0, 34, 4.)], hits
+    tick(59)
+    assert sounds[-1] == 4099  # Landing still plays.
     before = len(sounds)
-    assert tick(134) == (1, 0)
-    assert sounds[before:] == [4100]  # Sword returns on the last tick before idle.
+    assert tick(98, X) == (16, 0x8004)
+    tick(106)
+    assert tick(107) == (1, 0)
+    assert len(sounds) == before  # No return cue during recovery or on the last tick.
     reset()
     tick(0, A)
     start(10, previous=0, blend=0)
     assert tick(3) == (16, 0x8005)
-    start(5, previous=10, blend=11)
-    tick(31)
-    tick(31)
-    tick(36)
-    assert hits == [(0, 60, 5.)] and sounds[1:] == [4111, 4099], events
-    tick(70, X)
-    assert tick(73) == (16, 0x8005)
-    tick(74)
-    start(4, previous=5, blend=16)
-    tick(122, X | A)
+    start(5, previous=10, blend=8)
+    tick(25)
+    tick(25)
+    tick(29)
+    assert hits == [(0, 60, 4.)] and sounds[1:] == [4111, 4099], events
+    tick(56, X)
+    assert tick(58) == (16, 0x8005)
+    tick(59)
+    start(4, previous=5, blend=13)
+    tick(98, X | A)
     start(6)
-    tick(42)
-    tick(60)
-    assert hits[-2:] == [(0, 24, 6.), (1, 24, 6.)], hits
-    tick(104, X)
+    tick(34)
+    tick(48)
+    assert hits[-2:] == [(0, 24, 4.), (1, 24, 5.)], hits
+    tick(83, X)
     start(7)
-    tick(98, B)
+    tick(78, B)
     assert current() == (1, 6)
     reset()
     tick(0, X | A)
     start(6)
-    tick(48)
+    tick(38)
     assert not hits
-    tick(104, Y)
+    tick(83, Y)
     assert current() == (1, 2)
     reset()
     assert tick(0, ZL | X) == (1, 0)
@@ -464,81 +494,82 @@ def verify_combat(g, arc, callbacks):
         reset()
         tick(0, X)
         start(2)
-        tick(42)
-        tick(72, X)
+        tick(34)
+        tick(58, X)
         g.put(actor + 10096, menu)  # GU commits the item selector to bit 0.
-        tick(80, gesture)
+        tick(64, gesture)
         g.put(actor + 10096, 0)
-        assert tick(82) == (16, 0x8002), (gesture, menu, current())
+        assert tick(66) == (16, 0x8002), (gesture, menu, current())
     reset(stamina=149.)
     assert tick(0, R) == (1, 0) and not costs
     reset()
     tick(0, R)
     start(8, previous=0, blend=3)
     assert costs == [(actor, -150.)], costs
-    for frame in (42, 44, 46, 82, 86, 90, 90, 96, 124, 140):
+    for frame in (34, 35, 37, 66, 69, 72, 72, 78, 99, 112):
         assert tick(frame, R) == (16, 0x8008)
     assert not hits
     check_gravity_hit(g, actor, 3, 15)
     verify_cry(sounds)
     assert events["fx"] == [0, 1, 2, 3, 4, 0, 1, 0, 1], events
-    tick(142)
-    tick(144, R)
+    tick(114)
+    tick(115, R)
     start(9, previous=8, blend=3)
     assert costs[-1] == (actor, -120.)
     assert sounds[8:] == [4102]
-    for frame in (0, 29, 66, 68, 74, 78, 80, 80, 84):
+    for frame in (0, 23, 53, 54, 59, 62, 64, 64, 67):
         tick(frame)
-    assert hits == [(0, 43, 8.), (1, 43, 8.)], hits
+    assert hits == [(0, 43, 7.), (1, 43, 7.)], hits
     check_gravity_hit(g, actor, 4, 60)
     assert events["fx"][-7:] == [0, 1, 0, 1, 5, 6, 7]
     ids = [cue - 4096 for cue in sounds[8:]]
-    assert len(ids) == 10 and ids[:2] == [6, 4] and ids[5] == 12, ids
-    assert sorted(ids[2:5]) in ([0, 2, 7], [1, 2, 7])
-    assert sorted(ids[6:]) in ([3, 7, i, 11] for i in range(8, 11))
+    assert len(ids) == 9 and ids[0] == 6 and ids[4] == 12, ids
+    assert sorted(ids[1:4]) in ([0, 2, 7], [1, 2, 7])
+    assert sorted(ids[5:]) in ([3, 7, i, 11] for i in range(8, 11))
     reset(False)
     tick(0, R | X | A)
-    start(8, blend=12, variant=DRAW_CRY)
-    tick(46)
+    start(8, blend=10, variant=DRAW_CRY)
+    tick(37)
     assert not events["anchors"]
-    tick(90)
+    tick(72)
     assert events["anchors"] == [(actor + 4048, joint) for joint in (12, 12, 8, 8)]
-    tick(110, X)
-    tick(124)
+    tick(88, X)
+    tick(99)
     start(4)
     reset(False)
     tick(0, R | X | A)
     start(8, variant=DRAW_CRY)
     assert g.cpu.mem_read(actor + 10057, 1)[0] & 1
-    tick(90)
-    tick(122, R)
-    tick(124)
+    tick(72)
+    tick(98, R)
+    tick(99)
     start(9, previous=DRAW_CRY, blend=3)
-    for when, blend in ((151, 6), (172, 11)):
+    for when, blend in ((118, 3), (121, 6), (138, 9)):
         reset()
         tick(0, R)
         start(8)
-        tick(124)
+        tick(99)
         tick(when, R)
         start(9, previous=8, blend=blend)
     reset()
     tick(0, R)
     start(8)
-    tick(90)
+    tick(72)
     assert len(events["fx"]) == 9
     g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
     set_action(64, 0)
-    assert tick(92, R) == (64, 0) and not g.cpu.mem_read(actor + 12325, 1)[0]
+    assert tick(74, R) == (64, 0) and not g.cpu.mem_read(actor + 12325, 1)[0]
     assert len(events["stopped"]) == 9
     reset()
     tick(0, X)
     start(2)
-    tick(72, A)
+    tick(58, A)
     pause_and_resume(g, actor)
-    tick(82)
+    tick(66)
     assert current() == (1, 0)
     print("Verified draw, all branch families, native roll/sheathe, press edges, hit windows, FX and interruption")
-    verify_recovery(tick, start, reset, set_action)
+    verify_recovery(g, actor, tick, start, reset, set_action, sounds)
+    verify_super_armor(g, actor, tick, start, reset, set_action)
     verify_charge(tick, start, reset, events)
     verify_opening_guard(g, actor, tick, start, reset, events)
     verify_turns(g, actor, tick, start, reset)
@@ -546,10 +577,10 @@ def verify_combat(g, arc, callbacks):
     verify_contacts(g, actor, callbacks, tick, start, reset)
 
 
-def verify_recovery(tick, start, reset, set_action):
-    windows = [(82, 132), (78, 112), (122, 134), (74, 90), (104, 126),
-               (98, 120), (124, 190), (160, 228), (134, 164)]
-    for slot, (chain, recover) in enumerate(windows, start=2):
+def verify_recovery(g, actor, tick, start, reset, set_action, sounds):
+    windows = [(66, 106, 6), (62, 90, 4), (98, 107, 4), (59, 72, 3), (83, 101, 4),
+               (78, 96, 5), (99, 152, 8), (128, 182, 9), (107, 131, 3)]
+    for slot, (chain, recover, sound_count) in enumerate(windows, start=2):
         active = (16, 0x8000 + slot)
         for early in (16, 17):
             reset()
@@ -557,66 +588,102 @@ def verify_recovery(tick, start, reset, set_action):
                 tick(0, A)
             else:
                 set_action(*active)
+            g.put(actor + SUPER_ARMOR, 0)
             start(slot)
+            check_super_armor(g, actor, 4)
             assert tick(chain - early, B) == active
+            g.put(actor + SUPER_ARMOR, 0)
             assert tick(chain - 1) == active
+            check_super_armor(g, actor, 4)
             if early == 16:
+                g.put(actor + SUPER_ARMOR, 0)
                 assert tick(chain) == (1, 6), slot
             else:
                 assert tick(chain) == active
+                g.put(actor + SUPER_ARMOR, 0)
                 assert tick(recover - 1) == active
+                check_super_armor(g, actor, 4)
+                g.put(actor + SUPER_ARMOR, 0)
                 assert tick(recover) == (1, 0), slot
-    print("Verified the 16-frame buffer, earliest roll and return to idle for all nine attacks")
+                assert len(sounds) == sound_count, (slot, sounds)
+            check_super_armor(g, actor, 0)
+    print("Verified the 16-frame buffer, earliest roll, retained sounds and return to idle for all nine attacks")
+
+
+def verify_super_armor(g, actor, tick, start, reset, set_action):
+    timer = actor + SUPER_ARMOR
+    for delta in (1, 2):
+        reset(False)
+        g.put(timer, 0)
+        assert tick(0, X) == (1, 1)
+        check_super_armor(g, actor, 0)
+        reset(False)
+        tick(0, R | X | A, elapsed=delta)
+        check_super_armor(g, actor, 4)  # Already active on acceptance.
+        start(8, variant=DRAW_CRY)
+        g.cpu.mem_write(timer, struct.pack("<f", 18.))
+        tick(0, elapsed=delta)
+        check_super_armor(g, actor, 18)  # A longer existing effect wins.
+        g.put(timer, 0)
+        tick(72, elapsed=delta)
+        check_super_armor(g, actor, 4)
+        set_action(64, 0)
+        for remaining in range(4 - delta, -1, -delta):
+            g.cpu.reg_write(arm.UC_ARM_REG_S0, 0x3f800000)
+            g.run(0x53AA84, actor, timer)
+            tick(74, elapsed=delta)
+            check_super_armor(g, actor, remaining)
+    print("Verified native super armor, longer effects, interruption and expiry at 30/60 Hz")
 
 
 def verify_charge(tick, start, reset, events):
-    for release in (1, 16, 44):
+    for release in (1, 16, 35):
         reset()
         tick(0, A)
         start(10, previous=0, blend=0)
         tick(release - 1, A)
         assert tick(release) == (16, 0x8005)
         assert not events["hits"] and not events["sounds"]
-        start(5, previous=10, blend=max(4, 14 - release))
-        tick(30, A)
-        assert events["hits"] == [(0, 60, 6.)]
+        start(5, previous=10, blend=max(4, 11 - release))
+        tick(24, A)
+        assert events["hits"] == [(0, 60, 5.)]
     for held in (0, A):
         reset()
         tick(0, A)
         start(10)
-        for frame in (12, 30, 44):
+        for frame in (12, 30, 35):
             assert tick(frame, A) == (16, 0x800A)
         assert not events["hits"] and not events["sounds"]
-        for frame in (45, 80, 82, 87):
+        for frame in (36, 64, 66, 69):
             assert tick(frame, held) == (16, 0x800A)
         assert not events["hits"]
-        for frame in (88, 88, 92, 94):
+        for frame in (70, 70, 74, 75):
             tick(frame, held)
-        assert events["hits"] == [(0, 79, 6.)] and not events["costs"]
+        assert events["hits"] == [(0, 79, 5.)] and not events["costs"]
         assert events["sounds"][0] in (4096, 4097) and events["sounds"][1:] == [4098, 4099]
-        tick(120, X)
-        tick(134)
+        tick(96, X)
+        tick(107)
         start(4)
-    for source, chain in ((2, 82), (3, 78), (7, 98)):
+    for source, chain in ((2, 66), (3, 62), (7, 78)):
         reset()
         if source == 7:
             tick(0, X | A)
             start(6)
-            tick(75)
-            tick(104, X)
+            tick(60)
+            tick(83, X)
         else:
             tick(0, X)
             if source == 3:
                 start(2)
-                tick(72)
-                tick(82, X)
+                tick(58)
+                tick(66, X)
         start(source)
         tick(chain - 12, A)
         tick(chain, A)
         start(10)
-        tick(46, A)
-        tick(90)
-        assert events["hits"] == [(0, 79, 4.)]
+        tick(37, A)
+        tick(72)
+        assert events["hits"] == [(0, 79, 3.)]
     print("Verified tap, release before full charge, automatic charged hit, original cues and all A entries")
 
 
@@ -635,7 +702,7 @@ def verify_opening_guard(g, actor, tick, start, reset, events):
         return g.run(g.hooks[block], actor, angle)
 
     g.cpu.mem_write(actor + 12820, bytes(12))
-    for drawn, button, blend in ((True, R, 3), (False, R | X | A, 12)):
+    for drawn, button, blend in ((True, R, 3), (False, R | X | A, 10)):
         for delta in (1, 2):
             reset(drawn)
             g.put(actor + 4076, 0)
@@ -658,21 +725,21 @@ def verify_opening_guard(g, actor, tick, start, reset, events):
                     g.put(special, 1)
                     assert g.run(g.hooks[settle], actor, 0, damage, special) == 1
                     assert g.get(damage) == g.get(special) == 0
-            for frame in (82, 90, 108, 110):
+            for frame in (66, 72, 86, 88):
                 tick(frame, elapsed=delta)
                 assert probe() == 0
             verify_cry(events["sounds"])
             check_gravity_hit(g, actor, 3, 15)
             assert events["costs"] == [(actor, -150.)]
-            tick(124, R)
+            tick(99, R)
             start(9)
             assert probe() == 0
     reset()
     tick(0, X)
     start(2)
-    tick(72, R)
+    tick(58, R)
     assert probe() == 0
-    tick(82)
+    tick(66)
     assert probe() == 1
     start(8)
     assert probe() == 1
@@ -703,10 +770,10 @@ def verify_turns(g, actor, tick, start, reset):
         target, aim = aim, 0
         tick(0, X)
         start(2)
-        tick(42)
-        tick(70, X)
+        tick(34)
+        tick(56, X)
         aim = target
-        tick(82, 0, 96)
+        tick(66, 0, 96)
         start(3)
         assert (g.half(actor + 4076), g.half(actor + 5280)) == (expected, expected)
     # Exercise GU 27E608 and 27F5D0 against the physical stick and a moving camera.
@@ -721,42 +788,50 @@ def verify_turns(g, actor, tick, start, reset):
     for female, fixed in itertools.product((0, 1), repeat=2):
         g.cpu.mem_write(setting, bytes([fixed]))
         g.cpu.mem_write(g.get(actor + 5060) + 1240, bytes([female]))
-        for relative, slot in ((0x4000, 11), (0xC000, 12), (0, 28)):
-            for direct in (False, True):
+        for camera_yaw, view in ((0, (0., 0., 100.)), (0x4000, (100., 0., 0.))):
+            sticks = (None, 0, 0x1379, 0x4000, 0x8000, 0xa000, 0xc000, 0xe752)
+            for direct, stick in itertools.product((False, True), sticks):
                 reset()
                 facing = 0x2000
                 g.put(actor + 4076, facing)
                 g.put(actor + 5280, facing)
-                g.cpu.mem_write(camera + 96, struct.pack("<3f", 100., 0., 0.))
+                g.cpu.mem_write(camera + 96, struct.pack("<3f", *view))
                 tick(0, X)
                 start(2)
-                stick = ((0x4000 if fixed else facing) + relative) & 0xFFFF
-                if direct:
-                    tick(82, B, 120, stick=stick)
-                else:
-                    tick(70, B, 120, stick=stick)
+                expected = facing if stick is None else (camera_yaw + stick - 0x4000) & 0xffff
+                tick(66 if direct else 56, B, 0 if stick is None else 120, stick=stick or 0)
+                if not direct:
+                    assert g.half(actor + 4076) == facing
+                    # Recenter the pad and move both the camera and the hunter during the buffer.
                     g.cpu.mem_write(camera + 96, struct.pack("<3f", -100., 0., 0.))
-                    tick(80)
-                    tick(82)
+                    g.put(actor + 4076, 0x7000)
+                    tick(64)
+                    tick(66)
                 assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 6)
-                packed = g.run(ENCODE, actor, 28)
-                expected = slot + (128 if female and slot != 28 else 0)
-                assert packed & 255 == expected and g.run(DECODE, actor, packed) == 28, (fixed, direct, slot, packed)
-                assert g.half(actor + 4076) == g.half(actor + 5280) == facing
-                reset()
-                assert g.run(ENCODE, actor, 28) == 28
+                assert g.half(actor + 4076) == g.half(actor + 5280) == expected, (
+                    fixed, direct, camera_yaw, stick, expected, g.half(actor + 4076))
+                assert g.run(ENCODE, actor, 28) == g.run(DECODE, actor, 28) == 28
+        # Let the native roll actually reach the motion starter. It must not
+        # turn back to the previous heading or pick a lateral clip.
+        g.run(0x2CF8A4, actor, 0, until=0x281998)
+        assert g.cpu.reg_read(arm.UC_ARM_REG_R1) == 28
+        assert g.half(actor + 4076) == g.half(actor + 5280) == expected
+        assert g.get(actor + SUPER_ARMOR) == 0
+        g.put(actor + 11072, 0)
     g.cpu.mem_write(setting, bytes([0]))
     g.cpu.mem_write(g.get(actor + 5060) + 1240, bytes([0]))
     reset(stamina=149.)
     tick(0, X)
     start(2)
-    assert tick(82, B, 96) == (16, 0x8002)
+    facing = g.half(actor + 4076)
+    assert tick(66, B, 96) == (16, 0x8002)
+    assert g.half(actor + 4076) == facing
     g.put(0x2126504, prior)
     replace(g, 0x27E608, lambda *_: 0)
     replace(g, 0x27F5D0, lambda *_: 0)
     g.put(actor + 4076, 0)
     g.put(actor + 5280, 0)
-    print("Verified initial and chained turns, buffered left/right rolls, front rolls and stamina gate")
+    print("Verified attack turns, camera-relative 360-degree rolls, buffered headings and stamina gate")
 
 
 def verify_contacts(g, actor, callbacks, tick, start, reset):
@@ -794,7 +869,7 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         g.run(0x97DDC, monster)
         return before - g.get(status + 880)
 
-    for slot, first, side, power in ((2, 42, 1, 16), (3, 50, -1, 19), (4, 64, 1, 34)):
+    for slot, first, side, power in ((2, 34, 1, 16), (3, 40, -1, 19), (4, 51, 1, 34)):
         reset()
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8000 + slot))
         g.cpu.mem_write(actor + 5, b"\0")
@@ -812,7 +887,7 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
             assert left[0] == 2 and left[2] > 300., left
             assert damage(other, point) == 0
             assert damage(other, left[2:5]) == 19
-    for charged, frame, power in ((False, 30, 60), (True, 88, 79)):
+    for charged, frame, power in ((False, 24, 60), (True, 70, 79)):
         reset()
         tick(0, A)
         start(10)
@@ -826,7 +901,7 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
     reset()
     tick(0, R)
     start(8)
-    tick(90)
+    tick(72)
     kind, radius, *points = expand(blade)
     assert kind == 1 and abs(radius - PULL_RADIUS) < .001 and points[:3] == [0., 90., 0.]
     # This target has its own five-unit radius.
@@ -838,18 +913,18 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 16, 0x8009))
         g.cpu.mem_write(actor + 5, b"\0")
         start(9)
-        tick(74)
+        tick(59)
 
     followup()
     right, left = (expand(hit)[2:5] for hit in (blade, other))
     assert right[0] < -300 and left[0] > 300
     assert damage(blade, right) == damage(other, left) == 43
     assert damage(blade, left) == damage(other, right) == 0
-    tick(80)
+    tick(64)
     wave = g.gravity_hits[actor, 4]
     serial = check_gravity_hit(g, actor, 4, 60)
     assert len({g.half(h + 52) for h in (blade, other, wave)}) == 3
-    tick(80)
+    tick(64)
     assert check_gravity_hit(g, actor, 4, 60) == serial
     kind, radius, *points = expand(wave)
     assert kind == 1 and abs(radius - SHOCK_RADIUS) < .001 and points[:3] == [0., 90., 0.]
@@ -861,12 +936,12 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
     g.put(matrices + 64, 0)
     for reuse in (False, True):
         followup()
-        tick(80)
+        tick(64)
         assert all(g.cpu.mem_read(h + 5, 1)[0] for h in (blade, other))
         if reuse:
             g.cpu.mem_write(other + 52, struct.pack("<H", g.half(other + 52) + 1))
         g.cpu.mem_write(actor + 9478, struct.pack("<H2xH", 64, 6))
-        tick(81)
+        tick(65)
         assert not g.cpu.mem_read(blade + 5, 1)[0]
         assert bool(g.cpu.mem_read(other + 5, 1)[0]) == reuse
         # Interrupting the swing closes the original blades, not the scene pulse.
@@ -898,7 +973,7 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
     g.cpu.mem_write(collision + 28, struct.pack("<B3x7f", 1, 500., 0., 90., 0., 0., 0., 0.))
     for wave_first in (True, False):
         followup()
-        tick(80)
+        tick(64)
         g.put(collision + 10288, 0)
         g.put(collision + 8224, 0)
         contacts = (wave, blade, other) if wave_first else (other, blade, wave)
@@ -939,16 +1014,16 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
             g.put(status + 880, 1000)
             tick(0, R)
             start(8)
-            tick(90)
+            tick(72)
             serial = check_gravity_hit(g, actor, 3, pull)
-            tick(90)
+            tick(72)
             assert check_gravity_hit(g, actor, 3, pull) == serial
             assert damage(blade, (0., 90., 0.), 5 if stun else 0) == int(pull * defense)
             assert credit[-1][2] == pull
-            tick(124, R)
+            tick(99, R)
             start(9)
-            tick(74)
-            tick(81)
+            tick(59)
+            tick(65)
             check_gravity_hit(g, actor, 4, shock, 5.)
             assert all(g.half(h + 56) == 43 and g.get(h + 64) & 3 == 2 for h in (blade, other))
             assert damage(wave, (0., 90., 0.), 25 if stun else 0) == int(shock * defense)
@@ -959,14 +1034,14 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         tick(0, R)
         start(8)
         set_attack(g, actor, opening)
-        tick(90)
+        tick(72)
         set_attack(g, actor, followup)
-        tick(92)
-        check_gravity_hit(g, actor, 3, pull)
-        tick(124, R)
-        start(9)
         tick(74)
-        tick(80)
+        check_gravity_hit(g, actor, 3, pull)
+        tick(99, R)
+        start(9)
+        tick(59)
+        tick(64)
         check_gravity_hit(g, actor, 4, shock)
     print("Verified all eight attack values, mid-combo buffs, physical zones, KO, defense and damage credit")
 
@@ -1020,13 +1095,13 @@ def verify_contacts(g, actor, callbacks, tick, start, reset):
         g.cpu.mem_write(collision + 60, shape)
         tick(0, R)
         start(8)
-        tick(90)
+        tick(72)
         assert damage(blade, (0., 90., 20.), first_ko // 20) == 48
         assert g.get(blade + 172) == part
-        tick(124, R)
+        tick(99, R)
         start(9)
-        tick(74)
-        tick(80)
+        tick(59)
+        tick(64)
         count = len(credit)
         assert damage(wave, (0., 90., 20.), expected) == 192
         assert len(credit) == count + 1
@@ -1072,7 +1147,7 @@ def gravity_targets(g, actor):
 
     replace(g, 0x18192C, terrain)
 
-    def target(slot, x, *, small=True, owned=True, area=0, hp=100):
+    def target(slot, x, *, small=True, owned=True, area=0, hp=100, height=0.):
         enemy, status, vt, fn, dti, name = (g.alloc(n) for n in (48000, 26000, 48, 4, 16, 24))
         g.put(roster + 28 + slot * 4, enemy)
         g.put(enemy, vt)
@@ -1085,22 +1160,25 @@ def gravity_targets(g, actor):
                                (enemy+4180, area), (status+416, 1)):
             g.cpu.mem_write(address, bytes([value]))
         g.put(status + 880, hp)
-        g.cpu.mem_write(status + 64, struct.pack("<fff", x, 0., 0.))
+        g.cpu.mem_write(status + 64, struct.pack("<fff", x, height, 0.))
         return lambda: struct.unpack("<f", g.cpu.mem_read(status + 64, 4))[0]
 
-    move = target(0, 250.)
-    others = [target(1, 250., small=False), target(2, 250., owned=False),
-              target(3, 250., area=1), target(4, 250., hp=0), target(5, 878.), target(6, 80.)]
-    far = target(7, 876.)
+    small = target(0, 250.)
+    large = target(1, 250., small=False)
+    others = [target(2, 250., owned=False), target(3, 250., area=1), target(4, 250., hp=0),
+              target(5, 878., small=False), target(6, 80., small=False),
+              target(8, 250., small=False, owned=False), target(9, 250., small=False, height=40.)]
+    far = target(7, 876., small=False)
+
     def obstruct(blocked, depth):
         nonlocal wall, floor
         wall, floor = blocked, depth
 
-    return scene, move, far, others, obstruct
+    return scene, small, large, far, others, obstruct
 
 
 def verify_gravity(g, actor, hurt, tick, start, reset):
-    scene, move, far, others, obstruct = gravity_targets(g, actor)
+    scene, small, large, far, others, obstruct = gravity_targets(g, actor)
     reset()
     tick(0, R)
     start(8)
@@ -1108,36 +1186,36 @@ def verify_gravity(g, actor, hurt, tick, start, reset):
     def apply(frame):
         tick(frame)
         g.run(hurt, scene, 1)
-        return move()
+        assert small() == large()
+        assert [p() for p in others] == [250., 250., 250., 878., 80., 250., 250.]
+        return large()
 
-    assert apply(90) == 250. and far() == 876.
-    assert abs(apply(92) - 233.6) < .001 and far() == 797.
+    assert apply(72) == 250. and far() == 876.
+    assert apply(74) == 229.5 and far() == 777.25
     g.run(hurt, scene, 1)
-    assert abs(move() - 233.6) < .001 and far() == 797.
+    assert small() == large() == 229.5 and far() == 777.25
     obstruct(True, 0.)
-    assert abs(apply(94) - 233.6) < .001 and far() == 797.
+    assert apply(76) == 229.5 and far() == 777.25
     obstruct(False, -50.)
-    assert abs(apply(96) - 233.6) < .001 and far() == 797.
+    assert apply(78) == 229.5 and far() == 777.25
     # The endpoint is clear but the segment crosses a hole.
-    obstruct(False, lambda x: None if 745. < x < 770. else 0.)
-    apply(98)
-    assert far() == 797.
+    obstruct(False, lambda x: None if 715. < x < 740. else 0.)
+    apply(80)
+    assert far() == 777.25
     obstruct(False, 0.)
-    assert abs(apply(110) - 86.) < .001
+    assert abs(apply(88) - 86.) < .001
     assert 320. < far() < SHOCK_RADIUS
-    assert abs(apply(112) - 86.) < .001
-    assert [p() for p in others] == [250.] * 4 + [878., 80.]
-    for step in (1, 2, 20):
-        scene, move, far, others, obstruct = gravity_targets(g, actor)
+    assert abs(apply(90) - 86.) < .001
+    for step in (1, 2, 16):
+        scene, small, large, far, others, obstruct = gravity_targets(g, actor)
         reset()
         tick(0, R)
         start(8)
-        for frame in range(90, 111, step):
+        for frame in range(72, 89, step):
             apply(frame)
-            assert abs(far() - (876. - (frame - 90) * 39.5)) < .001
-        assert abs(move() - 86.) < .001 and abs(far() - 86.) < .001
-        assert [p() for p in others] == [250.] * 4 + [878., 80.]
-    print("Verified radial travel at 30/60 Hz and across skipped frames, walls, gaps and owner filtering")
+            assert abs(far() - (876. - (frame - 72) * (876. - 86.) / 16)) < .001
+        assert abs(large() - 86.) < .001 and abs(far() - 86.) < .001
+    print("Verified small and large monster pull at 30/60 Hz, skipped frames, terrain and ownership")
 
 
 def verify_trade(elf, smith):
@@ -1212,24 +1290,26 @@ def verify_selection(elf, arc):
         pad.dispatch()
         assert g.half(actor + 9482) == 0x8002
         g.run(WEAPON_DISPATCH, actor)
-        g.cpu.mem_write(actor + 1280, struct.pack("<2f", 72., 190.))
+        g.cpu.mem_write(actor + 1280, struct.pack("<2f", 58., 135.))
         pad.poll(A)
         pad.dispatch()
 
     for ident in (40002, 40001):
         begin()
         choose(ident)
-        g.cpu.mem_write(actor + 1280, struct.pack("<2f", 82., 190.))
+        g.cpu.mem_write(actor + 1280, struct.pack("<2f", 66., 135.))
         pad.poll(0)
         pad.dispatch()
         assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
     assert g.run(ENCODE, actor, 0x10002) == 0xffff
+    g.put(actor + SUPER_ARMOR, 0)
     pad.poll(X)
     pad.dispatch()
+    check_super_armor(g, actor, 0)
     assert (g.half(actor + 9478), g.half(actor + 9482)) != (16, 0x8002)
     choose(40000)
     begin()
-    g.cpu.mem_write(actor + 1280, struct.pack("<2f", 82., 190.))
+    g.cpu.mem_write(actor + 1280, struct.pack("<2f", 66., 135.))
     pad.poll(0)
     pad.dispatch()
     assert g.half(actor + 9482) == 0x8005
@@ -1273,21 +1353,22 @@ def verify_peer(elf, arc):
     action(g, peer, 16, 0x8008)
     g.run(WEAPON_DISPATCH, peer)
     assert g.half(peer + 1204) == DRAW_CRY
-    for frame in (42, 46, 86, 90, 90):
-        g.cpu.mem_write(peer + 1280, struct.pack("<ff", frame, 250.))
+    for frame in (34, 37, 69, 72, 72):
+        g.cpu.mem_write(peer + 1280, struct.pack("<ff", frame, 191.))
         g.run(WEAPON_DISPATCH, peer)
     verify_cry(events["sounds"])
     assert events["costs"] == []
     assert events["anchors"] == [(peer + 4048, joint) for joint in (12, 12, 8, 8)]
     serial = check_gravity_hit(g, peer, 3, 54)
-    assert g.half(local + 1204) not in (8, 14)
-    scene, move, _, _, _ = gravity_targets(g, local)
+    assert g.half(local + 1204) not in (8, DRAW_CRY)
+    scene, small, large, _, others, _ = gravity_targets(g, local)
     g.cpu.mem_write(peer + 64, struct.pack("<3f", 430., 0., 0.))
-    g.cpu.mem_write(peer + 1280, struct.pack("<ff", 92., 250.))
+    g.cpu.mem_write(peer + 1280, struct.pack("<ff", 74., 191.))
     g.run(WEAPON_DISPATCH, peer)
     observe = callbacks["observe_hurt"]
     g.run(observe, scene, 0)
-    assert abs(move() - 259.4) < .001  # Peer at 430, pulling in the opposite direction.
+    assert small() == large() == 261.75  # Peer at 430 pulls in the opposite direction.
+    assert others[0]() == others[-2]() == 250.  # Neither remote-owned monster moves here.
     g.put(peer + 1204, 5001)
     g.run(WEAPON_DISPATCH, peer)
     assert g.half(peer + 1204) == DRAW_CRY
@@ -1298,10 +1379,10 @@ def verify_peer(elf, arc):
     assert len(events["stopped"]) == 9 and not g.cpu.mem_read(peer + 12325, 1)[0]
     action(g, peer, 16, 0x8009)
     g.run(WEAPON_DISPATCH, peer)
-    for frame in (74, 80):
+    for frame in (59, 64):
         g.cpu.mem_write(peer + 1280, struct.pack("<f", frame))
         g.run(WEAPON_DISPATCH, peer)
-    assert events["hits"] == [(0, 43, 8.), (1, 43, 8.)] and events["owners"] == [peer, peer]
+    assert events["hits"] == [(0, 43, 7.), (1, 43, 7.)] and events["owners"] == [peer, peer]
     check_gravity_hit(g, peer, 4, 216)
     wave = g.gravity_hits[peer, 4]
     manager = g.alloc(10400)
@@ -1315,7 +1396,7 @@ def verify_peer(elf, arc):
     g.cpu.mem_write(peer + 4180, b"\0")
     # The receiving hunter never supplies a held A. Only an action change
     # from the owner can choose the ordinary release.
-    for slot, frame, power in ((10, 88, 79), (5, 30, 60)):
+    for slot, frame, power in ((10, 70, 79), (5, 24, 60)):
         action(g, peer, 16, 0x800A)
         g.run(WEAPON_DISPATCH, peer)
         for when in (1, 24):
@@ -1327,8 +1408,9 @@ def verify_peer(elf, arc):
             g.run(WEAPON_DISPATCH, peer)
         g.cpu.mem_write(peer + 1280, struct.pack("<f", frame))
         g.run(WEAPON_DISPATCH, peer)
-        assert events["hits"][-1] == (0, power, 6.) and events["owners"][-1] == peer
+        assert events["hits"][-1] == (0, power, 5.) and events["owners"][-1] == peer
     assert not events["costs"] and len(events["hits"]) == 4
+    assert g.get(peer + SUPER_ARMOR) == g.get(local + SUPER_ARMOR) == 0
     print("Verified full-width equipment reception, remote cast, strike ownership and local stamina isolation")
 
 

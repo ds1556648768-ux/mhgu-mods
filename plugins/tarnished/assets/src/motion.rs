@@ -105,17 +105,8 @@ const CLIPS: &[Selection] = &[
     },
 ];
 
-const SIDE_ROLLS: [&str; 2] = ["a000_027102.hkx", "a000_027103.hkx"];
-// Fit the fast rotation through ground contact at higher resolution, then
-// retain one pose per GU frame.
-const ROLL_SAMPLES: usize = 3;
-
 pub fn motion_files() -> impl Iterator<Item = &'static str> {
-    CLIPS
-        .iter()
-        .map(|clip| clip.hkx)
-        .chain(SIDE_ROLLS)
-        .chain(draw::SOURCES)
+    CLIPS.iter().map(|clip| clip.hkx).chain(draw::SOURCES)
 }
 
 pub struct Grip {
@@ -151,48 +142,54 @@ fn action<'a>(tae: &'a Tae<'_>, id: i64) -> Result<&'a Animation<'a>> {
         .with_context(|| format!("missing player TAE {} action {id}", tae.header.id))
 }
 
-/// Shorten the lockout after the last active frame by 1/8, rounded to
-/// whole 30 Hz ticks. Keep the entire cancel window at its original speed.
-struct Recovery {
-    start: u16,
-    chain: u16,
-    saved: u16,
+// Apply after the source TAE clock, only to attacks and their draw variants.
+const ATTACK_RATE: f32 = 1.25;
+pub const PULL_FRAMES: u16 = 20;
+
+pub fn attack_frame(frame: u16) -> u16 {
+    (f32::from(frame) / ATTACK_RATE).round() as u16
 }
 
-impl Recovery {
+/// Keep the extra 1/8 reduction between the last active frame and the
+/// cancel point. Measure it in whole 30 Hz ticks before speeding up the clip.
+struct AttackClock {
+    start: f32,
+    lockout: f32,
+    saved: f32,
+}
+
+impl AttackClock {
     fn new(start: u16, chain: u16) -> Self {
-        let saved = ((chain - start + 8) / 16) * 2;
+        let lockout = chain - start;
         Self {
-            start,
-            chain,
-            saved,
+            start: f32::from(start),
+            lockout: f32::from(lockout),
+            saved: f32::from(((lockout + 8) / 16) * 2),
         }
+    }
+
+    fn reduction(&self, frame: f32, span: f32) -> f32 {
+        self.saved * ((frame - self.start) / span.max(1.)).clamp(0., 1.)
     }
 
     fn frame(&self, frame: u16) -> u16 {
-        if frame <= self.start {
-            return frame;
-        }
-        if frame >= self.chain {
-            return frame - self.saved;
-        }
-        let span = self.chain - self.start;
-        let t = f32::from(frame - self.start) / f32::from(span);
-        self.start + (t * f32::from(span - self.saved)).round() as u16
+        let frame = f32::from(frame);
+        ((frame - self.reduction(frame, self.lockout)) / ATTACK_RATE).round() as u16
     }
 
-    fn compress(&self, poses: &mut Vec<Pose>) {
-        let start = usize::from(self.start);
-        let chain = usize::from(self.chain);
-        let next = chain - usize::from(self.saved);
-        // Every source sample is at or ahead of its destination. Leave the
-        // matching pose at the cancel point and all subsequent poses intact.
-        for i in start + 1..next {
-            let t = (i - start) as f32 * (chain - start) as f32 / (next - start) as f32;
-            let j = start + t as usize;
-            poses[i] = poses[j].interpolate(&poses[j + 1], t.fract());
+    fn resample(&self, poses: &mut Vec<Pose>) {
+        // Invert the event clock in one pass. Preserve both endpoints so
+        // rounding the clip length never changes the total root displacement.
+        let end = poses.len() - 1;
+        let last = usize::from(self.frame(end as u16));
+        for i in 1..last {
+            let frame = i as f32 * ATTACK_RATE;
+            let source = frame + self.reduction(frame, self.lockout - self.saved);
+            let j = source as usize;
+            poses[i] = poses[j].interpolate(&poses[j + 1], source.fract());
         }
-        poses.drain(next..chain);
+        poses[last] = poses[end];
+        poses.truncate(last + 1);
     }
 }
 
@@ -201,7 +198,7 @@ fn events(
     shared: &Tae,
     unique: &Tae,
     generated: &mut String,
-) -> Result<(Timing, Option<Recovery>)> {
+) -> Result<(Timing, Option<AttackClock>)> {
     let id = selection.event;
     if id == 0 {
         return Ok((Timing::default(), None));
@@ -241,7 +238,7 @@ fn events(
                 writeln!(
                     generated,
                     "pub const HEAVY_CHARGE_END: u16 = {};",
-                    frame(event.end_seconds)
+                    attack_frame(frame(event.end_seconds))
                 )?;
             }
             Some(Fields::ActionFlag { flag_type, .. }) if flag_type == selection.cancel => {
@@ -260,13 +257,20 @@ fn events(
                 let end = frame(event.end_seconds);
                 active_end = active_end.max(end);
                 hits.push(judge);
+                let first = attack_frame(start);
+                // The two gravity pulses retain their full scene-time duration.
+                let last = if matches!(judge, 3900 | 3915) {
+                    first + (end - start)
+                } else {
+                    attack_frame(end)
+                };
                 writeln!(
                     generated,
-                    "pub const HIT_{judge}: (u16, u16) = ({start}, {end});"
+                    "pub const HIT_{judge}: (u16, u16) = ({first}, {last});"
                 )?;
                 if judge == 3900 {
-                    let pull_end = start + 20;
-                    active_end = active_end.max(pull_end);
+                    active_end = active_end.max(start + PULL_FRAMES);
+                    let pull_end = attack_frame(start + PULL_FRAMES);
                     writeln!(generated, "pub const PULL_END: u16 = {pull_end};")?;
                 } else if judge == 3915 {
                     cues.push((start, "World { route: 2, offset: [0., 18., 0.] }".into()));
@@ -312,20 +316,22 @@ fn events(
         chain.with_context(|| format!("missing player cancel {} in {id}", selection.cancel))?;
     let blend_in = blend_in.with_context(|| format!("missing opening blend in {id}"))?;
     let (recover, blend_out) = recovery.with_context(|| format!("missing recovery in {id}"))?;
-    let recovery = Recovery::new(active_end, chain);
-    let chain = recovery.frame(chain);
-    let recover = recovery.frame(recover);
+    let clock = AttackClock::new(active_end, chain);
+    let chain = clock.frame(chain);
+    let recover = clock.frame(recover);
+    let blend_in = attack_frame(blend_in);
+    let blend_out = attack_frame(blend_out);
     writeln!(
         generated,
         "pub const {}_TIME: Timeline = Timeline {{ blend_in: {blend_in}, chain: {chain}, recover: {recover}, blend_out: {blend_out}, cues: &[",
         selection.name
     )?;
     for (frame, cue) in cues {
-        let frame = recovery.frame(frame);
+        let frame = clock.frame(frame);
         writeln!(generated, "({frame}, Cue::{cue}),")?;
     }
     writeln!(generated, "] }};")?;
-    Ok((timing, Some(recovery)))
+    Ok((timing, Some(clock)))
 }
 
 fn hunter(root: &Path, body: &str) -> Result<Hunter> {
@@ -354,35 +360,6 @@ fn ground_clip(hkx: &str, slot: u8) -> Clip {
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
-}
-
-fn fit_roll(body: &Hunter, blades: &blades::Blades, idle: &Pose, poses: &mut [Pose]) {
-    // The common roll ends with the sword down. Return the right arm to
-    // the shoulder during recovery, before GU blends back to idle.
-    const RECOVERY: usize = 20 * ROLL_SAMPLES;
-    for (i, pose) in poses.iter_mut().rev().take(RECOVERY).enumerate() {
-        let weight = ease(i as f32 / RECOVERY as f32);
-        for joint in [
-            Joint::RightClavicle,
-            Joint::RightUpperArm,
-            Joint::RightForearm,
-            Joint::RightHand,
-        ] {
-            pose.local[joint] = idle.local[joint]
-                .slerp(pose.local[joint], weight)
-                .normalize();
-        }
-    }
-    blades.clearance.apply(body, poses);
-    // The torso bears the weight during the tuck. Ease down to the
-    // 18-unit chest clearance of GU motion 28 without changing root travel.
-    const HEIGHT: f32 = 18.;
-    for pose in poses {
-        let (p, _) = body.transforms(pose);
-        let low = p[Joint::Chest].y.min(p[Joint::Head].y);
-        let lift = (HEIGHT - low * 0.5).max(0.);
-        pose.pelvis.y += lift * lift / HEIGHT;
-    }
 }
 
 pub fn bake(
@@ -445,45 +422,22 @@ pub fn bake(
             ..ground_clip(name, slot as u8)
         };
         writeln!(generated, "pub const {}: u8 = {slot};", selection.name)?;
-        let (timing, recovery) = events(selection, &shared, &unique, generated)?;
+        let (timing, clock) = events(selection, &shared, &unique, generated)?;
         for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
-            if let Some(recovery) = &recovery {
+            if let Some(clock) = &clock {
                 let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
                 blades.clearance.apply(body, &mut poses);
-                recovery.compress(&mut poses);
+                clock.resample(&mut poses);
                 bank.add_poses(clip.slot, name, poses)?;
             } else {
                 bank.add_timed(&clip, &sampler, &binding, &timing)?;
             }
         }
     }
-    // GU's drawn roll (co_0, 28) has 58 intervals. Sample the whole lateral
-    // roll on that clock so its recovery stays in the native ground action.
-    let roll = CLIPS.len() as u8;
-    writeln!(
-        generated,
-        "pub const SIDE_ROLLS: [u8; 2] = [{roll}, {}];",
-        roll + 1
-    )?;
-    for (slot, name) in (roll..).zip(SIDE_ROLLS) {
-        let (sampler, binding) = decode(name)?;
-        let duration = sampler.duration();
-        let rate = duration * 60. / (58 * ROLL_SAMPLES) as f32;
-        let timing = Timing::new(&[(0., duration, rate, rate)])?;
-        let clip = ground_clip(name, slot);
-        for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
-            let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;
-            fit_roll(body, &blades, &bank.poses(0)?[0], &mut poses);
-            bank.add_poses(
-                slot,
-                name,
-                poses.into_iter().step_by(ROLL_SAMPLES).collect(),
-            )?;
-        }
-    }
     let [right, left] = draw::SOURCES.map(decode);
     let layers = [right?, left?];
-    let slot = roll + SIDE_ROLLS.len() as u8;
+    // Keep draw variants at their published slots. GU now owns every roll.
+    let slot = 13;
     draw::bake(&bodies[0], &mut standard, &layers, &blades, slot)?;
     draw::bake(&bodies[1], &mut alternate, &layers, &blades, slot)?;
     draw::constants(generated, slot)?;

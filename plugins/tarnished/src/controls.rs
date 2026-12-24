@@ -27,7 +27,7 @@ pub fn free(current: (u16, u16), drawn: bool) -> bool {
 pub struct Pad {
     held: u16,
     pressed: u16,
-    roll_yaw: u16,
+    roll_world_yaw: u16,
 }
 
 impl Pad {
@@ -46,7 +46,11 @@ impl Pad {
         self.held = held;
         self.pressed |= buttons.pressed;
         if active && buttons.pressed & B != 0 {
-            self.roll_yaw = unsafe { movement::attack_turn_yaw(actor) }.unwrap_or(0);
+            // Lock the world direction on the press, even if the camera or
+            // the hunter turns before this buffered roll can start.
+            let facing = unsafe { movement::yaw(actor) };
+            let relative = unsafe { movement::live_relative_stick_yaw(actor) }.unwrap_or(0);
+            self.roll_world_yaw = facing.wrapping_sub(relative);
         }
         // Keep free roll/sheathe and sheathed item, gathering and sprint commands in GU.
         let mask = if active {
@@ -73,7 +77,7 @@ impl Pad {
         let pressed = core::mem::take(&mut self.pressed);
         let down = self.held | pressed;
         if drawn && pressed & B != 0 {
-            return Some(Key::Roll(self.roll_yaw));
+            return Some(Key::Roll(self.roll_world_yaw));
         }
         if drawn && pressed & Y != 0 {
             return Some(Key::Sheathe);

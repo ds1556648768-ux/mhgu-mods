@@ -50,12 +50,12 @@ pub static SET: Set = Set {
     graph: Graph {
         idle: IDLE,
         walk: WALK,
-        side_rolls: SIDE_ROLLS,
         charge: Some(Charge {
             hold: CHARGED_HEAVY,
             release: HEAVY,
             full: HEAVY_CHARGE_END,
         }),
+        super_armor_frames: 4,
         opening_guard: Some((CRY, 28)),
         transfer: TRANSFER,
         draw: &[(X, DASH), (Pair, ADVANCING_CUTS), (Skill, CRY)],
@@ -69,9 +69,9 @@ pub static SET: Set = Set {
             (IDLE, LIGHT_1, u16::MAX, 3),
             (IDLE, CHARGED_HEAVY, u16::MAX, 0),
             (IDLE, CRY, u16::MAX, 3),
-            (LIGHT_1, LIGHT_2, LIGHT_1_TIME.chain + 18, 5),
-            (LIGHT_2, LIGHT_3, LIGHT_2_TIME.chain + 12, 5),
-            (CRY, CRY_FOLLOWUP, CRY_TIME.chain + 24, 3),
+            (LIGHT_1, LIGHT_2, LIGHT_1_TIME.chain + 14, 5),
+            (LIGHT_2, LIGHT_3, LIGHT_2_TIME.chain + 10, 5),
+            (CRY, CRY_FOLLOWUP, CRY_TIME.chain + 19, 3),
         ],
         moves: &[
             Move {

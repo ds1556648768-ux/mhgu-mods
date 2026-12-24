@@ -2,7 +2,7 @@ use crate::{
     controls::{self, Pad},
     equipment::{self, Binding},
     media,
-    motion::{self, PRIVATE},
+    motion::PRIVATE,
     moveset::{self, Branch, Key, Move, PullStep},
 };
 use mhgu_sdk::{
@@ -73,7 +73,6 @@ impl State {
 }
 
 pub fn clear(actor: u32) {
-    motion::clear_roll(actor);
     if let Some(mut state) = STATES.take(actor) {
         state.stop(actor);
     }
@@ -81,7 +80,6 @@ pub fn clear(actor: u32) {
 
 pub unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
     if reason == ExitReason::Retired {
-        motion::clear_roll(actor);
         if let Some(play) = STATES.take(actor).and_then(|s| s.playing) {
             unsafe { media::stop(play.index) };
         }
@@ -326,8 +324,13 @@ unsafe fn advance(
     }
     if let Some(branch) = m.branch(now, key, &mut play.queued) {
         let accepted = match branch {
-            Branch::Roll(yaw) => unsafe {
-                movement::has_evade_stamina(actor, 150.) && motion::roll(actor, yaw)
+            Branch::Roll(world_yaw) => unsafe {
+                let accepted =
+                    movement::has_evade_stamina(actor, 150.) && action::transition_to(actor, 1, 6);
+                if accepted {
+                    movement::set_facing(actor, world_yaw);
+                }
+                accepted
             },
             Branch::Sheathe => unsafe { action::transition_to(actor, 1, 2) },
             Branch::Attack(id) => {
@@ -401,7 +404,6 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
     if current == (1, 6) {
         return PASS;
     }
-    motion::clear_roll(actor);
     let active = action::custom_id(current.0, current.1);
     let Some(binding) = (unsafe { equipment::resolve(actor) }) else {
         clear(actor);
@@ -419,20 +421,30 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
             if let Some(id) = active {
                 if replaced {
                     action::abort_weapon_motion(actor);
-                } else {
-                    dispatch(hunter, binding, id, state, true, key);
+                    return 0;
                 }
-                return 0;
+                dispatch(hunter, binding, id, state, true, key);
+            } else {
+                state.stop(actor);
+                if !controls::free(current, drawn)
+                    || !input::commands_enabled(actor)
+                    || hunter.airborne()
+                    || !neutral(actor, input, binding, drawn, key)
+                {
+                    return PASS;
+                }
             }
-            state.stop(actor);
-            if controls::free(current, drawn)
-                && input::commands_enabled(actor)
-                && !hunter.airborne()
-                && neutral(actor, input, binding, drawn, key)
+            // Check the accepted action, including the first tick before its
+            // motion starts. Stop refreshing as soon as GU takes over.
+            let (group, slot) = hunter.current_action();
+            let graph = &binding.set.graph;
+            if action::custom_id(group, slot)
+                .and_then(|id| graph.find(id))
+                .is_some()
             {
-                return 0;
+                hunter.grant_super_armor(f32::from(graph.super_armor_frames));
             }
-            PASS
+            0
         })
         .unwrap_or(PASS)
 }
@@ -510,10 +522,7 @@ fn pull_from(scene: &HurtScene<'_>, hunter: Hunter<'_>) {
     let [x, y, z] = hunter.character().position();
     'targets: for target in scene.monsters().filter(|monster| monster.locally_owned()) {
         // The scene supplies live same-area uEnemy instances for this pass.
-        let Some(mut enemy) =
-            (unsafe { MonsterContext::from_raw(target.character().actor_address()) })
-                .filter(|e| e.is_small())
-        else {
+        let Some(mut enemy) = (unsafe { MonsterContext::from_raw(target.actor_address()) }) else {
             continue;
         };
         let [mx, my, mz] = enemy.simulation_position();

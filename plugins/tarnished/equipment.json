@@ -6,7 +6,7 @@
       "id": 40000,
       "rarity": 1,
       "name": "碎星大剑",
-      "details": "左右手各持一柄的黑金特大剑。战技「唤星」能将小型怪物拉近，再次发动时以双剑追击。",
+      "details": "左右手各持一柄的黑金特大剑。战技「唤星」能拉近怪物，再次发动时以双剑追击。",
       "model": "er\\tarnished\\model",
       "offhand_model": "er\\tarnished\\offhand",
       "traits": [

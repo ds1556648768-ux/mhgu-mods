@@ -1,4 +1,8 @@
-use crate::{Gravity, asset, template};
+use crate::{
+    Gravity, asset,
+    motion::{PULL_FRAMES, attack_frame},
+    template,
+};
 use anyhow::Result;
 use glam::{Vec2, Vec3, vec2};
 use mhgu_resource::{
@@ -83,6 +87,8 @@ pub fn bake(root: &Path, output: &Path, assets: &mut Vec<Asset>, gravity: Gravit
     const EDGE: f32 = 0.80;
     let pull = gravity.pull * 2. / EDGE;
     let shock = gravity.shock * 2. / EDGE;
+    let lead = u32::from(attack_frame(4));
+    let contraction = u32::from(attack_frame(PULL_FRAMES));
     let ring = sprite(
         "vortex",
         |p| {
@@ -148,17 +154,17 @@ pub fn bake(root: &Path, output: &Path, assets: &mut Vec<Asset>, gravity: Gravit
             0,
             [
                 key(0, pull * 1.06, 0.4, 0., CLEAR),
-                key(4, pull, 0.4, 0., PURPLE),
-                key(24, 25., 0.5, 0., CLEAR),
+                key(lead, pull, 0.4, 0., PURPLE),
+                key(lead + contraction, 25., 0.5, 0., CLEAR),
             ],
         ),
         (
             &ring,
-            4,
+            lead,
             [
                 key(0, pull * 0.78, 0.45, 0., CLEAR),
                 key(3, pull * 0.70, 0.45, 0., PURPLE),
-                key(20, 40., 0.5, 0., CLEAR),
+                key(contraction, 40., 0.5, 0., CLEAR),
             ],
         ),
         (
