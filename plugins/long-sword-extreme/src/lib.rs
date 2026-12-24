@@ -110,7 +110,7 @@ mod entry {
         // FZ weapon row 7 uses 90°. GU 2F2BA0 rejects Guard Up hits for w07.
         guard_half_angle: 0x4000,
         ground_motion: Some(motion::finish_sheathe),
-        ..mhfz_sdk::weapon::RULES
+        ..Rules::EMPTY
     };
 
     static CONTROLS: HunterController =
@@ -160,20 +160,25 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind_multi(&EXTREME) } {
+        let bound = unsafe {
+            components.bind_multi_hits(
+                &EXTREME,
+                mhgu_sdk::combat::hit::HitHooks {
+                    physical: Some(&battle::POWER),
+                    expand: Some(super::expand_world_contact),
+                    enqueue: Some(super::collision::collision_pass),
+                    ..Default::default()
+                },
+            )
+        };
+        if !bound {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id
             );
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_ls", c"arc\\frontier\\ls");
-        let bound = unsafe {
-            mhgu_sdk::weapon::style::world_contact::bind(STYLE_ID, super::expand_world_contact)
-        };
         super::WORLD_CONTACT.store(bound, super::Relaxed);
-        if !bound {
-            forge::log::prelude::warn!("Extreme LS: world contact service unavailable");
-        }
         battle::install();
         super::hud::install();
     }

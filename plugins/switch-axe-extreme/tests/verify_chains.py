@@ -3,7 +3,8 @@ import math
 import struct
 import subprocess
 from unicorn import arm_const as arm
-from verify_style import BLOCK, COMMAND_UPDATE, DISPATCH, WEAPON_DISPATCH, api_for
+from verify_style import BLOCK, COMMAND_UPDATE, DISPATCH, WEAPON_DISPATCH
+import hit_lifecycle as hits_api
 from verify_branches import Frontier
 
 
@@ -54,9 +55,8 @@ def replay(g, root, actor, form, weapon, set_action, defer_transition):
     g.put(vt + 48, load)
     g.put(0x2126A64, manager)
     g.stub(load, lambda _, kind, *__: shape if kind == 0x1857810 else 0)
-    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     hits = []
-    submit = g.get(api + 8)
+    submit = hits_api.submit(g)
     g.stub(submit, lambda *_: hits.append((state(), g.half(actor + 1204))) or 1)
 
     reference = Frontier(root.parents[1] / "research/mhfz/eboot.bin.elf")

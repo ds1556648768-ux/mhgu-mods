@@ -9,7 +9,7 @@ use core::{
 };
 pub(crate) mod archive;
 pub(crate) mod arts;
-mod attack;
+pub(crate) mod attack;
 mod camera;
 mod commands;
 pub(super) mod controller;
@@ -25,7 +25,6 @@ mod physical;
 mod routes;
 mod world_contact;
 use mhgu_sdk::{
-    combat::melee,
     hunter,
     weapon::style::{
         ActionRequest, PASS, Style, action,
@@ -53,23 +52,7 @@ pub(crate) struct Entry {
     stance: AtomicPtr<Stance>,
     in_place_guard: AtomicPtr<()>,
     sharpness_policy: AtomicPtr<()>,
-    physical: AtomicPtr<mhgu_sdk::weapon::style::physical::Rule>,
-    world_contact: AtomicPtr<()>,
-    world_impact: AtomicPtr<()>,
-    cut_priority: AtomicPtr<()>,
-    collision_pass: AtomicPtr<()>,
-    attack_pass: AtomicPtr<()>,
-    hurt_pass: AtomicPtr<()>,
-    hurt_observer: AtomicPtr<()>,
-    resolved_hurt_observer: AtomicPtr<()>,
-    blade_contact: AtomicPtr<()>,
-    hitstop_rule: AtomicPtr<()>,
-    strike_contact: AtomicPtr<()>,
-    strike_weights: AtomicPtr<()>,
-    part_impact: AtomicPtr<()>,
-    strike_target: AtomicPtr<()>,
-    monster_strikes: AtomicPtr<melee::MonsterStrikes>,
-    world_strike_power: AtomicPtr<()>,
+    hit: mhgu_sdk::sync::Shared<attack::Bindings>,
     particle_release: AtomicPtr<()>,
     prepare: AtomicPtr<()>,
     pub(super) part_motion: AtomicPtr<part_motion::Motions>,
@@ -150,23 +133,7 @@ pub(super) unsafe fn register_entry(
             stance: AtomicPtr::new(ptr::null_mut()),
             in_place_guard: AtomicPtr::new(ptr::null_mut()),
             sharpness_policy: AtomicPtr::new(ptr::null_mut()),
-            physical: AtomicPtr::new(ptr::null_mut()),
-            world_contact: AtomicPtr::new(ptr::null_mut()),
-            world_impact: AtomicPtr::new(ptr::null_mut()),
-            cut_priority: AtomicPtr::new(ptr::null_mut()),
-            collision_pass: AtomicPtr::new(ptr::null_mut()),
-            attack_pass: AtomicPtr::new(ptr::null_mut()),
-            hurt_pass: AtomicPtr::new(ptr::null_mut()),
-            hurt_observer: AtomicPtr::new(ptr::null_mut()),
-            resolved_hurt_observer: AtomicPtr::new(ptr::null_mut()),
-            blade_contact: AtomicPtr::new(ptr::null_mut()),
-            hitstop_rule: AtomicPtr::new(ptr::null_mut()),
-            strike_contact: AtomicPtr::new(ptr::null_mut()),
-            strike_weights: AtomicPtr::new(ptr::null_mut()),
-            part_impact: AtomicPtr::new(ptr::null_mut()),
-            strike_target: AtomicPtr::new(ptr::null_mut()),
-            monster_strikes: AtomicPtr::new(ptr::null_mut()),
-            world_strike_power: AtomicPtr::new(ptr::null_mut()),
+            hit: mhgu_sdk::sync::Shared::new(attack::Bindings::default()),
             particle_release: AtomicPtr::new(ptr::null_mut()),
             prepare: AtomicPtr::new(ptr::null_mut()),
             part_motion: AtomicPtr::new(ptr::null_mut()),
@@ -852,10 +819,8 @@ pub(super) fn install(base: u32) -> bool {
     }
     multiplayer::install(base);
     attack::install(base);
-    deflection::install(base);
     world_contact::install(base);
     camera::install(base);
-    unsafe { physical::install(base) };
     commands::install(base);
     effect::install(base);
     guard::install(base);

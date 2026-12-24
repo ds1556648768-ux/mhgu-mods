@@ -9,10 +9,11 @@
 | 影响范围 | 从这里检查 | 观察结果 |
 | --- | --- | --- |
 | 猎人伤害事件与浮字 | [实用插件验证](../plugins/mhgu-utilities/README.md#验证) · [成品回放](../plugins/mhgu-utilities/tests/verify_damage_numbers.py) | 原生结算、同帧多段、会心、部位回调共存、队友默认关闭、密集排版和淡出 |
+| 猎人攻击结算链 | [阶段与部位回放](../plugins/mhgu-sdk-runtime/tests/verify_hit_lifecycle.py) · [接口迁移](../crates/mhgu-sdk/docs/migration.md#猎人攻击结算迁移) | 原生顺序、最佳斩击与打击肉质、最高眩晕系数、禁用和越界、共享碰撞数据只读、原版双刀逐轮去重、旧回调、零伤害、遍历前和会心阶段的嵌套命中、直接伤害与归属 |
 | 风格近战的斩打判定 | [原表对照](../tools/mhfz-weapon-port/README.md#武器的斩打权重) · [肉质回放](../plugins/mhgu-sdk-runtime/tests/verify_strike_hitzones.py) · [磁斩锤](../plugins/magnet-spike/tests/verify_battle.py) · [穿龙棍](../plugins/tonfa/tests/verify_port.py) | 原版大剑和大锤对照、八把武器的斩打权重、剑盾双槽、弱点特效、部位与眩晕积蓄、两种磁缚终结、独立波、固定炮击和队友换装 |
 | 场景与只读怪物查询 | [场景回放](../plugins/mhgu-sdk-runtime/tests/verify_scene.py) · [独立模组示例](../crates/mhgu-sdk/docs/scene.md#验证) | SDK 单独加载、示例先后加载、任务与村庄及集会所切换、原生与扩展物种、跨区和槽位复用、非游戏线程拒绝 |
 | 冲刺与坡面姿态 | [坡面姿态](../plugins/mhgu-sdk-runtime/tests/verify_slope.py) · [刹停再冲刺](../plugins/mhgu-sdk-runtime/tests/verify_sprint_restart.py) | 在 24° 斜坡上分别沿坡、横坡检查俯仰和侧倾。核对九把武器的冲刺与刹停、待机和普通攻击，以及原生大剑对照 |
-| 风格登记、手册、预读 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py) | 八个成员各登记一次、SDK 最先或居中或最后加载、两个手册入口、动作库、声音、形状、粒子与 HUD |
+| 风格登记、手册、预读 | [共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py) | 八个成员的控制器与攻击回调各登记一次、SDK 最先或居中或最后加载、两个手册入口、动作库、声音、形状、粒子与 HUD |
 | 猎人交互 | [交互服务回放](../plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py) · [动态地面](../plugins/em090-dalamadur/tests/verify_walk.py) · [果实搬运](../plugins/em007_11-varusaburosu/tests/verify_port.py) | 用含蛇王龙和炎角龙的整合包验证六种加载顺序、独立启用、重复登记与首个有效回调。分别复测蛇背承载、远端搬运和 11 种原生道具 |
 | 探险武器 | [爆速斧回放](../plugins/accel-axe/tests/verify_port.py) | XR 成品与手册、预读、交易与旧编号、动作和双槽。加 `--all-weapons` 检查两组九个成员的混合加载 |
 | 输入和方向 | [快捷键](../plugins/mhgu-sdk-runtime/tests/verify_chat_shortcut.py) · [方向类型](../plugins/mhgu-sdk-runtime/tests/verify_direction_type.py) · [拔刀](../plugins/mhgu-sdk-runtime/tests/verify_draw_attacks.py) | 交换布局、按住与补键、回中、实际接受的请求和朝向 |

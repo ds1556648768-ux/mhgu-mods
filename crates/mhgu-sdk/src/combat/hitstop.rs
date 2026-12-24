@@ -81,6 +81,7 @@ pub struct Service(pub extern "C" fn(u32, Rule) -> bool);
 
 /// Register the hitzone rule for this style on the game thread.
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+#[deprecated(note = "use combat::hit::HitHooks::hitstop")]
 pub fn bind(style: u32, rule: Rule) -> bool {
     unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, rule))
 }

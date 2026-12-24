@@ -5,14 +5,13 @@ use mhgu_sdk::{
     character::Character,
     combat::{
         collision::hurt::{HurtScene, Monster, MonsterSpawn},
-        damage::{self, DamageSource, HunterDamage},
-        melee::{self, PartContact},
+        hit::DirectHit,
+        melee::PartContact,
     },
     hunter::{
         self,
         party::{self, Member, Role, Roster},
     },
-    monster::MonsterKind,
     particle::Anchor,
     sync::Shared,
     weapon::style::remote,
@@ -103,15 +102,7 @@ static TARGETS: Shared<[Option<Target>; 10]> = Shared::new([None; 10]);
 static BLEED_CLOCK: Shared<f32> = Shared::new(0.);
 
 // Monster state also belongs to peers when the local hunter uses another weapon.
-pub static HUNT: melee::MonsterStrikes = melee::MonsterStrikes {
-    begin_hunt: reset,
-    contact: ignore_strike,
-};
-
-// Dragon energy needs the hurt part supplied by bind_part_impact.
-extern "C" fn ignore_strike(_: u32, _: &MonsterSpawn, _: melee::StrikePower, _: f32) {}
-
-extern "C" fn reset() {
+pub(super) extern "C" fn reset() {
     TARGETS.with(|slots| slots.fill(None));
     BLEED_CLOCK.with(|clock| *clock = 0.);
     crate::media::flush_pierce(0);
@@ -247,40 +238,15 @@ fn newer(last: &mut Option<(u8, u16)>, owner: u8, serial: u16) -> bool {
     *last = Some((owner, serial));
     true
 }
-fn report_burst(
-    monster: &Monster<'_>,
-    local: u32,
-    part: u8,
-    amount: u32,
-    position: [f32; 3],
-    hunter_slot: u8,
-) {
-    if amount == 0 || !monster.in_displayed_area() {
-        return;
+// Only the simulation owner queues damage. Other peers show the same
+// defense-scaled estimate without marking a hit or awarding another burst.
+fn burst_damage(monster: &Monster<'_>, issuer: Option<Member>, hit: DirectHit) {
+    if monster.locally_owned() {
+        hit.apply(monster, issuer.as_ref());
+    } else if hit.amount != 0 && hit.part < 8 && (!hit.mark_hit || monster.max_health() > 0) {
+        let estimate = (f32::from(hit.amount.min(i16::MAX as u16)) * monster.defense_rate()) as u32;
+        hit.preview(monster, estimate.max(1));
     }
-    let Some(player) = party::member(local) else {
-        return;
-    };
-    damage::report_hunter_damage(&HunterDamage {
-        position,
-        affinity: 1.,
-        amount,
-        kind: MonsterKind(monster.spawn().kind),
-        part,
-        hunter_slot,
-        local: hunter_slot == player.slot,
-        hitzone: 0,
-        elemental_crit: false,
-        status_crit: false,
-        source: DamageSource::NONE,
-    });
-}
-
-fn scaled_preview(monster: &Monster<'_>, part: u8, amount: u16) -> u32 {
-    if amount == 0 || part >= 8 {
-        return 0;
-    }
-    ((f32::from(amount.min(i16::MAX as u16)) * monster.defense_rate()) as u32).max(1)
 }
 
 fn resonance(monster: &Monster<'_>, mask: u16) {
@@ -700,16 +666,15 @@ impl Target {
                 let damage = (f32::from(crate::program::finishing_damage(burst.hits))
                     * unsafe { artillery_multiplier(caster.unwrap_or(0)) })
                     as u16;
-                let accepted = if monster.locally_owned() {
-                    monster.queue_part_damage(burst.part, damage)
-                } else {
-                    scaled_preview(monster, burst.part, damage)
-                };
                 let position = burst
                     .point
                     .or_else(|| monster.joint_position(0))
                     .unwrap_or_else(|| monster.character().position());
-                report_burst(monster, local, burst.part, accepted, position, player as u8);
+                burst_damage(
+                    monster,
+                    owner,
+                    DirectHit::new(player as u8, burst.part, damage, position),
+                );
             }
             if heavy
                 && before > -60.
@@ -922,20 +887,10 @@ pub extern "C" fn update(scene: &HurtScene<'_>, selected: bool) {
                 let amount = ((monster.max_health() as f32 * effect.damage_fraction() * artillery)
                     as u16)
                     .max(1);
-                let accepted = if monster.locally_owned() {
-                    monster.queue_part_hit(i as u8, amount)
-                } else if monster.max_health() > 0 {
-                    scaled_preview(monster, i as u8, amount)
-                } else {
-                    0
-                };
-                report_burst(
+                burst_damage(
                     monster,
-                    scene.owner(),
-                    i as u8,
-                    accepted,
-                    point,
-                    part.detonator,
+                    part.caster,
+                    DirectHit::new(part.detonator, i as u8, amount, point).mark_hit(),
                 );
                 let (route, duration) = match effect {
                     Effect::Stun => {

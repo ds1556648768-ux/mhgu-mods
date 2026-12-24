@@ -13,6 +13,7 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
@@ -693,7 +694,7 @@ impl Battle {
     ) -> bool {
         unsafe {
             let state = self.cursor.state;
-            self.deflected |= melee::take_deflection(p);
+            self.deflected |= take_deflection(p);
             if self.deflected && action::transition_to(p, action::GROUP, action::slot(DEFLECTION)) {
                 self.level = 0;
                 melee::clear_hitstop(p);

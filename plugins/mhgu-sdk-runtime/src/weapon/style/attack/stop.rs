@@ -3,7 +3,7 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use mhgu_sdk::{
-    combat::hitstop::{self, Mode, Response, Rule},
+    combat::hitstop::{self, Mode, Response},
     hunter::{
         self,
         party::{HunterStates, Member, PLAYER_COUNT},
@@ -77,14 +77,6 @@ pub(super) unsafe fn finish_contact(hit: u32) {
     }
 }
 
-extern "C" fn bind(style: u32, rule: Rule) -> bool {
-    let Some(entry) = super::super::registered_entry(style) else {
-        return false;
-    };
-    entry.hitstop_rule.store(rule as *mut (), Release);
-    true
-}
-
 pub(in crate::weapon::style) unsafe fn record(
     actor: u32,
     hit: u32,
@@ -103,13 +95,10 @@ pub(in crate::weapon::style) unsafe fn record(
         let Some(key) = party::find(actor) else {
             return;
         };
-        let Some(rule) = super::contact_entry(key)
-            .map(|e| e.hitstop_rule.load(Acquire))
-            .filter(|p| !p.is_null())
+        let Some(rule) = super::contact_entry(key).and_then(|e| e.hit.with(|b| b.hooks.hitstop))
         else {
             return;
         };
-        let rule: Rule = core::mem::transmute(rule);
         let ratio = if read::<u16>(part, 10) & 0x2000 == 0 {
             factor.read()
         } else {
@@ -233,8 +222,6 @@ unsafe fn tick(actor: u32) -> u32 {
 }
 
 pub(super) fn install(base: u32) {
-    static API: hitstop::Service = hitstop::Service(bind);
     forge::install_hook!(base, resolve);
     forge::install_hook!(base, tick);
-    unsafe { hitstop::publish(&API) };
 }

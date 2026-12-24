@@ -1,18 +1,9 @@
 //! GU 169548 returns true weapon attack / 100 in s0.
-use core::{ffi::c_void, sync::atomic::Ordering};
+use core::ffi::c_void;
 use mhgu_sdk::combat::melee::BLADE_CONTACT_OFFSETS;
-use mhgu_sdk::weapon::style::physical::{self, Rule, Scope};
+use mhgu_sdk::weapon::style::physical::Scope;
 
 static mut ORIGINAL: *const c_void = core::ptr::null();
-static SERVICE: physical::Service = physical::Service(bind);
-unsafe extern "C" fn bind(id: u32, rule: *const Rule) -> bool {
-    let Some(entry) = super::registered_entry(id) else {
-        return false;
-    };
-    entry.physical.store(rule.cast_mut(), Ordering::Release);
-    true
-}
-
 core::arch::global_asm!(
     ".syntax unified",
     ".arm",
@@ -57,7 +48,7 @@ unsafe extern "C" fn mhgu_style_melee_factor(hit: u32) -> u64 {
             && owner != 0
             && let Some(style) = super::playback_style(owner)
             && let Some(entry) = super::registered_entry(style.id)
-            && let Some(rule) = entry.physical.load(Ordering::Acquire).as_ref()
+            && let Some(rule) = entry.hit.with(|b| b.hooks.physical)
             && (matches!(rule.scope, Scope::WeaponContacts)
                 || BLADE_CONTACT_OFFSETS.contains(&hit.wrapping_sub(owner)))
         {
@@ -74,12 +65,10 @@ unsafe extern "C" fn mhgu_style_melee_factor(hit: u32) -> u64 {
 
 pub(super) unsafe fn install(base: u32) {
     unsafe {
-        if physical::publish(&SERVICE) {
-            forge::sys::hook::forge_hook_create(
-                (base + 0x169548) as *const _,
-                mhgu_style_physical as *const _,
-                &raw mut ORIGINAL,
-            );
-        }
+        forge::sys::hook::forge_hook_create(
+            (base + 0x169548) as *const _,
+            mhgu_style_physical as *const _,
+            &raw mut ORIGINAL,
+        );
     }
 }

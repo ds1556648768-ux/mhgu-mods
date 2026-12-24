@@ -23,6 +23,7 @@ from verify_style import (
     CHANGE_ACTION, DECODE, ENCODE, INIT_HUNTER, MANAGER, PROVIDER, PROVIDER_BASE, WEAPON_DISPATCH,
     api_for, boot, character_save, pause_and_resume, select_character, setup_controller,
 )
+import hit_lifecycle as hits_api
 from verify_manual import expand
 from verify_native_fx import binding_stack
 from verify_inputs import NativePad
@@ -183,10 +184,11 @@ def load(elf, order, save):
         if path == PLUGIN and order[0] == PROVIDER:
             for name, magic, offset in (("WeaponRegistryV9", b"WPN9", 0), ("WeaponMeter", b"WMTR", 0),
                                         ("WeaponPartMotion", b"WPMT", 0),
-                                        ("IndependentMelee", b"IMEL", 4), ("StylePositionState", b"SPOS", 0)):
+                                        ("StylePositionState", b"SPOS", 0)):
                 addr = g.get(api_for(g, b"mhgu::" + name.encode(), magic) + offset)
                 g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_, key=name: callbacks.setdefault(
                     key, []).append(cpu.reg_read(arm.UC_ARM_REG_R1)), begin=addr, end=addr)
+            hits_api.capture(g, lambda _, h: callbacks.setdefault("on_strike", []).append(h["on_strike"]))
         exports = g.load(path, PROVIDER_BASE if path == PROVIDER else 0x9200000)
         for cb in ("forge_onLoad", "forge_onInit"):
             g.run(exports[cb], MANAGER)
@@ -370,7 +372,7 @@ def preload(g, actor, arc, positions=None):
         return 1
 
     g.stub(0x4EEAA4, enqueue)
-    submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+    submit = hits_api.strike(g)
     def observe_strike(cpu, *_):
         hits.append((cpu.reg_read(arm.UC_ARM_REG_R0), g.half(cpu.reg_read(arm.UC_ARM_REG_R1) + 8),
                      cpu.reg_read(arm.UC_ARM_REG_R2), cpu.mem_read(cpu.reg_read(arm.UC_ARM_REG_R1) + 10, 1)[0]))
@@ -1958,7 +1960,7 @@ def verify_battle(g, callbacks, arc, *, sound_only=False):
     attack(0x100, 4, 1404)
     assert meter() == (90, 0), meter()
     for _ in range(3):
-        g.run(callbacks["IndependentMelee"], actor, 21, 0x3F800000, 0)
+        g.run(callbacks["on_strike"], actor, 21, 0x3F800000, 0)
     assert meter() == (95, 10), meter()
     assert hud_frames() == (24, 53, 58, 60, 66)
     pause_and_resume(g, actor)
@@ -1985,7 +1987,7 @@ def verify_battle(g, callbacks, arc, *, sound_only=False):
     # charged state across a takeover, a finisher and an equipment change.
     check_sweep_rate(1.)
     attack(0x100, 4, 1404)
-    contact = callbacks["IndependentMelee"]
+    contact = callbacks["on_strike"]
     before = meter()
     g.run(contact, actor + 4, 21, 0x3F800000, 0)
     assert meter() == before

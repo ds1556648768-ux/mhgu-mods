@@ -43,14 +43,9 @@ impl HitShape {
     /// Return the first group’s native row pointers if its size matches.
     /// The caller can borrow this address while the resource is retained.
     pub fn rows_in_first_group(&self, count: u32) -> Option<u32> {
-        unsafe {
-            let vtable = Object::at(self.0.get(Field::at(0)))?;
-            let get: unsafe extern "C" fn(u32, u32) -> u32 =
-                core::mem::transmute(vtable.get::<u32>(Field::at(68)));
-            let group = Object::at(get(self.as_raw(), 0))?;
-            let rows = group.get(Field::at(8));
-            (group.get::<u32>(Field::at(4)) == count && rows != 0).then_some(rows)
-        }
+        let group = live_group(self.0, 0)?;
+        let rows = group.get(Field::at(8));
+        (group.get::<u32>(Field::at(4)) == count && rows != 0).then_some(rows)
     }
 }
 
@@ -115,6 +110,15 @@ impl CachedHitShape {
 pub struct ShapeGroup<'a> {
     pub(crate) resource: Object<'a>,
     pub(crate) index: u8,
+}
+
+pub(super) fn live_group(resource: Object<'_>, index: u32) -> Option<Object<'_>> {
+    unsafe {
+        let vtable = Object::at(resource.get(Field::at(0)))?;
+        let get: unsafe extern "C" fn(u32, u32) -> u32 =
+            core::mem::transmute(vtable.get::<u32>(Field::at(68)));
+        Object::at(get(resource.addr(), index))
+    }
 }
 
 #[derive(Clone, Copy)]

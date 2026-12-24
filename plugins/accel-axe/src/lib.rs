@@ -14,9 +14,9 @@ use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     controller::HunterController,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, guard, hud, part_motion, remote, rules, world_contact},
+    style::{RegisterError, Style, guard, hud, part_motion, remote, rules},
 };
-use mhgu_sdk::{archive, combat::melee};
+use mhgu_sdk::{archive, combat::hit};
 
 const TYPE: WeaponId = WeaponId::new(18).unwrap();
 const STYLE_ID: u32 = 18;
@@ -88,10 +88,16 @@ fn register() -> Result<(), RegisterError> {
         manual: include_str!("manual.txt"),
     };
     if !unsafe { components.bind(&STYLE) }
-        || !unsafe { world_contact::bind(STYLE_ID, media::expand) }
+        || !hit::bind(
+            STYLE_ID,
+            &hit::HitHooks {
+                expand: Some(media::expand),
+                on_strike: Some(gauge::on_hit),
+                ..Default::default()
+            },
+        )
         || !part_motion::bind(STYLE_ID, &motion::PARTS)
         || !hud::bind_meter(STYLE_ID, gauge::meter)
-        || !melee::bind_strike_contact(STYLE_ID, gauge::on_hit)
         || !guard::bind_in_place(STYLE_ID, battle::in_place_guard)
         || !remote::bind_position_state(STYLE_ID, &battle::POSITION)
         || !fx::bind(STYLE_ID)

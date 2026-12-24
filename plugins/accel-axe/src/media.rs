@@ -1,6 +1,7 @@
 //! Accel Axe hit shapes (we15_hit_data00..08 + burst).
 //! Author / Credit: knivesphere (Bilibili / B站ID: knivesphere)
 use crate::{battle, motion};
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     character::Character,
     combat::{
@@ -203,7 +204,7 @@ pub unsafe fn submit_strike(
     };
     let blades = BLADE_CONTACT_OFFSETS.map(|off| actor + off);
     let previous = blades.map(|hit| unsafe { serial(hit) });
-    if !strike.submit(actor, &shape) {
+    if !HitPolicy::DEFAULT.strike(actor, &strike, &shape) {
         return;
     }
     // GU chooses a free slot and may reuse either one for the next segment.

@@ -15,7 +15,7 @@
 
 ## 控制器组接入
 
-同一风格可同时出现在玩家、模拟猎人和远端队友身上。用 `party::member(actor)` 判断角色，用 `HunterStates<T>` 保存按人变化的状态。完成隔离后，极之型风格用 `Components::bind_multi`，自行登记组件的武器用 `party::enable_style`。未声明多实例的风格保持原有用途。参见[任务猎人与多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。
+同一风格可同时出现在玩家、模拟猎人和远端队友身上。用 `party::member(actor)` 判断角色，用 `HunterStates<T>` 保存按人变化的状态。完成隔离后，极之型风格用 `Components::bind_multi_hits`，自行登记组件的武器用 `party::enable_style`。未声明多实例的风格保持原有用途。参见[任务猎人与多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。
 
 边境极之型和边境扩展武器都使用 [`mhfz_sdk::weapon::GROUP`](../../crates/mhfz-sdk/src/weapon.rs)。在 `src/lib.rs` 里通过 `mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit)` 创建常驻 `HunterController`，赋给 `Style.controls`。需要过滤原始按键或调整镜头时，直接在描述符上填可选回调。就绪后随风格或扩展武器登记一次，成功后再用 `weapon::Components` 绑定规则、预读、远端回放、收刀和手册。
 
@@ -80,7 +80,7 @@ python3 plugins/great-sword-extreme/tests/verify_assets.py
 | 实现顺序 | 处理要点 | 独立观察值 |
 | --- | --- | --- |
 | 输入与方向 | 组合、长按、松键、预输入、死区和肩键交换。分开记录选招时与执行时的方向 | 请求组与槽、实际动作、当前及目标朝向 |
-| 判定与防御 | 用 GU 结算刀身与独立攻击，标明接触序号、延迟、持续、命中停顿和资源消费。区分普通防御、原地防御点及反击 | HP、斩味、气绝、硬直、骑乘值、命中归属 |
+| 判定与防御 | 用 [`HitHooks` 与 `HitPolicy`](../../crates/mhgu-sdk/docs/combat.md#猎人攻击结算) 统一登记和提交刀身与独立攻击，标明接触序号、延迟、持续、命中停顿和资源消费。区分普通防御、原地防御点及反击 | HP、斩味、气绝、硬直、骑乘值、命中归属 |
 | 槽与狩技 | 明确增减时机、暂停条件、上限和跨招保留。检查原生狩技后续与强制退出 | 逻辑值、HUD、狩技槽与可操作状态 |
 | 表现与清理 | 按事件或原版条件触发声音、粒子、镜头、震动。状态退出、切装、任务结束时清理循环对象 | 触发次数、挂点、持续时间、残留 |
 | 联机 | 通过 `remote::bind_playback` 等服务同步实际接受的动作，按名册槽和装备确认身份 | 发送与接收片段、命中结算端、进出区与换人后的状态 |

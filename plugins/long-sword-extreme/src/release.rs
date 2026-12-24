@@ -191,11 +191,6 @@ impl State {
     }
 }
 
-pub(super) fn power(slot: Slot, owner: u32, hit: u32) -> Option<u16> {
-    let (contact, active) = STATES[slot.0].contact(owner, hit)?;
-    contact.enabled().then(|| POWERS[active.mark.tier])
-}
-
 // Supply this hunter's sphere directly. Never write a monster's world point
 // through the hunter's pose or the HTS shared by all four hunters.
 pub(super) unsafe fn expand(slot: Slot, owner: u32, hit: u32) -> u32 {

@@ -86,7 +86,7 @@ mod entry {
         skill_applicable: Some(skill_applicable),
         ground_motion: Some(mhfz_sdk::weapon::draw_sheathe),
         guard_half_angle: 0x4000,
-        ..mhfz_sdk::weapon::RULES
+        ..rules::Rules::EMPTY
     };
 
     #[forge::entry]
@@ -118,7 +118,18 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind_multi(&STYLE) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &STYLE,
+                mhgu_sdk::combat::hit::HitHooks {
+                    begin_hunt: Some(ballistics::begin_hunt),
+                    enqueue: Some(ballistics::pass),
+                    expand: Some(ballistics::expand),
+                    on_resolved: Some(ballistics::impact),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 STYLE.id
@@ -130,9 +141,6 @@ mod entry {
             || !remote::bind_position_events(STYLE_ID, battle::receive_timers)
         {
             forge::log::prelude::warn!("Style {}: remote action playback unavailable", STYLE_ID);
-        }
-        if !ballistics::bind() {
-            forge::log::prelude::warn!("Style {}: shell contacts unavailable", STYLE_ID);
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gl", c"arc\\frontier\\gl");
         heat::install();

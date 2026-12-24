@@ -1,10 +1,11 @@
 mod arts;
 mod landing;
 mod peer;
+use mhgu_sdk::combat::hit::{HitPolicy, take_deflection};
 pub(super) use peer::PLAYBACK;
 
 use crate::{
-    STYLE_ID, fx, motion, native,
+    fx, motion, native,
     program::{self, AXE_BRAKE, AXE_SPRINT, Gauges, SWORD_BRAKE, SWORD_SPRINT, SprintForm},
     read, sound, write,
 };
@@ -77,7 +78,7 @@ struct Burst {
     radius: f32,
 }
 static EXPLOSIONS: HunterStates<Option<Burst>> = HunterStates::new(|| None);
-unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
+pub(super) unsafe extern "C" fn expand(actor: u32, hit: u32) -> u32 {
     unsafe {
         if hit != actor + melee::BLADE_CONTACT_OFFSETS[1] {
             return 0;
@@ -150,13 +151,12 @@ unsafe fn strike(
             shape: shape.as_raw(),
             no_sharpness_cost: u32::from(burst),
         };
-        let submitted = attack.submit_with_hitstop(
-            actor,
-            mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-        );
-        if submitted && !program::ignores_deflection(state) && controlled(actor) {
-            melee::first_impact(actor, usize::from(burst), axe_impact);
+        let mut policy =
+            HitPolicy::DEFAULT.hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop));
+        if !program::ignores_deflection(state) && controlled(actor) {
+            policy = policy.first_impact(axe_impact);
         }
+        let submitted = policy.submit(actor, &attack);
         if submitted && !burst {
             let kind = u32::from(!sword_pose) | (u32::from(program::counts_for_discharge(id)) << 1);
             CONTACTS.with(actor, |c| c.kind = kind);
@@ -176,7 +176,7 @@ unsafe extern "C" fn axe_impact(actor: u32, hitzone: f32) {
 unsafe fn take_recoil(actor: u32, state: u8) -> Option<u8> {
     unsafe {
         // Consume the contact even when the current action is exempt.
-        if !melee::take_deflection(actor) || program::ignores_deflection(state) {
+        if !take_deflection(actor) || program::ignores_deflection(state) {
             return None;
         }
         if read::<u32>(actor, motion::SWORD_POSE) == 0 {
@@ -1506,7 +1506,11 @@ pub unsafe extern "C" fn guard_policy(
     guard::Decision::InPlace
 }
 
-unsafe extern "C" fn hit(actor: u32) {
+pub(super) unsafe extern "C" fn hit(hit: &mhgu_sdk::combat::hit::HitContext, _: f32) {
+    if hit.hand() != Some(0) {
+        return;
+    }
+    let actor = hit.actor;
     if controlled(actor) {
         let (g, s) = unsafe { action::current(actor) };
         if action::custom(g, s) {
@@ -1541,10 +1545,6 @@ pub(super) unsafe fn hud_gauges() -> Option<(u16, u16, bool)> {
 pub fn install() {
     arts::install();
     motion::install();
-    unsafe {
-        melee::bind_contact(STYLE_ID, hit);
-        style::world_contact::bind(STYLE_ID, expand);
-    }
     fx::install();
     crate::hud::install();
 }

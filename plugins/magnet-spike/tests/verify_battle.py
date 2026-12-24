@@ -24,6 +24,7 @@ from verify_style import (
     QUEST_CAMERA, QUEST_CAMERA_ORBIT, QUEST_CAMERA_TERRAIN, QUEST_CAMERA_UPDATE, SAVE, SETTLE_GUARD,
     WEAPON_DISPATCH, api_for, boot, character_save, pause_and_resume, quest_arc, select_character, setup_controller,
 )
+import hit_lifecycle as hits_api
 
 sys.path.insert(0, str(REPO / "tools/tests"))
 from verify_packed_release import assets
@@ -56,10 +57,7 @@ def replay(*, inputs_only=False):
     samplers = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: samplers.append(cpu.reg_read(UC_ARM_REG_R1)),
                    begin=bind_meter, end=bind_meter)
-    bind_target = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL") + 16)
-    def capture_observer(cpu, *_):
-        g.restrained_query = cpu.reg_read(UC_ARM_REG_R1)
-    observer_hook = g.cpu.hook_add(UC_HOOK_CODE, capture_observer, begin=bind_target, end=bind_target)
+    observer_hook = hits_api.capture(g, lambda _, fields: setattr(g, "restrained_query", fields["target"]))
     exports = g.load(PLUGIN, 0x9200000)
     for callback in ("forge_onLoad", "forge_onInit"):
         g.run(exports[callback], MANAGER)
@@ -1729,8 +1727,9 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
         if x is not None:
             assert pulses[-6:] == [(layer, (x, 30., 40.)) for layer in range(284, 290)]
 
-    def fresh_strike():
-        g.run(g.hooks[INIT_HUNTER], actor)
+    def fresh_strike(*, new_hunt=True):
+        if new_hunt:
+            g.run(g.hooks[INIT_HUNTER], actor)
         blades = [actor + offset for offset in (12320, 12504)]
         for blade in blades:
             g.run(0x1687A8, blade)
@@ -1751,6 +1750,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     hit = fresh_strike()
 
     def contacts(count):
+        assert g.cpu.mem_read(hit + 5, 1)[0], "cannot settle a closed strike"
         for _ in range(count):
             g.put(factor, 0x3f800000)
             g.run(g.hooks[0x17885C], 0, hit, monster, hurt, actor, factor)
@@ -2178,6 +2178,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     controls()
     set_action(1, 0)
     tick(native_pad=True)
+    hit = fresh_strike(new_hunt=False)  # The previous contact closed when the hunter returned to idle.
     contacts(42)  # The replacement starts with its own accumulation.
     point(870.)
     landing()
@@ -2209,6 +2210,7 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert [layer for layer, _, _ in caster_effects[before_caster:] if 555 <= layer < 570] == list(range(555, 570))
     controls()
 
+    hit = fresh_strike(new_hunt=False)
     landing()
     contacts(79)  # 3397 is below the second threshold of 3420.
     collide(2.)
@@ -2309,11 +2311,11 @@ def verify_bind_readiness(g, actor, monster, status, hurt, collision, set_action
     assert not any(g.half(actor + at + 56) == 600 for at in (12320, 12504))
     g.cpu.mem_write(monster + 29728, b"\1")
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R3
-    submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+    submit = hits_api.strike(g)
     rejected = []
 
     def reject_once(cpu, *_):
-        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and cpu.reg_read(UC_ARM_REG_R3):
+        if not rejected and cpu.reg_read(UC_ARM_REG_R0) == actor and hits_api.group_tag(g, cpu.reg_read(UC_ARM_REG_R3))[2]:
             rejected.append(True)
             cpu.reg_write(UC_ARM_REG_R0, 0)
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))

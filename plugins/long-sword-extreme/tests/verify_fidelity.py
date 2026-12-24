@@ -5,14 +5,14 @@ import struct
 from pathlib import Path
 
 from unicorn import arm_const as arm
-from verify_style import BLOCK, CHANGE_ACTION, api_for
+from verify_style import BLOCK, CHANGE_ACTION
+import hit_lifecycle as hits_api
 
 ROLL_ATTACKS = ((0, 0), (2, 20))  # GU weapon command and Frontier destination.
 
 
 def replay(g, actor, descriptor, set_action, allow_transition):
     controller = g.style_update(descriptor)
-    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
     inputs = g.alloc(40)
     motions = []
 
@@ -543,7 +543,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
         # Match 168960's copy of the equipped w07 HDP row 1 into the hit.
         g.cpu.mem_write(actor + 12320 + 87, bytes([26]))
         return 1
-    stub(g.get(registry + 8), submit)
+    stub(hits_api.submit(g), submit)
     for frame, expected in ((59, [(40, 0, 7)]), (66, [])):
         begin(0)
         count = len(submits)
@@ -599,7 +599,7 @@ def replay(g, actor, descriptor, set_action, allow_transition):
 
     # Keep the real registry submission and deflection service in this replay.
     # The multiplayer fixture separately runs the original attack constructor.
-    submit_attack = g.get(registry + 8)
+    submit_attack = hits_api.submit(g)
     g.cpu.hook_del(g.traps.pop(submit_attack))
     g.put(actor + 12700, shape)
     hdp = g.alloc(56)

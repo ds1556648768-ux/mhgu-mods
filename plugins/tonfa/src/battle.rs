@@ -7,6 +7,7 @@ use mhfz_sdk::{
     combat::{GU_EVADE_BASE_FRAMES, evade_bonus_frames},
     effects::MotionClock,
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     character::Character,
@@ -791,7 +792,7 @@ impl Battle {
             unsafe { extended_step(actor, id, sample) };
             // 81ED1426 branches to w11:18 on a hard first contact only
             // for this group of ordinary ground punches.
-            if unsafe { melee::take_deflection(actor) }
+            if unsafe { take_deflection(actor) }
                 && matches!(id,
                     14..=16 | 20 | 24 | 28 | 30 | 48 | 60 | 61 | 64 | 65 | 71..=74 | 82 | 83
                 )

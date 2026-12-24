@@ -2,7 +2,7 @@
 use super::{BATTLES, DEMONS};
 use mhgu_sdk::{
     combat::melee,
-    weapon::style::physical::{self, Rule, Scope},
+    weapon::style::physical::{Rule, Scope},
 };
 
 #[derive(Default)]
@@ -67,12 +67,7 @@ unsafe extern "C" fn adjust(actor: u32, raw: i32) -> i32 {
     raw * (100 + 5 * level as i32) / 100
 }
 
-pub(super) unsafe fn install() {
-    static POWER: Rule = Rule {
-        scope: Scope::BladeSlots,
-        adjust,
-    };
-    if !unsafe { physical::bind(crate::STYLE_ID, &POWER) } {
-        forge::log::prelude::warn!("Extreme DB: physical power service unavailable");
-    }
-}
+pub(crate) static POWER: Rule = Rule {
+    scope: Scope::BladeSlots,
+    adjust,
+};

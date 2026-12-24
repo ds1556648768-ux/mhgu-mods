@@ -14,6 +14,7 @@ use mhfz_sdk::{
     effects::MotionClock,
     sprint::{self, STICK_DEADZONE},
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     character::Character,
@@ -892,9 +893,7 @@ impl Battle {
                 return true;
             }
         }
-        if unsafe { melee::take_deflection(actor) }
-            && unsafe { self.branch(actor, self.mode.recoil()) }
-        {
+        if unsafe { take_deflection(actor) } && unsafe { self.branch(actor, self.mode.recoil()) } {
             unsafe { melee::clear_hitstop(actor) };
             return true;
         }

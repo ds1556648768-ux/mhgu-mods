@@ -68,7 +68,7 @@ static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     guard_half_angle: 20025, // mhfdat +0x65c, row 11: 110 degrees.
     skill_applicable: Some(skill_applicable),
-    ..mhfz_sdk::weapon::RULES
+    ..rules::Rules::EMPTY
 };
 
 static STANCE: guard::Stance = guard::Stance {
@@ -113,7 +113,19 @@ fn register() -> Result<(), RegisterError> {
         sheathe: Some(&motion::SHEATHE),
         manual: include_str!("manual.txt"),
     };
-    if !unsafe { components.bind(&STYLE) } {
+    if !unsafe {
+        components.bind_hits(
+            &STYLE,
+            mhgu_sdk::combat::hit::HitHooks {
+                begin_hunt: Some(dragon::reset),
+                hitstop: Some(media::contact_stop),
+                on_part: Some(gauge::impact),
+                attack_pass: Some(gauge::evade_contact),
+                finish_pass: Some(dragon::update),
+                ..Default::default()
+            },
+        )
+    } {
         return Err(RegisterError::Invalid);
     }
     if !archive::bind(archive::Route {
@@ -122,13 +134,8 @@ fn register() -> Result<(), RegisterError> {
         dependency: None,
     }) || !part_motion::bind(STYLE.id, &motion::PRIMARY)
         || !fx::bind_charge(STYLE.id)
-        || !mhgu_sdk::combat::hitstop::bind(STYLE.id, media::contact_stop)
         || !mhgu_sdk::weapon::style::hud::bind_meter(STYLE.id, gauge::meter)
-        || !mhgu_sdk::combat::melee::bind_part_impact(STYLE.id, gauge::impact)
-        || !mhgu_sdk::weapon::style::world_contact::bind_attack(STYLE.id, gauge::evade_contact)
-        || !mhgu_sdk::combat::melee::bind_monster_strikes(STYLE.id, &dragon::HUNT)
         || !remote::bind_monster_state(STYLE.id, dragon::receive)
-        || !mhgu_sdk::weapon::style::world_contact::observe_resolved_hurt(STYLE.id, dragon::update)
         || !guard::bind_stance(STYLE.id, &STANCE)
         || !remote::bind_position_state(STYLE.id, &battle::POSITION)
     {

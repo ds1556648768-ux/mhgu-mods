@@ -21,7 +21,7 @@ use mhgu_sdk::weapon::controller::HunterController;
 use mhgu_sdk::weapon::{
     Weapon, WeaponId,
     registry::{self, WeaponRegistry},
-    style::{RegisterError, Style, hud, part_motion, remote, rules, world_contact},
+    style::{RegisterError, Style, hud, part_motion, remote, rules},
 };
 
 const MAGNET_SPIKE: WeaponId = WeaponId::new(16).unwrap();
@@ -77,7 +77,7 @@ static RULES: rules::Rules = rules::Rules {
     ground_motion: Some(motion::finish_ground_motion),
     guard_half_angle: 0x4000,
     skill_applicable: Some(skill_applicable),
-    ..mhfz_sdk::weapon::RULES
+    ..rules::Rules::EMPTY
 };
 
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -118,21 +118,33 @@ fn register_weapon() -> Result<(), RegisterError> {
         sheathe: None,
         manual: include_str!("manual.txt"),
     };
-    if !unsafe { components.bind(&STYLE) } {
+    if !unsafe {
+        components.bind_hits(
+            &STYLE,
+            mhgu_sdk::combat::hit::HitHooks {
+                begin_hunt: Some(bind::begin_hunt),
+                enqueue: Some(shock::pass),
+                expand: Some(shock::expand),
+                hitstop: Some(combat::hitstop),
+                target: Some(bind::restrained_contact),
+                on_monster: Some(bind::contact),
+                observe_hurt: Some(bind::observe),
+                attack_pass: Some(battle::evade_contact),
+                hurt_pass: Some(magnet::update),
+                on_strike: Some(magnet::strike_contact),
+                ..Default::default()
+            },
+        )
+    } {
         return Err(RegisterError::Invalid);
     }
     if !part_motion::bind(STYLE.id, &motion::PARTS)
-        || !mhgu_sdk::combat::hitstop::bind(STYLE.id, combat::hitstop)
         || !remote::bind_position_state(STYLE.id, &peer::POSITION)
         || !remote::bind_position_events(STYLE.id, magnet::network::receive)
         || !remote::bind_target_events(STYLE.id, magnet::network::receive_target)
         || !fx::bind(STYLE.id)
-        || !shock::bind()
         || !bind::bind()
         || !hud::bind_meter(STYLE.id, magnet::meter)
-        || !world_contact::bind_attack(STYLE.id, battle::evade_contact)
-        || !world_contact::bind_hurt(STYLE.id, magnet::update)
-        || !mhgu_sdk::combat::melee::bind_strike_contact(STYLE.id, magnet::strike_contact)
     {
         return Err(RegisterError::Invalid);
     }

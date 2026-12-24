@@ -1,5 +1,6 @@
 use crate::{program, sound};
 use mhfz_sdk::action::Cursor;
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, HitShape},
@@ -73,7 +74,7 @@ unsafe fn strike(actor: u32, state: u8, id: u16, bonus: u8) {
     if let Some((mut strike, shape)) = unsafe { build_strike(row, shape, bonus, true, 0.) } {
         // The down attacks enter 8182DFB6(2, 1, 0), which skips recoil in 8121F57C.
         strike.deflectable = !program::is_attraction_drop(state);
-        strike.submit(actor, &shape);
+        HitPolicy::DEFAULT.strike(actor, &strike, &shape);
     }
 }
 
@@ -156,7 +157,7 @@ unsafe fn bind_finisher(actor: u32, bonus: u8, late: f32) -> bool {
         return false;
     };
     strike.reaction = MonsterReaction::Topple;
-    strike.submit_targeted(actor, &shape)
+    HitPolicy::DEFAULT.targeted().strike(actor, &strike, &shape)
 }
 
 unsafe fn build_strike(

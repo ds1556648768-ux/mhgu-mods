@@ -164,7 +164,7 @@ def verify_contacts(g, actor, callbacks, set_action, attack, press, dispatch):
 
     attack(0x100, 4, 1404)
     for _ in range(30):
-        g.run(callbacks["IndependentMelee"], actor, 21, 0x3F800000, 0)
+        g.run(callbacks["on_strike"], actor, 21, 0x3F800000, 0)
     attack(0x4000, 18, 1422)
     press(0)
     handoff(1, 1402, 35, 36, 24, 350)

@@ -16,6 +16,8 @@ from verify_style import (
     character_save,CHANGE_ACTION, COLLISION_PASS, INIT_HUNTER, DISPATCH, WEAPON_DISPATCH, api_for, boot,
                           guild_evade_table, hunters, load_registered_style, quest_arc, quest_entries, setup_controller)
 
+import hit_lifecycle as hits_api
+
 ADD_HEAT = 0x11AA480
 UPDATE_HEAT = 0x11AA34C
 DRAGON_BREATH = 0x11AF240
@@ -1332,8 +1334,7 @@ def verify_actions():
     g.stub(g.originals[0x2AD288], lambda _, amount, fixed, *__:
            shell_costs.append((-struct.unpack("<i", struct.pack("<I", amount))[0], fixed)) or 0)
     attacks = []
-    api = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
-    g.stub(g.get(api + 8), lambda _, hit, *__: attacks.append(
+    g.stub(hits_api.submit(g), lambda _, hit, *__: attacks.append(
         struct.unpack("<HHffIII", g.cpu.mem_read(hit, 24))) or 1)
     def dispatch():
         if g.half(a + 9478) == 16:

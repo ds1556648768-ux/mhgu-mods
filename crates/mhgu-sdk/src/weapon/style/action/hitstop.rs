@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Deprecated compatibility shim; use [`crate::combat::hitstop`].
 
 pub use crate::combat::hitstop::{Mode, Response, Rule};
@@ -33,7 +34,7 @@ pub const fn native_factor(value: u8) -> u8 {
 }
 
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
-#[deprecated(note = "use mhgu_sdk::combat::hitstop::bind")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::hitstop")]
 pub fn bind(style: u32, rule: Rule) -> bool {
     crate::combat::hitstop::bind(style, rule)
 }

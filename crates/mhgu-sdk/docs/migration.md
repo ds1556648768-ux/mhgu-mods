@@ -2,7 +2,30 @@
 
 [返回 SDK 首页](../README.md) · [场景与活体角色](scene.md) · [武器风格](style.md) · [战斗接口](combat.md) · [怪物与任务](monsters.md)
 
-本页记录怪物服务、活体角色句柄、场景公共模块和历史 `Scene` 查询接口的迁移方式。
+本页记录猎人攻击、怪物服务、活体角色句柄、场景公共模块和历史 `Scene` 查询接口的迁移方式。
+
+## 猎人攻击结算迁移
+
+[猎人攻击结算](combat.md#猎人攻击结算)统一使用 `mhgu::HunterHitV1`（`HIT1`）。新运行时继续发布旧函数表，旧版武器成品可以直接加载。旧的 Rust 调用入口保留并标记弃用。新版武器需配套提供 `HIT1` 的运行时。旧运行时缺少该服务时，新的 `hit::bind` 和提交函数返回失败。风格、装备和存档编号均保持不变。
+
+保留 `registry::when_ready` 和原风格注册。把每个风格的回调放入一份 `HitHooks`，注册成功后调用 `hit::bind` 一次。绑定会替换整个描述符，迁移时移除该风格的旧逐项登记。既有配置不要同时走两条登记路径。
+
+| 旧调用 | 新调用 |
+| --- | --- |
+| `Attack::submit`、`submit_with_hitstop`、`stun::submit` | `HitPolicy::DEFAULT` 按需链上 `hitstop`、`stun`，最后 `submit(actor, &attack)` |
+| `Strike::submit`、`submit_group`、`submit_targeted` | 用 `group(group, tag)` 或 `targeted()` 设置本次参数，最后 `strike(actor, &strike, &shape)` |
+| `Contact::prepare_world_attack`、`prepare_world_strike`、`prepare_fixed_damage` | `HitPolicy::world`、`world_strike`、`fixed`。返回失败时接触已停用 |
+| `bind_world_strike_power` | 提交时保存威力和归属，取消额外的反查表。重复命中使用 `Contact::renew_hit_serial` |
+| `bind_cut_priority`、`bind_sphere_priority` | 用 `prioritize(PartPriority::BestCut)` 等按攻击选择，也可登记 `HitHooks::select_part`。旧球体的固定肉质编号语义仅由兼容接口提供 |
+| `bind_strike_weights`、`physical::bind`、`hitstop::bind` | `HitHooks` 的 `weights`、`physical`、`hitstop` |
+| `Rules::deflection`、`melee::take_deflection` | `HitHooks::deflection` 与 `hit::take_deflection` |
+| `melee::first_impact`、`melee::bind_contact` | 提交刀身时配置 `first_impact`。逐次物理接触用 `on_contact`，主手限定可检查 `ctx.hand() == Some(0)` |
+| `bind_strike_target`、`bind_strike_contact`、`bind_part_impact` | `HitHooks` 的 `target`、`on_strike`、`on_part` |
+| `bind_monster_strikes` | `begin_hunt`、`on_monster`，可单独登记任务重置 |
+| `world_contact::bind_pass`、`bind`、`bind_impact` | `enqueue`、`expand`、`on_resolved`。使用 `ctx.tag` 或 `ctx.hand()` 筛选判定 |
+| `bind_attack`、`bind_hurt`、`observe_hurt`、`observe_resolved_hurt` | `attack_pass`、`hurt_pass`、`observe_hurt`、`finish_pass` |
+
+命中位置和会心倍率在 `on_resolved` 可用，需要确实产生伤害的效果放在 `on_damage`。已知部位的立即或延迟伤害用 `DirectHit::apply`，避免再通过 `report_hunter_damage` 重复上报。独立显示插件继续使用 `combat::damage::observe_hunter_damage`。详见[结算回放](../../../plugins/mhgu-sdk-runtime/tests/verify_hit_lifecycle.py)。
 
 ## 怪物服务迁移
 
@@ -190,8 +213,8 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py --mods dist/
 
 | 旧接口 | 新接口 | 说明 |
 | --- | --- | --- |
-| `weapon::style::action::hitstop::*` | `mhgu_sdk::combat::hitstop::*` | 宿主机编码函数与 ARM32 服务均已提升 |
-| `weapon::style::action::melee::*` | `mhgu_sdk::combat::melee::*` | `Strike`、`BLADE_CONTACT_OFFSETS`、弹刀与命中订阅 |
+| `weapon::style::action::hitstop::*` | `combat::hitstop` 的帧数编码与 `combat::hit::HitHooks::hitstop` | 旧的单独登记函数已弃用 |
+| `weapon::style::action::melee::*` | `combat::melee` 的类型与 `combat::hit` 的提交及回调 | `Strike` 和 `BLADE_CONTACT_OFFSETS` 保留在 `melee`，见[猎人攻击结算迁移](#猎人攻击结算迁移) |
 
 ### 6. 场景与任务查询（历史弃用项）
 

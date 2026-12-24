@@ -4,6 +4,7 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 use mhfz_sdk::{effects::MotionClock, sound::play_events};
+use mhgu_sdk::combat::hit::HitPolicy;
 use mhgu_sdk::{
     combat::{
         collision::CachedHitShape,
@@ -207,7 +208,7 @@ pub unsafe fn strike(
         row[29]
     };
     if let Some(shape) = unsafe { SHAPES[usize::from(selector - 1)].load() } {
-        Strike {
+        let strike = Strike {
             delay: (delay - late).max(0.),
             duration,
             power: StrikePower {
@@ -227,8 +228,10 @@ pub unsafe fn strike(
             hitstop: hitstop::profiled_frames(mhfz_sdk::combat::attacker_hitstop_frames(ticks)),
             deflectable: true,
             reaction: MonsterReaction::Native,
-        }
-        .submit_group(actor, &shape, form, (u16::from(tier) << 8) | id);
+        };
+        HitPolicy::DEFAULT
+            .group(form, (u16::from(tier) << 8) | id)
+            .strike(actor, &strike, &shape);
     }
 }
 

@@ -164,11 +164,6 @@ pub(super) unsafe fn expand(slot: Slot, owner: u32, hit: u32) -> u32 {
     }
 }
 
-pub(super) fn power(slot: Slot, owner: u32, hit: u32) -> Option<u16> {
-    let (contact, _) = unsafe { &*STATES[slot.0].0.get() }.active(owner, hit)?;
-    contact.enabled().then(|| program::instant().power)
-}
-
 pub(super) fn hit_gain(slot: Slot, owner: u32, hit: u32) -> u8 {
     if unsafe { (&*STATES[slot.0].0.get()).active(owner, hit).is_some() } {
         program::instant().spirit

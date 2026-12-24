@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Deprecated compatibility shim; use [`crate::combat::melee`].
 
 pub use crate::combat::melee::{
@@ -7,22 +8,22 @@ pub use crate::combat::melee::{
     WorldStrikePower,
 };
 
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_strike_target")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::target")]
 pub fn bind_strike_target(id: u32, select: StrikeTarget) -> bool {
     crate::combat::melee::bind_strike_target(id, select)
 }
 
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_strike_contact")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::on_strike")]
 pub fn bind_strike_contact(id: u32, callback: StrikeContact) -> bool {
     crate::combat::melee::bind_strike_contact(id, callback)
 }
 
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_monster_strikes")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::on_monster")]
 pub fn bind_monster_strikes(id: u32, observer: &'static MonsterStrikes) -> bool {
     crate::combat::melee::bind_monster_strikes(id, observer)
 }
 
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_world_strike_power")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitPolicy::world or world_strike")]
 pub fn bind_world_strike_power(id: u32, lookup: WorldStrikePower) -> bool {
     crate::combat::melee::bind_world_strike_power(id, lookup)
 }
@@ -63,7 +64,7 @@ pub unsafe fn publish_deflection(api: &'static DeflectionService) -> bool {
 
 /// # Safety
 /// The actor must be the live local hunter during its style controller tick.
-#[deprecated(note = "use mhgu_sdk::combat::melee::take_deflection")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::take_deflection")]
 pub unsafe fn take_deflection(actor: u32) -> bool {
     unsafe { crate::combat::melee::take_deflection(actor) }
 }
@@ -84,7 +85,7 @@ pub unsafe fn publish_contact(api: &'static ContactService) -> bool {
 
 /// # Safety
 /// The callback must remain valid for the lifetime of the registered style.
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_contact")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::on_contact")]
 pub unsafe fn bind_contact(id: u32, callback: ContactCallback) -> bool {
     unsafe { crate::combat::melee::bind_contact(id, callback) }
 }
@@ -98,7 +99,7 @@ pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
 
 /// # Safety
 /// Call immediately after submitting the local hunter's attack on hand 0 or 1.
-#[deprecated(note = "use mhgu_sdk::combat::melee::first_impact")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitPolicy::first_impact")]
 pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
     unsafe { crate::combat::melee::first_impact(actor, hand, callback) }
 }
@@ -109,7 +110,7 @@ pub unsafe fn publish_part(api: &'static PartService) -> bool {
     unsafe { crate::combat::melee::publish_part(api) }
 }
 
-#[deprecated(note = "use mhgu_sdk::combat::melee::bind_part_impact")]
+#[deprecated(note = "use mhgu_sdk::combat::hit::HitHooks::on_part")]
 pub fn bind_part_impact(id: u32, callback: PartImpact) -> bool {
     crate::combat::melee::bind_part_impact(id, callback)
 }

@@ -14,6 +14,7 @@ from verify_style import (
     ADVANCE_MODEL, BIRTH_MODEL, SUBMIT_MODEL, api_for, boot, hunters, load_registered_style, select_character, service,
     setup_controller, style_descriptor,
 )
+import hit_lifecycle as hits_api
 
 
 def verify_effects(g, nx, tag):
@@ -202,8 +203,7 @@ def replay_style(repo, elf, name, weapon_id, style, hunter_vtable, clip, tag, au
     assert g.run(g.hooks[ENCODE], actor, 0x10000 | clip) == 0xE00 | (clip % 100)
     assert g.get(banks + 6 * 4) == resources[attack_bank]
     strikes = []
-    attack = g.get(api_for(g, b"mhgu::StyleRegistryV4", b"SRG4") + 8)
-    g.stub(attack, lambda _, data, *__: strikes.append(g.get(data + 16)) or 1)
+    g.stub(hits_api.submit(g), lambda _, data, *__: strikes.append(g.get(data + 16)) or 1)
     g.cpu.mem_write(actor + 5078, struct.pack("<h", 100))
 
     def frame(value, end=False):
@@ -315,9 +315,13 @@ def replay_load_order(repo, elf, *, include_accel_axe=False):
     probe = boot(elf, None, ("registry",))
     style_register, _ = service(probe)
     weapon_register = probe.get(api_for(probe, b"mhgu::WeaponRegistryV9", b"WPN9"))
+    bind_hits = probe.get(hits_api.service(probe))
     for paths in ([PROVIDER] + content, ordered, list(reversed(content)) + [PROVIDER]):
         g = boot(elf, config, ())
         registrations = []
+        bindings = []
+        g.cpu.hook_add(UC_HOOK_CODE, lambda cpu, *_: bindings.append(cpu.reg_read(arm.UC_ARM_REG_R0)),
+                       begin=bind_hits, end=bind_hits)
         for register, arg in ((style_register, arm.UC_ARM_REG_R0), (weapon_register, arm.UC_ARM_REG_R1)):
             g.cpu.hook_add(UC_HOOK_CODE,
                            lambda cpu, *_, arg=arg: registrations.append(cpu.reg_read(arg)),
@@ -330,7 +334,9 @@ def replay_load_order(repo, elf, *, include_accel_axe=False):
         select_character(g, 0)
         found = [name for name, weapon, style, *_ in CASES if g.run(selected, weapon) == style]
         assert len(found) == len(CASES), found
-        assert sorted(g.get(style) for style in registrations) == list(range(10, 19 if include_accel_axe else 18))
+        ids = sorted(g.get(style) for style in registrations)
+        assert ids == list(range(10, 19 if include_accel_axe else 18))
+        assert sorted(bindings) == ids, (bindings, ids)
         for style in registrations:
             owner = g.get(style + 20)
             group = g.get(owner + 8)

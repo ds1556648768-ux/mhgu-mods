@@ -88,7 +88,7 @@ fn exit(actor: u32) {
 
 同一人的同一份状态在回调内重入时，`try_with` 返回 `None`，`with` 返回结果类型的默认值。需要明确区分缺失和数值 0 时用 `try_with`。各槽可独立进入。`Retired` 只用回调提供的旧地址调用 `take` 或 `remove`，不读取猎人内存。动作、输入、计量、接触和持续效果按人持有。怪物状态和全场时钟仍按目标或场景持有。
 
-`bind_pass` 每场碰撞执行一次，`bind_hurt` 和 `bind_attack` 按当前受控猎人分发。`observe_hurt` 与 `observe_resolved_hurt` 给玩家传递所有订阅，给模拟猎人仅传递当前风格的订阅。全场时钟在玩家回调或场景回调中推进一次。`PartContact.local` 表示本机控制，`PartContact.owned` 表示本机拥有怪物。详见[战斗接口](../../../crates/mhgu-sdk/docs/combat.md)。
+`HitHooks::enqueue` 每场碰撞执行一次，`hurt_pass` 和 `attack_pass` 按当前受控猎人分发。`observe_hurt` 与 `finish_pass` 给玩家传递所有订阅，给模拟猎人仅传递当前风格的订阅。全场时钟在玩家回调或场景回调中推进一次。`PartContact.local` 表示本机控制，`PartContact.owned` 表示本机拥有怪物。详见[战斗接口](../../../crates/mhgu-sdk/docs/combat.md)。
 
 ## 验证
 

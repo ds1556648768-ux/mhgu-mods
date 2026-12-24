@@ -27,6 +27,7 @@ pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
     unsafe { IMPACT_SERVICE.publish(api) }
 }
 
+#[deprecated(note = "use combat::hit::HitHooks::on_resolved")]
 pub fn bind_impact(style: u32, callback: Impact) -> bool {
     unsafe { IMPACT_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(style, callback))
 }
@@ -44,6 +45,7 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 
 /// # Safety
 /// The style and callback must belong to the calling plugin and stay loaded.
+#[deprecated(note = "use combat::hit::HitHooks::expand")]
 pub unsafe fn bind(id: u32, expand: Expand) -> bool {
     if let Some(api) = unsafe { SERVICE.find_on_game_thread() } {
         unsafe { (api.0)(id, expand) };
@@ -69,8 +71,31 @@ pub unsafe fn publish_cut_priority(api: &'static CutPriorityService) -> bool {
     unsafe { CUT_SERVICE.publish(api) }
 }
 
+#[deprecated(note = "use combat::hit::PartPriority::BestCut on the submitted HitPolicy")]
 pub fn bind_cut_priority(id: u32, select: CutPriority) -> bool {
     unsafe { CUT_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, select))
+}
+
+/// Return a preferred GU body hitzone (BDD +6) for a single sphere, or
+/// `style::PASS` for native order. Only intersecting, enabled rows qualify.
+pub type SpherePriority = unsafe extern "C" fn(owner: u32, hit: u32) -> u32;
+const SPHERE_SERVICE: service::Endpoint<SpherePriorityService> =
+    service::Endpoint::new(c"mhgu::StyleSpherePriorityV1", *b"SSP1");
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct SpherePriorityService(pub extern "C" fn(u32, SpherePriority) -> bool);
+
+/// # Safety
+/// Called once by the registry during Forge initialization.
+#[doc(hidden)]
+pub unsafe fn publish_sphere_priority(api: &'static SpherePriorityService) -> bool {
+    unsafe { SPHERE_SERVICE.publish(api) }
+}
+
+#[deprecated(note = "use combat::hit::HitHooks::select_part")]
+pub fn bind_sphere_priority(id: u32, select: SpherePriority) -> bool {
+    unsafe { SPHERE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, select))
 }
 
 /// Enqueue independently timed style contacts before GU expands the attack list.
@@ -91,6 +116,7 @@ pub unsafe fn publish_pass(api: &'static PassService) -> bool {
 
 /// # Safety
 /// The callback is resident and uses only current hunt actors and stable contact storage.
+#[deprecated(note = "use combat::hit::HitHooks::enqueue")]
 pub unsafe fn bind_pass(id: u32, pass: CollisionPass) -> bool {
     if let Some(api) = unsafe { PASS_SERVICE.find_on_game_thread() } {
         unsafe { (api.0)(id, pass) };
@@ -115,6 +141,7 @@ pub unsafe fn publish_hurt(api: &'static HurtService) -> bool {
     unsafe { HURT_SERVICE.publish(api) }
 }
 
+#[deprecated(note = "use combat::hit::HitHooks::hurt_pass")]
 pub fn bind_hurt(id: u32, pass: HurtPass) -> bool {
     unsafe { HURT_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, pass))
 }
@@ -138,6 +165,7 @@ pub unsafe fn publish_hurt_observers(api: &'static HurtObservers) -> bool {
     unsafe { OBSERVER_SERVICE.publish(api) }
 }
 
+#[deprecated(note = "use combat::hit::HitHooks::observe_hurt")]
 pub fn observe_hurt(id: u32, observe: HurtObserver) -> bool {
     unsafe { OBSERVER_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, observe))
 }
@@ -151,6 +179,7 @@ pub unsafe fn publish_resolved_hurt(api: &'static HurtObservers) -> bool {
 
 /// Observe after GU clears the previous pass's damage buffers and resolves
 /// contacts. Damage submitted here is available to GU's monster update.
+#[deprecated(note = "use combat::hit::HitHooks::finish_pass")]
 pub fn observe_resolved_hurt(id: u32, observe: HurtObserver) -> bool {
     unsafe { RESOLVED_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, observe))
 }
@@ -171,6 +200,7 @@ pub unsafe fn publish_attack(api: &'static AttackService) -> bool {
     unsafe { ATTACK_SERVICE.publish(api) }
 }
 
+#[deprecated(note = "use combat::hit::HitHooks::attack_pass")]
 pub fn bind_attack(id: u32, pass: AttackPass) -> bool {
     unsafe { ATTACK_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.0)(id, pass))
 }

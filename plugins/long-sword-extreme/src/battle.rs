@@ -15,10 +15,11 @@ use mhfz_sdk::{
     sound::Clock,
     sprint::{self, STICK_DEADZONE},
 };
+use mhgu_sdk::combat::hit::{HitPolicy, take_deflection};
 use mhgu_sdk::hunter::party::{self, HunterStates};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
-    combat::melee::{self, BLADE_CONTACT_OFFSETS, take_deflection},
+    combat::melee::{self, BLADE_CONTACT_OFFSETS},
     motion::MotionFrame,
     weapon::style::{
         ActionRequest, Input, NATIVE_ACTION, PASS,
@@ -1407,10 +1408,10 @@ unsafe fn submit_blade(_slot: Slot, actor: u32, id: u16, row: program::Strike, w
             shape: shape.as_raw(),
             no_sharpness_cost: 0,
         };
-        if attack.submit_with_hitstop(
-            actor,
-            mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-        ) {
+        if HitPolicy::DEFAULT
+            .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+            .submit(actor, &attack)
+        {
             collision::clear_native_spirit(actor + BLADE_CONTACT);
             if controlled(actor) {
                 GAUGES.with(actor, |g| g.strike = id);
@@ -1631,19 +1632,16 @@ unsafe extern "C" fn physical(actor: u32, raw: i32) -> i32 {
         raw
     }
 }
+pub(super) static POWER: mhgu_sdk::weapon::style::physical::Rule =
+    mhgu_sdk::weapon::style::physical::Rule {
+        scope: mhgu_sdk::weapon::style::physical::Scope::WeaponContacts,
+        adjust: physical,
+    };
+
 pub(super) fn install() {
-    collision::install();
     fx::install();
     crate::trail::install();
     let base = forge::mem::text_addr();
-    use mhgu_sdk::weapon::style::physical::{self as power, Rule, Scope};
-    static POWER: Rule = Rule {
-        scope: Scope::WeaponContacts,
-        adjust: physical,
-    };
-    if !unsafe { power::bind(crate::STYLE_ID, &POWER) } {
-        forge::log::prelude::warn!("Extreme LS: physical power service unavailable");
-    }
     forge::install_hook!(base, full);
     forge::install_hook!(base, full_spirit_status);
     forge::install_hook!(base, change_color);

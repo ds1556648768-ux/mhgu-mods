@@ -27,11 +27,13 @@ pub struct Rules {
     /// Zero disables the custom cone.
     pub guard_half_angle: u16,
     pub ground_motion: Option<GroundMotion>,
+    #[deprecated(note = "use combat::hit::HitHooks::deflection")]
     pub deflection: Option<DeflectionPolicy>,
     pub skill_applicable: Option<SkillApplicable>,
 }
 
 impl Rules {
+    #[allow(deprecated)]
     pub const EMPTY: Self = Self {
         guard_half_angle: 0,
         ground_motion: None,

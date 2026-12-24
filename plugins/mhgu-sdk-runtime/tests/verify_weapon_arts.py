@@ -9,7 +9,7 @@ from unicorn import UC_HOOK_MEM_WRITE, arm_const as arm
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "plugins/great-sword-extreme/tests"))
-from verify_style import character_save, STYLE_IDS, api_for, boot, hunters, load_registered_style, quest_entries, setup_controller
+from verify_style import character_save, STYLE_IDS, boot, hunters, load_registered_style, quest_entries, setup_controller
 
 
 def float_bits(value):
@@ -336,8 +336,22 @@ def sword_phial(s):
     s.stub(0x887660, lambda *_: 0)  # fixture shape belongs to the scene
     s.stub(load, lambda _, kind, *__: shape if kind == 0x1857810 else 0)
     flags = []
-    registry = api_for(g, b"mhgu::StyleRegistryV4", b"SRG4")
-    s.stub(g.get(registry + 8), lambda _, attack, *__: flags.append(g.get(attack + 12)) or 1)
+    # Keep the policy, serial and contact callbacks from the real submission.
+    # Observe the flags GU receives from the runtime at the constructor.
+    template = g.alloc(56)
+    g.put(a + 12700, shape)
+    s.stub(g.originals[0x2A8A88], lambda *_: template)
+    s.stub(g.get(g.get(a) + 1992), lambda *_: 0)
+
+    def construct(owner, *_):
+        stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+        hit = g.get(stack)
+        g.cpu.mem_write(hit + 5, b"\1")
+        g.put(hit + 12, owner)
+        g.cpu.mem_write(hit + 52, struct.pack("<H", g.half(hit + 52) + 1))
+        flags.append(g.get(stack + 12))
+
+    s.stub(0x2B72D4, construct)
     slash_skills(s)
     for state, frame, sword in ((0, 56, False), (70, 70, True)):
         flags.clear()
@@ -498,6 +512,7 @@ def dual_blades():
     cases = ((False, 60, 60), (True, 60, 61), (True, 100, 100), (True, 0, 0), (False, 60, 60))
     for hand, offset in enumerate((12320, 12504)):
         hit, armed = a + offset, a + 13156 + 4 * hand
+        g.put(hit + 12, a)
         for active, initial_hp, expected_hp in cases:
             g.put(a + 13144, float_bits(600 if active else 0))
             g.cpu.mem_write(hp, struct.pack("<3h", initial_hp, 100, initial_hp))

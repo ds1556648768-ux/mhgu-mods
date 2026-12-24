@@ -2,11 +2,11 @@
 
 极之型武器在 MHGU 1.4 中共用的 Frontier 动作与表现逻辑。武器插件提供各自的动作表、招式、阈值和资源路径。调用 GU 原生动作、地形、粒子、碰撞和声音时使用 [mhgu-sdk](../mhgu-sdk/README.md) 的引擎接口。
 
-六种极之型风格通过 `Components::bind_multi` 登记组件并声明支持[多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。独立扩展武器完成自身登记后调用 `party::enable_style`。翻滚朝向、精防命中与动作效果按当前猎人隔离，镜头震动只交给实际玩家。
+六种极之型风格通过 `Components::bind_multi_hits` 登记组件并声明支持[多实例](../../plugins/mhgu-sdk-runtime/docs/hunter-party.md)。独立扩展武器完成自身登记后调用 `party::enable_style`。翻滚朝向、精防命中与动作效果按当前猎人隔离，镜头震动只交给实际玩家。
 
 | 模块 | 职责 |
 | --- | --- |
-| [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind` 在登记成功后绑定规则、斩打权重、预读、收刀、手册、联机回放与模型粒子。固定权重的武器用 `fixed_weights`，片手剑和磁斩锤在各自的动作程序中选择有效权重。`ground_facing` 供自由态起手读取 GU 行走方向，摇杆回中时保留当前朝向。 |
+| [weapon](src/weapon.rs) | `GROUP` 统一六种极之型风格和两种扩展武器的装备控制器身份。`controller` 组合每个成员的更新、暂停和退出回调，`Components::bind_hits` 在登记成功后绑定规则、[猎人攻击结算](../mhgu-sdk/docs/combat.md#猎人攻击结算)、斩打权重、预读、收刀、手册、联机回放与模型粒子。固定权重的武器用 `fixed_weights`，片手剑和磁斩锤在各自的动作程序中选择有效权重。`ground_facing` 供自由态起手读取 GU 行走方向，摇杆回中时保留当前朝向。 |
 | [action](src/action.rs) | 按 Frontier 片段帧、混合与循环执行动作事件，缓冲派生请求。`hitzone_weights` 读取[武器的斩打权重](../../tools/mhfz-weapon-port/README.md#武器的斩打权重)。当前循环的动作帧门槛等混合结束才检查，即时和混合倒计时记录仍可在起手处理。`branch_at_press_time` 可按已记录的按键帧检查接收窗口，再按当前帧检查执行门槛。调用方接管已到执行帧的派生后，可用 `consume_branch` 清除缓冲。 |
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 统一按原版写入语义（取较大值或直接覆盖）在切入成功动作后的下一次源武器更新交付入场保护，`apply_guard_hitstop` 在 GP 卡肉期间暂停无敌倒计时。 |
 | [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
@@ -26,7 +26,7 @@
 
 [临时顶点缓冲区](src/effects/vertices.rs)按需分配，GU 退役对应帧后才能复用。绘制只替换当前提交的顶点流，原模型、共享图集和发射器曲线保持不变。缺少光照绑定或没有可用缓冲区时保留原顶点，染色开关独立生效。字段和验证入口见[粒子转换与换模验证](../../tools/mhfz-resource/README.md#粒子转换与换模验证)。
 
-装备组通过 `weapon::RULES` 共用弹刀策略，按动作表选择收拔刀与翻滚结束条件。成员只持有自己的动作和资源状态。武器使用 `Components::bind` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖；武器装备条目与配色/模型路径由 `mhgu-sdk-runtime` 自动扫描 `nativeNX/table/equipment/` 下的 JSON 清单并完成注册（双部件武器通过 `mhgu_sdk::weapon::style::part_motion::bind_offhand_template` 绑定共享副手动作模板）。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。
+装备组通过 `HitHooks::deflection` 共用弹刀策略，按动作表选择收拔刀与翻滚结束条件。成员只持有自己的动作和资源状态。武器使用 `Components::bind_hits` 登记共用的 FZ 模型粒子渲染器，并按需登记刀轨。归档版武器用 [resource::bind_weapon_archive](src/resource.rs) 登记自己的资源命名空间和 ARC 依赖；武器装备条目与配色/模型路径由 `mhgu-sdk-runtime` 自动扫描 `nativeNX/table/equipment/` 下的 JSON 清单并完成注册（双部件武器通过 `mhgu_sdk::weapon::style::part_motion::bind_offhand_template` 绑定共享副手动作模板）。`motion::play_step` 将 FZ 混合时序换成 GU 场景帧并显式请求保留起播姿势。动作、音效和粒子资源由各武器插件的打包流程生成。
 
 怪物插件可通过 `MonsterEntity::ailments` 注册边境异常行为。`monster::EMD_AILMENTS` 使用 EMD 等级行的阈值和原版中毒时钟。变种专有的命中修正及反应计时由各物种插件登记。
 

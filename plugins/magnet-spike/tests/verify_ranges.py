@@ -145,7 +145,7 @@ def verify_ranges(g, actor, part, hit, collision, shapes, program, elf):
 def verify_marked_row(g, strike, monster, hurt, collision):
     # Two overlapping hurt rows can have the same breakable-part ID.
     from unicorn.arm_const import UC_ARM_REG_SP
-    from verify_style import api_for
+    import hit_lifecycle as hits
 
     saved_rows = bytes(g.cpu.mem_read(hurt + 44, 46))
     saved_shapes = bytes(g.cpu.mem_read(collision + 28, 64))
@@ -166,11 +166,11 @@ def verify_marked_row(g, strike, monster, hurt, collision):
     g.stub(g.restrained_query, marked)
     g.stub(0x170968, settlement)
     try:
-        g.run(0x16C0C0, collision, strike, monster)
+        hits.intersect(g, collision, strike, monster, hurt, 2)
         assert seen == [hurt + 44], seen
         assert bytes(g.cpu.mem_read(collision + 28, 64)) == 2 * sphere
         g.cpu.mem_write(hurt + 44 + 10, struct.pack("<H", 2))
-        g.run(0x16C0C0, collision, strike, monster)
+        hits.intersect(g, collision, strike, monster, hurt, 2)
         assert seen == [hurt + 44]
 
         # The same downing reaction on an ordinary strike still intersects at
@@ -180,15 +180,15 @@ def verify_marked_row(g, strike, monster, hurt, collision):
         saved = bytes(g.cpu.mem_read(ordinary, 184))
         row = g.alloc(20)
         g.cpu.mem_write(row, struct.pack("<ffHBxBBBBI", 0., 14., 43, 0, 2, 0, 0, 0, 1))
-        submit = g.get(api_for(g, b"mhgu::IndependentMelee", b"IMEL"))
+        submit = hits.strike(g)
         try:
             assert g.cpu.mem_read(strike + 5, 1) != b"\0"
             g.run(0x1687A8, ordinary)
-            assert g.run(submit, actor, row, g.get(strike + 132), 0) == 1
+            assert g.run(submit, actor, row, g.get(strike + 132), hits.policy(g)) == 1
             g.put(collision + 10288, 0)
             assert g.run(0x1696FC, ordinary) == 1
             g.cpu.mem_write(collision + 8240, sphere)
-            g.run(0x16C0C0, collision, ordinary, monster)
+            hits.intersect(g, collision, ordinary, monster, hurt, 2)
             assert seen == [hurt + 44, hurt] and len(selected) == 2, (seen, selected)
         finally:
             g.cpu.mem_write(ordinary, saved)

@@ -5,9 +5,7 @@ use mhgu_sdk::{
     character::Character,
     combat::{
         collision::hurt::{GroundHold, HurtScene, Monster, MonsterSpawn},
-        melee::{
-            MonsterStrikes, StrikePower, TargetContact, bind_monster_strikes, bind_strike_target,
-        },
+        melee::{StrikePower, TargetContact},
     },
     geometry::Bearing,
     hunter::{
@@ -21,7 +19,6 @@ use mhgu_sdk::{
         hud::{MeterLabel, MeterPanel},
         input::{Pad, PadButton},
         remote::{self, MonsterExchange, MonsterState, PLAYER_COUNT},
-        world_contact,
     },
 };
 
@@ -64,20 +61,13 @@ pub(super) unsafe extern "C" fn camera_yaw(actor: u32) -> i32 {
 }
 
 pub(super) fn bind() -> bool {
-    static OBSERVER: MonsterStrikes = MonsterStrikes {
-        begin_hunt,
-        contact,
-    };
     let id = crate::STYLE.id;
-    bind_monster_strikes(id, &OBSERVER)
-        && bind_strike_target(id, restrained_contact)
-        && remote::bind_monster_state(id, receive_state)
+    remote::bind_monster_state(id, receive_state)
         && remote::bind_monster_exchange(id, receive_exchange)
-        && world_contact::observe_hurt(id, observe)
 }
 
 // FZ 816FE7F4..816FE840 allows the caster to hit its captive at the marked row.
-extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetContact {
+pub(super) extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetContact {
     let (group, slot) = unsafe { action::current(actor) };
     if !matches!(action::custom_id(group, slot), Some(105 | 157)) {
         return TargetContact::Reject;
@@ -111,7 +101,7 @@ extern "C" fn restrained_contact(actor: u32, spawn: &MonsterSpawn) -> TargetCont
         .map_or(TargetContact::AnyPart, TargetContact::Row)
 }
 
-extern "C" fn begin_hunt() {
+pub(super) extern "C" fn begin_hunt() {
     METERS.with(Meters::clear);
     crate::magnet::reset();
     crate::peer::reset();
@@ -120,7 +110,12 @@ extern "C" fn begin_hunt() {
     reset_camera(0);
 }
 
-extern "C" fn contact(actor: u32, spawn: &MonsterSpawn, power: StrikePower, affinity: f32) {
+pub(super) extern "C" fn contact(
+    actor: u32,
+    spawn: &MonsterSpawn,
+    power: StrikePower,
+    affinity: f32,
+) {
     if spawn.accepts_ground_hold_in(unsafe { hunter::area(actor) }) {
         METERS.with(|meters| meters.hit(*spawn, power.adjusted(affinity)));
     }
@@ -147,7 +142,7 @@ extern "C" fn receive_exchange(actor: u32, exchange: &MonsterExchange) {
     });
 }
 
-extern "C" fn observe(scene: &HurtScene<'_>, active: bool) {
+pub(super) extern "C" fn observe(scene: &HurtScene<'_>, active: bool) {
     let frames = scene.frames();
     if frames == 0. {
         return;

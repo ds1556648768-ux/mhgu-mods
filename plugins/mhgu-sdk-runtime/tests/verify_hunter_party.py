@@ -1164,7 +1164,9 @@ def verify_native_instances(elf):
         assert p.bind(1, source, FIRST + kind, upgrade=1)
         actor = h.spawn(1, source, kind=kind)
         assert p.gear(actor) == (kind, FIRST + kind, 5, 1), (kind, p.gear(actor))
-        assert g.half(g.get(actor + 5060) + 28) == 7 + kind
+        # The quest copy packs class in bits 0..4 and upgrade in bits 5..9.
+        carrier = g.half(g.get(actor + 5060) + 28)
+        assert (carrier & 31, carrier >> 5) == (7 + kind, 1)
         assert g.half(source + 28) == 7 and g.half(source + 30) == 1
         h.retire(actor)
     print(

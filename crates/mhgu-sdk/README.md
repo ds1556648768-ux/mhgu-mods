@@ -4,7 +4,7 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 
 风格插件需要安装 [mhgu-sdk.nro](../../plugins/mhgu-sdk-runtime/README.md)。Cargo 依赖提供 Rust 类型和调用接口，进程内的版本化服务由该 NRO 提供。运行时可先于或晚于内容加载。
 
-库与运行时的依赖和默认行为须符合 [SDK 职责边界](../../docs/development.md#sdk-职责边界)。
+库与运行时的依赖和默认行为须符合 [SDK 职责边界](../../docs/development.md#sdk-职责边界)。新增接口前按[服务粒度](../../docs/development.md#服务粒度)判断能否用普通 Rust 接口或已有服务承载。
 
 | 文档 | 适用场景 |
 | --- | --- |
@@ -12,10 +12,10 @@ MHGU Switch 1.4 的 Rust 引擎绑定。插件通过路径依赖引用 `mhgu-sdk
 | [猎人交互](docs/scene.md#猎人交互) | 用 `hunter::interaction` 分别登记动态地面和远端搬运识别，使用 [`FieldCarry`](docs/scene.md#场内搬运) 控制搬运动作 |
 | [场景与怪物查询](docs/scene.md) | 通过 `Scene::current()` 区分任务、村庄和集会所，读取怪物快照，以及使用 `character::Character` / `hunter::Hunter` 借用活体 `uFestaChar` 角色 |
 | [输入、动作与联机](docs/style.md) | [猎人控制器组](docs/style.md#猎人控制器组)、风格注册、命令、猎人移动、装载、顶层 `particle`/`sound`/`archive` 与远端回放 |
-| [碰撞与结算](docs/combat.md) | 接触、`combat::melee`、`combat::hitstop`、防御、受制和伤害 |
+| [碰撞与结算](docs/combat.md) | [猎人攻击结算](docs/combat.md#猎人攻击结算)、部位优先级、接触、停顿、防御、受制和伤害 |
 | [装备与素材](docs/equipment.md) | [装备管理服务](docs/equipment.md#装备管理服务)、武器类型、模型、道具、特效模板和数值词条 |
 | [怪物、任务与地图](docs/monsters.md) | 物种、地形校正、双层动作、资源槽、活动对象、EMC、[受击与承载](docs/monsters.md#受击与承载)、任务演出、异常与报酬 |
-| [迁移指南](docs/migration.md) | [怪物服务与多实体注册](docs/migration.md#怪物服务迁移)、`Character` / `Hunter`、公共模块与 `Scene` 接口的迁移和验收 |
+| [迁移指南](docs/migration.md) | [猎人攻击接口](docs/migration.md#猎人攻击结算迁移)、[怪物服务与多实体注册](docs/migration.md#怪物服务迁移)、`Character` / `Hunter`、公共模块与 `Scene` 接口的迁移和验收 |
 
 ## 用法与运行环境
 

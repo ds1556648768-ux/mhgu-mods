@@ -49,7 +49,8 @@ const WEIGHTS: service::Endpoint<StrikeWeightsService> =
 pub struct StrikeWeightsService(pub extern "C" fn(u32, StrikeWeights) -> bool);
 
 /// Opt a style's Attack and Strike submissions into per-contact weights.
-/// World contacts also require ownership via `bind_world_strike_power`.
+/// The legacy interface requires a separate world power lookup.
+#[deprecated(note = "use combat::hit::HitHooks::weights")]
 pub fn bind_strike_weights(id: u32, rule: StrikeWeights) -> bool {
     unsafe { WEIGHTS.find_on_game_thread() }.is_some_and(|api| (api.0)(id, rule))
 }
@@ -105,12 +106,14 @@ pub struct Strike {
 impl Strike {
     /// Submit a compound shape through GU's hit constructor.
     /// The game-thread service validates the hunter identity and current weapon action.
+    #[deprecated(note = "use combat::hit::HitPolicy::strike")]
     pub fn submit(&self, actor: u32, shape: &HitShape) -> bool {
         self.submit_contact(actor, shape, false)
     }
 
     /// Submit a sphere with this style's registered target selection rule.
     /// A repeated peer packet for the active action preserves this contact's hit ID and lifetime.
+    #[deprecated(note = "use combat::hit::HitPolicy::targeted and strike")]
     pub fn submit_targeted(&self, actor: u32, shape: &HitShape) -> bool {
         self.submit_contact(actor, shape, true)
     }
@@ -188,22 +191,26 @@ pub struct StrikeService {
 }
 
 /// Set the target selection rule used only by this style's targeted spheres.
+#[deprecated(note = "use combat::hit::HitHooks::target")]
 pub fn bind_strike_target(id: u32, select: StrikeTarget) -> bool {
     unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind_target)(id, select))
 }
 
 /// Observe monster contacts from this style's independent strikes.
+#[deprecated(note = "use combat::hit::HitHooks::on_strike")]
 pub fn bind_strike_contact(id: u32, callback: StrikeContact) -> bool {
     unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind)(id, callback))
 }
 
 /// Observe an independently registered weapon's hits on GU-owned monsters.
+#[deprecated(note = "use combat::hit::HitHooks::begin_hunt and on_monster")]
 pub fn bind_monster_strikes(id: u32, observer: &'static MonsterStrikes) -> bool {
     unsafe { STRIKE_SERVICE.find_on_game_thread() }
         .is_some_and(|api| (api.bind_monster)(id, observer))
 }
 
 /// Include independently timed world hits in this style's local strike notifications.
+#[deprecated(note = "use combat::hit::HitPolicy::world or world_strike")]
 pub fn bind_world_strike_power(id: u32, lookup: WorldStrikePower) -> bool {
     unsafe { STRIKE_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind_world)(id, lookup))
 }
@@ -267,6 +274,7 @@ pub unsafe fn publish_deflection(api: &'static DeflectionService) -> bool {
 ///
 /// # Safety
 /// The actor must be the live controlled hunter during its style controller tick.
+#[deprecated(note = "use combat::hit::take_deflection")]
 pub unsafe fn take_deflection(actor: u32) -> bool {
     use core::sync::atomic::{AtomicPtr, Ordering};
     // Published service descriptors remain live until process exit.
@@ -318,6 +326,7 @@ pub unsafe fn publish_contact(api: &'static ContactService) -> bool {
 
 /// # Safety
 /// The callback must remain valid for the lifetime of the registered style.
+#[deprecated(note = "use combat::hit::HitHooks::on_contact")]
 pub unsafe fn bind_contact(id: u32, callback: ContactCallback) -> bool {
     if let Some(api) = unsafe { CONTACT_SERVICE.find_on_game_thread() } {
         unsafe { (api.0)(id, callback) };
@@ -343,6 +352,7 @@ pub unsafe fn publish_impact(api: &'static ImpactService) -> bool {
 /// # Safety
 /// Call immediately after submitting the controlled hunter's attack on hand 0 or 1. The
 /// callback must remain resident and must not retain the actor.
+#[deprecated(note = "use combat::hit::HitPolicy::first_impact")]
 pub unsafe fn first_impact(actor: u32, hand: usize, callback: BladeImpact) {
     use core::sync::atomic::{AtomicPtr, Ordering};
     static API: AtomicPtr<ImpactService> = AtomicPtr::new(core::ptr::null_mut());
@@ -392,6 +402,7 @@ pub struct PartService {
 }
 impl Strike {
     /// Select a group in a compound HTS and preserve a content tag through settlement.
+    #[deprecated(note = "use combat::hit::HitPolicy::group and strike")]
     pub fn submit_group(&self, actor: u32, shape: &HitShape, group: u8, tag: u16) -> bool {
         unsafe { PART_SERVICE.find_on_game_thread() }
             .is_some_and(|api| unsafe { (api.submit)(actor, self, shape.as_raw(), group, tag) != 0 })
@@ -401,6 +412,7 @@ impl Strike {
 pub unsafe fn publish_part(api: &'static PartService) -> bool {
     unsafe { PART_SERVICE.publish(api) }
 }
+#[deprecated(note = "use combat::hit::HitHooks::on_part")]
 pub fn bind_part_impact(id: u32, callback: PartImpact) -> bool {
     unsafe { PART_SERVICE.find_on_game_thread() }.is_some_and(|api| (api.bind)(id, callback))
 }

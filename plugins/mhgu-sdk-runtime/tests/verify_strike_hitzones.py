@@ -1,5 +1,6 @@
 """Replay independent strikes and style HDP templates through GU's damage resolvers."""
 from pathlib import Path
+from types import SimpleNamespace
 import struct
 import sys
 import zlib
@@ -26,7 +27,7 @@ def retail_hdp(weapon):
                 if kind == 0x4E2EF008 and name.endswith(f"pl_we{weapon:02}_hitdata".encode()))
 
 
-def template_attacks(g, actor, weapon, shape):
+def equip_templates(g, actor, weapon, shape):
     data = retail_hdp(weapon)
     raw, bank, vt = g.alloc(len(data)), g.alloc(112), g.alloc(72)
     g.cpu.mem_write(raw, data)
@@ -37,6 +38,10 @@ def template_attacks(g, actor, weapon, shape):
     g.put(bank + 104, raw + 16)
     g.put(actor + 12696, bank)
     g.put(actor + 12700, shape)
+
+
+def template_attacks(g, actor, weapon, shape):
+    equip_templates(g, actor, weapon, shape)
     attack = g.alloc(24)
     submit = g.get(api_for(g, b"mhgu::StyleRegistryV4", b"SRG4") + 8)
     with_stun = g.get(api_for(g, b"mhgu::StyleStunAttackV1", b"STA1"))
@@ -97,7 +102,7 @@ def check_templates(g, actor, weapon, shape, settle, samples):
     print(f"GU w{weapon:02} checked {len(samples)} HDP submissions on both hitzones")
 
 
-def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unbound=False):
+def setup(image, plugin=None, equipment=None, reverse=False, *, unbound=False):
     template = plugin in STYLES
     weapon, style, vtable = STYLES.get(plugin, (0, 17 if plugin == "tonfa" else 16, 0x1749A88))
     styles = {weapon: style} if template or unbound else {}
@@ -161,6 +166,17 @@ def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unb
     sphere = struct.pack("<B3x7f", 1, 5., 0., 0., 0., 0., 0., 0.)
     g.cpu.mem_write(manager + 28, sphere)
     g.cpu.mem_write(manager + 8240, sphere)
+    return SimpleNamespace(g=g, actor=actor, equip=equip, vt=vt, weapon=weapon, style=style,
+                           monster=monster, status=status, part=part, zone=zone, manager=manager,
+                           shape=shape, group=group, entry=entry)
+
+
+def replay(image, plugin=None, equipment=None, reverse=False, *, samples=(), unbound=False):
+    scene = setup(image, plugin, equipment, reverse, unbound=unbound)
+    g, actor, equip, vt = scene.g, scene.actor, scene.equip, scene.vt
+    weapon, style, template = scene.weapon, scene.style, plugin in STYLES
+    monster, status, part, zone = scene.monster, scene.status, scene.part, scene.zone
+    manager, shape, entry = scene.manager, scene.shape, scene.entry
     weights, events, callback_weights = [], [], []
 
     def sample(cpu, *_):

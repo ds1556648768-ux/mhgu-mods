@@ -26,6 +26,7 @@ struct Contact {
     status_crit: bool,
     hitzone: u8,
     roll: Option<Roll>,
+    receipt: Option<crate::weapon::style::attack::Recipient>,
     event: Option<HunterDamage>,
 }
 
@@ -42,6 +43,11 @@ extern "C" fn subscribe(observer: HunterDamageFn) -> bool {
             list.push(observer);
         }
     });
+    enable();
+    true
+}
+
+pub(crate) fn enable() {
     if !ENABLED.swap(true, Ordering::AcqRel) {
         super::install_damage_queue();
         let base = forge::mem::text_addr();
@@ -59,7 +65,6 @@ extern "C" fn subscribe(observer: HunterDamageFn) -> bool {
             );
         }
     }
-    true
 }
 
 fn notify(event: &HunterDamage) {
@@ -71,9 +76,10 @@ fn notify(event: &HunterDamage) {
     }
 }
 
-extern "C" fn report(event: &HunterDamage) -> bool {
+pub(crate) extern "C" fn report(event: &HunterDamage) -> bool {
     if !ENABLED.load(Ordering::Acquire)
         || !on_game_thread()
+        || OBSERVERS.with(|list| list.is_empty())
         || event.amount == 0
         || !event.position.into_iter().all(f32::is_finite)
         || !event.affinity.is_finite()
@@ -91,6 +97,19 @@ pub(super) fn publish() {
         report,
     };
     unsafe { damage::publish_hunter_damage(&SERVICE) };
+}
+
+// A nested dispatch, including direct part damage, must not consume the
+// outer attack's pending affinity roll even for the same monster and part.
+fn scoped<R>(contact: Option<Contact>, apply: impl FnOnce() -> R) -> (R, Option<Contact>) {
+    let previous = CURRENT.with(|slot| core::mem::replace(slot, contact));
+    let result = apply();
+    let completed = CURRENT.with(|slot| core::mem::replace(slot, previous));
+    (result, completed)
+}
+
+pub(crate) fn direct(apply: impl FnOnce() -> u32) -> u32 {
+    scoped(None, apply).0
 }
 
 // GU 16C0C0 passes eight words. 170968 dispatches to 176AD0 or 173A24
@@ -118,12 +137,18 @@ unsafe fn dispatch(
             status_crit: false,
             hitzone: 0,
             roll: None,
+            receipt: None,
             event: None,
         });
-    let previous = CURRENT.with(|slot| core::mem::replace(slot, contact));
-    let result = original!(manager, hit, target, point, from, to, part, flags);
-    let completed = CURRENT.with(|slot| core::mem::replace(slot, previous));
-    if let Some(event) = completed.and_then(|c| c.event) {
+    let (result, completed) = scoped(contact, || {
+        original!(manager, hit, target, point, from, to, part, flags)
+    });
+    if let Some(contact) = completed
+        && let Some(event) = contact.event
+    {
+        if let Some(recipient) = contact.receipt {
+            recipient.applied(&event);
+        }
         notify(&event);
     }
     result
@@ -262,12 +287,14 @@ pub(crate) unsafe fn resolved(
         return;
     }
     let local = unsafe { hunter::local() } == Some(actor);
+    let receipt = unsafe { crate::weapon::style::attack::receipt(actor, hit, target) };
     CURRENT.with(|slot| {
         let Some(c) = slot else { return };
         if (c.hit, c.target, c.part) != (hit, target, part) {
             return;
         }
         c.hitzone = zone;
+        c.receipt = receipt;
         unsafe {
             c.roll = Some(Roll {
                 position: read(hit, 32),

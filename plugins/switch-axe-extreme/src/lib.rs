@@ -54,7 +54,7 @@ mod entry {
     static RULES: Rules = Rules {
         // FZ 8181353A reads 90° from mhfdat +0x65C, weapon row 12.
         guard_half_angle: 0x4000,
-        ..mhfz_sdk::weapon::RULES
+        ..Rules::EMPTY
     };
     static CONTROLS: HunterController =
         mhfz_sdk::weapon::controller(STYLE_ID, battle::update, battle::suspend, battle::exit);
@@ -102,7 +102,16 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind_multi(&EXTREME) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &EXTREME,
+                mhgu_sdk::combat::hit::HitHooks {
+                    expand: Some(battle::expand),
+                    on_contact: Some(battle::hit),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id

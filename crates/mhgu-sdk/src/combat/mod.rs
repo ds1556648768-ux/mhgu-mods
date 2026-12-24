@@ -6,6 +6,8 @@ pub const WEAPON_MODIFIERS: u32 = 7;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod collision;
 pub mod damage;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub mod hit;
 pub mod hitstop;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod melee;

@@ -13,6 +13,7 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::combat::hit::take_deflection;
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee,
@@ -434,7 +435,7 @@ impl Battle {
                     write(a, 10288, read::<f32>(a, 10288).max(8.));
                 }
             }
-            self.recoil |= unsafe { melee::take_deflection(a) };
+            self.recoil |= unsafe { take_deflection(a) };
             if self.recoil && self.begin(5, 0) {
                 unsafe {
                     crate::sound::PAD.play(a, 0);

@@ -59,6 +59,10 @@ impl<'a> Contact<'a> {
     pub fn enabled(self) -> bool {
         self.0.get(CONTACT_ENABLED) != 0
     }
+    /// GU 168960 assigns a fresh serial when a blade slot is reused.
+    pub fn hit_serial(self) -> u16 {
+        self.0.get(Field::at(52))
+    }
     /// GU 169D44 records the target category when a contact connects.
     pub fn struck_monster(self) -> bool {
         self.0.get::<u8>(Field::at(180)) == 1 && self.0.get::<u32>(Field::at(176)) != 0
@@ -68,11 +72,13 @@ impl<'a> Contact<'a> {
     /// # Safety
     /// The caller owns the contact and supplies the live collision-pass manager before enqueue.
     pub unsafe fn renew_hit_serial(self, manager: u32) {
+        let previous = self.hit_serial();
         let next: unsafe extern "C" fn(u32) -> u16 = unsafe { core::mem::transmute(entry(0x16b920)) };
         self.0.set(Field::at(52), unsafe { next(manager) });
         self.0.set(Field::at(172), 0u32);
         self.0.set(Field::at(176), 0u32);
         self.0.set(Field::at(180), 0u16);
+        super::hit::renew(self, previous);
     }
     pub fn disable(self) {
         self.0.set(CONTACT_ENABLED, 0u8);
@@ -107,7 +113,12 @@ impl<'a> Contact<'a> {
     ///
     /// # Safety
     /// Run on the game thread with a live quest hunter, an HDP row, and a loaded HTS.
+    #[deprecated(note = "use combat::hit::HitPolicy::world")]
     pub unsafe fn prepare_world_attack(self, actor: u32, row: &[u32; 14], shape: u32) {
+        unsafe { self.init_template(actor, row, shape) }
+    }
+
+    pub(crate) unsafe fn init_template(self, actor: u32, row: &[u32; 14], shape: u32) {
         let mut flags = 0x0a00_0428;
         let mut modifiers = WEAPON_MODIFIERS;
         unsafe {
@@ -127,7 +138,12 @@ impl<'a> Contact<'a> {
     ///
     /// # Safety
     /// The hunter and the retained HTS must be live on the game thread.
+    #[deprecated(note = "use combat::hit::HitPolicy::world_strike")]
     pub unsafe fn prepare_world_strike(self, actor: u32, strike: &Strike, shape: &HitShape) {
+        unsafe { self.init_strike(actor, strike, shape) }
+    }
+
+    pub(crate) unsafe fn init_strike(self, actor: u32, strike: &Strike, shape: &HitShape) {
         unsafe {
             self.init_world_attack(
                 actor,
@@ -147,7 +163,12 @@ impl<'a> Contact<'a> {
     ///
     /// # Safety
     /// Run on the game thread with a live hunter and retained HTS.
+    #[deprecated(note = "use combat::hit::HitPolicy::fixed")]
     pub unsafe fn prepare_fixed_damage(self, actor: u32, damage: FixedDamage, shape: &HitShape) {
+        unsafe { self.init_fixed(actor, damage, shape) }
+    }
+
+    pub(crate) unsafe fn init_fixed(self, actor: u32, damage: FixedDamage, shape: &HitShape) {
         let element_mask = match damage.attribute.id() {
             1 => 0x10,
             2 => 0x20,

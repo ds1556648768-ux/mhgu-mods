@@ -1,12 +1,14 @@
 //! Monster hurt volumes for effects that only need geometric contact.
-pub use crate::entity::MonsterSpawn;
 use crate::character::Character;
+use crate::combat::hit::PartPriority as Priority;
+pub use crate::entity::MonsterSpawn;
 use crate::entity::roster::{
     MONSTER_ID, REVISION, ROSTER, ROSTER_SLOTS, SET_ID, initialized, living, roster_actor,
 };
 use crate::hunter::Hunter;
 use crate::memory::{Field, Object, entry, singleton};
 use crate::particle::{Anchor, Bank, transform_offset};
+use crate::sync::Shared;
 
 mod ground_hold;
 pub use ground_hold::{
@@ -32,10 +34,10 @@ core::arch::global_asm!(
     "blx r2",
     "vmov r0,s0",
     "pop {{r4,pc}}",
-    ".global mhgu_cut_hitzone",
-    ".hidden mhgu_cut_hitzone",
-    ".type mhgu_cut_hitzone,%function",
-    "mhgu_cut_hitzone:",
+    ".global mhgu_physical_hitzone",
+    ".hidden mhgu_physical_hitzone",
+    ".type mhgu_physical_hitzone,%function",
+    "mhgu_physical_hitzone:",
     "ldr ip,[sp]",
     "push {{r4,lr}}",
     "sub sp,sp,#16",
@@ -43,9 +45,16 @@ core::arch::global_asm!(
     "add r3,sp,#8",
     "mov r4,#0",
     "str r4,[sp]",
-    "vmov s1,r4",
-    "movt r4,#0x42c8",
+    // 16DD78 returns max(weighted cut, weighted blunt) in S0. Pass
+    // (100, 0) or (0, 100) in S0/S1 to isolate one corrected channel.
     "vmov s0,r4",
+    "vmov s1,r4",
+    "ldr r4,[sp,#28]",
+    "cmp r4,#0",
+    "movw r4,#0",
+    "movt r4,#0x42c8",
+    "vmoveq s0,r4",
+    "vmovne s1,r4",
     "blx ip",
     "vmov r0,s0",
     "add sp,sp,#16",
@@ -53,7 +62,14 @@ core::arch::global_asm!(
 );
 unsafe extern "C" {
     fn mhgu_monster_part_scale(actor: u32, part: u32, method: usize) -> u32;
-    fn mhgu_cut_hitzone(manager: u32, monster: u32, row: u32, zone: u32, method: usize) -> u32;
+    fn mhgu_physical_hitzone(
+        manager: u32,
+        monster: u32,
+        row: u32,
+        zone: u32,
+        method: usize,
+        blunt: u32,
+    ) -> u32;
 }
 
 impl MonsterSpawn {
@@ -91,6 +107,7 @@ pub(crate) fn drop_material(actor: Object<'_>, position: [f32; 3]) -> bool {
 }
 
 /// A living monster in the local hunter's area during this collision pass.
+#[repr(C)]
 pub struct Monster<'a> {
     actor: Object<'a>,
     status: Object<'a>,
@@ -100,6 +117,11 @@ pub struct Monster<'a> {
 }
 
 impl Monster<'_> {
+    #[doc(hidden)]
+    pub fn actor_address(&self) -> u32 {
+        self.actor.addr()
+    }
+
     /// Borrow the underlying live `uFestaChar` character handle.
     pub fn character(&self) -> Character<'_> {
         Character::from_object(self.actor)
@@ -898,18 +920,44 @@ fn active_rows(monster: Object<'_>) -> impl Iterator<Item = (u8, Object<'_>, u16
     })
 }
 
-/// Select one overlapping hurt volume for an opted-in cutting capsule.
-/// Ties follow the native row order. Settlement sees the original world
-/// capsule and the original hurt row and runs once.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum PartSelection {
+    Prefer(Priority),
+    // The old callbacks only applied to a capsule and sphere, respectively.
+    BestCut,
+    SphereZone(u8),
+}
+
+#[doc(hidden)]
+#[deprecated(note = "use combat::hit::PartPriority with HitPolicy::prioritize")]
+pub type PartPriority = PartSelection;
+
+/// # Safety
+/// Same native arguments and settlement lifetime as [with_preferred_part].
+#[doc(hidden)]
+#[deprecated(note = "submit a HitPolicy with PartPriority::BestCut")]
+pub unsafe fn with_best_cut_part(
+    manager: u32,
+    hit: u32,
+    target: u32,
+    settle: impl FnOnce() -> u32,
+) -> Option<u32> {
+    unsafe { with_preferred_part(manager, hit, target, PartSelection::BestCut, settle) }
+}
+
+/// Select one overlapping hurt volume. Ties follow native row order.
+/// Settlement sees the original attack shape and hurt row and runs once.
 ///
 /// # Safety
 /// All arguments must be the current native arguments to GU 16C0C0. The
 /// callback must perform settlement on this thread before returning.
 #[doc(hidden)]
-pub unsafe fn with_best_cut_part(
+pub unsafe fn with_preferred_part(
     manager: u32,
     hit: u32,
     target: u32,
+    priority: PartSelection,
     settle: impl FnOnce() -> u32,
 ) -> Option<u32> {
     let scene = unsafe { Object::at(manager) }?;
@@ -924,10 +972,27 @@ pub unsafe fn with_best_cut_part(
         return None;
     }
     let attack = unsafe { scene.embedded(8240 + 32 * index as usize) };
-    if attack.get::<u8>(Field::at(0)) != 2 {
+    let attack_kind = attack.get::<u8>(Field::at(0));
+    if !matches!(attack_kind, 1 | 2)
+        || matches!(priority, PartSelection::BestCut) && attack_kind != 2
+        || matches!(priority, PartSelection::SphereZone(_)) && attack_kind != 1
+    {
         return None;
     }
-    let capsule = expanded_capsule(attack);
+    // A single preference cannot rank all shapes in a compound group.
+    // Leave the entire group to GU in that case.
+    let resource = unsafe { Object::at(hit.get(Field::at(132))) }?;
+    let group = super::shapes::live_group(resource, hit.get(Field::at(136)))?;
+    if group.get::<u32>(Field::at(4)) != 1 {
+        return None;
+    }
+    let preference = match priority {
+        PartSelection::Prefer(Priority::Native) => return None,
+        PartSelection::Prefer(rule) => Some(rule),
+        PartSelection::BestCut => Some(Priority::BestCut),
+        PartSelection::SphereZone(_) => None,
+    };
+    let source = expanded_capsule(attack);
     let status = unsafe { Object::at(monster.get(Field::at(5160))) }?;
     let base = status.get::<u32>(Field::at(1280));
     let capacity = 256u32.checked_sub(base)?;
@@ -941,6 +1006,10 @@ pub unsafe fn with_best_cut_part(
     };
     let mut best = None;
     for (index, row) in rows(monster).take_while(|(i, _)| u32::from(*i) < capacity) {
+        let zone = row.get::<u8>(Field::at(6));
+        if matches!(priority, PartSelection::SphereZone(preferred) if zone != preferred) {
+            continue;
+        }
         let flags = row.get::<u16>(Field::at(10));
         if flags & 0x152 != 0
             || flags & 0x8000 != 0 && !special_allowed()
@@ -949,32 +1018,64 @@ pub unsafe fn with_best_cut_part(
             continue;
         }
         let shape = volume(index);
-        if capsule_contact(
-            &capsule,
-            u32::from(shape.get::<u8>(Field::at(0))),
-            &expanded_capsule(shape),
-        )
-        .is_none()
-        {
+        let kind = u32::from(shape.get::<u8>(Field::at(0)));
+        let body = expanded_capsule(shape);
+        let overlaps = if attack_kind == 1 {
+            sphere_contact(&source, kind, &body)
+        } else {
+            capsule_contact(&source, kind, &body).is_some()
+        };
+        if !overlaps {
             continue;
         }
-        let zone = u32::from(row.get::<u8>(Field::at(6)));
+        let Some(preference) = preference else {
+            return Some(with_first_row(
+                manager,
+                hit.addr(),
+                target,
+                index,
+                None,
+                settle,
+            ));
+        };
+        let zone = u32::from(zone);
         let zone_row = unsafe { lookup(target, zone) };
         if zone_row == 0 {
             // GU may still use this native contact. Keep its normal ordering.
             return None;
         }
-        // 16DC6C returns S0 (cut) and S1 (impact) after current monster
-        // corrections. Use a neutral 100% cut and zero impact.
-        let score = f32::from_bits(unsafe {
-            mhgu_cut_hitzone(manager, target, zone_row, zone, entry(0x16dc6c))
-        });
+        let score = if preference == Priority::BestStun {
+            // 9DB54 uses the current BAB60 row's unsigned KO coefficient.
+            let stun = unsafe { *((zone_row + 8) as *const u8) };
+            if stun == 0 {
+                continue;
+            }
+            f32::from(stun)
+        } else {
+            f32::from_bits(unsafe {
+                mhgu_physical_hitzone(
+                    manager,
+                    target,
+                    zone_row,
+                    zone,
+                    entry(0x16dc6c),
+                    u32::from(preference == Priority::BestBlunt),
+                )
+            })
+        };
         if best.is_none_or(|(_, previous)| score > previous) {
             best = Some((index, score));
         }
     }
     let (index, _) = best?;
-    Some(with_only_hurt_volume(monster, capacity, volume, index, settle))
+    Some(with_first_row(
+        manager,
+        hit.addr(),
+        target,
+        index,
+        None,
+        settle,
+    ))
 }
 
 fn expanded_capsule(shape: Object<'_>) -> Capsule {
@@ -985,14 +1086,44 @@ fn expanded_capsule(shape: Object<'_>) -> Capsule {
     }
 }
 
-/// Run GU's intersection on an eligible hurt row. A selected row must win
+// Match 16C0C0's sphere tests against the already expanded world volumes.
+fn sphere_contact(source: &Capsule, kind: u32, body: &Capsule) -> bool {
+    let sphere = |v: &Capsule| [v.start[0], v.start[1], v.start[2], v.radius];
+    let target = sphere(body);
+    let (offset, native) = match kind {
+        1 => (0x167118, target.as_ptr()),
+        2 => (0x168198, body.start.as_ptr()),
+        3 => (0x168280, body.start.as_ptr()),
+        _ => return false,
+    };
+    let test: unsafe extern "C" fn(*const f32, *const f32, *mut f32) -> u32 =
+        unsafe { core::mem::transmute(entry(offset)) };
+    let mut point = [0.; 4];
+    unsafe { test(sphere(source).as_ptr(), native, point.as_mut_ptr()) == 1 }
+}
+
+/// Start GU's intersection on an eligible hurt row. A selected row must win
 /// even when an earlier body volume overlaps the same world position.
 ///
 /// # Safety
 /// The manager and monster must be GU's live arguments to 16C0C0.
 #[doc(hidden)]
+#[deprecated(note = "use HitPolicy::targeted with HitHooks::target")]
 pub unsafe fn with_target_row(
     manager: u32,
+    target: u32,
+    selected: Option<u8>,
+    intersect: impl FnOnce([f32; 3]) -> u32,
+) -> Option<u32> {
+    unsafe { with_targeted_hit(manager, 0, target, selected, intersect) }
+}
+
+/// # Safety
+/// Supply the live arguments of 16C0C0 and a single targeting sphere.
+#[doc(hidden)]
+pub unsafe fn with_targeted_hit(
+    manager: u32,
+    hit: u32,
     target: u32,
     selected: Option<u8>,
     intersect: impl FnOnce([f32; 3]) -> u32,
@@ -1014,37 +1145,58 @@ pub unsafe fn with_target_row(
                 && point.into_iter().all(f32::is_finite))
             .then_some((i, point))
         })?;
-    if selected.is_none() {
-        return Some(intersect(point));
-    }
-    Some(with_only_hurt_volume(monster, capacity, volumes, index, || intersect(point)))
+    let first = if selected.is_some() { index } else { 0 };
+    Some(with_first_row(
+        manager.addr(),
+        hit,
+        target,
+        first,
+        Some(point),
+        || intersect(point),
+    ))
 }
 
-fn with_only_hurt_volume<'a>(
-    monster: Object<'_>,
-    capacity: u32,
-    volumes: impl Fn(u8) -> Object<'a>,
+// The next traversal reads this request once, after GU has validated the
+// shape group. Only GU's row cursor and local sphere copy will change.
+struct FirstRow {
+    manager: u32,
+    hit: u32,
+    target: u32,
     index: u8,
+    point: Option<[f32; 3]>,
+}
+static FIRST_ROW: Shared<Option<FirstRow>> = Shared::new(None);
+
+fn with_first_row(
+    manager: u32,
+    hit: u32,
+    target: u32,
+    index: u8,
+    point: Option<[f32; 3]>,
     settle: impl FnOnce() -> u32,
 ) -> u32 {
-    let mut saved = [0u8; 256];
-    let count = rows(monster)
-        .take_while(|(i, _)| u32::from(*i) < capacity)
-        .count();
-    for (i, kind) in saved[..count].iter_mut().enumerate() {
-        if i != usize::from(index) {
-            let volume = volumes(i as u8);
-            *kind = volume.get(Field::at(0));
-            volume.set(Field::at(0), 0u8);
-        }
-    }
+    let previous = FIRST_ROW.with(|request| {
+        request.replace(FirstRow {
+            manager,
+            hit,
+            target,
+            index,
+            point,
+        })
+    });
     let result = settle();
-    for (i, kind) in saved[..count].iter().copied().enumerate() {
-        if kind != 0 {
-            volumes(i as u8).set(Field::at(0), kind);
-        }
-    }
+    // Early rejection before the first row must not leak to the next hit.
+    FIRST_ROW.with(|request| *request = previous);
     result
+}
+
+#[doc(hidden)]
+pub fn first_hurt_row(manager: u32, hit: u32, target: u32) -> Option<(u8, Option<[f32; 3]>)> {
+    FIRST_ROW.with(|request| {
+        request
+            .take_if(|r| r.manager == manager && (r.hit == 0 || r.hit == hit) && r.target == target)
+            .map(|r| (r.index, r.point))
+    })
 }
 
 pub(crate) fn terrain_between(

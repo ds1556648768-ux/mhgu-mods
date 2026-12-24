@@ -6,6 +6,8 @@
 
 [控制器组](docs/styles.md#控制器组)通过 `mhgu::ControllerManagerV1` 统一管理装备风格、扩展武器和独立模式。每名猎人只运行当前组的一个成员。新旧 ABI 不混用，升级时一并替换运行时和武器 NRO。参见[接入流程](../../docs/porting/weapons.md#控制器组接入)和[离线回放](tests/verify_controllers.py)。
 
+`mhgu::HunterHitV1`（`HIT1`）统一接收武器的攻击策略、接触回调和直接伤害。旧武器接口保留兼容转接。新武器需使用提供该服务的运行时。见[接口迁移](../../crates/mhgu-sdk/docs/migration.md#猎人攻击结算迁移)与[结算回放](tests/verify_hit_lifecycle.py)。
+
 Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、猎人装备箱和装备组合扩容、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
 
 | 文档 | 适用场景 |
@@ -14,7 +16,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [任务猎人与多实例](docs/hunter-party.md) | `mhgu::HunterPartyV1` 提供四槽名册、出生前装备与风格绑定、模拟输入和逐人状态管理 |
 | [猎人交互](../../crates/mhgu-sdk/docs/scene.md#猎人交互) | `mhgu::HunterInteractionV1` 提供动态地面和远端搬运识别的注册入口，两种能力独立启用 |
 | [风格注册与输入](docs/styles.md) | 派发、命令表、手册与公共动作 |
-| [战斗与格挡](docs/combat.md) | [风格近战的斩打判定](docs/combat.md#风格近战的斩打判定)、碰撞、受制、伤害与接触时序 |
+| [战斗与格挡](docs/combat.md) | [猎人攻击结算链](docs/combat.md#猎人攻击结算链)、斩打权重、部位优先级、受制和命中反馈 |
 | [猎人伤害事件](../../crates/mhgu-sdk/docs/combat.md#猎人伤害事件) | 逐击读取命中位置、会心、归属和伤害，`mhgu::HunterDamageV2` 同时提供物理肉质、属性/特殊会心标志与显式上报入口，见[实用插件](../mhgu-utilities/README.md) |
 | [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |
@@ -56,7 +58,7 @@ V1 角色存档会在首次成功保存时自动备份并升级。旧存档中�
 
 ## 构建与使用
 
-从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。
+从仓库根目录运行 `python3 plugins/mhgu-sdk-runtime/package.py`，生成开发安装目录 `plugins/mhgu-sdk-runtime/dist/mhgu-sdk/`。SDK 可单独加载，其依赖与默认行为须符合[职责边界](../../docs/development.md#sdk-职责边界)。发布新服务前按[服务粒度](../../docs/development.md#服务粒度)核对已有入口和 ABI 影响。
 
 在 Forge 中只加载一份 `mhgu-sdk.nro`。内容可以先于运行时加载，通过 `when_ready` 在服务就绪后注册。模型、任务和装备清单示例见 [examples](examples/README.md)。
 

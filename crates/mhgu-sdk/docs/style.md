@@ -36,7 +36,7 @@
 
 可选回调包括 `camera_yaw`、`camera_lens`、`camera_offset`、`physical_factor`、`attack_row`、`allow_hitstop` 和 `allow_effect`。物理倍率接受非负有限值（含零），其他值沿用 GU。`packet_group` 默认 0，仅本地生效。为非零报文组提供 `receive` 后，可用 `sync(actor, value)` 发送变化的 16 位状态。详见[联机约定](../../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)和[独立示例](../../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)。
 
-本次 ABI 使用 `StyleRegistryV4`、`StyleStartupV4`、`StyleRulesV4` 和 `WeaponRegistryV9`。运行时和内容 NRO 需一起重建及更新，存档里的风格 ID 和装备 ID 保持不变。
+风格 ABI 使用 `StyleRegistryV4`、`StyleStartupV4`、`StyleRulesV4` 和 `WeaponRegistryV9`。新攻击接口由 [`HunterHitV1`](migration.md#猎人攻击结算迁移) 提供，存档里的风格 ID 和装备 ID 保持不变。
 
 ## 命令、运动与退出
 
@@ -80,15 +80,15 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 风格的动作编码器识别到自己负责的请求却无法播放时，可以返回 `action::NO_MOTION`。GU 的动作层据此返回失败。已进入私有状态的受控猎人可调用 `abort_weapon_motion`，按当前地面或空中状态交回 GU。
 
-[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件、弹刀和状态栏技能适用性回调。[particle](../src/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`hunter::weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
+[rules](../src/weapon/style/rules.rs) 为已注册的风格提供可选的格挡半角、公共动作结束条件和状态栏技能适用性回调。弹刀规则通过 [`HitHooks::deflection`](combat.md#接触与停顿) 登记。[particle](../src/particle.rs) 提供模型粒子绘制与释放回调的登记接口。`hunter::weapon_joint_pose` 从已绑定的主武器部件复制关节矩阵。`pose_world_unit` 通过 GU 原生入口更新仍在播放的世界粒子坐标和朝向。`Bank::emit_with_anchors` 共用一次 GU 原生资源获取，为同一路由的各层提交独立锚点。`Anchor::JointAngles` 让粒子随关节移动并保留提交时的世界旋转。
 
 需要跟随独立场景对象的特效可使用世界坐标发射。持有单位句柄时，通过 `on_release` 在原生释放前移除记录，在游戏线程用 `move_world_unit` 更新已提交单位的位置，保留其播放进度。对象结束时，先移除记录再调用 `stop_unit`。[磁力弹与部位标记示例](../../../plugins/magnet-spike/src/fx.rs)
 
-[feedback](../src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[combat::melee::first_impact](../src/combat/melee.rs) 可在本地刀身判定提交后登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
+[feedback](../src/weapon/style/feedback.rs) 通过 GU 武器入口 `2A063C` 请求指定镜头预设，可指定本次震动的场景帧数。`camera_vertical` 接受当前位置所需的纵向位移峰值，并从 GU 原版预设中选择最接近的一档。内容插件用 `PadBank` 预读自己的 `rVibration` 资源，按槽位请求本地手柄震动。GU 的 `sVibration` 管理播放时长、优先级和控制器路由，播放遵守游戏震动开关。[HitPolicy::first_impact](../src/combat/hit.rs) 可在提交刀身判定时登记一次接触回调，取得首次怪物接触的有效肉质。换招或同一刀身登记新判定时，旧回调失效。
 
 [HunterController](../src/weapon/controller.rs) 可登记任务镜头回调。`camera_yaw` 返回水平视角的 GU 角度单位，返回 -1 时由游戏决定视角。注册器在原版按键处理前应用该角度。`camera_lens` 在普通任务镜头的碰撞检查前按 GU 帧数调整视野角、水平半径和相对猎人高度。`camera_offset` 为视图更新提供临时的垂直震动。
 
-扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `Strike::submit_group` 选择 GU HTS 组并携带调用者的招式编号。`combat::melee::bind_part_impact` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `Monster::queue_part_damage` 将伤害加入 GU 部位结算。
+扩展装备可通过 `part_motion::bind_offhand` 为单件装备指定副手模型与动作库，或通过 `part_motion::bind_offhand_template`（`mhgu::WeaponOffhandTemplate` / `WOFT`）为整类自定义 `WeaponId` 登记共享的副手动作与覆盖层模板，由 JSON 清单中各武器的 `offhand_model` 字段自动实例化，无需在代码内硬编码装备编号或清单路径。副手与主手使用同一装备归档。独立近战的 `HitPolicy::group` 选择 GU HTS 组并携带调用者的招式编号。`HitHooks::on_part` 返回本次击中的部位、关节、GU 当前肉质行、本机攻击者和怪物控制权标志。怪物控制端可用 `DirectHit::apply` 将伤害加入 GU 部位结算。
 
 [`hunter::contact`](../src/hunter.rs)（或 `Hunter::play_contact_sound`）在内容显式请求时调用 GU 的地面脚步、整体防具、腕甲或腰甲音效，使用当前猎人的地面和装备。
 

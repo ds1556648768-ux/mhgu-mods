@@ -2,7 +2,7 @@
 
 import math
 import struct
-from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_S1
+from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_S1, UC_ARM_REG_SP
 
 from verify_assets import Machine, MEM
 
@@ -125,7 +125,7 @@ class Frontier:
         return int.from_bytes(m.c.mem_read(self.actor + 14, 2), "little")
 
 
-def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
+def replay(g, repo, actor, remote, tick, inputs, set_action):
     reference = Frontier(repo / "research/mhfz/eboot.bin.elf")
 
     def half(p, v):
@@ -275,10 +275,22 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     g.put(0x2126A64, manager)
     g.stub(load, lambda _, kind, name, __: shape if kind == 0x1857810 else 0)
     strikes = []
-    stub(
-        g.get(reg + 8),
-        lambda p, a, *_: strikes.append((p, g.half(a + 2), g.get(a + 16))) or 1,
-    )
+    # Keep HIT1 preparation and first-impact registration live. Only the
+    # retail HDP lookup and construction are substituted in this branch test.
+    template = g.alloc(56)
+    for owner in (actor, remote):
+        g.put(owner + 12700, shape)
+    stub(g.originals[0x2A8A88], lambda *_: template)
+    stub(g.get(g.get(actor) + 1992), lambda *_: 0)
+
+    def construct(owner, *_):
+        hit = g.get(g.cpu.reg_read(UC_ARM_REG_SP))
+        strikes.append(owner)
+        g.cpu.mem_write(hit + 5, b"\1")
+        g.put(hit + 12, owner)
+        half(hit + 52, len(strikes))
+
+    stub(0x2B72D4, construct)
     stub(g.originals[0x178030], lambda *_: 0)
     part, target, factor = [g.alloc(32) for _ in range(3)]
     num(factor, 1)
@@ -317,7 +329,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
             g.exit_controller(tick, 0)  # Fresh quest gauges for each independent release.
             enter(70)
             frame(70)
-            assert strikes and strikes[-1][0] == actor
+            assert strikes and strikes[-1] == actor
             for _ in range(hits):
                 hit()
             # The controller consumes confirmed contacts on its next tick.
@@ -425,7 +437,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
     assert g.half(remote + 1204) == 1401 and g.half(remote + 9482) == 0x8000
     num(remote + 1280, 56)
     g.run(g.hooks[0x2B8178], remote)
-    assert len(strikes) == count + 1 and strikes[-1][0] == remote
+    assert len(strikes) == count + 1 and strikes[-1] == remote
     g.run(g.hooks[0x2B8178], remote)
     assert len(strikes) == count + 1
     print(
@@ -453,7 +465,7 @@ def replay(g, repo, actor, remote, tick, inputs, set_action, reg):
         g.cpu.mem_write(local_eq + 1236, b"\0")
 
     verify_swing_fx(g, remote, eq, receive, load, stub, shape, sync_light)
-    verify_peer_damage(g, remote, reg, receive, load, stub, eq)
+    verify_peer_damage(g, remote, receive, load, stub, eq)
 
 
 def verify_sword_rotation_keys(g, root, assets, routes, effects):
@@ -700,14 +712,15 @@ def verify_swing_fx(g, actor, eq, receive, load, stub, shape, sync_light):
     )
 
 
-def verify_peer_damage(g, actor, registry, receive, load, stub, equip):
+def verify_peer_damage(g, actor, receive, load, stub, equip):
     import zlib
     from pathlib import Path
     from damage_target import damage_target
     from verify_style import quest_arc
 
     # Restore the registry's real attack constructor and use its stock w08 HDP.
-    g.cpu.hook_del(g.traps.pop(g.get(registry + 8)))
+    for address in (0x2B72D4, g.originals[0x2A8A88]):
+        g.cpu.hook_del(g.traps.pop(address))
     arc = quest_arc("w08.arc").read_bytes()
     entries = (
         struct.unpack_from("<64s4I", arc, 12 + 80 * i)

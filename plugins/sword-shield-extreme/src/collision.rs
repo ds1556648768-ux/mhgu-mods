@@ -5,7 +5,7 @@ use mhfz_sdk::combat::{HitWindow, attacker_hitstop};
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, ContactPool},
-        melee::StrikePower,
+        hit::HitPolicy,
     },
     geometry::Angle,
     hunter,
@@ -86,14 +86,13 @@ pub unsafe fn strike(actor: u32, state: u8, id: u16, frame: f32, late: f32, defl
             shape: shape.as_raw(),
             no_sharpness_cost: u32::from(shield),
         };
-        let hitstop = attacker_hitstop(row.source_hitstop);
+        let mut policy = HitPolicy::DEFAULT.hitstop(attacker_hitstop(row.source_hitstop));
         if shield {
-            mhgu_sdk::weapon::style::action::stun::submit_with_hitstop(
-                actor, &attack, row.stun, hitstop,
-            );
-        } else if attack.submit_with_hitstop(actor, hitstop) && aerial_finisher {
-            mhgu_sdk::combat::melee::first_impact(actor, 0, finisher_impact);
+            policy = policy.stun(row.stun);
+        } else if aerial_finisher {
+            policy = policy.first_impact(finisher_impact);
         }
+        policy.submit(actor, &attack);
     }
 }
 
@@ -196,7 +195,7 @@ unsafe fn spawn(actor: u32, ring_reach: Option<f32>) {
             hdp[8] &= !255;
             hdp[9] &= !(255 << 8);
             let contact = w.pool.iter().next().unwrap();
-            contact.prepare_world_attack(actor, &hdp, shape.as_raw());
+            HitPolicy::DEFAULT.world(actor, contact, &hdp, shape.as_raw());
             let hit = contact.as_raw();
             // 2B76CC has applied the oils and rolled this wave's weapon status.
             write(hit, 86, read::<u8>(hit, 86) / 2); // KO
@@ -205,27 +204,6 @@ unsafe fn spawn(actor: u32, ring_reach: Option<f32>) {
             write(hit, 80, read::<u16>(hit, 80) / 2);
         });
     }
-}
-
-// Only the plugin's waves use the converted sword coefficient. The original
-// Round Force contact never belongs to this pool.
-pub extern "C" fn wave_power(actor: u32, hit: u32, power: &mut StrikePower) -> bool {
-    let Some(owner) = party::member(actor) else {
-        return false;
-    };
-    let active = WAVES.try_with(|waves| {
-        waves.iter().any(|w| {
-            w.owner == Some(owner) && w.pool.iter().any(|c| c.as_raw() == hit && c.enabled())
-        })
-    });
-    if active != Some(true) {
-        return false;
-    }
-    *power = StrikePower {
-        motion: program::WAVE_POWER,
-        bonus: 0,
-    };
-    true
 }
 
 pub unsafe extern "C" fn submit_waves(manager: u32) {

@@ -1,6 +1,7 @@
 //! Access to game-owned memory and the base of the GU main module.
 use core::{cell::UnsafeCell, marker::PhantomData, ptr::NonNull};
 
+#[repr(transparent)]
 #[derive(Clone, Copy)]
 pub(crate) struct Object<'a>(NonNull<u8>, PhantomData<&'a UnsafeCell<()>>);
 impl<'a> Object<'a> {

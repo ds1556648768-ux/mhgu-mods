@@ -30,7 +30,7 @@ mod entry {
         // FZ 8174277A exempts w00 state 65 from the stamina gate, with a 90° cone.
         guard_half_angle: 0x4000,
         ground_motion: Some(mhfz_sdk::weapon::draw_sheathe_roll),
-        ..mhfz_sdk::weapon::RULES
+        ..Rules::EMPTY
     };
 
     static CONTROLS: HunterController = HunterController {
@@ -89,7 +89,15 @@ mod entry {
             sheathe: Some(&motion::SHEATHE_MOTIONS),
             manual: include_str!("manual.txt"),
         };
-        if !unsafe { components.bind_multi(&EXTREME) } {
+        if !unsafe {
+            components.bind_multi_hits(
+                &EXTREME,
+                mhgu_sdk::combat::hit::HitHooks {
+                    expand: Some(super::combat::expand),
+                    ..Default::default()
+                },
+            )
+        } {
             forge::log::prelude::warn!(
                 "Style {}: Frontier component registration failed",
                 EXTREME.id
@@ -97,15 +105,6 @@ mod entry {
         }
         mhfz_sdk::resource::bind_weapon_archive(c"frontier_gs", c"arc\\frontier\\gs");
         motion::install();
-        if !unsafe {
-            mhgu_sdk::weapon::style::world_contact::bind(EXTREME.id, super::combat::expand)
-        } {
-            forge::log::prelude::warn!("Extreme GS: world contact service unavailable");
-        }
-        mhgu_sdk::weapon::style::world_contact::bind_cut_priority(
-            EXTREME.id,
-            super::combat::prioritizes_cut,
-        );
         super::fx::install(EXTREME.id);
     }
 }

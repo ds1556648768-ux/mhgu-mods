@@ -1,5 +1,8 @@
 //! Drive the w09 table through GU input, playback and native contacts.
-use crate::{ballistics::{self, Kind, Shot}, fx, heat, motion, native, program, read, shell, sound, write};
+use crate::{
+    ballistics::{self, Kind, Shot},
+    fx, heat, motion, native, program, read, shell, sound, write,
+};
 use mhfz_sdk::{
     action::{Cursor, Time},
     combat::{
@@ -10,6 +13,7 @@ use mhfz_sdk::{
     sound::Clock,
     sprint,
 };
+use mhgu_sdk::combat::hit::{HitPolicy, take_deflection};
 use mhgu_sdk::weapon::controller::ExitReason;
 use mhgu_sdk::{
     combat::melee,
@@ -719,7 +723,7 @@ impl Battle {
                                 // GU w09 HDP 7 uses -30 KO for draw attacks.
                                 flags |= Attack::AFFINITY | Attack::PUNISHING_DRAW;
                             }
-                            if (Attack {
+                            let attack = Attack {
                                 template: 1,
                                 power: row.power,
                                 delay: window.delay,
@@ -727,12 +731,10 @@ impl Battle {
                                 flags,
                                 shape: 0,
                                 no_sharpness_cost: u32::from(heat_blade),
-                            }
-                            .submit_with_hitstop(
-                                actor,
-                                mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-                            ) && heat_blade)
-                            {
+                            };
+                            let policy = HitPolicy::DEFAULT
+                                .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop));
+                            if policy.submit(actor, &attack) && heat_blade {
                                 // FZ 8192D78E floors Gunlance affinity to 100% during Heat Blade.
                                 let contact = actor + melee::BLADE_CONTACT_OFFSETS[0];
                                 if read::<i16>(contact, 144) < 100 {
@@ -1028,10 +1030,7 @@ impl Battle {
                 .pending_action()
                 .or(self.pending_transition.map(|pending| pending.destination))
                 .is_some_and(|dest| program::shell_cancels_recoil(state, dest));
-            if unsafe { melee::take_deflection(actor) }
-                && !queued_shell
-                && self.begin(program::RECOIL)
-            {
+            if unsafe { take_deflection(actor) } && !queued_shell && self.begin(program::RECOIL) {
                 unsafe { melee::clear_hitstop(actor) };
                 return;
             }
@@ -1651,7 +1650,9 @@ unsafe fn ignition_strike(actor: u32, id: u16, frame: f32, late: f32) {
             shape: shape.as_raw(),
             no_sharpness_cost: 1,
         };
-        if followup.submit_with_hitstop(actor, mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+        if HitPolicy::DEFAULT
+            .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+            .submit(actor, &followup)
         {
             let contact = actor + melee::BLADE_CONTACT_OFFSETS[1];
             if read::<i16>(contact, 144) < 100 {

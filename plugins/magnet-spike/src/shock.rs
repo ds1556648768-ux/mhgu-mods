@@ -4,17 +4,15 @@ use alloc::vec::Vec;
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, Contact, ContactPool, scene_frames},
-        melee::{self, Strike, StrikePower},
+        hit::HitPolicy,
+        melee::Strike,
     },
     hunter::{
         self,
         party::{self, Member},
     },
     sync::Shared,
-    weapon::style::{
-        remote::{self, Roster},
-        world_contact,
-    },
+    weapon::style::remote::{self, Roster},
 };
 
 #[derive(Clone, Copy)]
@@ -81,7 +79,6 @@ struct Sequence {
 #[derive(Clone, Copy)]
 struct Pulse {
     point: [f32; 3],
-    power: StrikePower,
     direction: [f32; 3],
 }
 
@@ -182,16 +179,12 @@ impl Sequence {
             (pose.mode, pose.boosts)
         };
         strike.power.bonus = program::power_bonus(boosts, mode);
-        self.pulses[index] = Pulse {
-            point,
-            power: strike.power,
-            direction,
-        };
+        self.pulses[index] = Pulse { point, direction };
         let contacts = self
             .contacts
             .get_or_insert_with(|| unsafe { ContactPool::new(HIT_COUNT) });
         let contact = contacts.iter().nth(index).unwrap();
-        unsafe { contact.prepare_world_strike(self.owner.actor, &strike, &shape) };
+        unsafe { HitPolicy::DEFAULT.world_strike(self.owner.actor, contact, &strike, &shape) };
     }
 }
 
@@ -250,7 +243,6 @@ unsafe fn begin(actor: u32, init: impl FnOnce(&mut Sequence)) {
                 timeline: &[],
                 pulses: [Pulse {
                     point: [0.; 3],
-                    power: program::SHOCK_STRIKE.power,
                     direction: [0.; 3],
                 }; HIT_COUNT],
                 contacts: None,
@@ -287,7 +279,7 @@ pub(super) fn reset(actor: u32) {
     }
 }
 
-unsafe extern "C" fn pass(manager: u32) {
+pub(super) unsafe extern "C" fn pass(manager: u32) {
     let local = unsafe { hunter::local() }.filter(|&actor| unsafe { hunter::is_quest(actor) });
     let area = local.map(|actor| unsafe { hunter::area(actor) });
     let roster = unsafe { Roster::current() };
@@ -314,7 +306,7 @@ unsafe extern "C" fn pass(manager: u32) {
     });
 }
 
-unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
+pub(super) unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
     let Some(owner) = party::member(owner) else {
         return 0;
     };
@@ -339,27 +331,4 @@ unsafe extern "C" fn expand(owner: u32, hit: u32) -> u32 {
         }
         0
     })
-}
-
-extern "C" fn strike_power(owner: u32, hit: u32, power: &mut StrikePower) -> bool {
-    let Some(owner) = party::member(owner) else {
-        return false;
-    };
-    SEQUENCES.with(|sequences| {
-        let Some((_, pulse)) = sequences
-            .iter()
-            .filter(|sequence| sequence.owner == owner)
-            .flat_map(Sequence::hits)
-            .find(|(contact, _)| contact.as_raw() == hit && contact.enabled())
-        else {
-            return false;
-        };
-        *power = pulse.power;
-        true
-    })
-}
-
-pub(super) fn bind() -> bool {
-    (unsafe { world_contact::bind(STYLE.id, expand) && world_contact::bind_pass(STYLE.id, pass) })
-        && melee::bind_world_strike_power(STYLE.id, strike_power)
 }

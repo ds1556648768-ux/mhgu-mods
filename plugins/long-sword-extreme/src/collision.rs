@@ -1,7 +1,7 @@
 //! GU contact setup for Frontier long sword attacks.
 use crate::{native, read, write};
 use mhgu_sdk::combat::collision::{CachedHitShape, Contact};
-use mhgu_sdk::combat::melee::{self, StrikePower};
+use mhgu_sdk::combat::hit::HitPolicy;
 
 pub(super) const BLADE_TEMPLATE: u16 = 1;
 
@@ -50,13 +50,14 @@ pub(super) unsafe fn setup(
         hdp[3] &= 0x7fff_ffff;
         hdp[9] &= !(255 << 8);
         hdp[12] &= 0x00ff_ffff;
-        contact.prepare_world_attack(actor, &hdp, shape);
-        contact.set_attacker_hitstop(hitstop);
+        HitPolicy::DEFAULT
+            .hitstop(hitstop)
+            .world(actor, contact, &hdp, shape);
         clear_native_spirit(contact.as_raw());
     }
 }
 
-unsafe extern "C" fn collision_pass(manager: u32) {
+pub(super) unsafe extern "C" fn collision_pass(manager: u32) {
     unsafe {
         for index in 0..crate::peer::COUNT {
             let slot = crate::peer::Slot(index);
@@ -66,25 +67,4 @@ unsafe extern "C" fn collision_pass(manager: u32) {
             crate::release::collision_pass(slot, manager);
         }
     }
-}
-
-extern "C" fn world_power(actor: u32, hit: u32, power: &mut StrikePower) -> bool {
-    let Some(slot) = crate::peer::Slot::of(actor) else {
-        return false;
-    };
-    let Some(motion) = crate::instant::power(slot, actor, hit)
-        .or_else(|| crate::discharge::power(slot, actor, hit))
-        .or_else(|| crate::release::power(slot, actor, hit))
-    else {
-        return false;
-    };
-    *power = StrikePower { motion, bonus: 0 };
-    true
-}
-
-pub(super) fn install() {
-    if !melee::bind_world_strike_power(crate::STYLE_ID, world_power) {
-        forge::log::prelude::warn!("Extreme LS: world strike service unavailable");
-    }
-    unsafe { mhgu_sdk::weapon::style::world_contact::bind_pass(crate::STYLE_ID, collision_pass) };
 }

@@ -1,8 +1,10 @@
 //! Local hunter state. GU owns transitions, hits, movement and Hunter Arts.
 mod maw;
 mod peer;
+use mhgu_sdk::combat::hit::{HitPolicy, take_deflection};
 pub(super) use peer::PLAYBACK;
 mod sharpen;
+pub(super) use sharpen::POWER;
 
 use crate::{
     fx, motion, native,
@@ -871,7 +873,7 @@ impl Battle {
                 current.0 == action::GROUP && !matches!(custom, Some(SPRINT | BRAKE));
             // 816F27BC suppresses recoil while w06's blade-polish timer is live.
             // The collision occurred before this tick advances or expires the timer.
-            if custom.is_some() && melee::take_deflection(actor) && !self.polish.active() {
+            if custom.is_some() && take_deflection(actor) && !self.polish.active() {
                 self.deflected = true;
             }
             self.polish
@@ -1096,10 +1098,9 @@ unsafe fn submit_strike(actor: u32, state: u8, strike_id: u16, late: f32, swap_h
         no_sharpness_cost: 0,
     };
     unsafe {
-        attack.submit_with_hitstop(
-            actor,
-            mhfz_sdk::combat::attacker_hitstop(row.source_hitstop),
-        );
+        HitPolicy::DEFAULT
+            .hitstop(mhfz_sdk::combat::attacker_hitstop(row.source_hitstop))
+            .submit(actor, &attack);
     }
 }
 
@@ -1216,29 +1217,19 @@ fn blade_hand(actor: u32, hit: u32) -> Option<usize> {
 
 // GU records a resolved monster contact once per target. Polling the two hand
 // slots on the next controller tick would lose successive contacts in a frame.
-#[forge::hook(offset = 0x169d44)]
-unsafe fn record_contact(hit: u32, target: u32, kind: u32) -> u32 {
-    if kind == 1
-        && target != 0
-        && let Some((hand, actor)) =
-            BLADE_CONTACT_OFFSETS
-                .iter()
-                .enumerate()
-                .find_map(|(hand, &offset)| {
-                    let actor = hit.checked_sub(offset)?;
-                    controlled(actor).then_some((hand, actor))
-                })
-    {
-        let (group, slot) = unsafe { action::current(actor) };
-        if action::custom(group, slot) {
-            DEMONS.with(actor, |d| d.hit = true);
-        }
-        if phase(actor) >= 2 {
-            add_flame(actor, program::FLAME_PER_HIT);
-        }
-        unsafe { maw::recover_on_contact(actor, hit, hand) };
+pub(super) unsafe extern "C" fn record_contact(ctx: &mhgu_sdk::combat::hit::HitContext) {
+    let actor = ctx.actor;
+    let Some(hand) = ctx.hand().filter(|_| controlled(actor)) else {
+        return;
+    };
+    let (group, slot) = unsafe { action::current(actor) };
+    if action::custom(group, slot) {
+        DEMONS.with(actor, |d| d.hit = true);
     }
-    original!(hit, target, kind)
+    if phase(actor) >= 2 {
+        add_flame(actor, program::FLAME_PER_HIT);
+    }
+    unsafe { maw::recover_on_contact(actor, ctx.hit, hand) };
 }
 
 #[forge::hook(offset = 0x11bad38)]
@@ -1306,10 +1297,8 @@ unsafe fn native_demon_status(actor: u32) -> u32 {
 pub(super) fn install() {
     let base = forge::mem::text_addr();
     forge::install_hook!(base, native_demon_gauge);
-    forge::install_hook!(base, record_contact);
     maw::install(base);
     forge::install_hook!(base, adjust_strike);
     forge::install_hook!(base, native_demon_upkeep);
     forge::install_hook!(base, native_demon_status);
-    unsafe { sharpen::install() };
 }

@@ -31,6 +31,7 @@ pub unsafe fn publish(api: &'static Service) -> bool {
 
 /// # Safety
 /// Call during style registration. The rule and its callback must remain loaded.
+#[deprecated(note = "use combat::hit::HitHooks::physical")]
 pub unsafe fn bind(id: u32, rule: &'static Rule) -> bool {
     unsafe { SERVICE.find_on_game_thread() }.is_some_and(|api| unsafe { (api.0)(id, rule) })
 }

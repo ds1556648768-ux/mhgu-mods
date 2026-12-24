@@ -64,6 +64,7 @@ impl Attack {
     /// # Safety
     /// The actor and optional shape must remain live during the call on GU's
     /// game thread. The template and flags must describe a valid GU attack.
+    #[deprecated(note = "use combat::hit::HitPolicy::submit")]
     pub unsafe fn submit(&self, actor: u32) -> bool {
         unsafe { super::super::registry::submit_attack(actor, self) }
     }
@@ -72,9 +73,10 @@ impl Attack {
     ///
     /// # Safety
     /// The actor and shape must satisfy the requirements of `submit`.
+    #[deprecated(note = "use combat::hit::HitPolicy::hitstop and submit")]
     pub unsafe fn submit_with_hitstop(&self, actor: u32, factor: u8) -> bool {
         unsafe {
-            if !self.submit(actor) {
+            if !super::super::registry::submit_attack(actor, self) {
                 return false;
             }
             self.set_attacker_hitstop(actor, factor);
@@ -115,7 +117,12 @@ pub mod stun {
 
     /// # Safety
     /// Same actor, shape and thread requirements as `Attack::submit`.
+    #[deprecated(note = "use combat::hit::HitPolicy::stun and submit")]
     pub unsafe fn submit(actor: u32, attack: &Attack, buildup: u8) -> bool {
+        unsafe { submit_legacy(actor, attack, buildup) }
+    }
+
+    unsafe fn submit_legacy(actor: u32, attack: &Attack, buildup: u8) -> bool {
         unsafe { SERVICE.find_on_game_thread() }
             .is_some_and(|api| unsafe { (api.0)(actor, attack, buildup) != 0 })
     }
@@ -124,9 +131,10 @@ pub mod stun {
     ///
     /// # Safety
     /// Same actor, shape and thread requirements as `Attack::submit`.
+    #[deprecated(note = "use combat::hit::HitPolicy::stun, hitstop and submit")]
     pub unsafe fn submit_with_hitstop(actor: u32, attack: &Attack, buildup: u8, factor: u8) -> bool {
         unsafe {
-            if !submit(actor, attack, buildup) {
+            if !submit_legacy(actor, attack, buildup) {
                 return false;
             }
             attack.set_attacker_hitstop(actor, factor);

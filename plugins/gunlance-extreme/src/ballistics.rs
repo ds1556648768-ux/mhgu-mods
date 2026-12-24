@@ -5,14 +5,11 @@ use mhgu_sdk::hunter::party::{self, Member};
 use mhgu_sdk::{
     combat::{
         collision::{CachedHitShape, ContactPool, FixedDamage, scene_frames},
-        melee,
+        hit::{HitContext, HitPolicy},
     },
     hunter, particle,
     sync::Shared,
-    weapon::{
-        Element,
-        style::{remote::Roster, world_contact},
-    },
+    weapon::{Element, style::remote::Roster},
 };
 
 const PARAMETERS: &[u8] = include_bytes!("../target/assets/shell_parameters.bin");
@@ -430,8 +427,9 @@ pub(super) unsafe fn fire(
                 hit.repeat = p.repeat;
                 hit.next_hit = 0.;
                 let contact = hit.contact.iter().next().unwrap();
-                contact.prepare_fixed_damage(
+                HitPolicy::DEFAULT.fixed(
                     actor,
+                    contact,
                     FixedDamage {
                         physical: p.physical,
                         element: p.element,
@@ -453,7 +451,7 @@ pub(super) unsafe fn fire(
     }
 }
 
-unsafe extern "C" fn pass(manager: u32) {
+pub(super) unsafe extern "C" fn pass(manager: u32) {
     let frames = scene_frames();
     if frames == 0. {
         return;
@@ -510,7 +508,7 @@ unsafe extern "C" fn pass(manager: u32) {
     });
 }
 
-unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
+pub(super) unsafe extern "C" fn expand(owner: u32, address: u32) -> u32 {
     CONTACTS.with(|contacts| {
         let Some(hit) = contacts.iter().find(|hit| {
             hit.owner
@@ -537,7 +535,7 @@ pub(super) unsafe fn preload() {
     unsafe { SHAPE.preload() };
 }
 
-extern "C" fn begin_hunt() {
+pub(super) extern "C" fn begin_hunt() {
     crate::battle::reset_peers();
     crate::sound::clear_blasts();
     CONTACTS.with(|contacts| {
@@ -548,24 +546,8 @@ extern "C" fn begin_hunt() {
     });
 }
 
-pub(super) fn bind() -> bool {
-    // Shells use world contacts. Only the hunt boundary is needed here.
-    extern "C" fn ignore_strike(
-        _: u32, _: &mhgu_sdk::combat::collision::hurt::MonsterSpawn, _: melee::StrikePower, _: f32,
-    ) {}
-    static HUNT: melee::MonsterStrikes = melee::MonsterStrikes {
-        begin_hunt,
-        contact: ignore_strike,
-    };
-    unsafe {
-        melee::bind_monster_strikes(crate::STYLE_ID, &HUNT)
-            && world_contact::bind(crate::STYLE_ID, expand)
-            && world_contact::bind_pass(crate::STYLE_ID, pass)
-            && world_contact::bind_impact(crate::STYLE_ID, impact)
-    }
-}
-
-unsafe extern "C" fn impact(owner: u32, address: u32, position: &[f32; 3]) {
+pub(super) unsafe extern "C" fn impact(ctx: &HitContext, position: &[f32; 3], _: f32) {
+    let (owner, address) = (ctx.actor, ctx.hit);
     let matched = CONTACTS.with(|contacts| {
         contacts.iter().any(|hit| {
             hit.impact

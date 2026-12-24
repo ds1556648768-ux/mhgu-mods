@@ -1,8 +1,10 @@
 //! Scope a registered contact's cut/blunt coefficients to GU's hitzone and affinity calls.
-use super::{blade_hand, recorded_blade, world_power};
+use super::{Candidate, blade_hand, world_power};
 use crate::weapon::{gu, party, read, set, style};
-use core::sync::atomic::Ordering;
-use mhgu_sdk::combat::melee::{self, DamageKind, HitzoneWeights, StrikeSource, StrikeWeights};
+use mhgu_sdk::combat::{
+    hit::Setting,
+    melee::{DamageKind, HitzoneWeights, StrikeSource},
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Contact {
@@ -10,45 +12,21 @@ pub(super) struct Contact {
     weights: HitzoneWeights,
 }
 
-pub(super) fn install() {
-    static API: melee::StrikeWeightsService = melee::StrikeWeightsService(bind);
-    unsafe { melee::publish_strike_weights(&API) };
-}
-
-extern "C" fn bind(id: u32, rule: StrikeWeights) -> bool {
-    let Some(entry) = style::registered_entry(id).filter(|entry| entry.style.independent) else {
-        return false;
-    };
-    entry
-        .strike_weights
-        .store(rule as *mut (), Ordering::Release);
-    true
-}
-
-pub(super) unsafe fn blade(
-    style_id: u32,
-    hit: u32,
-    action: u8,
-    default_by_kind: bool,
-) -> Option<Contact> {
-    let entry = style::registered_entry(style_id)?;
-    unsafe { select(entry, hit, StrikeSource::Action(action), default_by_kind) }
-}
-
-unsafe fn select(
+pub(super) unsafe fn select(
     entry: &style::Entry,
     hit: u32,
     source: StrikeSource,
     default_by_kind: bool,
+    explicit: Setting<HitzoneWeights>,
 ) -> Option<Contact> {
     let kind = match unsafe { read::<u8>(hit, 64) } & 3 {
         1 => DamageKind::Impact,
         2 => DamageKind::Slash,
         _ => return None,
     };
-    let rule = entry.strike_weights.load(Ordering::Acquire);
-    let weights = if !rule.is_null() {
-        let rule: StrikeWeights = unsafe { core::mem::transmute(rule) };
+    let weights = if let Setting::Set(pair) = explicit {
+        pair
+    } else if let Some(rule) = entry.hit.with(|b| b.hooks.weights) {
         rule(source, kind)
     } else if default_by_kind {
         match kind {
@@ -62,7 +40,7 @@ unsafe fn select(
     Some(Contact { kind, weights })
 }
 
-unsafe fn lookup(actor: u32, hit: u32) -> Option<Contact> {
+unsafe fn lookup(actor: u32, hit: u32, target: u32) -> Option<Contact> {
     if actor == 0
         || hit == 0
         || unsafe {
@@ -73,15 +51,22 @@ unsafe fn lookup(actor: u32, hit: u32) -> Option<Contact> {
     {
         return None;
     }
+    if let Some(c) = unsafe { Candidate::find(actor, hit, target) } {
+        return c
+            .recipient
+            .entry
+            .style
+            .independent
+            .then_some(c.record.weights)
+            .flatten();
+    }
+    if blade_hand(actor, hit).is_some() {
+        return None;
+    }
     let member = party::find(actor)?;
     let entry = unsafe { super::contact_entry(member) }.filter(|e| e.style.independent)?;
-    if let Some(hand) = blade_hand(actor, hit) {
-        return unsafe { recorded_blade(actor, hit, hand) }
-            .filter(|b| b.style == entry.style.id)
-            .and_then(|b| b.weights);
-    }
     world_power(entry, actor, hit)?;
-    unsafe { select(entry, hit, StrikeSource::World, true) }
+    unsafe { select(entry, hit, StrikeSource::World, true, Setting::Inherit) }
 }
 
 // HDP +12 supplies the part-break flags at hit +64. GU 178030, 1748A8 and
@@ -90,10 +75,11 @@ unsafe fn lookup(actor: u32, hit: u32) -> Option<Contact> {
 pub(in crate::weapon::style) unsafe fn resolve<T>(
     actor: u32,
     hit: u32,
+    target: u32,
     resolve: impl FnOnce() -> T,
 ) -> T {
     const WEIGHTS: u32 = 11120;
-    let Some(Contact { kind, weights }) = (unsafe { lookup(actor, hit) }) else {
+    let Some(Contact { kind, weights }) = (unsafe { lookup(actor, hit, target) }) else {
         return resolve();
     };
     unsafe {

@@ -65,14 +65,14 @@ FZ `81815F30`（派生）和 `81816422`（事件）通过 `817332B0` 在当前�
 
 | 功能 | 接入方式 |
 | --- | --- |
-| 武器判定 | 用 [`Attack::submit`](../../crates/mhgu-sdk/src/weapon/style/action/attack.rs) 传命中模板、动作值、延迟、持续时间和形状，默认沿用 GU 模板的命中停顿。明确指定 FZ 时长时，由 `mhfz_sdk::combat::attacker_hitstop` 换算 SDT 第 29 字节，再交给 `submit_with_hitstop`。需要按有效肉质决定停顿类型时，由武器登记 `hitstop::bind` 规则。GU 负责碰撞及结算。双手同帧判定可用 `Attack::SECONDARY` 分开接触槽。 |
+| 武器判定 | 用 [`HitPolicy::submit`](../../crates/mhgu-sdk/src/combat/hit.rs) 提交装备模板，独立近战用 `strike`。由 `mhfz_sdk::combat::attacker_hitstop` 换算 SDT 第 29 字节，再传入 `HitPolicy::hitstop`。按有效肉质决定停顿类型时使用 `HitHooks::hitstop`。双手同帧的模板攻击用 `Attack::SECONDARY` 分开接触槽。见[结算链](../../crates/mhgu-sdk/docs/combat.md#猎人攻击结算) |
 | 模板属性 | HDP 行提供命中属性和形状索引，HTS 提供几何。按招式选择模板与属性。需要沿用空中斩击形状且关闭骑乘时，提交 `Attack::NO_MOUNT` 让注册器在构造前处理本次 HDP 行。 |
 | 独立弹波或光波 | 按原版生成帧对齐特效和独立判定。两者采用同一位置及朝向，分清扫过挂点的判定、取样后固定在世界坐标的判定，以及每波的命中编号和斩味处理。 |
 | 粒子 | 转换到 GU 原生 EFL/PEL 及配套 MOD/MRL/TEX。统一使用 `effect/frontier_<tag>/` 下的模型路径，`tag` 使用小写字母和数字，共用渲染器自动匹配该目录。FZ 粒子模型的局部旋转按 X、Y、Z 依次应用。以世界坐标发射时，使用 `world_pose_angles` 将取样姿势分解为 GU 发射器的旋转角。随刀移动和旋转的挂点效果在 PEL 中启用关节旋转，左右手使用各自的关节和局部角。风格在动作退出、收刀、换区或远端槽回收时停止仍由该动作负责的持续效果。注册器统一转接 GU 绘制及释放回调。 |
 | 音效 | 挥刀随当前动作时间线触发，蓄力、格挡等事件按动作程序触发。命中和弹刀用 GU 的碰撞结果播公共音效。逐个核对发射方向、阶段及同时和逐发模式的请求次数。沿成品 SRQR、SBKR 解码 ADPCM 验证有效信号，并检查循环重复触发和动作打断后的清理。 |
 | HUD | 原版狩技继续使用 GU 的槽位和结算。扩展武器可用 [`hud::bind_meter`](../../crates/mhgu-sdk/src/weapon/style/hud.rs) 为 GU 任务 HUD 提供分段槽和距离提示，SDK 负责图元和任务状态显示条件。原作有专属图稿时，使用 `MeterSprite` 提供图集帧、锚点和缩放。复用武器专用 HUD 时，新资源放在独立路径，从当前猎人的风格状态取得进度。可参考[双剑 HUD](../../plugins/dual-blades-extreme/src/hud.rs)的火焰槽与刃打层数。 |
 
-独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `combat::melee::bind_part_impact` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
+独立武器有两个独立模型时，用 `part_motion::bind_offhand` 按装备 ID 登记副手资源、动作和挂点。需要叠加伸缩或机械动作时，由内容插件为各手指定第二层片段和帧。近战的副手节点使用 `0x4100 + 关节号`。需要按怪物部位处理独立命中时，用 `HitHooks::on_part` 读取 GU 实际选中的部位及当前肉质。见[穿龙棍](../../plugins/tonfa/README.md)。
 
 ## 动作特效与材质
 
