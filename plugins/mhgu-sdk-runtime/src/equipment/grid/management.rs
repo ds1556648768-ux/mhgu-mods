@@ -388,12 +388,7 @@ unsafe fn preview(owner: u32, record: u32, other: u32, flags: u32, widget: u32) 
     if let Some(w) = unsafe { projected(record) } {
         unsafe {
             let panel = gu!(0x65cbe8, owner, widget);
-            crate::weapon::menu::details(
-                panel,
-                Some(w.definition),
-                u32::from(w.upgrade) + 1,
-                w.jewels,
-            );
+            crate::weapon::menu::details(panel, Some(w), 0);
         }
         return 0;
     }

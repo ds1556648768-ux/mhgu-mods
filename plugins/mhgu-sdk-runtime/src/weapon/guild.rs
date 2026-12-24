@@ -75,14 +75,24 @@ unsafe fn snapshot_equipment(owner: u32, card: u32, equipment: u32) {
         return;
     }
     let display = unsafe { crate::weapon::records::display(equipment) };
-    if let Some(n) = display.and_then(|w| w.definition.native) {
-        // 1623B4 writes the stock card fields individually. Give a reader
-        // without this definition a real, matching weapon and no backing gems.
+    if let Some(w) = display
+        && let Some(n) = w.definition.native
+    {
+        // 1623B4 and 166344 copy the three jewel IDs at +8 and the
+        // 24-byte parameter union at +16. Never stamp the backing item.
         unsafe {
             set(card, 24, n.kind);
             set(card, CARD_WEAPON, [0u8; 44]);
             set(card, CARD_WEAPON, n.kind + 7);
             set(card, CARD_WEAPON + 2, 1u16);
+            let mut record = [0u32; 11];
+            w.write_payload(record.as_mut_ptr() as u32, w.carrier());
+            set(card, CARD_WEAPON + 8, w.jewels);
+            set(
+                card,
+                CARD_WEAPON + 16,
+                read::<[u32; 6]>(record.as_ptr() as u32, 16),
+            );
         }
     }
     let item = display.map(|weapon| OwnedWeapon {
@@ -102,7 +112,22 @@ unsafe fn card_equipment(card: u32) -> Option<DisplayEquipment> {
         return None;
     }
     if let Some(weapon) = unsafe { stamped_weapon(card + CARD_WEAPON) } {
-        return DisplayEquipment::registered(weapon.equipment, weapon.upgrade);
+        let mut display = DisplayEquipment::registered(weapon.equipment, weapon.upgrade)?;
+        if let Some(n) = display.definition.native {
+            let row = card + CARD_WEAPON;
+            if unsafe { read::<u8>(row, 0) } != n.kind + 7 {
+                return None;
+            }
+            let jewels = unsafe { read(row, 8) };
+            if super::decorations::fits(display, jewels) {
+                display.jewels = jewels;
+            }
+            let raw = unsafe { read::<[u8; 24]>(row, 16) };
+            if raw != [0; 24] {
+                display.parameters = crate::equipment::inventory::WeaponParameters::decode(n.kind, raw);
+            }
+        }
+        return Some(display);
     }
     if !unsafe { own(card) } {
         return None;
@@ -131,7 +156,7 @@ unsafe fn card_equipment(card: u32) -> Option<DisplayEquipment> {
                 return None;
             }
         }
-        DisplayEquipment::registered(item.equipment.get(), item.upgrade)
+        DisplayEquipment::owned(item)
     }
 }
 

@@ -32,6 +32,7 @@ const FIRST_WEAPON_CLASS: u32 = 7;
 
 pub(crate) struct Native {
     pub kind: u8,
+    pub default_kinsect: u8,
     pub sort_id: u16,
     pub offhand: Option<&'static CStr>,
     model_id: Option<u16>,
@@ -50,11 +51,11 @@ impl Native {
         unsafe { self.bases.write(variant.special_skill_offset() as u32, value) };
     }
 
-    pub(super) fn current_model_id(&self) -> u16 {
+    pub(crate) fn current_model_id(&self) -> u16 {
         unsafe { read(self.bases.at(0), 8) }
     }
 
-    pub(super) fn model_assigned(&self) -> bool {
+    pub(crate) fn model_assigned(&self) -> bool {
         self.model_id.is_some() || self.current_model_id() != 0
     }
 
@@ -73,11 +74,23 @@ pub(crate) fn mix(h: u32, value: u32) -> u32 {
     (h ^ value).wrapping_mul(16777619)
 }
 
+// Reserve explicit high-ID model slots before GU allocates automatic
+// slots for appended low IDs. The item ID and model ID are independent.
+pub(super) fn model_end(kind: u8) -> usize {
+    inventory::EQUIPMENT.with(|db| {
+        db.values()
+            .filter_map(|w| w.native.filter(|n| n.kind == kind)?.model_id)
+            .max()
+            .map_or(0, |last| usize::from(last) + 1)
+    })
+}
+
 // The real class table owns the first PWL rows. Allocate only model rows,
 // never weapon IDs, and never advance the cursor on a second initialization.
 pub(super) fn append_models(
     kind: u8,
     old_count: usize,
+    template: Option<NativePlayerWeaponListEntry>,
     max_model: &mut usize,
     entries: &mut Vec<(usize, NativePlayerWeaponListEntry)>,
 ) {
@@ -86,19 +99,19 @@ pub(super) fn append_models(
     }
     let native = inventory::EQUIPMENT.with(|db| {
         db.values()
-            .filter_map(|w| w.native.filter(|n| n.kind == kind))
+            .filter_map(|w| Some((w.native.filter(|n| n.kind == kind)?, w.model)))
             .collect::<Vec<_>>()
     });
     let min = mhgu_sdk::weapon::native::native_model_limit(
         mhgu_sdk::weapon::WeaponKind::from_gu(kind).unwrap(),
     );
     let mut next = old_count.max(*max_model).max(usize::from(min));
-    for n in &native {
+    for (n, _) in &native {
         if let Some(id) = n.model_id {
             next = next.max(usize::from(id) + 1);
         }
     }
-    for n in native {
+    for (n, model) in native {
         let id = match n.model_id {
             Some(id) => usize::from(id),
             None => {
@@ -117,7 +130,24 @@ pub(super) fn append_models(
             }
         };
         *max_model = (*max_model).max(id + 1);
-        if let Some(pwl) = n.pwl {
+        if id < old_count || id < usize::from(min) {
+            continue;
+        }
+        if let Some(model) = model {
+            super::model::register_weapon_model_override(
+                kind,
+                id as u16,
+                super::model::WeaponModelOverride {
+                    archive: Some(model.archive.into()),
+                    primary_model: Some(model.model.into()),
+                    secondary_model: n.offhand.map(Into::into),
+                },
+            );
+        }
+        // For a new mesh with no declaration, copy the same class's
+        // starter PWL. A zero-filled row loses the switch axe's gimmick
+        // bank, for example. Explicit zeros are an intentional override.
+        if let Some(pwl) = n.pwl.or(template) {
             if entries.iter().any(|&(i, _)| i == id) {
                 forge::log::prelude::warn!("Duplicate model slot {kind}/{id}, keeping first PWL");
             } else {
@@ -244,6 +274,7 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
     });
     let native = Box::leak(Box::new(Native {
         kind,
+        default_kinsect: if kind == 13 { b.element2_or_extra } else { 0 },
         sort_id: if b.sort_id == 0 { b.index } else { b.sort_id },
         bases: view::Bases::new(base, levels.len()),
         levels: rows,
@@ -258,7 +289,8 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
             pick_active_cstr(&w.limit_desc),
         ],
         trait_count: w.traits.len(),
-        offhand: w.secondary_model.map(keep),
+        // GU uses the second socket for the instance's live kinsect.
+        offhand: w.secondary_model.filter(|_| kind != 13).map(keep),
         pwl: w.pwl,
         signature,
     }));
@@ -280,9 +312,21 @@ pub(super) fn register(w: ParsedNativeWeapon) -> Result<u16, i32> {
         offhand: None,
     };
     inventory::EQUIPMENT.with(|db| db.insert(b.index, registered));
+    if model.is_some()
+        || w.auto_model_id
+        || b.model_id >= mhgu_sdk::weapon::native::native_model_limit(b.kind)
+    {
+        super::model::install();
+        super::model::mark_extensions_active();
+    }
+    if kind == 13 {
+        super::grid::kinsect::install(forge::mem::text_addr());
+    }
     if !INSTALLED.swap(true, Ordering::AcqRel) {
         let base = forge::mem::text_addr();
         view::install(base);
+        crate::weapon::stats::install_native_queries(base);
+        crate::weapon::model::projection::install(base);
         forge::install_hook!(base, base_for_record);
         forge::install_hook!(base, display_base);
         forge::install_hook!(base, level_for_record);
@@ -345,10 +389,14 @@ extern "C" fn equipment_part_at(stats: u32, part: u32, caller: u32) -> u32 {
 }
 
 fn native(record: u32) -> Option<(&'static Native, u16)> {
-    if record == 0 || !mhgu_sdk::service::on_game_thread() {
+    if record == 0 {
         return None;
     }
-    let shown = unsafe { records::for_record(record) }?;
+    let shown = if mhgu_sdk::service::on_game_thread() {
+        unsafe { records::for_record(record) }?
+    } else {
+        records::snapshot(record)?
+    };
     Some((shown.definition.native?, shown.upgrade))
 }
 

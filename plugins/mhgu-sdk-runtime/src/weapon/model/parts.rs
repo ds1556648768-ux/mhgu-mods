@@ -1,22 +1,26 @@
 //! Supply registered meshes at GU's weapon-part preparation stage.
 use super::inventory::RegisteredEquipment;
-use super::{active_display, equipment, gu, read, records, request_mesh, resource, set};
+use super::{active_display, gu, projection, read, records, request_mesh, resource, set};
 use crate::weapon::profile;
 use alloc::collections::{BTreeMap, BTreeSet};
 use mhgu_sdk::sync::Shared;
 use resource::Load;
 
 // During 276478 the retail rebuild can temporarily clear the weapon record.
-static APPLYING: Shared<(u32, Option<RegisteredEquipment>)> = Shared::new((0, None));
+static APPLYING: Shared<Option<(u32, records::Identity)>> = Shared::new(None);
 pub(super) fn during_apply<T>(
     actor: u32,
-    model: Option<RegisteredEquipment>,
+    weapon: records::Identity,
     apply: impl FnOnce() -> T,
 ) -> T {
-    let previous = APPLYING.with(|saved| core::mem::replace(saved, (actor, model)));
+    let previous = APPLYING.with(|saved| saved.replace((actor, weapon)));
     let result = apply();
     APPLYING.with(|saved| *saved = previous);
     result
+}
+
+pub(super) fn applying(actor: u32) -> Option<records::Identity> {
+    APPLYING.with(|saved| saved.filter(|(owner, _)| *owner == actor).map(|(_, w)| w))
 }
 
 // Only the current preview hunter owns these two native part slots.
@@ -29,22 +33,36 @@ unsafe fn selection(actor: u32) -> Option<RegisteredEquipment> {
     {
         return None;
     }
-    APPLYING
-        .with(|saved| (saved.0 == actor).then_some(saved.1).flatten())
-        .or_else(|| records::copied(manager + 12508)?.title_equipment())
+    // Independent models override the preview request only on the title screen.
+    let records::Identity::Title(item) =
+        applying(actor).or_else(|| records::copied(manager + 12508))?
+    else {
+        return None;
+    };
+    Some(records::DisplayEquipment::stored(item)?.definition)
 }
 
-unsafe fn supply(part: u32, mesh: u32) {
+unsafe fn supply(actor: u32, part: u32, hand: usize, mesh: u32, weapon: RegisteredEquipment) {
     // 289670 consumes +4996 and releases the pending reference after binding.
     // A zero mesh detaches the previous part for single-model weapons.
     unsafe {
-        gu!(0x3071f8, part, mesh);
-        gu!(0x307238, part, 0);
-        gu!(0x307278, part, 0);
-        for track in 0..4 {
-            gu!(0x3072b8, part, 0, track);
-        }
-        gu!(0x3072f8, part, 0);
+        let resources = if let Some(native) = weapon.native
+            && mesh != 0
+        {
+            crate::equipment::WeaponResources::load(
+                actor,
+                native.kind,
+                hand as u32,
+                read(part + 4988),
+                native.pwl,
+            )
+        } else {
+            crate::equipment::WeaponResources {
+                pwl: [0; 3],
+                handles: [0; 5],
+            }
+        };
+        resources.prepare(part, mesh);
         if mesh != 0 {
             gu!(0x306e98, part, 4);
         } else {
@@ -58,6 +76,15 @@ unsafe fn supply(part: u32, mesh: u32) {
 unsafe fn request(actor: u32, slot: u32, number: u32) -> u32 {
     // A new native request supersedes a timed-out slot, even for the same ID.
     LATE.with(|jobs| jobs.remove(&(actor, slot)));
+    if (7..=8).contains(&slot)
+        && crate::equipment::wide::enabled()
+        && let Some(w) = unsafe { active_display(actor) }
+        && w.definition.native.is_some()
+    {
+        // GU opens the class-specific common, gimmick and sound archives
+        // here. A custom mesh still needs these tickets, including previews.
+        return unsafe { projection::with_weapon(actor, w, |_| original!(actor, slot, number)) };
+    }
     if !(7..=8).contains(&slot) || unsafe { read(actor + 5064) } != 2 {
         return original!(actor, slot, number);
     }
@@ -138,10 +165,15 @@ unsafe fn poll_late_models(actor: u32) {
         unsafe {
             let part = read(actor + 9092 + 4 * slot);
             let arc = read(actor + 9796 + 4 * (16 + slot));
-            if part == job.part && arc == job.archive && read(actor + 5060) == job.equipment
-                && lobby_style(actor) && !superseded(actor, slot)
-                && read(part + 4984) == 1 && read(part + 4988) == job.number
-                && read(part + 4996) == 0 && read(arc + 80) & 0x51 == 1
+            if part == job.part
+                && arc == job.archive
+                && read(actor + 5060) == job.equipment
+                && lobby_style(actor)
+                && !superseded(actor, slot)
+                && read(part + 4984) == 1
+                && read(part + 4988) == job.number
+                && read(part + 4996) == 0
+                && read(arc + 80) & 0x51 == 1
                 && (slot >= 7 || read(actor + 9312) & (1 << slot) == 0)
                 && model_key(actor, slot, job.number) == job.key
             {
@@ -190,9 +222,7 @@ unsafe fn retry_missing_model(actor: u32, slot: u32, part: u32) {
         let weapon = profile::equipment_weapon(read(actor + 5060));
         if slot >= 7 {
             // Some weapon kinds have no secondary socket or use a different archive.
-            if (slot == 8 && weapon == 13)
-                || gu!(0x286ac0, actor, weapon, slot - 7, number) == 0
-            {
+            if (slot == 8 && weapon == 13) || gu!(0x286ac0, actor, weapon, slot - 7, number) == 0 {
                 return;
             }
         } else if read(actor + 9312) & (1 << slot) != 0 {
@@ -218,7 +248,12 @@ unsafe fn retry_missing_model(actor: u32, slot: u32, part: u32) {
             let key = model_key(actor, slot, number);
             if key != 0 {
                 let job = LatePart {
-                    part, equipment: read(actor + 5060), number, archive: arc, key, ticks: 0,
+                    part,
+                    equipment: read(actor + 5060),
+                    number,
+                    archive: arc,
+                    key,
+                    ticks: 0,
                 };
                 LATE.with(|jobs| jobs.insert((actor, slot), job));
             }
@@ -229,8 +264,8 @@ unsafe fn retry_missing_model(actor: u32, slot: u32, part: u32) {
 #[forge::hook(offset = 0x288d10)]
 unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     let native = || unsafe {
-        let result = crate::equipment::prepare_native_part(actor, slot, part)
-            .unwrap_or_else(|| {
+        let result =
+            crate::equipment::prepare_native_part(actor, slot, part).unwrap_or_else(|| {
                 let result = original!(actor, slot, part);
                 retry_missing_model(actor, slot, part);
                 result
@@ -250,37 +285,44 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     }
     let index = (slot - 7) as usize;
     let role = unsafe { read(actor + 5064) };
-    if role <= 1 {
+    let shown = if role <= 1 || (matches!(role, 2 | 4) && crate::equipment::wide::enabled()) {
+        unsafe { active_display(actor) }
+    } else {
+        None
+    };
+    if role <= 1 || shown.is_some_and(|w| w.definition.native.is_some()) {
         if unsafe { read(actor + 5068) } & 8 != 0 {
             return native();
         }
-        let manager = unsafe { read(forge::mem::text_addr() + 0x1885b58) };
-        if manager == 0 || unsafe { read(part + 4988) } == u32::MAX {
-            return native();
-        }
-        let weapon = unsafe { equipment(manager, actor) };
-        if superseded
-            && (weapon.is_some() || REFRESHES.with(|pending| pending.contains(&actor)))
+        if role <= 1
+            && superseded
+            && (shown.is_some() || REFRESHES.with(|pending| pending.contains(&actor)))
         {
-            // This request has been superseded before preparation. GU finishes
-            // stage 6 without detaching the displayed mesh or dropping its ARC.
+            // Finish a superseded request without detaching the visible mesh.
             return unsafe { gu!(0x306e98, part, 6) };
         }
-        let Some(weapon) = weapon else { return native() };
-        let Some(model) = weapon.part_model(index) else { return native() };
+        let Some(w) = shown else { return native() };
+        let fallback = || unsafe { projection::with_weapon(actor, w, |_| native()) };
+        if unsafe { read(part + 4988) } == u32::MAX {
+            return fallback();
+        }
+        let Some(model) = w.definition.part_model(index) else {
+            return fallback();
+        };
         let mesh = match request_mesh(model) {
             Load::Ready(mesh) => mesh,
             Load::Pending => return 0,
-            Load::Missing => return native(),
+            Load::Missing => return fallback(),
         };
-        // GU may only have requested the primary. Its native bind also attaches
-        // a registered offhand, so prepare both before handing over the primary.
-        if index == 0 && let Some(offhand) = weapon.part_model(1)
+        // GU may only request the primary. Binding can attach the second
+        // mesh too, so wait for both, regardless of the definition's origin.
+        if index == 0
+            && let Some(offhand) = w.definition.part_model(1)
             && matches!(request_mesh(offhand), Load::Pending)
         {
             return 0;
         }
-        unsafe { supply(part, mesh) };
+        unsafe { supply(actor, part, index, mesh, w.definition) };
         return 0;
     }
     if role != 2 {
@@ -289,7 +331,8 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
     if REQUESTS.with(|jobs| jobs[index]) != Some((actor, part)) {
         return native();
     }
-    let state = unsafe { selection(actor) }.map_or(Load::Missing, |w| {
+    let weapon = unsafe { selection(actor) };
+    let state = weapon.map_or(Load::Missing, |w| {
         if let Some(model) = w.part_model(index) {
             request_mesh(model)
         } else if w.model.is_some() {
@@ -302,8 +345,8 @@ unsafe fn prepare(actor: u32, slot: u32, part: u32) -> u32 {
         return 0;
     }
     REQUESTS.with(|jobs| jobs[index] = None);
-    if let Load::Ready(mesh) = state {
-        unsafe { supply(part, mesh) };
+    if let (Load::Ready(mesh), Some(weapon)) = (state, weapon) {
+        unsafe { supply(actor, part, index, mesh, weapon) };
     } else {
         // Request the retail resources if the expanded request failed or the
         // displayed slot changed. Stage 2 waits for those tickets as usual.
@@ -328,6 +371,7 @@ pub(crate) unsafe fn refresh_weapon(actor: u32, record: u32) {
 }
 
 pub(crate) fn forget_actor(actor: u32) {
+    projection::forget(actor);
     REFRESHES.with(|pending| pending.remove(&actor));
     RETRIES.with(|jobs| jobs.retain(|(owner, _), _| *owner != actor));
     LATE.with(|jobs| jobs.retain(|(owner, _), _| *owner != actor));
@@ -346,7 +390,9 @@ unsafe fn targets_busy(actor: u32, dirty: u32) -> bool {
                 return false;
             }
             let category = crate::weapon::read::<u16>(eq, 28) & 31;
-            if gu!(0xdaea4, u32::from(category)) != profile::equipment_weapon(eq) {
+            if gu!(0xdaea4, u32::from(category)) != profile::equipment_weapon(eq)
+                && !active_display(actor).is_some_and(|w| w.definition.native.is_some())
+            {
                 // GU recreates the hunter on category changes.
                 return false;
             }
@@ -375,6 +421,12 @@ unsafe fn apply_changes(actor: u32) -> u32 {
     }
     if dirty & 1 != 0 {
         REFRESHES.with(|pending| pending.remove(&actor));
+        if crate::equipment::wide::enabled()
+            && let Some(w) = unsafe { active_display(actor) }
+            && w.definition.native.is_some()
+        {
+            return unsafe { projection::with_weapon(actor, w, |_| original!(actor)) };
+        }
     }
     original!(actor)
 }

@@ -19,7 +19,7 @@
           "reload_speed": 2,
           "recoil": 2,
           "special_shots": [1, 0, 0, 0, 0],
-          "unique_shell": [3, 0, 0, 0, 0],
+          "unique_shell": [34, 74, 74, 74, 74],
           "unique_have_shell_count": [20, 0, 0, 0, 0],
           "unique_shell_count": [3, 0, 0, 0, 0],
           "load_shell_count": [6, 5, 4, 2, 0, 0],

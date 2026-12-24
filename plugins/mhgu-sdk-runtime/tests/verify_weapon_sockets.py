@@ -60,6 +60,7 @@ def verify_sockets(g, cases, *, carry=None):
         backing = 11 if kind == 9 else 9
         g.put(eq + 28, 7 + backing | (1 << 16))
         g.cpu.mem_write(eq + 1236, bytes([backing]))
+        insect_before = g.get(hands[1] + 240)
         for i in range(len(paths)):
             p = hands[i]
             g.put(p + 4984, 3)
@@ -87,6 +88,9 @@ def verify_sockets(g, cases, *, carry=None):
             expected = pose(g.originals[0x3078B8], reference, target)
             g.cpu.mem_write(eq + 1236, bytes([backing]))
             assert actual == expected, (wid, i, actual, expected)
+        if kind == 13:
+            assert g.get(hands[1] + 240) == insect_before
+            assert r"weapon\test\not_a_kinsect" not in resources.values()
 
     # Unequipping the SDK item must restore the retail part and carry parameters.
     g.files[SAVE] = character_save({})
@@ -115,6 +119,8 @@ if __name__ == "__main__":
         if len(paths) == 2:
             models[kind]["offhand_model"] = paths[1]
         cases.append((FIRST + kind, kind, paths))
+    # An offhand path on a glaive must never replace GU's current insect.
+    models[13]["offhand_model"] = r"weapon\test\not_a_kinsect"
     models[0]["pwl"] = dict(carry_type=6)
     models[1]["pwl"] = dict(carry_type=4)  # Only three alternate carry rows exist.
     game, _, _ = setup(elf, models=models)

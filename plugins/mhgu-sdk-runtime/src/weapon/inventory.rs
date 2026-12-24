@@ -373,6 +373,7 @@ pub(super) fn next_id(inventory: &Inventory) -> Option<u32> {
 pub(super) fn insert(inventory: &mut Inventory, weapon: u16) -> Option<u32> {
     next_id(inventory)?;
     inventory.issue(Instance::Weapon(StoredWeapon {
+        parameters: None,
         equipment: weapon,
         upgrade: 0,
         decorations: [0; 3],
@@ -399,18 +400,18 @@ extern "C" fn upgrade(id: u32) -> bool {
     upgraded
 }
 
-pub(super) fn notify_equipped_upgrade(id: u32, derived: bool) {
+pub(crate) fn notify_equipped_upgrade(id: u32, refresh_model: bool) {
     if CHARACTER.with(|prefs| prefs.equipment_box.equipped == Some(id)) {
-        if derived {
+        if refresh_model {
             unsafe {
                 let actor = local_hunter();
                 let eq = actor_equipment(actor);
                 if eq != 0 && (7..=21).contains(&(read::<u16>(eq + 28) & 31)) {
                     super::model::refresh_weapon(actor, eq + 24);
                 }
-                super::decorations::refresh();
             }
         }
+        super::decorations::refresh();
         profile::selection_changed();
     }
 }

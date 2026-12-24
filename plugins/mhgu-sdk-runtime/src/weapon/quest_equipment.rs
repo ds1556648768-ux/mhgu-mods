@@ -19,17 +19,11 @@ impl Equipment {
             gu!(0x26e600, dest, source);
             // The native copy inherits the source's actor back-reference.
             set(dest, 1292, 0u32);
-            gu!(0xdaba4, dest + 24);
-            if weapon.definition.native.is_some() {
-                set(dest, 28, weapon.carrier() | (u32::from(weapon.upgrade & 31) << 5));
-            } else {
-                set(dest, 28, 7u16);
-            }
-            set(dest, 34, weapon.jewels);
             gu!(0xe1018, dest + 4, 0, 0xffff); // This record has no box index.
-            if let Some(native) = weapon.definition.native {
-                set(dest, 1236, native.kind);
+            if weapon.definition.native.is_some() {
+                weapon.project_native(dest);
             } else {
+                weapon.write_payload(dest + 24, 7);
                 set(dest, 1236, 0u8);
                 set(dest, 1241, 0u8);
             }
@@ -101,7 +95,9 @@ unsafe fn copy_equipment(dest: u32, equipment: u32) -> u32 {
     } else {
         equipment
     };
-    original!(dest, equipment)
+    let result = original!(dest, equipment);
+    unsafe { profile::copy_departure(dest, equipment) };
+    result
 }
 
 #[forge::hook(offset = 0x27697c)]

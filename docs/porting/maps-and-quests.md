@@ -31,7 +31,7 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
 | --- | --- | --- |
 | 身份与分类 | `quest_id`、`category`、`star`、`prowler` 和三字节 `group` 明确指定柜台位置 | 项目号段、模板和分组见[现有任务](../../plugins/em057_11-howling-zinogre/quest.json)。避免误继承关键任务分组 |
 | 解锁 | `unlock.kind` 可为 `always`、`mirror` 或 `locked` | 使用 `mirror`，源任务必须存在于 `DIFFICULTY`。当前模板为 10334、10701、11408 |
-| 依赖 | `required_species` 可指定一个或多个物种。`required_map` 使用自定义地图的基础号 | 检查打包物种、图标和地图与实际遭遇一致。默认 GU 场地 16 不填自定义地图依赖 |
+| 依赖 | `required_species` 可指定一个或多个物种。`required_map` 使用自定义地图的基础号 | 检查打包物种、图标和地图与实际遭遇一致。GU 原生场地（如禁足地 16、熔岩岛 19）不填自定义地图依赖 |
 | 图标和文本 | `icons` 按任务图标槽绑定，目标语言文本另写入任务资源 | 当前使用单个源物种的图标。向打包器传入语言标题和主目标，核对各语言 GMD |
 | 奖励 | 任务清单负责登记，奖励由任务资源提供 | 顶层 `main_rewards` 供各任务共用。单任务同名字段完整覆盖，空数组表示无主报酬。见[奖励格式](../../tools/mhfz-monster-port/docs/rewards.md#任务与主报酬) |
 

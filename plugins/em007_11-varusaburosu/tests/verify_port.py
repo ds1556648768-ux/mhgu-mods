@@ -372,7 +372,7 @@ def verify(
     assert entry["unlock"] == {"kind": "mirror", "quest_id": template}
 
     links = member(quest, rf"loc\quest\questLink\questLink_{number}")
-    assert b"b_m16em007_11" in links
+    assert b"b_m19em007_11" in links
     assert (
         links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
     )
@@ -507,10 +507,10 @@ def verify(
         game,
         ext,
         number,
-        map_id=16,
+        map_id=19,
         species=KIND,
         native=native,
-        position=(343.0, 16.0, -2087.0),
+        position=(-1989.0, 193.0, 2579.0),
     )
     actor = create(game, species, common_large=True, secondary=True)
     load_defense(game, actor, arc, TAG, KIND)

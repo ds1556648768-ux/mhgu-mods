@@ -21,7 +21,14 @@ unsafe fn upgrade_level(record: u32) -> u32 {
 
 #[forge::hook(offset = 0xdb7e0)]
 unsafe fn attack(r: u32) -> i32 {
-    unsafe { records::for_record(r) }.map_or_else(|| original!(r), |s| i32::from(s.level().attack))
+    let Some(w) = (unsafe { records::for_record(r) }) else {
+        return original!(r);
+    };
+    if w.definition.native.is_some_and(|n| matches!(n.kind, 4 | 6)) {
+        // GU applies the barrel bonus after reading the weapon's level.
+        return unsafe { records::with_display_record(r, w, |ptr| original!(ptr)) };
+    }
+    i32::from(w.level().attack)
 }
 #[forge::hook(offset = 0xdb88c)]
 unsafe fn affinity(r: u32) -> i32 {
@@ -65,12 +72,68 @@ unsafe fn magnitude(r: u32, hand: usize) -> i32 {
     )
 }
 
+// Several GU menus query the weapon directly, outside DEE34 and
+// 57F468. In particular DC0CC checks the class before looking up recoil.
+// Project the same record as the full page, including mutable smithy copies.
+unsafe fn native_query(record: u32, query: impl FnOnce(u32) -> u32) -> u32 {
+    if let Some(w) = unsafe { records::for_record(record) } {
+        if w.definition.native.is_none() {
+            return 0;
+        }
+        return unsafe { records::with_display_record(record, w, query) };
+    }
+    query(record)
+}
+
+#[forge::hook(offset = 0xdafd8)]
+unsafe fn gun_parts(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdaffc)]
+unsafe fn gun_part(record: u32, bit: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr, bit)) }
+}
+#[forge::hook(offset = 0xdc0cc)]
+unsafe fn recoil(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcb18)]
+unsafe fn phial(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcb8c)]
+unsafe fn insect(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+#[forge::hook(offset = 0xdcbbc)]
+unsafe fn insect_level(record: u32) -> u32 {
+    unsafe { native_query(record, |ptr| original!(ptr)) }
+}
+
+pub(crate) fn install_native_queries(base: u32) {
+    forge::install_hook!(base, gun_parts);
+    forge::install_hook!(base, gun_part);
+    forge::install_hook!(base, recoil);
+    forge::install_hook!(base, phial);
+    forge::install_hook!(base, insect);
+    forge::install_hook!(base, insect_level);
+}
+
 #[forge::hook(offset = 0xdd4c4)]
 unsafe fn has_effect(record: u32, effect: u32) -> u32 {
-    if unsafe { records::for_record(record) }.is_some() {
+    let Some(w) = (unsafe { records::for_record(record) }) else {
+        return original!(record, effect);
+    };
+    if !w.definition.native.is_some_and(|n| n.kind == 13) {
         return 0;
     }
-    original!(record, effect)
+    unsafe {
+        let tables = crate::gu::read::<u32>(forge::mem::text_addr(), 0x1856b18);
+        if tables == 0 || crate::gu::read::<u32>(tables, 268) == 0 {
+            return 0;
+        }
+        records::with_display_record(record, w, |ptr| original!(ptr, effect))
+    }
 }
 
 #[forge::hook(offset = 0xde16c)]
@@ -112,11 +175,11 @@ unsafe fn base_stats(stats: u32) -> u32 {
         {
             // Give DEE34 the correct native category without modifying the
             // backing slot. The stat readers resolve this record by identity.
-            let header = (stats + 24) as *mut u32;
-            let saved = header.read_unaligned();
-            header.write_unaligned(projected);
+            let payload = (stats + 24) as *mut [u32; 9];
+            let saved = payload.read_unaligned();
+            w.write_payload(stats + 20, projected);
             let result = crate::equipment::wide::view::with_view(w, || original!(stats));
-            header.write_unaligned(saved);
+            payload.write_unaligned(saved);
             return result;
         }
         let header = (stats + 24) as *mut u16;

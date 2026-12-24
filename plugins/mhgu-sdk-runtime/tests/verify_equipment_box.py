@@ -451,7 +451,8 @@ def verify_smithy(image):
         return g.in_grid(0x143894, 0, i)
 
     assert selected(0) == record(57)
-    assert g.get(selected(1) + 32) == 1 and g.get(selected(2) + 32) == 0
+    assert [g.in_grid(g.hooks[0xDB028], first=selected(i)) for i in (1, 2)] == [2, 1]
+    assert all(bytes(g.cpu.mem_read(selected(i) + 16, 24)) == bytes(24) for i in (1, 2))
     assert selected(3) == record(0) and selected(4) == record(4)
     assert not g.half(selected(5) + 4) and g.in_grid(0x144190, 0, 5)
 
@@ -508,13 +509,26 @@ def verify_missing_weapons(image):
         g.in_grid(0x14935C, 0)
         g.in_grid(0x1424EC, 0)
 
+    # Resolve each real row through EquipmentManagerV1::record. The
+    # 24-byte parameter union belongs exclusively to GU.
+    from verify_style import api_for
+    query = g.get(api_for(g, b"mhgu::EquipmentManagerV1", b"EQM1") + 28)
+    info = g.alloc(16)
+
+    def ids_at(slots):
+        ids = []
+        for i in slots:
+            assert g.in_grid(query, info, first=cell(i))
+            ids.append(g.half(info + 4))
+        return ids
+
     register_weapon(g)
     register_weapon(g, ident=17, style=44)
     g.select(0)
     sort()
     for _ in range(2):
         assert [cell(i) for i in range(120, 123)] == [g.box + 28 + 44 * i for i in range(120, 123)]
-        assert [g.get(cell(i) + 28) for i in (123, 124)] == [0x1001, 0x1101]
+        assert ids_at((123, 124)) == [0x1001, 0x1101]
         assert cell(125) == g.box + 28 + 44 * 123
         assert cell(126) == cell(127) != 0 and not cell(128)
         assert g.in_grid(0x1418E0, 0) == 1000
@@ -536,12 +550,13 @@ def verify_missing_weapons(image):
     g.select(0)
     assert cell(125) == g.box + 28 + 44 * 123
     restored = cell(126)
-    assert (g.get(restored + 28), g.get(restored + 32), g.half(restored + 10)) == (0x1201, 3, 2638)
-    assert g.get(cell(127) + 28) == 0x1201
+    assert ids_at((126, 127)) == [0x1201, 0x1201]
+    assert (g.in_grid(g.hooks[0xDB028], first=restored), g.half(restored + 10)) == (4, 2638)
+    assert g.in_grid(g.hooks[0xDB028], first=cell(127)) == 1
     sort()
     g.save()
     g.select(0)
-    assert [g.get(cell(i) + 28) for i in range(123, 127)] == [0x1001, 0x1101, 0x1201, 0x1201]
+    assert ids_at(range(123, 127)) == [0x1001, 0x1101, 0x1201, 0x1201]
     assert g.half(cell(125) + 10) == 2638 and cell(127) == g.box + 28 + 44 * 123
     print("Verified placeholder sort, slot reuse, equipped protection, saved links and restored weapons")
 

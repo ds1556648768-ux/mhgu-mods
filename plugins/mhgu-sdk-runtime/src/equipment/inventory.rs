@@ -84,6 +84,63 @@ fn read_jewels<'de, D: Deserializer<'de>>(d: D) -> Result<[u16; 3], D::Error> {
     Ok(result)
 }
 
+/// The typed part of GU's 24-byte union. No box tags, padding, vtables or
+/// transient pointers are saved. Absent parameters mean the definition's defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum WeaponParameters {
+    HeavyBowgun(u8),
+    LightBowgun(u8),
+    Kinsect([u8; 22]),
+}
+
+// GU 1.4 weapon13BaseData row 1 and insectData table length.
+pub(crate) const STARTER_KINSECT: u8 = 1;
+pub(crate) const KINSECT_COUNT: u8 = 32;
+
+impl WeaponParameters {
+    pub(crate) fn kind(self) -> u8 {
+        match self {
+            Self::HeavyBowgun(_) => 4,
+            Self::LightBowgun(_) => 6,
+            Self::Kinsect(_) => 13,
+        }
+    }
+
+    pub(crate) fn bytes(self) -> [u8; 24] {
+        let mut raw = [0; 24];
+        match self {
+            Self::LightBowgun(flags) | Self::HeavyBowgun(flags) => raw[0] = flags,
+            Self::Kinsect(insect) => raw[..22].copy_from_slice(&insect),
+        }
+        raw
+    }
+
+    pub(crate) fn decode(kind: u8, raw: [u8; 24]) -> Option<Self> {
+        let value = match kind {
+            4 => Self::HeavyBowgun(raw[0]),
+            6 => Self::LightBowgun(raw[0]),
+            13 => Self::Kinsect(raw[..22].try_into().ok()?),
+            _ => return None,
+        };
+        (value.valid() && value.bytes() == raw).then_some(value)
+    }
+
+    pub(crate) fn valid(self) -> bool {
+        // GU 70301C: the scope is independent; the two barrel choices
+        // exclude one another. Table lengths are from GU 1.4 isd/isl/isp.
+        match self {
+            Self::HeavyBowgun(flags) => matches!(flags & !8, 0 | 4 | 16),
+            Self::LightBowgun(flags) => matches!(flags & !8, 0 | 2 | 4),
+            Self::Kinsect(bytes) => {
+                (1..KINSECT_COUNT).contains(&bytes[0])
+                    && bytes[1] < 18
+                    && bytes[2..5].iter().all(|&v| v < 20)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StoredWeapon {
@@ -97,6 +154,8 @@ pub(crate) struct StoredWeapon {
         deserialize_with = "read_jewels"
     )]
     pub decorations: [u16; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<WeaponParameters>,
 }
 
 impl From<StoredWeapon> for OwnedWeapon {
@@ -261,6 +320,7 @@ impl Inventory {
                     && match item {
                         Instance::Weapon(w) => {
                             mhgu_sdk::weapon::EquipmentId::is_custom(w.equipment)
+                                && w.parameters.is_none_or(WeaponParameters::valid)
                         }
                         Instance::Native { native_slot, .. } => *native_slot < NATIVE_SLOTS,
                     }
@@ -632,6 +692,7 @@ mod tests {
         let mut inv = Inventory::default();
         let id = inv
             .issue(Instance::Weapon(StoredWeapon {
+                parameters: None,
                 equipment: 4097,
                 upgrade: 0,
                 decorations: [0, 2638, 0],

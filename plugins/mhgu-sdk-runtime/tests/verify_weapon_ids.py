@@ -17,7 +17,30 @@ TYPES = [i for i in range(15) if i != 5]
 FIRST = 10000
 SECOND = FIRST + 256
 SAMPLES = (0x13F03C, 0x13F060, 0x13F0F0)
-HOOKS = (*SAMPLES, 0x13C208, 0x13F0A0, 0xDF814, 0x13C630, 0xF4724)
+HOOKS = (
+    *SAMPLES,
+    0xDAFD8,
+    0xDAFFC,
+    0xDC0CC,
+    0xDCB18,
+    0xDCB8C,
+    0xDCBBC,
+    0x3077F0,
+    0x15339C,
+    0x1431F8,
+    0x145C60,
+    0x147B80,
+    0x142B5C,
+    0x149A90,
+    0x708258,
+    0x287454,
+    0x288248,
+    0x13C208,
+    0x13F0A0,
+    0xDF814,
+    0x13C630,
+    0xF4724,
+)
 
 
 def entry(i, attack=223, kind=0):
@@ -83,7 +106,7 @@ def setup(elf, *, many=False, equipped=FIRST, extra_rows=None, models=None):
     return g, api, local
 
 
-def verify_api(g, api):
+def verify_api(g, api, local):
     # Register a high native definition through the unchanged NWP1 ABI.
     native = api_for(g, b"mhgu::NativeWeaponRegistry", b"NWP1")
     definition, row, label, out = (g.alloc(n) for n in (320, 160, 10, 4))
@@ -105,7 +128,31 @@ def verify_api(g, api):
     for parent, target, expected in ((SECOND, 60000, 0), (60000, FIRST, 2),
                                      (60000, 200, 2), (60000, FIRST+1, 2)):
         g.cpu.mem_write(edge, struct.pack("<BxHBxHI", 0, parent, 1, target, process))
-        assert g.run(g.get(native+4), edge) == expected, (parent, target)
+        assert g.run(g.get(native + 4), edge) == expected, (parent, target)
+
+    # The NWP1 ABI has different field offsets from the constructed GU row.
+    for kind, offset, limit in (
+        (4, 35, 74),
+        (6, 35, 55),
+        (4, 40, 75),
+        (10, 16, 21),
+        (10, 15, 5),
+    ):
+        wid = 60000 + kind * 100 + offset
+        g.cpu.mem_write(definition, struct.pack("<BxHH", kind, wid, 1))
+        g.cpu.mem_write(row, struct.pack("<Bxh", 1, 257) + bytes(156))
+        g.cpu.mem_write(row + offset, bytes([limit]))
+        assert g.run(g.get(native), definition, out) == 2
+        g.cpu.mem_write(row + offset, bytes([limit - 1]))
+        assert g.run(g.get(native), definition, out) == 0 and g.half(out) == wid
+        g.files[SAVE] = character_save({}, equipment=wid)
+        select_character(g, 0)
+        level = g.run(0x13F0F0, 0, local + 24)
+        assert level
+        if kind in (4, 6):
+            assert g.cpu.mem_read(level + 23, 5) == bytes([74] * 5)
+        if offset == 35:
+            assert g.cpu.mem_read(level + 18, 1) == bytes([limit - 1])
 
 
 def verify_stock_icon(g):
@@ -145,7 +192,7 @@ def verify(elf):
     register_weapon(g, ident=17, style=44)
     assert g.half(g.run(query, 39998, 0)) == 259
     assert g.half(g.run(query, 40255, 0)) == 234
-    verify_api(g, api)
+    verify_api(g, api, local)
     assert g.half(g.run(query, FIRST, 0)) == 220
     assert not g.run(g.get(api+24), FIRST)  # WPN9 base() cannot represent a native kind.
     from verify_equipment_registry import PWL_FNS, make_table_obj
@@ -267,28 +314,30 @@ def verify_wire(elf, previous=None):
         return sent
 
     def equipment(p):
-        return struct.unpack_from("<H", p, 1454)[0]
+        return struct.unpack_from("<H", p, 102)[0]
 
     hello, = broadcast()
-    assert hello[1440:1444] == b"WID1" and equipment(hello) == 0
+    assert hello[92:96] == b"WID2" and equipment(hello) == FIRST+11
     assert hello[1244] == 11 and hello[1249] == 5 and struct.unpack_from("<I", hello, 1400)[0] == 0x4D7000A0
     assert struct.unpack_from("<I", hello, 36)[0] == 18 | (1 << 16)
     assert g.get(local+28) == 7 | (1 << 16) and not g.get(local+1336)
     if previous:
         verify_old_reader(elf, previous, hello)
     receive(hello)
-    assert not g.get(packet + 1440)
+    assert not g.get(packet + 92) and not g.get(peer + 84)
+    assert g.run(0xDB7E0, peer+24) == 231
     g.run(0x202764, process, local, 0, 1)
     old = sent[-1]
     assert equipment(old) == FIRST+11
     receive(old)
     assert g.run(0xDB7E0, peer+24) == 231
     g.run(0x202764, process, local, 0, 2)
-    assert equipment(sent[-1]) == 0  # silent third client
+    assert equipment(sent[-1]) == FIRST+11  # no handshake required
     g.files[SAVE] = character_save({}, equipment=SECOND, upgrade=1)
     select_character(g, 0)
-    base, full = broadcast()
-    assert equipment(base) == 0 and equipment(full) == SECOND
+    base, = broadcast()
+    full, = broadcast()
+    assert equipment(base) == equipment(full) == SECOND
     receive(full)
     assert g.run(0xDB7E0, peer+24) == 312
     receive(base)
@@ -296,7 +345,7 @@ def verify_wire(elf, previous=None):
     assert g.run(0xDB7E0, peer+24) == 312
     # A mismatched definition must clear the extension and leave GU's row intact.
     broken = bytearray(broadcast()[-1])
-    broken[1464] ^= 1
+    broken[112] ^= 1
     row = g.alloc(40)
     g.stub(0x13C208, lambda _, kind, i, *rest: row if (kind, i) == (7, 1) else 0)
     receive(broken)
@@ -309,7 +358,7 @@ def verify_wire(elf, previous=None):
     g.cpu.mem_write(local+1332, bytes(32))
     receive(hello)
     receive(old)
-    assert len(broadcast()) == 1
+    assert len(broadcast()) == 1 and g.run(0x13F03C, 0, peer+24) == row
     g.files[SAVE] = character_save({})
     select_character(g, 0)
     plain, = broadcast()
@@ -369,7 +418,9 @@ def verify_box(elf):
     g.select(0)
     for slot, kind, ident in ((1999, 11, FIRST+11), (2000, 0, FIRST)):
         row = g.in_grid(0x14394C, 0, slot // 100, slot % 100)
-        assert g.get(row+28) == ident and g.half(row+4) == 7+kind and g.half(row+6) == 1
+        assert g.half(row+4) == 7+kind and g.half(row+6) == 1
+        assert bytes(g.cpu.mem_read(row+16,24)) == bytes(24)
+        assert g.half(g.in_grid(0x13F03C, row) + 4) == ident
 
     def capture(bank, slot, *_):
         assert slot == 39
@@ -399,17 +450,36 @@ def verify_card(elf):
     g.put(0x188B458, g.alloc(14300))
     g.stub(g.originals[0x1623B4], lambda *_: 0)
     g.run(0x1623B4, local, card, local)
-    assert g.cpu.mem_read(card+24, 1) == bytes([11])
-    assert g.cpu.mem_read(card+84, 1) == bytes([18])
-    assert g.half(card+86) == 1 and g.half(card+90) == FIRST + 11
+    assert g.cpu.mem_read(card + 24, 1) == bytes([11])
+    assert g.cpu.mem_read(card + 84, 1) == bytes([18])
+    assert g.half(card + 86) == 1 and g.half(card + 90) == FIRST + 11
     for pc in (0x3B9870, 0x3B5B28, 0x227BA8):
         g.stub(pc, lambda *_: 0)
     g.stub(0x3BCF68, lambda *_: 1)
     g.run(0x38EAE4, g.alloc(920))
-    counts = [g.half(card+2234+i*2) for i in range(45)]
+    counts = [g.half(card + 2234 + i * 2) for i in range(45)]
     assert sum(counts) == 1 and counts.index(1) % 15 == 10, counts
-    assert g.get(local+28) == 7 | (1 << 16)
-    print("High native weapon: GU card carrier and native class quest counter")
+    assert g.get(local + 28) == 7 | (1 << 16)
+    for kind, key, value in (
+        (4, "heavy_bowgun", 12),
+        (13, "kinsect", [2, 4, 0, 1, 2] + [0] * 17),
+    ):
+        data = json.loads(
+            character_save({}, equipment=FIRST + kind, upgrade=1, jewels=[2638])
+        )
+        data["version"] = 3
+        data["data"]["equipment_box"]["instances"]["1"]["parameters"] = {key: value}
+        g.files[SAVE] = json.dumps(data).encode()
+        select_character(g, 0)
+        g.run(0x1623B4, local, card, local)
+        assert g.half(card + 90) == FIRST + kind and g.half(card + 98) == 1
+        assert g.half(card + 92) == 2638 and g.half(card + 86) == 1
+        raw = bytes([value]) if isinstance(value, int) else bytes(value)
+        assert bytes(g.cpu.mem_read(card + 100, 24)) == raw.ljust(24, b"\0")
+        assert g.get(local + 28) == 7 | (1 << 16)
+    print(
+        "High native weapon: GU card carrier, instance jewels, parameters and class quest counter"
+    )
 
 
 def verify_trade(elf):

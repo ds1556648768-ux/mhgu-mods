@@ -7,7 +7,7 @@ use super::{
 use crate::{
     gu::{gu, read, set},
     save::CHARACTER,
-    weapon::{inventory, style::arts},
+    weapon::{inventory, records::DisplayEquipment, style::arts},
 };
 use alloc::{collections::BTreeMap, vec::Vec};
 use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
@@ -201,29 +201,41 @@ fn panel_slot(panel: u32) -> Option<u32> {
     })
 }
 
-fn populate(owner: u32, panel: u32, view: View) {
-    let rows: Vec<Row> = inventory::inventory()
-        .into_iter()
-        .map(|(instance, equipment)| {
-            let mut record = [0; 11];
-            // DADF0 copies bytes 4..40 into the native comparison and socket panels.
-            // 6F5940 checks for a real catalogue row before opening the
-            // jewel picker. Only its UI copy uses the stock starter sword.
-            let base = if view == View::Decorations { 1 } else { 0xffff };
-            record[1] = equipment.native.map_or(WEAPON_RECORD_TAG | (base << 16), |n| (7 + u32::from(n.kind)) | (1 << 16));
-            record[9] = u32::from_le_bytes(*b"FZBX");
-            record[7] = u32::from(instance.equipment.get());
-            record[8] = u32::from(instance.upgrade);
-            let [a, b, c] = crate::weapon::decorations::installed(instance.id);
-            record[2] = u32::from(a) << 16;
-            record[3] = u32::from(b) | u32::from(c) << 16;
-            Row {
-                record,
-                instance,
-                equipment,
-                ranged: equipment.kind.ranged,
-            }
+impl Row {
+    fn new(instance: WeaponInstance, view: View) -> Option<Self> {
+        let shown = DisplayEquipment::owned(instance)?;
+        let equipment = shown.definition;
+        // GU's jewel picker checks for a real catalogue row. Give only the
+        // temporary carrier a starter sword. All 24 parameter bytes are GU data.
+        let header = if view == View::Decorations && equipment.native.is_none() {
+            WEAPON_RECORD_TAG | (1 << 16)
+        } else {
+            shown.carrier()
+        };
+        let mut record = [0u32; 11];
+        unsafe { shown.write_payload(record.as_mut_ptr() as u32, header) };
+        Some(Self {
+            record,
+            instance,
+            equipment,
+            ranged: equipment.kind.ranged,
         })
+    }
+}
+
+impl Grid {
+    fn by_record(&self, record: u32) -> Option<&Row> {
+        let begin = self.rows.as_ptr() as u32;
+        let at = record.checked_sub(begin)? as usize / core::mem::size_of::<Row>();
+        let row = self.rows.get(at)?;
+        (row.record.as_ptr() as u32 == record).then_some(row)
+    }
+}
+
+fn populate(owner: u32, panel: u32, view: View) {
+    let rows = inventory::inventory()
+        .into_iter()
+        .filter_map(|(item, _)| Row::new(item, view))
         .collect();
     let save = reserve::save();
     let size = reserve::capacity();
@@ -368,14 +380,16 @@ unsafe fn smith_input(owner: u32) -> u32 {
         return original!(owner);
     };
     let mut physical = view == Some(View::NativeUpgrade);
-    // 70301C writes the cursor index straight to 1431F8 and 147B80. Hand
-    // GU its real slot for the entire recipe/kinsect flow, including previews.
+    // Preserve physical GU upgrade flows. Glaives with SDK exchange
+    // partners need both logical cursors for the entire operation.
     if !physical
         && unsafe { read::<u8>(owner, 5) == 1 && read::<u32>(owner, 108) & 0x7000 == 0x2000 }
     {
         let slot = smith_slot(owner);
         if missing::at(slot).is_none()
             && let Some(index) = resident(reserve::save(), slot, source(slot))
+            && !(unsafe { read::<u8>(reserve::save(), 32 + index * 44) } & 31 == 20
+                && kinsect::mixed_list())
         {
             set_smith_slot(owner, index);
             GRID.with(|g| g.as_mut().unwrap().view = View::NativeUpgrade);
@@ -416,24 +430,20 @@ pub(crate) fn smith_instance(owner: u32, slot: Option<u32>) -> Option<WeaponInst
 }
 
 pub(crate) fn upgraded(item: WeaponInstance) {
+    let Some(view) = GRID.with(|g| g.as_ref().map(|g| g.view)) else {
+        return;
+    };
+    let Some(updated) = Row::new(item, view) else {
+        return;
+    };
     GRID.with(|grid| {
-        if let Some(row) = grid
-            .as_mut()
-            .and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id))
-        {
-            row.instance = item;
-            if let Some(equipment) = inventory::definition(item.equipment.get()) {
-                row.equipment = equipment.at_upgrade(item.upgrade);
-            }
-            let [a, b, c] = crate::weapon::decorations::installed(item.id);
-            row.record[2] = u32::from(a) << 16;
-            row.record[3] = u32::from(b) | u32::from(c) << 16;
-            row.record[7] = u32::from(item.equipment.get());
-            row.record[8] = u32::from(item.upgrade);
+        if let Some(row) = grid.as_mut().and_then(|g| g.rows.iter_mut().find(|r| r.instance.id == item.id)) {
+            *row = updated;
         }
     });
 }
 
+pub(super) mod kinsect;
 mod management;
 mod missing;
 pub(super) use missing::native_missing;
@@ -490,25 +500,15 @@ unsafe fn update_child(owner: u32) -> u32 {
     result
 }
 
-pub(crate) unsafe fn projected(record: u32) -> Option<crate::weapon::records::DisplayEquipment> {
+pub(crate) unsafe fn projected(record: u32) -> Option<DisplayEquipment> {
     if record == 0 || scope().is_none() {
         return None;
     }
-    unsafe {
-        let category = read::<u16>(record, 4) & 31;
-        if !(7..=21).contains(&category)
-            || read::<u32>(record, 36) != u32::from_le_bytes(*b"FZBX")
-        {
-            return None;
-        }
-        let mut w = crate::weapon::records::DisplayEquipment::registered(
-            read(record, 28),
-            read(record, 32),
-        )?;
-        if category != w.carrier() as u16 { return None; }
-        w.jewels = read(record, 10);
-        Some(w)
+    // DADF0 and E175C propagate this identity when GU copies the row.
+    if let Some(item) = GRID.with(|grid| Some(grid.as_ref()?.by_record(record)?.instance)) {
+        return DisplayEquipment::owned(item);
     }
+    unsafe { crate::weapon::records::working(record) }
 }
 
 unsafe extern "C" fn box_size(save: u32, kind: u32) -> u32 {
@@ -587,15 +587,9 @@ unsafe fn selection(save: u32, kind: u32, slot: u32) -> u32 {
         {
             return fallback::record(info.part());
         }
-        if matches!(scope.phase, Phase::Comparison) {
-            // Native comparison reads only the retail weapon category here.
-            let current = unsafe { inventory::current_equipment() };
-            return if current != 0 && row(slot, |_| ()).is_some() {
-                current + 24
-            } else {
-                0
-            };
-        }
+        // 72AB38 also uses the selected category for its skill pages.
+        // The logical row carries that category even before the private
+        // comparison aggregate has been built.
         if let Some(ptr) = missing::record(slot) {
             return ptr;
         }
@@ -953,11 +947,10 @@ unsafe fn compare_weapon(arg: u32, copy: u32, slot: u32) -> u32 {
     if scope().is_some_and(|s| matches!(s.phase, Phase::Comparison)) {
         if let Some((item, ranged)) = row(slot, |r| (r.instance, r.ranged)) {
             unsafe {
+                let Some(weapon) = DisplayEquipment::owned(item) else { return 0 };
                 inventory::check_armor(copy, ranged, false);
-                crate::weapon::records::remember(
-                    copy,
-                    crate::weapon::records::DisplayEquipment::owned(item),
-                );
+                weapon.project_native(copy);
+                crate::weapon::records::remember(copy, Some(weapon));
                 gu!(0x26e580, copy, 1);
                 gu!(0x26fc24, copy);
                 let session: u32 = read(forge::mem::text_addr(), 0x188ca48);
@@ -1008,14 +1001,10 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         let current_panel = gu!(0x65cbe8, owner, 3);
         let panel = gu!(0x65cbe8, owner, 4);
         if current_panel != 0 && panel != 0 {
-            if let Some((item, _)) = inventory::selected_item()
-                && let Some(equipment) = inventory::definition(item.equipment.get())
-            {
-                crate::weapon::menu::details_for_equipment(
+            if let Some((item, _)) = inventory::selected_item() {
+                crate::weapon::menu::details(
                     current_panel,
-                    Some(equipment),
-                    u32::from(item.upgrade) + 1,
-                    crate::weapon::decorations::installed(item.id),
+                    DisplayEquipment::owned(item),
                     inventory::local_equipment(),
                 );
             } else {
@@ -1026,11 +1015,8 @@ unsafe fn details(owner: u32, kind: u32, phase: u32) -> u32 {
         }
         crate::weapon::menu::details(
             if panel == 0 { current_panel } else { panel },
-            candidate.map(|(e, _)| e),
-            candidate.map_or(0, |(_, item)| u32::from(item.upgrade) + 1),
-            candidate.map_or([0; 3], |(_, item)| {
-                crate::weapon::decorations::installed(item.id)
-            }),
+            candidate.and_then(|(_, item)| DisplayEquipment::owned(item)),
+            0,
         );
     }
     0
@@ -1042,10 +1028,8 @@ fn row_display(panel: u32, record: u32) -> Option<(inventory::RegisteredEquipmen
     }
     GRID.with(|grid| {
         let grid = grid.as_ref().filter(|grid| grid.panel == panel)?;
-        let begin = grid.rows.as_ptr() as u32;
-        let at = record.checked_sub(begin)? as usize / core::mem::size_of::<Row>();
-        let row = grid.rows.get(at)?;
-        (row.record.as_ptr() as u32 == record).then_some((row.equipment, row.instance.upgrade))
+        let row = grid.by_record(record)?;
+        Some((row.equipment, row.instance.upgrade))
     })
 }
 

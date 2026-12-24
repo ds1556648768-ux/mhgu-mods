@@ -23,6 +23,8 @@
 
 防具配置顺序是头、胸、手、腰、脚，模型槽顺序是 `body/arm/wst/leg/helm`。用 `ArmorPart::model_slot` 和 `from_model_slot` 双向转换。内置模型范围及成长行的处理见[目录校验](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#清单字段与模型)。
 
+`NWP1` 的 `NativeWeaponLevel` 和清单共用[弓与弩的专用字段](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#弓与弩的专用字段)。`special_shots` 填速射或蹲射表的行号。`unique_shell` 用 74 表示空槽，保留旧调用者将一整槽置零的写法。超出原生行范围的弹种、速射、蹲射或蓄力箭注册返回 2。
+
 ### 高编号原生武器
 
 `NativeWeaponBase.index` 大于 255 时，运行时以原生 `WeaponKind` 登记全局定义。与独立武器共享 `EquipmentId`，同一编号只能登记一次。原生表仍只接受 `is_valid_extended_index`，内置行、等级关联与原有派生槽保持原样。注册高编号原生派生前先登记同类母装备和目标，提供固定素材的 Lv.1 配方。高编号首造的 `NativeWeaponCreate.keys` 支持 `0` 和 `2`，后者要求曾取得对应素材。详见[工房规则](../../../plugins/mhgu-sdk-runtime/docs/equipment.md#商店与工房)。

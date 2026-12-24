@@ -1398,17 +1398,96 @@ fn wide_derivation(
 }
 
 impl ParsedNativeWeapon {
-    pub(crate) fn validate_wide(&self) -> Result<(), String> {
+    /// Shared by manifests and NWP1, before any row is registered.
+    pub(super) fn prepare(&mut self) -> Result<(), String> {
         let id = self.base.index;
-        if self.creates.len() > 1 || self.base.derive_id != [0; 5] || self.base.derive_lv != [0; 5]
+        let kind = self.base.kind.gu_id();
+        let wide = id > MAX_NATIVE_WEAPON_INDEX;
+        match kind {
+            4 | 6 => {
+                // 13F2A0 (squatshotData) and 13F298 (rapidshotData) return
+                // null past the GU table, but level getters dereference it.
+                let rows = if kind == 4 { 74 } else { 55 };
+                for level in &mut self.levels {
+                    if level.special_shots.iter().any(|&i| i >= rows) {
+                        return Err(format!(
+                            "Invalid special_shots for weapon {id} Lv.{}",
+                            level.level
+                        ));
+                    }
+                    // Page 16 compares the shell number to 74. Zero is a
+                    // real shell. Accept old zero padding only on empty slots.
+                    for (i, shell) in level.unique_shell.iter_mut().enumerate() {
+                        if *shell > 74 {
+                            return Err(format!(
+                                "Invalid unique_shell for weapon {id} Lv.{}",
+                                level.level
+                            ));
+                        }
+                        if *shell == 0
+                            && level.unique_have_shell_count[i] == 0
+                            && level.unique_shell_count[i] == 0
+                        {
+                            *shell = 74;
+                        }
+                    }
+                }
+            }
+            10 => {
+                // Page 11 indexes the 21 messages at 1630288 directly.
+                for level in &self.levels {
+                    if level.charge_levels > 4 || level.charge_shots.iter().any(|&i| i > 20) {
+                        return Err(format!(
+                            "Invalid charge shots for weapon {id} Lv.{}",
+                            level.level
+                        ));
+                    }
+                }
+            }
+            13 if wide => {
+                // GU weapon13BaseData row 1 uses insect 1. Insect zero
+                // has no attack class and cannot be fed or exchanged.
+                if self.base.element2_or_extra >= super::inventory::KINSECT_COUNT {
+                    return Err(format!("Invalid GU insect type for SDK weapon {id}"));
+                }
+                if self.base.element2_or_extra == 0 {
+                    self.base.element2_or_extra = super::inventory::STARTER_KINSECT;
+                }
+            }
+            _ => {}
+        }
+        if wide {
+            self.validate_wide()?;
+        }
+        Ok(())
+    }
+
+    fn validate_wide(&self) -> Result<(), String> {
+        let id = self.base.index;
+        if self.creates.len() > 1
+            || self.base.derive_id != [0; 5]
+            || self.base.derive_lv != [0; 5]
             || usize::from(self.base.max_lv_for_limit) >= self.levels.len()
-            || self.base.price > mhgu_sdk::weapon::trade::MAX_ZENNY || self.base.price_change_lv == 1
-            || self.levels.iter().enumerate().any(|(i, l)| usize::from(l.level) != i + 1) {
-            return Err(format!("Invalid SDK native weapon levels or recipes for {id}"));
+            || self.base.price > mhgu_sdk::weapon::trade::MAX_ZENNY
+            || self.base.price_change_lv == 1
+            || self
+                .levels
+                .iter()
+                .enumerate()
+                .any(|(i, l)| usize::from(l.level) != i + 1)
+        {
+            return Err(format!(
+                "Invalid SDK native weapon levels or recipes for {id}"
+            ));
         }
         if let Some(c) = self.creates.first() {
-            if c.lv != 1 || c.disp_flag != 0 || c.category != 0 ||
-                c.rank != 0 || c.pieces != [0; 3] || c.piece_nums != [0; 3] {
+            if c.lv != 1
+                || c.disp_flag != 0
+                || c.category != 0
+                || c.rank != 0
+                || c.pieces != [0; 3]
+                || c.piece_nums != [0; 3]
+            {
                 return Err(format!("Expected fixed Lv.1 recipe for SDK weapon {id}"));
             }
             fixed_recipe(c.items, c.nums)?;
@@ -1419,8 +1498,10 @@ impl ParsedNativeWeapon {
             }
         }
         for (i, p) in self.processes.iter().enumerate() {
-            if p.lv < 2 || usize::from(p.lv) > self.levels.len()
-                || self.processes[..i].iter().any(|old| old.lv == p.lv) {
+            if p.lv < 2
+                || usize::from(p.lv) > self.levels.len()
+                || self.processes[..i].iter().any(|old| old.lv == p.lv)
+            {
                 return Err(format!("Invalid upgrade for SDK weapon {id}"));
             }
             process_recipe(p)?;
@@ -1650,7 +1731,7 @@ fn parse_native_weapon_entry(
     let effects = compile_effect_bindings(&w.effects)?;
     let traits = compile_trait_bindings(&w.traits)?;
 
-    let parsed = ParsedNativeWeapon {
+    let mut parsed = ParsedNativeWeapon {
         base: NativeWeaponBase {
             kind,
             index: resolved_id,
@@ -1716,7 +1797,7 @@ fn parse_native_weapon_entry(
         effects,
         traits,
     };
-    if wide { parsed.validate_wide()?; }
+    parsed.prepare()?;
     out.native_weapons.push(parsed);
     Ok(())
 }
@@ -2825,6 +2906,58 @@ mod tests {
                 .unwrap_err()
                 .contains("Reserved or protected weapon type 15")
         );
+    }
+
+    #[test]
+    fn native_ranged_levels_use_gu_table_bounds_and_empty_shells() {
+        let parse = |kind, id, fields: &str| {
+            let manifest = format!(
+                r#"{{"weapon":{kind},"equipments":[{{
+                    "id":{id},"name":"Test","details":"Test",
+                    "levels":[{{"attack":100,{fields}}}]
+                }}]}}"#
+            );
+            parse_manifest_bytes(manifest.as_bytes(), DirHint::Weapon)
+        };
+        for id in [200, 31004] {
+            for (kind, limit) in [(4, 74), (6, 55)] {
+                let shots = |i| format!(r#""special_shots":[0,0,0,0,{i}]"#);
+                let ok = parse(kind, id, &shots(limit - 1)).unwrap();
+                assert_eq!(ok.native_weapons[0].levels[0].unique_shell, [74; 5]);
+                assert!(parse(kind, id, &shots(limit)).is_err());
+                assert!(parse(kind, id, r#""unique_shell":[0,0,0,0,75]"#).is_err());
+                let fields = r#""unique_shell":[34,0,74,0,0],
+                        "unique_have_shell_count":[20,10,0,0,0],
+                        "unique_shell_count":[3,2,0,0,0]"#;
+                let ok = parse(kind, id, fields).unwrap();
+                assert_eq!(
+                    ok.native_weapons[0].levels[0].unique_shell,
+                    [34, 0, 74, 74, 74]
+                );
+            }
+            assert!(parse(10, id, r#""charge_shots":[0,1,2,20]"#).is_ok());
+            assert!(parse(10, id, r#""charge_shots":[0,1,2,21]"#).is_err());
+            assert!(parse(10, id, r#""charge_levels":5"#).is_err());
+        }
+    }
+
+    #[test]
+    fn high_glaive_checks_the_native_insect_table() {
+        let manifest = |id| {
+            format!(
+                r#"{{"weapon":13,"equipments":[{{
+                "id":31013,"insect_type":{id},"name":"Glaive","details":"Test",
+                "levels":[{{"attack":100,"sharpness_type":12,"sharpness_level":0}}]
+            }}]}}"#
+            )
+        };
+        for id in [0, 1, 12, 23, 31] {
+            let parsed = parse_manifest_bytes(manifest(id).as_bytes(), DirHint::Weapon).unwrap();
+            assert_eq!(parsed.native_weapons[0].base.element2_or_extra, id.max(1));
+        }
+        for id in [32, 255] {
+            assert!(parse_manifest_bytes(manifest(id).as_bytes(), DirHint::Weapon).is_err());
+        }
     }
 
     #[test]

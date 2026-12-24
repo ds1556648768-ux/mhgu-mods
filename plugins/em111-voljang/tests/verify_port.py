@@ -301,7 +301,7 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
     assert entry["unlock"] == {"kind": "mirror", "quest_id": template}
 
     links = member(quest, rf"loc\quest\questLink\questLink_{number}")
-    assert b"b_m16em111_00" in links
+    assert b"b_m19em111_00" in links
     assert links == (native / f"loc/quest/questLink/questLink_{number}.qdl").read_bytes()
     verify_rewards(quest, number, links, G_REWARDS if number == G_RANK else HR_REWARDS)
 
@@ -398,7 +398,7 @@ def verify(native: Path, romfs: Path, number: int, template: int, star: int,
             native / lang / f"quest/questData/{msg}.gmd"
         ).read_bytes()
 
-    species = decode(game, ext, number, map_id=16, species=KIND, native=native, position=None)
+    species = decode(game, ext, number, map_id=19, species=KIND, native=native, position=(-1989.0, 193.0, 2579.0))
     actor = create(game, species, common_large=True)
     load_defense(game, actor, arc, TAG, KIND)
     verify_contact_and_recognition(game, actor)

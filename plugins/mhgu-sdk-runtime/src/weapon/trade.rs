@@ -716,6 +716,10 @@ impl Offer {
                         target_upgrade,
                         ..
                     } => {
+                        // GU 70301C clears gun attachments on a new model.
+                        // An evolved glaive retains its individual kinsect.
+                        entry.parameters = entry.parameters.filter(|p| p.kind() == 13
+                            && inventory::definition(target).and_then(|w| w.native).is_some_and(|n| n.kind == 13));
                         entry.equipment = target;
                         entry.upgrade = target_upgrade;
                         if overflow.is_some() {

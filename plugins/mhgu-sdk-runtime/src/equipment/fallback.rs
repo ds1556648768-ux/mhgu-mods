@@ -2,7 +2,7 @@
 //! hunter's cEquip receives a usable GU part. Never copy the item's effects,
 //! jewels, transmog or weapon-specific bytes into that part.
 use super::{
-    grid::{native_missing, reserve},
+    grid::{self, native_missing, reserve},
     inventory::{Bank, NATIVE_SLOTS, Record},
 };
 use crate::{
@@ -137,6 +137,9 @@ unsafe fn write_character(manager: u32, stream: u32, flag: u32) -> u32 {
 // missing row which would otherwise either lose the slot or accept a hole.
 #[forge::hook(offset = 0x26eaa8)]
 unsafe fn apply_slot(eq: u32, slot: u32, refresh: u32) -> u32 {
+    if let Some(result) = grid::kinsect::reapply(slot, |i| original!(eq, i, refresh)) {
+        return result;
+    }
     if eq != 0
         && slot < u32::from(NATIVE_SLOTS)
         && unsafe { read::<u8>(eq, 1236) } != 15

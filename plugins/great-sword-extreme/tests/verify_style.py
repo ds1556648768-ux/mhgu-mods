@@ -404,6 +404,8 @@ def boot(elf, config, order=("registry", "sword"), mount_ok=True, *, content=Non
         expected.update((SUBMIT_MODEL, BIRTH_MODEL, ADVANCE_MODEL))
         if content.name == "tonfa.nro":
             expected.update((0x179E5C, 0x17FC78))  # GuardStanceV2 impact effect and sound.
+        elif content.name == "magnet_spike.nro":
+            expected.add(0x16C2F4)  # HitHooks.target selects the restrained monster's hurt row.
     actual = set(g.hooks)
     assert actual == expected, (
         [hex(addr) for addr in sorted(expected - actual)],

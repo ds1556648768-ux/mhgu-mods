@@ -1,5 +1,6 @@
 //! Identity of registered weapons in native equipment aggregates and temporary records.
-use super::{gu, inventory, profile, read};
+use super::{gu, inventory, profile, read, set};
+use crate::equipment::inventory::{StoredWeapon, WeaponParameters};
 use mhgu_sdk::sync::Shared;
 
 #[derive(Clone, Copy)]
@@ -7,6 +8,7 @@ pub(crate) struct DisplayEquipment {
     pub definition: inventory::RegisteredEquipment,
     pub upgrade: u16,
     pub jewels: super::decorations::Jewels,
+    pub parameters: Option<WeaponParameters>,
 }
 
 impl DisplayEquipment {
@@ -18,6 +20,22 @@ impl DisplayEquipment {
         } else {
             backing
         }
+    }
+
+    pub(crate) fn key(
+        self,
+    ) -> (
+        u16,
+        u16,
+        super::decorations::Jewels,
+        Option<WeaponParameters>,
+    ) {
+        (
+            self.definition.equipment.id.get(),
+            self.upgrade,
+            self.jewels,
+            self.parameters,
+        )
     }
 
     pub fn level(self) -> mhgu_sdk::weapon::EquipmentLevel {
@@ -43,11 +61,63 @@ impl DisplayEquipment {
             | (7 + u32::from(native.kind)))
     }
 
+    pub(crate) fn ranked_carrier(self) -> u32 {
+        self.carrier() | (u32::from(self.upgrade & 31) << 5)
+    }
+
+    /// Only private cEquip copies (quest hunter or comparison). The physical
+    /// box index and the player's live cEquip must never receive this header.
+    pub(crate) unsafe fn project_native(self, equipment: u32) {
+        if let Some(n) = self.definition.native {
+            unsafe {
+                self.write_payload(equipment + 24, self.ranked_carrier());
+                set(equipment, 1236, n.kind);
+            }
+        }
+    }
+
+    /// Fill only the 36 bytes copied by DADF0. The receiving GU object
+    /// keeps its vtable and skill-point buffer, including in nested views.
+    pub(crate) unsafe fn write_payload(self, record: u32, header: u32) {
+        unsafe {
+            set(record, 4, header);
+            set(record, 8, 0u16);
+            set(record, 10, self.jewels);
+            if let Some(params) = self.parameters {
+                set(record, 16, params.bytes());
+                return;
+            }
+            set(record, 16, [0u32; 6]);
+            if let Some(n) = self.definition.native
+                && n.kind == 13
+            {
+                with_record(record, self, || init_kinsect(record, n.default_kinsect));
+            }
+        }
+    }
+
     pub fn owned(item: mhgu_sdk::weapon::WeaponInstance) -> Option<Self> {
-        let mut display = Self::registered(item.equipment.get(), item.upgrade)?;
-        display.jewels = super::decorations::installed(item.id);
+        let mut stored =
+            crate::save::CHARACTER.with(|p| p.equipment_box.weapon(item.id).copied())?;
+        if stored.equipment != item.equipment.get() {
+            return None;
+        }
+        stored.upgrade = item.upgrade;
+        Self::stored(stored)
+    }
+
+    pub(crate) fn stored(item: StoredWeapon) -> Option<Self> {
+        let mut display = Self::registered(item.equipment, item.upgrade)?;
+        display.jewels = item.decorations;
+        display.parameters = item.parameters.filter(|p| {
+            display
+                .definition
+                .native
+                .is_some_and(|n| n.kind == p.kind())
+        });
         Some(display)
     }
+
     pub fn registered(id: u16, upgrade: u16) -> Option<Self> {
         let definition = inventory::definition(id)?.at_upgrade(upgrade);
         definition.levels.get(usize::from(upgrade))?;
@@ -55,7 +125,22 @@ impl DisplayEquipment {
             definition,
             upgrade,
             jewels: [0; 3],
+            parameters: None,
         })
+    }
+}
+
+// The caller has already cleared the 24-byte union. Use the actual GU
+// starter row on a network fallback, or the scoped custom row for an instance.
+pub(super) unsafe fn init_kinsect(record: u32, initial: u8) {
+    unsafe {
+        set(record, 16, initial);
+        let tables = read::<u32>(forge::mem::text_addr(), 0x1856b18);
+        // Title previews can precede the kinsect table. 13F518 does not
+        // check the table pointer before reading its size.
+        if tables != 0 && read::<u32>(tables, 268) != 0 {
+            gu!(0xdd7f4, record);
+        }
     }
 }
 
@@ -65,32 +150,52 @@ impl DisplayEquipment {
 pub(super) enum Identity {
     Style(&'static super::style::Entry),
     Display(DisplayEquipment),
-    Title(crate::save::OwnedWeapon, super::decorations::Jewels),
+    // A copy of a grid row may be edited by GU before it is drawn or
+    // committed. Its native union belongs to that copy until DAD24.
+    Working(DisplayEquipment),
+    Title(StoredWeapon),
 }
 
 impl Identity {
-    fn resolve(self) -> Option<DisplayEquipment> {
+    pub(super) fn resolve(self) -> Option<DisplayEquipment> {
         match self {
             Self::Style(_) => None,
-            Self::Display(display) => Some(display),
-            Self::Title(item, jewels) => {
-                let mut display = DisplayEquipment::registered(item.equipment, item.upgrade)?;
-                display.jewels = jewels;
-                Some(display)
-            }
-        }
-    }
-
-    pub(super) fn title_equipment(self) -> Option<super::inventory::RegisteredEquipment> {
-        match self {
-            Self::Title(..) => Some(self.resolve()?.definition),
-            Self::Style(_) | Self::Display(_) => None,
+            Self::Display(display) | Self::Working(display) => Some(display),
+            Self::Title(item) => DisplayEquipment::stored(item),
         }
     }
 }
 
 static COPIES: Shared<alloc::collections::BTreeMap<u32, Identity>> =
     Shared::new(alloc::collections::BTreeMap::new());
+
+// Render callbacks may only use a resolved identity. They must not scan a
+// live box, a transient game-thread view or a room that is being rebuilt.
+pub(crate) fn snapshot(record: u32) -> Option<DisplayEquipment> {
+    match COPIES.with(|rows| rows.get(&record).copied())? {
+        Identity::Display(display) | Identity::Working(display) => Some(display),
+        _ => None,
+    }
+}
+
+// 72AB38 copies a grid record with DADF0, edits that temporary's
+// jewels/parameters and hands it to 26E964. Only copies originating in
+// the grid may bypass retail validation as grid candidates.
+pub(crate) unsafe fn working(record: u32) -> Option<DisplayEquipment> {
+    let Identity::Working(mut w) = COPIES.with(|rows| rows.get(&record).copied())? else {
+        return None;
+    };
+    if u32::from(unsafe { read::<u16>(record, 4) } & 31) != w.carrier() & 31 {
+        return None;
+    }
+    w.jewels = unsafe { read(record, 10) };
+    if let Some(n) = w.definition.native
+        && let Some(p) = WeaponParameters::decode(n.kind, unsafe { read(record, 16) })
+    {
+        w.parameters = Some(p);
+    }
+    Some(w)
+}
 
 pub(super) fn copied(equipment: u32) -> Option<Identity> {
     COPIES.with(|rows| rows.get(&(equipment + 24)).copied())
@@ -121,9 +226,9 @@ unsafe fn read_slot(manager: u32, slot: u32, dest: u32) -> u32 {
         let weapon = (result != 0 && slot < 3)
             .then(|| crate::save::preview_weapon(slot as u8))
             .flatten()
-            .map(|(item, jewels)| Identity::Title(item, jewels));
+            .map(Identity::Title);
         if result != 0 && slot < 3 {
-            let missing = matches!(weapon, Some(Identity::Title(w, _))
+            let missing = matches!(weapon, Some(Identity::Title(w))
                 if !inventory::is_equipment_registered(w.equipment));
             crate::equipment::fallback::load(dest, missing);
         }
@@ -145,8 +250,8 @@ unsafe fn copy_stats(dest: u32, src: u32) -> u32 {
     let manager: u32 = unsafe { read(forge::mem::text_addr(), 0x1885b58) };
     let refresh = manager != 0
         && target == manager + 12508
-        && copied(target).and_then(Identity::resolve).map(|w| w.definition.equipment.id)
-            != weapon.and_then(Identity::resolve).map(|w| w.definition.equipment.id);
+        && copied(target).and_then(Identity::resolve).map(DisplayEquipment::key)
+            != weapon.and_then(Identity::resolve).map(DisplayEquipment::key);
     let result = original!(dest, src);
     store(target + 24, weapon);
     if refresh {
@@ -167,14 +272,18 @@ unsafe fn is_save_box(record: u32) -> bool {
 
 #[forge::hook(offset = 0xdadf0)]
 unsafe fn replace_part(dest: u32, src: u32) -> u32 {
-    let weapon = if dest != src && !unsafe { is_save_box(dest) } {
-        unsafe { for_record(src) }
-    } else {
+    let weapon = if dest == src || unsafe { is_save_box(dest) } {
         None
+    } else if let Some(w) = unsafe { crate::equipment::grid::projected(src) } {
+        Some(Identity::Working(w))
+    } else {
+        src.checked_sub(24)
+            .and_then(|eq| unsafe { display(eq) })
+            .map(Identity::Display)
     };
     let out = original!(dest, src);
     if dest != src {
-        assign(dest, weapon);
+        store(dest, weapon);
     }
     out
 }
@@ -224,12 +333,9 @@ pub(super) unsafe fn with_display_record<T>(
     f: impl FnOnce(u32) -> T,
 ) -> T {
     let mut copy = unsafe { (record as *const [u32; 11]).read_unaligned() };
-    copy[1] = weapon.native_header().unwrap_or((copy[1] & !31) | 7 | (0xffff << 16));
-    copy[2] &= !0xffff;
     let ptr = copy.as_mut_ptr() as u32;
-    unsafe {
-        ((ptr + 10) as *mut [u16; 3]).write_unaligned(weapon.jewels);
-    }
+    let header = weapon.native_header().unwrap_or_else(|| weapon.carrier());
+    unsafe { weapon.write_payload(ptr, header) };
     crate::equipment::wide::view::with_view(weapon, || with_record(ptr, weapon, || f(ptr)))
 }
 

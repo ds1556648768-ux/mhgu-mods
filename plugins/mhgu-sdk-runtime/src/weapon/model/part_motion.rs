@@ -1,12 +1,13 @@
+use super::projection;
 use super::{equipment, read, set};
-use alloc::collections::BTreeMap;
-use mhgu_sdk::{equipment::effects::StateProviderFn, sync::Shared, weapon::WeaponId};
 use crate::weapon::{gu, inventory, resource, style};
+use alloc::collections::BTreeMap;
 use core::sync::atomic::{
     AtomicU32,
     Ordering::{Acquire, Release},
 };
 use mhgu_sdk::weapon::style::part_motion::{self, Motions, Pose};
+use mhgu_sdk::{equipment::effects::StateProviderFn, sync::Shared, weapon::WeaponId};
 
 #[derive(Clone, Copy)]
 struct LoopSample {
@@ -361,7 +362,10 @@ unsafe fn track(part: u32, actor: u32) -> Option<()> {
 
 // 3084C4 reads cEquip again for the sheathed joint and scale. During
 // asynchronous swaps keep the old part on its own path until its mesh matches.
-unsafe fn bound_native(part: u32, actor: u32) -> Option<(u32, u8)> {
+pub(super) unsafe fn bound_native(
+    part: u32,
+    actor: u32,
+) -> Option<super::records::DisplayEquipment> {
     if !crate::equipment::wide::enabled() || actor == 0 || part == 0 {
         return None;
     }
@@ -371,22 +375,28 @@ unsafe fn bound_native(part: u32, actor: u32) -> Option<(u32, u8)> {
         if manager == 0 || source == 0 || read(part + 48) != actor || read(actor + 5068) & 8 != 0 {
             return None;
         }
-        let weapon = equipment(manager, actor)?;
-        let kind = weapon.native?.kind;
+        let shown = super::display(manager, actor)?;
+        let weapon = shown.definition;
+        let native = weapon.native?;
+        let kind = native.kind;
         if crate::gu::read::<u8>(source, 1236) == kind {
             return None;
         }
         let index = (0..2).find(|i| read(actor + 9120 + 4 * i) == part)?;
-        let model = weapon.part_model(index as usize)?;
-        let mesh = resource::cached_ready(0x21251c8, model.model)?;
-        (read(part + 240) == mesh).then_some((source, kind))
+        if let Some(model) = weapon.part_model(index as usize) {
+            let mesh = resource::cached_ready(0x21251c8, model.model)?;
+            return (read(part + 240) == mesh).then_some(shown);
+        }
+        (read(part + 4992) == u32::from(native.current_model_id())
+            && read(part + 5072) == gu!(0x277830, manager, u32::from(kind), index))
+        .then_some(shown)
     }
 }
 
 #[forge::hook(offset = 0x3078b8)]
 unsafe fn update(part: u32, actor: u32, kind: u32) -> u32 {
-    let result = if let Some((source, native)) = unsafe { bound_native(part, actor) } {
-        unsafe { inventory::with_weapon_kind(source, native, || original!(part, actor, kind)) }
+    let result = if let Some(w) = unsafe { bound_native(part, actor) } {
+        unsafe { projection::with_weapon(actor, w, |_| original!(part, actor, kind)) }
     } else {
         original!(part, actor, kind)
     };

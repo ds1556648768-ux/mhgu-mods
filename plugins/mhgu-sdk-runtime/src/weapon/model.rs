@@ -1,30 +1,33 @@
 //! Bind the equipment's rModel at GU's weapon-part construction boundary.
 use super::{gu, guild, inventory, profile, resource, set};
 use crate::weapon::records;
-use core::sync::atomic::{AtomicU32, Ordering};
+use mhgu_sdk::sync::Shared;
 use mhgu_sdk::weapon::EquipmentModel;
 use mhgu_sdk::{character::Character, hunter};
 
 mod part_motion;
 mod parts;
+pub(crate) mod projection;
 
 pub(super) use parts::{forget_actor, refresh_weapon};
 pub(crate) use part_motion::{bind_state_provider, install_gimmick_update, state_provider};
 
-static PREVIEW: AtomicU32 = AtomicU32::new(0);
+static PREVIEW: Shared<Option<records::DisplayEquipment>> = Shared::new(None);
 
 pub(crate) fn clear_preview() {
-    PREVIEW.store(0, Ordering::Relaxed);
+    PREVIEW.with(|w| *w = None);
 }
 
 fn trade_preview() -> Option<records::DisplayEquipment> {
-    let key = PREVIEW.load(Ordering::Relaxed);
-    (key != 0).then(|| records::DisplayEquipment::registered(key as u16, (key >> 16) as u16))?
+    PREVIEW.with(|w| *w)
 }
 
-pub(super) unsafe fn select_trade_preview(viewer: u32, equipment: u16, upgrade: u16) -> bool {
-    let key = u32::from(equipment) | (u32::from(upgrade) << 16);
-    if PREVIEW.swap(key, Ordering::Relaxed) == key {
+pub(super) unsafe fn select_trade_preview(
+    viewer: u32,
+    shown: Option<records::DisplayEquipment>,
+) -> bool {
+    let previous = PREVIEW.with(|w| core::mem::replace(w, shown));
+    if previous.map(records::DisplayEquipment::key) == shown.map(records::DisplayEquipment::key) {
         return false;
     }
     // 4AD8CC skips building the preview hunter's equipment while +44 is 2.
@@ -70,7 +73,9 @@ unsafe fn display(manager: u32, actor: u32) -> Option<records::DisplayEquipment>
         if equipment == manager + 13884 {
             guild::preview_equipment(manager, actor)
         } else if equipment == manager + 12508 || actor == read(manager + 44) {
-            trade_preview().or_else(|| records::display(equipment))
+            trade_preview()
+                .or_else(|| parts::applying(actor)?.resolve())
+                .or_else(|| records::display(equipment))
         } else if (manager + 7004..manager + 12508).contains(&equipment)
             && read(actor + 5064) == 1 && read(equipment + 1292) != actor
         {
@@ -109,7 +114,7 @@ unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
         let Some(weapon @ (records::Identity::Title(..) | records::Identity::Display(_))) = records::copied(source) else {
             return original!(kind, actor, source);
         };
-        let result = parts::during_apply(actor, weapon.title_equipment(), || {
+        let result = parts::during_apply(actor, weapon, || {
             original!(kind, actor, source)
         });
         // An unavailable retail row is replaced from a temporary record by
@@ -122,30 +127,40 @@ unsafe fn apply_preview_equipment(kind: u32, actor: u32, source: u32) -> u32 {
 // uPlParts' weapon vtable uses 3077F0 as its update entry.
 #[forge::hook(offset = 0x3077f0)]
 unsafe fn update_preview_weapon(part: u32) -> u32 {
+    // The native update calls 3078B8, 308B3C and 307B70 in that order.
+    // The kind must remain consistent through all three, including w08.
+    let update = || unsafe {
+        let actor = read(part + 48);
+        if let Some(weapon) = part_motion::bound_native(part, actor) {
+            projection::with_weapon(actor, weapon, |_| original!(part))
+        } else {
+            original!(part)
+        }
+    };
     unsafe {
         let actor = read(part + 48);
         let manager = read(forge::mem::text_addr() + 0x1885b58);
         if actor == 0 || manager == 0 {
-            return original!(part);
+            return update();
         }
         let source = read(actor + 5060);
-        let trade = PREVIEW.load(Ordering::Relaxed) != 0
+        let trade = trade_preview().is_some()
             && (source == manager + 12508 || actor == read(manager + 44));
         if (!trade && source != manager + 13884) || !mhgu_sdk::service::on_game_thread() {
-            return original!(part);
+            return update();
         }
         let index = if read(actor + 9120) == part {
             0
         } else if read(actor + 9124) == part {
             1
         } else {
-            return original!(part);
+            return update();
         };
         let Some(weapon) = equipment(manager, actor) else {
-            return original!(part);
+            return update();
         };
         let Some(model) = weapon.part_model(index) else {
-            return original!(part);
+            return update();
         };
         // 289670 binds once. The archive and its rModel can finish loading
         // on different frames. The primary bind also creates a secondary
@@ -169,7 +184,7 @@ unsafe fn update_preview_weapon(part: u32) -> u32 {
             ];
             gu!(0x307f18, part, args.as_ptr() as u32);
         }
-        original!(part)
+        update()
     }
 }
 
@@ -221,12 +236,16 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
         {
             return original!(part, args);
         }
-        let Some(definition) = equipment(manager, actor) else {
+        let Some(shown) = display(manager, actor) else {
             return original!(part, args);
         };
+        let definition = shown.definition;
         let Some(primary) = definition.model else {
-            return original!(part, args);
+            return projection::with_weapon(actor, shown, |_| original!(part, args));
         };
+        if (*args)[0] == 1 && definition.native.is_some_and(|n| n.kind == 13) {
+            return projection::with_weapon(actor, shown, |_| original!(part, args));
+        }
         // 289670 builds ten words for this call. 939DA4 (virtual +88)
         // retains the mesh and rebinds the skeleton. Each registered part
         // selects its tracks during its own update.
@@ -254,26 +273,36 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
             0
         };
         let primary_slot = binding[0] as u8;
-        // 288D10 normally fills these from rPlayerWeaponList. A registered
-        // mesh bypasses that lookup, so don't reuse a previous model's row.
-        if let Some(native) = definition.native {
-            let pwl = native.pwl.unwrap_or_default();
-            binding[1] = pwl.gmk_mot_no;
-            binding[2] = pwl.disp_type;
-            binding[3] = carry_type(native.kind, pwl.carry_type);
-        }
-        binding[5..].fill(0);
-        // 307F18 calls 277830 before sizing motion layers and binding the mesh.
-        // Project the actual class for both slots, including a late offhand.
-        let bind_slot = |owner: u32, args: &[u32; 10]| {
-            let source = read(actor + 5060);
-            if let Some(native) = definition.native && source != 0 && args[4] != 0 {
-                inventory::with_weapon_kind(source, native.kind, || original!(owner, args))
+        let bind_slot = |owner: u32, mut row: [u32; 10], prepared: bool| {
+            // Prepared native parts already own their four banks. For a
+            // direct preview or a late offhand, acquire this hand's own keys.
+            let resources;
+            if let Some(native) = definition.native
+                && row[4] != 0
+            {
+                if !prepared {
+                    resources = crate::equipment::WeaponResources::load(
+                        actor,
+                        native.kind,
+                        row[0],
+                        u32::from(native.current_model_id()),
+                        native.pwl,
+                    );
+                    row[1..4].copy_from_slice(&resources.pwl);
+                    row[5..].copy_from_slice(&resources.handles);
+                } else if let Some(pwl) = native.pwl {
+                    row[1..4].copy_from_slice(&[pwl.gmk_mot_no, pwl.disp_type, pwl.carry_type]);
+                } else {
+                    row[1..4].copy_from_slice(&crate::gu::read::<[u32; 3]>(owner, 5028));
+                }
+                row[3] = carry_type(native.kind, row[3]);
             } else {
-                original!(owner, args)
+                // Independent weapon animations are driven by their plugin.
+                row[5..].fill(0);
             }
+            projection::with_weapon(actor, shown, |_| original!(owner, &row))
         };
-        let result = bind_slot(part, &binding);
+        let result = bind_slot(part, binding, prepared);
         if part_motion::registered(definition, usize::from(primary_slot)).is_some() {
             // The registered track runs after 3078B8. Skip the fallback
             // weapon's track and visual effects in the rest of 3077F0.
@@ -287,12 +316,12 @@ unsafe fn bind(part: u32, args: *const [u32; 10]) -> u32 {
             let other = offhand(actor);
             if other != 0 && (read(other + 240) != ready || definition.native.is_some_and(|n| {
                 read(other + 5072) != gu!(0x277830, manager, u32::from(n.kind), 1)
-                    || read(other + 5112) != binding[3]
+                    || read(other + 5112) != read(part + 5112)
             })) {
                 binding[0] = 1;
                 binding[4] = ready;
-                bind_slot(other, &binding);
-                if definition.native.is_none() {
+                bind_slot(other, binding, false);
+                if part_motion::registered(definition, 1).is_some() {
                     enable_part_motion(other, definition);
                 }
                 gu!(0x306e98, other, 7);

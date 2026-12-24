@@ -86,6 +86,7 @@ pub(super) fn migrate(bytes: &[u8], slot: u8, bank: &Bank) -> Option<Save> {
         inv.instances.insert(
             id,
             Instance::Weapon(StoredWeapon {
+                parameters: None,
                 equipment: w.equipment,
                 upgrade: w.upgrade,
                 decorations,

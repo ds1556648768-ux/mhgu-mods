@@ -25,7 +25,11 @@
 
 在武器商店的「购买武器」或工房的「武器生产」选中大剑，按 A 打开列表。示例中的「测试大剑」会排在原有大剑之后。商店按 `shop` 判断是否解锁，工房按 `forge_recipe` 登记生产。高编号原生武器的生产和强化使用固定素材。首造可在 `forge_recipe.keys` 对应素材的位置填 `2`，按 GU 取得记录解锁，其他位置填 `0`。派生两端需同类且都使用 SDK 实例，写 `derivations` 或 `derived_from`，可设七个目标。原生高编号派生附目标 Lv.1 配方。独立武器的反向派生可用 `target_level` 和 `steps` 指定起始等级与分段配方。旧行与高编号间的派生会在登记时被拒绝。详见[读写与联机](../design/weapon-equipment-ids.md)。
 
+发布前核对[原生面板](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_views.py)。斩斧、盾斧的瓶和铳枪的炮击在属性页，弓的蓄力箭和瓶、轻重弩弹表、笛谱及猎虫还有独立页面。弓弩按[专用字段](../../plugins/mhgu-sdk-runtime/docs/equipment.md#弓与弩的专用字段)填各级弹表、瓶和蓄力箭，内藏弹空槽用 74。操虫棍用 `insect_type` 指定 GU 初始猎虫，1–31 有效，省略或填 0 时沿用 GU 第 1 把操虫棍的 1 号虫。验证同款两件的[改装与养虫](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_parameters.py)各自独立。
+
 ### 模型与装备特效
+
+高编号原生武器使用新增网格时可省略整个 `pwl`，继承 GU 同类模型 1 的机关动作组、显示、背负和子参数。指定 `pwl` 后未填字段按零处理。使用已有 GU 模型时保留原表。斩斧需让骨骼适配所选动作组，核对站立、出刀、斧转剑、剑转斧和收刀。操虫棍的副手由 GU 生成猎虫。用[模型回放](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_projection.py)和[双端回放](../../plugins/mhgu-sdk-runtime/tests/verify_weapon_profiles.py)检查共用路径，再用成品实机核对。
 
 在武器条目的 `effects` 中直接声明[内建模板](../../plugins/mhgu-sdk-runtime/docs/equipment.md#特效与词条)。按 `part_slot` 选择主副手，用 `states` 和 `roles` 表达实际触发条件。等级切换用一基的 `weapon_levels`。常驻和收刀效果也要核对大厅、工房及名片展示。需要读取装备或注册自定义模板时，用[装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)。
 

@@ -32,6 +32,8 @@ pub(crate) mod traits;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod model;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
+pub(crate) use model::WeaponResources;
+#[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) mod manager;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub(crate) mod scanner;
@@ -304,8 +306,7 @@ mod runtime {
     ) -> Result<u16, i32> {
         let kind = parsed.base.kind;
         if parsed.base.index > MAX_NATIVE_WEAPON_INDEX {
-            if !native::is_supported_native_kind(kind) || !(1..=11).contains(&parsed.base.rarity)
-                || parsed.validate_wide().is_err() {
+            if !native::is_supported_native_kind(kind) || !(1..=11).contains(&parsed.base.rarity) {
                 return Err(2);
             }
             let exact = parsed.sharpness.iter().any(Option::is_some);
@@ -560,7 +561,7 @@ mod runtime {
                 let kind_lim = WeaponKind::from_gu(desc.kind)
                     .map(native_model_limit)
                     .unwrap_or(0);
-                let mut next_auto_mid = usize::from(kind_lim);
+                let mut next_auto_mid = usize::from(kind_lim).max(crate::equipment::wide::model_end(desc.kind));
                 let pwl_obj = unsafe { read_u32(s_equip + 4 * (97 + u32::from(desc.kind))) };
                 if pwl_obj != 0 {
                     next_auto_mid = next_auto_mid.max(unsafe { read_u32(pwl_obj + 100) } as usize);
@@ -1057,7 +1058,13 @@ mod runtime {
                 (rows, max_m)
             });
             let old_count = unsafe { read_u32(pwl_obj + 100) } as usize;
-            crate::equipment::wide::append_models(desc.kind, old_count, &mut max_model, &mut entries);
+            let rows = unsafe { read_u32(pwl_obj + 108) };
+            // Each GU PWL row starts with a vtable. Reuse only its four
+            // data words, and only when creating a new model slot.
+            let template = (rows != 0 && old_count > 1).then(|| unsafe {
+                crate::gu::read(rows, PWL_FNS.stride as u32 + 4)
+            });
+            crate::equipment::wide::append_models(desc.kind, old_count, template, &mut max_model, &mut entries);
             if entries.is_empty() && max_model <= old_count {
                 continue;
             }
@@ -1537,7 +1544,7 @@ mod runtime {
         } else {
             (None, None, None)
         };
-        let parsed = ParsedNativeWeapon {
+        let mut parsed = ParsedNativeWeapon {
             base: r.base,
             auto_model_id: false,
             levels,
@@ -1560,6 +1567,9 @@ mod runtime {
             effects: Vec::new(),
             traits: Vec::new(),
         };
+        if parsed.prepare().is_err() {
+            return 2;
+        }
         match register_native_weapon_parsed(parsed) {
             Ok(idx) => {
                 if !out_index.is_null() {

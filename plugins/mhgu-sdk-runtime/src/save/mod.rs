@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const WEAPONS: usize = mhgu_sdk::weapon::WeaponKind::COUNT;
 const VERSION: u32 = 2;
+const PARAMETERS_VERSION: u32 = 3;
 mod legacy;
 pub(crate) mod styles;
 use crate::equipment::inventory::{Bank, EquipmentSet, Inventory};
@@ -104,6 +105,18 @@ pub(crate) struct CharacterData {
 }
 
 impl CharacterData {
+    fn version(&self) -> u32 {
+        if self
+            .equipment_box
+            .weapons()
+            .any(|(_, w)| w.parameters.is_some())
+        {
+            PARAMETERS_VERSION
+        } else {
+            VERSION
+        }
+    }
+
     fn valid(&self) -> bool {
         self.equipment_box.valid()
             && self.guild_card.valid()
@@ -167,10 +180,10 @@ impl Save {
         }
         let file: Self = match header.version {
             1 => legacy::migrate(bytes, slot, bank)?,
-            VERSION => serde_json::from_slice(bytes).ok()?,
+            VERSION | PARAMETERS_VERSION => serde_json::from_slice(bytes).ok()?,
             _ => return None,
         };
-        if !file.data.valid() {
+        if !file.data.valid() || (file.version != 1 && file.version != file.data.version()) {
             return None;
         }
         Some(file)
@@ -229,6 +242,78 @@ mod tests {
     }
 
     #[test]
+    fn only_special_parameters_require_v3() {
+        use crate::equipment::inventory::WeaponParameters::*;
+        let mut save = Save {
+            version: VERSION,
+            slot: 0,
+            data: CharacterData::default(),
+        };
+        let inv = &mut save.data.equipment_box;
+        let item = Instance::Weapon(StoredWeapon {
+            equipment: 31004,
+            upgrade: 1,
+            decorations: [0; 3],
+            parameters: None,
+        });
+        let a = inv.issue(item).unwrap();
+        let b = inv.issue(item).unwrap();
+        assert_eq!(save.data.version(), VERSION);
+        let mut bug = [0; 22];
+        bug[..5].copy_from_slice(&[31, 17, 19, 19, 19]);
+        for (index, invalid) in [
+            (0, 0),
+            (0, 32),
+            (1, 18),
+            (2, 20),
+            (3, 20),
+            (4, 20),
+            (22, 1),
+            (23, 1),
+        ] {
+            let mut data = Kinsect(bug).bytes();
+            data[index] = invalid;
+            assert!(crate::equipment::inventory::WeaponParameters::decode(13, data).is_none());
+        }
+        for params in [HeavyBowgun(16), LightBowgun(10), Kinsect(bug)] {
+            assert_eq!(
+                crate::equipment::inventory::WeaponParameters::decode(
+                    params.kind(),
+                    params.bytes()
+                ),
+                Some(params)
+            );
+            save.data.equipment_box.weapon_mut(a).unwrap().parameters = Some(params);
+            assert_eq!(save.data.version(), PARAMETERS_VERSION);
+            assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());
+            save.version = PARAMETERS_VERSION;
+            let bytes = serde_json::to_vec(&save).unwrap();
+            let loaded = Save::decode(&bytes, 0).unwrap();
+            assert_eq!(loaded.data, save.data);
+            assert_eq!(
+                loaded.data.equipment_box.weapon(b).unwrap().parameters,
+                None
+            );
+            save.version = VERSION;
+        }
+        save.version = PARAMETERS_VERSION;
+        for bad in [
+            HeavyBowgun(2),
+            HeavyBowgun(20),
+            LightBowgun(16),
+            LightBowgun(6),
+            Kinsect([0; 22]),
+            Kinsect([32; 22]),
+        ] {
+            save.data.equipment_box.weapon_mut(a).unwrap().parameters = Some(bad);
+            assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());
+        }
+        save.data.equipment_box.weapon_mut(a).unwrap().parameters = None;
+        assert_eq!(save.data.version(), VERSION);
+        assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());
+    }
+
+    #[test]
     fn versioned_character_data_round_trips_and_checks_identity() {
         let mut save = Save {
             version: VERSION,
@@ -239,6 +324,7 @@ mod tests {
         save.data
             .equipment_box
             .issue(Instance::Weapon(StoredWeapon {
+                parameters: None,
                 equipment: 0x1001,
                 upgrade: 3,
                 decorations: [0; 3],

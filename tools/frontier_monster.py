@@ -41,7 +41,7 @@ def quest_data(config, species, icon, map_id, ids):
             raise ValueError(f"invalid or duplicate Frontier quest ID {target}")
         targets.add(target)
         if (entry["unlock"]["kind"] != "mirror" or entry["required_species"] != species
-                or entry["icons"] != [icon] or entry.get("required_map", 16) != map_id):
+                or entry["icons"] != [icon] or entry.get("required_map") != (map_id if map_id >= 28 else None)):
             raise ValueError(f"quest {target} does not match the packaged encounter")
         source = entry["unlock"]["quest_id"]
         if source not in DIFFICULTY:

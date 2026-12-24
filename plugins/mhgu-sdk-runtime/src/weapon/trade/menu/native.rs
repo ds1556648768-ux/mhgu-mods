@@ -70,7 +70,9 @@ unsafe fn preview(catalogue: &Catalogue) {
         .offer(catalogue.selected())
         .map_or(0, |offer| offer.equipment);
     unsafe {
-        if !model::select_trade_preview(viewer, id, 0) && id == 0 {
+        if !model::select_trade_preview(viewer, records::DisplayEquipment::registered(id, 0))
+            && id == 0
+        {
             return;
         }
         match catalogue.place {
@@ -256,7 +258,11 @@ unsafe fn details(catalogue: &Catalogue, original: impl FnOnce() -> u32) -> u32 
         if catalogue.weapon < 16 && panel != 0 {
             return with_preview_pose(catalogue, original);
         }
-        menu::details(panel, inventory::definition(offer.equipment), 1, [0; 3]);
+        menu::details(
+            panel,
+            records::DisplayEquipment::registered(offer.equipment, 0),
+            0,
+        );
     }
     0
 }

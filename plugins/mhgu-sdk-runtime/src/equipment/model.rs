@@ -110,7 +110,8 @@ pub(super) fn register_weapon_model_override(kind: u8, model_id: u16, ov: Weapon
     }
     MODELS.with(|m| {
         m.has_extensions = true;
-        m.weapon_overrides.insert((kind, model_id), ov);
+        // A later high-ID registration may reuse a low row's model slot.
+        m.weapon_overrides.entry((kind, model_id)).or_insert(ov);
     });
 }
 
@@ -388,57 +389,91 @@ pub(crate) unsafe fn prepare_native_part(actor: u32, slot: u32, part: u32) -> Op
     let mod_key = synthetic_key(&mod_path, KIND_MOD);
     unsafe {
         let res_mgr = read::<u32>(forge::mem::text_addr() + 0x18571E8);
-        let equip_data = read::<u32>(forge::mem::text_addr() + 0x1856B18);
-        let mod_res = if mod_key != 0 { gu!(0x152960, res_mgr, mod_key) } else { 0 };
-        gu!(0x3071F8, part, mod_res);
-        if mod_res != 0 {
-            gu!(0x887660, mod_res);
-        }
-        gu!(0x307238, part, 0);
-        gu!(0x307278, part, 0);
-
-        let is_offhand = u32::from(slot == 8);
-        let disp = if equip_data != 0 {
-            gu!(0x13F554, equip_data, u32::from(kind), model_id)
+        let mesh = if mod_key != 0 {
+            gu!(0x152960, res_mgr, mod_key)
         } else {
             0
         };
-        write::<u32>(part + 5028, disp);
-        for (track, (fn_off, arg3)) in [
-            (0x286C2C, 0u32),
-            (0x286C2C, disp),
-            (0x286E28, 0u32),
-            (0x286E28, disp),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let key = gu!(fn_off, actor, u32::from(kind), arg3, is_offhand);
-            let res = gu!(0x152960, res_mgr, key);
-            gu!(0x3072B8, part, res, track as u32);
-            if res != 0 {
-                gu!(0x887660, res);
-            }
-        }
-        let carry = if equip_data != 0 {
-            gu!(0x13F594, equip_data, u32::from(kind), model_id)
-        } else {
-            0
-        };
-        let sub_param = if equip_data != 0 {
-            gu!(0x13F5D4, equip_data, u32::from(kind), model_id)
-        } else {
-            0
-        };
-        write::<u32>(part + 5032, carry);
-        write::<u32>(part + 5036, sub_param);
-        let carry_key = gu!(0x287024, actor, u32::from(kind), carry);
-        let carry_res = gu!(0x152960, res_mgr, carry_key);
-        gu!(0x3072F8, part, carry_res);
-        if carry_res != 0 {
-            gu!(0x887660, carry_res);
+        let resources = WeaponResources::load(actor, kind, part_slot, model_id, None);
+        resources.prepare(part, mesh);
+        if mesh != 0 {
+            gu!(0x887660, mesh);
         }
         Some(gu!(0x306E98, part, 4))
+    }
+}
+
+/// The eight non-mesh fields that GU 289670 passes to 307F18. Both
+/// appended table rows and SDK instances use the same native motion banks.
+/// Each 152960 lookup owns one reference, even when keys repeat.
+pub(crate) struct WeaponResources {
+    pub pwl: [u32; 3],
+    pub handles: [u32; 5],
+}
+
+impl WeaponResources {
+    pub(crate) unsafe fn load(
+        actor: u32,
+        kind: u8,
+        hand: u32,
+        model: u32,
+        declared: Option<mhgu_sdk::weapon::native::NativePlayerWeaponListEntry>,
+    ) -> Self {
+        unsafe {
+            let tables = read::<u32>(forge::mem::text_addr() + 0x1856b18);
+            let manager = read::<u32>(forge::mem::text_addr() + 0x18571e8);
+            let kind = u32::from(kind);
+            let pwl = match declared {
+                Some(row) => [row.gmk_mot_no, row.disp_type, row.carry_type],
+                None if tables != 0 => [
+                    gu!(0x13f554, tables, kind, model),
+                    gu!(0x13f594, tables, kind, model),
+                    gu!(0x13f5d4, tables, kind, model),
+                ],
+                None => [0; 3],
+            };
+            let mut handles = [0; 5];
+            if manager != 0 {
+                let keys = [
+                    gu!(0x286c2c, actor, kind, 0, hand),
+                    gu!(0x286c2c, actor, kind, pwl[0], hand),
+                    gu!(0x286e28, actor, kind, 0, hand),
+                    gu!(0x286e28, actor, kind, pwl[0], hand),
+                    gu!(0x287024, actor, kind, pwl[1]),
+                ];
+                handles = keys.map(|key| {
+                    if key == 0 {
+                        0
+                    } else {
+                        gu!(0x152960, manager, key)
+                    }
+                });
+            }
+            Self { pwl, handles }
+        }
+    }
+
+    pub(crate) unsafe fn prepare(&self, part: u32, mesh: u32) {
+        unsafe {
+            gu!(0x3071f8, part, mesh);
+            gu!(0x307238, part, 0);
+            gu!(0x307278, part, 0);
+            write(part + 5028, self.pwl);
+            for (track, &handle) in self.handles[..4].iter().enumerate() {
+                gu!(0x3072b8, part, handle, track as u32);
+            }
+            gu!(0x3072f8, part, self.handles[4]);
+        }
+    }
+}
+
+impl Drop for WeaponResources {
+    fn drop(&mut self) {
+        for handle in self.handles {
+            if handle != 0 {
+                unsafe { gu!(0x887660, handle) };
+            }
+        }
     }
 }
 

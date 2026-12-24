@@ -91,7 +91,7 @@ fn load(slot: u8) -> fs::Result<Session> {
             Save::decode_with(&bytes, slot, &bank).ok_or_else(|| format!("invalid {main:?}"))?;
         // Persist a successful offline move on GU's next save, even if the
         // player never opens the equipment box during this session.
-        let changed = saved.version == VERSION && bank.available() && saved.data.reconcile(&bank);
+        let changed = saved.version >= VERSION && bank.available() && saved.data.reconcile(&bank);
         let removed_weapons = saved.data.obsolete_weapons.take().is_some();
         let legacy = (saved.version == 1).then_some(bytes);
         let _ = fs::remove(&temp);
@@ -100,19 +100,21 @@ fn load(slot: u8) -> fs::Result<Session> {
         let _ = fs::commit(&mount);
         return Ok(Session {
             saved,
+            persisted: true,
             legacy,
             dirty: changed || removed_weapons,
         });
     }
     Ok(Session {
         saved: empty(slot),
+        persisted: false,
         legacy: None,
         dirty: false,
     })
 }
 
 // The title screen reads all three slots before it selects a character.
-pub(crate) fn preview_weapon(slot: u8) -> Option<(super::OwnedWeapon, [u16; 3])> {
+pub(crate) fn preview_weapon(slot: u8) -> Option<crate::equipment::inventory::StoredWeapon> {
     if slot >= 3 {
         return None;
     }
@@ -126,13 +128,15 @@ pub(crate) fn preview_weapon(slot: u8) -> Option<(super::OwnedWeapon, [u16; 3])>
     }
     let bytes = bytes?;
     let equipment_box = Save::decode(&bytes, slot)?.data.equipment_box;
-    let weapon = *equipment_box.weapon(equipment_box.equipped?)?;
-    Some((weapon.into(), weapon.decorations))
+    equipment_box.weapon(equipment_box.equipped?).copied()
 }
 
 struct Session {
     saved: Save,
-    // Exact V1 bytes are retained until the first verified V2 write.
+    // An existing GU character can acquire a configured weapon before
+    // its first SDK file exists. There is no V2 to back up in that case.
+    persisted: bool,
+    // Exact V1 bytes are retained until the first verified migration.
     legacy: Option<Vec<u8>>,
     dirty: bool,
 }
@@ -171,7 +175,7 @@ fn write_checked(path: &CStr, bytes: &[u8]) -> fs::Result<()> {
     Ok(())
 }
 
-fn persist(file: &Save, legacy: Option<&[u8]>) -> fs::Result<()> {
+fn persist(file: &Save, legacy: Option<&[u8]>, migrate_v2: bool) -> fs::Result<()> {
     if !file.data.valid() {
         return Err("invalid character data".into());
     }
@@ -187,8 +191,20 @@ fn persist(file: &Save, legacy: Option<&[u8]>) -> fs::Result<()> {
     // Clean up any legacy .tmp/.bak files left by older builds before writing directly.
     let _ = fs::remove(&temp);
     let _ = fs::remove(&backup);
-    if let Some(old) = legacy {
-        let path = path(file.slot, ".v1.bak");
+    // A version transition is the only time we need an extra read and
+    // backup. Refuse to replace a changed, corrupt or foreign main file.
+    let current = if migrate_v2 {
+        let bytes = fs::read(&main, LIMIT)?.ok_or_else(|| format!("missing {main:?}"))?;
+        if !Save::decode(&bytes, file.slot).is_some_and(|s| s.version == VERSION) {
+            return Err(format!("invalid V2 {main:?}"));
+        }
+        Some(bytes)
+    } else {
+        None
+    };
+    let before = current.as_deref().or(legacy);
+    if let Some(old) = before {
+        let path = path(file.slot, if migrate_v2 { ".v2.bak" } else { ".v1.bak" });
         if fs::read(&path, LIMIT)?.as_deref() != Some(old) {
             write_checked(&path, old)?;
         }
@@ -196,7 +212,7 @@ fn persist(file: &Save, legacy: Option<&[u8]>) -> fs::Result<()> {
     }
     let result = write_checked(&main, &bytes).and_then(|_| fs::commit(&mount));
     if result.is_err()
-        && let Some(old) = legacy
+        && let Some(old) = before
     {
         // A redirected filesystem may have changed the main file even
         // though GU reported a failed write or commit.
@@ -208,7 +224,7 @@ fn persist(file: &Save, legacy: Option<&[u8]>) -> fs::Result<()> {
 
 fn create(slot: u8) {
     let file = empty(slot);
-    let result = persist(&file, None);
+    let result = persist(&file, None, false);
     if let Err(reason) = &result {
         error!("mhgu-sdk: failed to save new character data slot={slot}: {reason}");
     }
@@ -216,6 +232,7 @@ fn create(slot: u8) {
         slot,
         Ok(Session {
             saved: file,
+            persisted: result.is_ok(),
             legacy: None,
             dirty: result.is_err(),
         }),
@@ -236,7 +253,7 @@ fn begin(slot: u8) {
             current.prepare(&bank());
             (previous.legacy.is_some() || previous.dirty || current != &previous.saved.data).then(
                 || Save {
-                    version: VERSION,
+                    version: current.version(),
                     slot,
                     data: current.clone(),
                 },
@@ -254,11 +271,15 @@ fn finish(success: bool) {
         return;
     }
     if let Some(file) = file {
-        let legacy = SESSION.with(|s| s.as_mut().and_then(|s| s.legacy.take()));
-        match persist(&file, legacy.as_deref()) {
+        let (legacy, migrate_v2) = SESSION.with(|s| {
+            let migrate = file.version > VERSION && s.as_ref().is_some_and(|s| s.persisted && s.saved.version == VERSION);
+            (s.as_mut().and_then(|s| s.legacy.take()), migrate)
+        });
+        match persist(&file, legacy.as_deref(), migrate_v2) {
             Ok(()) => SESSION.with(|session| {
                 *session = Some(Session {
                     saved: file,
+                    persisted: true,
                     legacy: None,
                     dirty: false,
                 })

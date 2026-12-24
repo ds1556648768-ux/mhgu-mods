@@ -140,6 +140,7 @@ mod tests {
     use crate::equipment::inventory::{Instance, NATIVE_SLOTS, StoredWeapon};
     fn new_weapon(inv: &mut Inventory) -> u32 {
         inv.issue(Instance::Weapon(StoredWeapon {
+            parameters: None,
             equipment: 0x1001,
             upgrade: 0,
             decorations: [0; 3],

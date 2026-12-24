@@ -21,20 +21,65 @@ const EQUIPMENT_MASK: u32 = 0xfe00_0000;
 const PLAYERS: usize = 4;
 
 #[derive(Clone, Copy)]
-struct PeerStyle {
+struct PeerProfile {
     manager: u32,
-    id: u32,
+    style: Option<u32>,
     weapon: u32,
-    upgrade: Option<u8>,
-    native: Option<DisplayEquipment>,
+    display: Option<DisplayEquipment>,
+}
+
+impl PeerProfile {
+    fn entry(self) -> Option<&'static Entry> {
+        if let Some(w) = self.display
+            && w.definition.native.is_none()
+        {
+            return w.definition.entry;
+        }
+        registered_entry(self.style?)
+            .filter(|entry| entry.kind.is_none() && entry.style.weapon == self.weapon)
+    }
+
+    unsafe fn decode(packet: u32, sender: usize, manager: u32) -> Result<Option<Self>, ()> {
+        let flags: u32 = unsafe { read(packet + ATTR) };
+        let independent = flags & EQUIPMENT_MASK == EQUIPMENT_TAG;
+        let style = (flags & TAG_MASK == TAG).then_some((flags >> 4) & 0xffff);
+        // Even a peer without any registered high IDs must strip the
+        // transport bytes before GU copies the armor into the room.
+        let mut display = unsafe { native::decode(packet, sender)? };
+        if independent {
+            display =
+                DisplayEquipment::registered((flags >> 1) as u16, u16::from((flags >> 17) as u8))
+                    .filter(|w| w.definition.native.is_none());
+            if let Some(w) = &mut display {
+                w.jewels = unsafe { read(packet + 42) };
+            }
+        }
+        // Keep an unresolved tag distinct from an untagged GU loadout.
+        Ok(
+            (independent || style.is_some() || display.is_some()).then(|| Self {
+                manager,
+                style,
+                weapon: unsafe { equipment_weapon(packet + 8) },
+                display,
+            }),
+        )
+    }
 }
 
 // Equipment may precede the hunter. Only retire the profile when the slot leaves.
 #[derive(Clone, Copy, Default)]
 struct RoomSlot {
-    profile: Option<PeerStyle>,
+    profile: Option<PeerProfile>,
+    departure: Departure,
     actor: u32,
     pending: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Departure {
+    #[default]
+    Pending,
+    Copied(Option<PeerProfile>),
 }
 
 impl RoomSlot {
@@ -47,9 +92,9 @@ impl RoomSlot {
 }
 
 static ROOM: Shared<[RoomSlot; PLAYERS]> = Shared::new([RoomSlot {
-    profile: None, actor: 0, pending: None,
+    profile: None, departure: Departure::Pending, actor: 0, pending: None,
 }; PLAYERS]);
-static RECEIVING: Shared<Option<(u32, u32, PeerStyle)>> = Shared::new(None);
+static RECEIVING: Shared<Option<(u32, u32, PeerProfile)>> = Shared::new(None);
 
 unsafe fn read<T: Copy>(address: u32) -> T {
     unsafe { (address as *const T).read_unaligned() }
@@ -91,11 +136,12 @@ pub(super) unsafe fn native_status_entry(equipment: u32) -> Option<&'static Entr
         {
             return active_equipment(equipment);
         }
-        crate::weapon::party::record_style(equipment).or_else(|| room(equipment).and_then(resolved))
+        crate::weapon::party::record_style(equipment)
+            .or_else(|| room(equipment).and_then(PeerProfile::entry))
     }
 }
 
-unsafe fn room(equipment: u32) -> Option<PeerStyle> {
+unsafe fn room(equipment: u32) -> Option<PeerProfile> {
     unsafe {
         let manager: u32 = read(forge::mem::text_addr() + MANAGER);
         if manager == 0 || !(manager + 7004..manager + 12508).contains(&equipment) {
@@ -114,37 +160,49 @@ unsafe fn room(equipment: u32) -> Option<PeerStyle> {
 }
 
 pub(super) unsafe fn room_display(equipment: u32) -> Option<DisplayEquipment> {
-    let peer = unsafe { room(equipment) }?;
-    let mut display = peer_display(peer)?;
-    if display.definition.native.is_none() {
-        display.jewels = unsafe { read(equipment + 34) };
-    }
-    Some(display)
+    unsafe { room(equipment) }?.display
 }
 
-fn peer_display(peer: PeerStyle) -> Option<DisplayEquipment> {
-    if let Some(display) = peer.native { return Some(display); }
-    DisplayEquipment::registered(peer.id as u16, u16::from(peer.upgrade?))
-        .filter(|w| w.definition.native.is_none())
-}
-
-fn resolved(peer: PeerStyle) -> Option<&'static Entry> {
-    if peer.upgrade.is_some() {
-        peer_display(peer)?;
-        return inventory::definition(peer.id as u16).and_then(|v| v.entry);
+// 27745C transfers a room record to a specific quest slot via 26E600.
+// Keep even an untagged departure independent of later room updates.
+pub(super) unsafe fn copy_departure(dest: u32, source: u32) {
+    let manager: u32 = unsafe { read(forge::mem::text_addr() + MANAGER) };
+    if manager == 0 || dest < manager + 1500 || dest >= manager + 7004 || source == dest {
+        return;
     }
-    registered_entry(peer.id)
-        .filter(|entry| entry.kind.is_none() && entry.style.weapon == peer.weapon)
+    let offset = dest - manager - 1500;
+    if offset % 1376 != 0 {
+        return;
+    }
+    let from_room = source == manager + 7004 + offset;
+    let profile = ROOM.with(|room| {
+        let slot = &mut room[(offset / 1376) as usize];
+        let profile = slot.profile.filter(|p| from_room && p.manager == manager);
+        slot.departure = Departure::Copied(profile);
+        profile
+    });
+    if from_room {
+        records::remember(dest, profile.and_then(|p| p.display));
+    }
 }
 
 // A tagged but unresolved style must suppress the fallback for untagged packets.
-unsafe fn peer_in_slot(slot: usize, equipment: u32) -> Option<PeerStyle> {
+unsafe fn peer_in_slot(slot: usize, equipment: u32) -> Option<PeerProfile> {
     let equipment = super::quest_equipment::source(equipment);
     if equipment == 0 {
         return None;
     }
     let manager: u32 = unsafe { read(forge::mem::text_addr() + MANAGER) };
-    let peer = ROOM.with(|room| room.get(slot)?.profile)?;
+    let peer = ROOM.with(|room| {
+        let member = room.get(slot)?;
+        if equipment == manager + 1500 + 1376 * slot as u32
+            && let Departure::Copied(snapshot) = member.departure
+        {
+            snapshot
+        } else {
+            member.profile
+        }
+    })?;
     if manager != peer.manager || unsafe { equipment_weapon(equipment) } != peer.weapon {
         return None;
     }
@@ -152,11 +210,11 @@ unsafe fn peer_in_slot(slot: usize, equipment: u32) -> Option<PeerStyle> {
 }
 
 pub(super) unsafe fn peer_style(slot: usize, equipment: u32) -> Option<Option<&'static Entry>> {
-    unsafe { peer_in_slot(slot, equipment).map(resolved) }
+    unsafe { peer_in_slot(slot, equipment).map(PeerProfile::entry) }
 }
 
 pub(super) unsafe fn peer_display_in_slot(slot: usize, equipment: u32) -> Option<DisplayEquipment> {
-    peer_display(unsafe { peer_in_slot(slot, equipment) }?)
+    unsafe { peer_in_slot(slot, equipment) }?.display
 }
 
 pub(super) unsafe fn quest_display(manager: u32, slot: u32, equipment: u32) -> Option<DisplayEquipment> {
@@ -181,11 +239,11 @@ pub(super) unsafe fn peer_model(actor: u32, equipment: u32) -> Option<DisplayEqu
     }
 }
 
-unsafe fn advertised(equipment: u32, flags: u32) -> u32 {
+unsafe fn advertised(equipment: u32, shown: Option<DisplayEquipment>, flags: u32) -> u32 {
     if equipment == 0 || flags & !STOCK_FLAGS != 0 {
         return flags;
     }
-    if let Some(item) = unsafe { records::display(equipment) } {
+    if let Some(item) = shown {
         if let Some(n) = item.definition.native {
             let style = super::style::active(u32::from(n.kind));
             return style.map_or(flags, |e| TAG | (e.style.id << 4) | flags);
@@ -207,87 +265,49 @@ unsafe fn advertised(equipment: u32, flags: u32) -> u32 {
     }
 }
 
-// The two retail senders copy cEquip before serializing. Only the copy
-// carries extension jewels; the native weapon keeps its own decorations.
-unsafe fn send_equipment(
-    equipment: u32, flags: u32, target: Option<u32>, send: impl FnOnce(u32) -> u32,
-) -> u32 {
-    if equipment == 0 || unsafe { read::<u8>(equipment + 1236) } == 15 {
-        return send(equipment);
+// Resolve exactly once, including jewels. Send GU's own aggregate copy
+// with a legal carrier, leaving the selected hunter and physical slot alone.
+unsafe fn send_equipment(equipment: u32, flags: u32, send: impl FnOnce(u32, u32) -> u32) -> u32 {
+    if crate::weapon::party::simulated_equipment(equipment) {
+        return 0;
     }
-    let custom = flags & EQUIPMENT_MASK == EQUIPMENT_TAG;
-    if !custom && !native::enabled() {
-        return send(equipment);
+    if equipment == 0 || unsafe { read::<u8>(equipment + 1236) } == 15 {
+        return send(equipment, flags);
     }
     let shown = unsafe { records::display(equipment) };
+    let flags = unsafe { advertised(equipment, shown, flags) };
     let wide = shown.filter(|w| w.definition.native.is_some());
-    let jewels = shown.filter(|w| custom && w.definition.native.is_none())
-        .map(|w| w.jewels).filter(|&j| unsafe { read::<[u16; 3]>(equipment + 34) } != j);
-    let negotiate = native::enabled()
-        && (wide.is_some() || native::targets().into_iter().any(|ready| ready));
-    if !negotiate && jewels.is_none() {
-        return send(equipment);
+    let custom =
+        shown.filter(|w| w.definition.native.is_none() && flags & EQUIPMENT_MASK == EQUIPMENT_TAG);
+    let stamp = wide.is_some() || native::active();
+    if !stamp && custom.is_none_or(|w| w.jewels == unsafe { read::<[u16; 3]>(equipment + 34) }) {
+        return send(equipment, flags);
     }
     let mut copy = unsafe { read::<[u32; 344]>(equipment) };
     let at = copy.as_mut_ptr() as u32;
-    if negotiate {
-        unsafe { native::prepare(equipment, at, target, wide, flags) };
+    if stamp {
+        unsafe { native::prepare(at, wide, flags) };
     }
-    if let Some(jewels) = jewels {
-        unsafe { super::set(at, 34, jewels) };
+    if let Some(w) = custom {
+        unsafe { super::set(at, 34, w.jewels) };
     }
     if let Some(w) = shown {
-        records::with_record(at + 24, w, || send(at))
+        records::with_record(at + 24, w, || send(at, flags))
     } else {
-        send(at)
+        send(at, flags)
     }
 }
 
 #[forge::hook(offset = 0x202640)]
 unsafe fn broadcast(process: u32, equipment: u32, flags: u32) -> u32 {
-    if crate::weapon::party::simulated_equipment(equipment) {
-        return 0;
-    }
-    let flags = unsafe { advertised(equipment, flags) };
-    let result =
-        unsafe { send_equipment(equipment, flags, None, |eq| original!(process, eq, flags)) };
-    if native::enabled() && (flags & !STOCK_FLAGS == 0 || flags & TAG_MASK == TAG) {
-        if equipment == 0
-            || !unsafe { records::display(equipment) }
-                .is_some_and(|w| w.definition.native.is_some())
-            || unsafe { read::<[u8; 32]>(equipment + 1332) } != [0; 32]
-        {
-            return result;
-        }
-        let session: u32 = unsafe { read(forge::mem::text_addr() + 0x188ca48) };
-        let local = if session == 0 {
-            u32::MAX
-        } else {
-            unsafe { gu!(0x3f8398, session) }
-        };
-        let network: u32 = unsafe { read(forge::mem::text_addr() + NETWORK) };
-        for (slot, ready) in native::targets().into_iter().enumerate() {
-            if ready
-                && slot as u32 != local
-                && network != 0
-                && unsafe { gu!(0x22d8b4, network, slot as u32) } == 1
-            {
-                unsafe { gu!(0x202764, process, equipment, 0, slot as u32) };
-            }
-        }
-    }
-    result
+    unsafe { send_equipment(equipment, flags, |eq, attr| original!(process, eq, attr)) }
 }
 
 #[forge::hook(offset = 0x202764)]
 unsafe fn unicast(process: u32, equipment: u32, flags: u32, target: u32) -> u32 {
-    if crate::weapon::party::simulated_equipment(equipment) {
-        return 0;
-    }
-    let flags = unsafe { advertised(equipment, flags) };
     unsafe {
-        send_equipment(equipment, flags, Some(target), |eq| {
-            original!(process, eq, flags, target)
+        send_equipment(equipment, flags, |eq, attr| {
+            original!(process, eq, attr, target)
         })
     }
 }
@@ -300,43 +320,28 @@ unsafe fn receive(process: u32, packet: u32, sender: u32) {
     if crate::weapon::party::simulated_slot(sender as usize) {
         return;
     }
-    crate::weapon::party::discard(sender as usize);
     unsafe {
+        let manager: u32 = read(forge::mem::text_addr() + MANAGER);
+        let Ok(style) = PeerProfile::decode(packet, sender as usize, manager) else {
+            return;
+        };
+        crate::weapon::party::discard(sender as usize);
         let prior = ROOM
             .with(|room| room[sender as usize].profile)
-            .and_then(peer_display);
-        let flags: u32 = read(packet + ATTR);
-        let manager: u32 = read(forge::mem::text_addr() + MANAGER);
-        let extension = flags & EQUIPMENT_MASK == EQUIPMENT_TAG;
-        let update = if native::enabled() {
-            let Some(update) = native::decode(packet, sender as usize) else { return; };
-            Some(update)
-        } else { None };
-        let native = update.as_ref().and_then(|u| u.display).filter(|_| !extension);
-        let style = (extension || flags & TAG_MASK == TAG || native.is_some()).then(|| PeerStyle {
-            native,
-            upgrade: extension.then_some((flags >> 17) as u8),
-            manager,
-            id: if extension { (flags >> 1) & 0xffff } else if flags & TAG_MASK == TAG { (flags >> 4) & 0xffff } else { 0 },
-            weapon: equipment_weapon(packet + 8),
-        });
+            .and_then(|p| p.display);
         let previous = RECEIVING.with(|pending| {
             core::mem::replace(pending, style.map(|style| (sender, packet + 8, style)))
         });
         original!(process, packet, sender);
         RECEIVING.with(|pending| *pending = previous);
-        if update.is_some_and(|u| u.reply) {
-            selection_changed();
-        }
-        let shown = |display: DisplayEquipment| (display.definition.equipment.id, display.upgrade);
-        if manager != 0 && prior.map(shown) != style.and_then(peer_display).map(shown) {
+        let shown = DisplayEquipment::key;
+        if manager != 0 && prior.map(shown) != style.and_then(|p| p.display).map(shown) {
             let actor: u32 = read(manager + 28 + sender * 4);
             let equipment = inventory::actor_equipment(actor);
             if equipment != 0
                 && actor != local_hunter()
-                && (read::<u32>(actor + 5064) != 1
-                    || (equipment == manager + 7004 + 1376 * sender
-                        && read::<u32>(equipment + 1292) == actor))
+                && equipment == manager + 7004 + 1376 * sender
+                && read::<u32>(equipment + 1292) == actor
                 && (7..=21).contains(&(read::<u16>(equipment + 28) & 31))
             {
                 model::refresh_weapon(actor, equipment + 24);
@@ -357,14 +362,15 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
             sender == slot && address == equipment && style.manager == manager
         }).map(|(_, _, style)| style)
     });
-    if equipment != 0 && next.is_none() && RECEIVING.with(|pending| pending.is_none())
-        && unsafe { read::<u8>(equipment + 1236) } == 15 {
-        native::clear(Some(slot as usize));
-    }
+    // Switching to a Prowler clears this profile, but the hunter
+    // may return in the very same network session.
     let previous = ROOM.with(|room| room[slot as usize].profile.take());
     let room = manager + 7004 + 1376 * slot;
-    let extended = next.and_then(peer_display).is_some()
-        || previous.filter(|peer| peer.manager == manager).and_then(peer_display).is_some();
+    let extended = next.and_then(|p| p.display).is_some()
+        || previous
+            .filter(|peer| peer.manager == manager)
+            .and_then(|p| p.display)
+            .is_some();
     let out = original!(manager, slot, equipment);
     records::remember(room, None);
     ROOM.with(|room| room[slot as usize].profile = next);
@@ -384,25 +390,36 @@ unsafe fn replace_equipment(manager: u32, slot: u32, equipment: u32) -> u32 {
     out
 }
 
+fn clear_slot(manager: u32, slot: usize) {
+    if slot >= PLAYERS {
+        return;
+    }
+    let old = ROOM.with(|room| core::mem::take(&mut room[slot]));
+    if let Departure::Copied(Some(peer)) = old.departure
+        && peer.manager == manager
+        && peer.display.is_some()
+    {
+        records::remember(manager + 1500 + slot as u32 * 1376, None);
+    }
+}
+
 #[forge::hook(offset = 0x2776d4)]
 unsafe fn remove_player(manager: u32, slot: u32) -> u32 {
     native::leave(slot as usize);
     unsafe { controller::remove_player(manager, slot as usize) };
     crate::weapon::party::clear(Some(slot as usize));
-    ROOM.with(|room| {
-        if let Some(member) = room.get_mut(slot as usize) {
-            *member = RoomSlot::default();
-        }
-    });
+    clear_slot(manager, slot as usize);
     original!(manager, slot)
 }
 
 #[forge::hook(offset = 0x273be0)]
 unsafe fn reset_manager(manager: u32) -> u32 {
-    native::clear(None);
+    native::reset();
     unsafe { controller::reset() };
     crate::weapon::party::clear(None);
-    ROOM.with(|room| room.fill(RoomSlot::default()));
+    for slot in 0..PLAYERS {
+        clear_slot(manager, slot);
+    }
     original!(manager)
 }
 

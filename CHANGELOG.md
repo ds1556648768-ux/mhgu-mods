@@ -2,6 +2,18 @@
 
 > 升级整合包时请先退出游戏并整目录替换对应模组，联机各端保持同版。安装与核对步骤见[构建与安装](docs/build.md#安装和确认)。
 
+## 2026-12-24
+
+- 新增《艾尔登法环》独立武器类型[褪色者](plugins/tarnished/README.md)，首把武器「碎星大剑」支持双持连击和战技「唤星」。
+- [炎角龙](plugins/em007_11-varusaburosu/README.md)和[红莲狮子](plugins/em111-voljang/README.md)的六个集会所讨伐任务均移至熔岩岛。
+- 统一高编号原生武器与独立武器的装备管理，修复副手缺失、斩斧不变形和选角预览错误。
+- 修复高编号原生武器[联机显示为原版武器](plugins/mhgu-sdk-runtime/docs/network.md#联机同步)的问题，双方需使用新版 SDK 和匹配的装备内容。
+- 修正装备箱和工房中的武器专属面板，包括斩斧瓶和[弓弩弹药](plugins/mhgu-sdk-runtime/docs/equipment.md#弓与弩的专用字段)。
+- [工房](plugins/mhgu-sdk-runtime/docs/equipment.md#商店与工房)支持高编号轻重弩改装、操虫棍养虫和换虫，每把武器独立保存。
+- V2 存档首次保存弩配件或猎虫数据时会自动备份并[升级至 V3](plugins/mhgu-sdk-runtime/docs/equipment.md#旧档迁移)。**旧版 SDK 无法读取 V3。**
+
+武器改动已通过离线回放，双机联机和自定义斩斧变形仍待实机确认。
+
 ## 2026-12-23
 
 - 集会所新增[炎角龙](plugins/em007_11-varusaburosu/README.md)讨伐任务（下位 ★3、上位 ★7、G★4）。
