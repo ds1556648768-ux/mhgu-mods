@@ -75,6 +75,7 @@ pub unsafe extern "C" fn player(actor: u32, visible: bool, alive: bool) -> u32 {
         check!(h.area() == hunter::area(actor) && h.in_displayed_area() == visible);
         check!(hunter::in_displayed_area(actor) == visible);
         check!(h.equipped_weapon() == Some(5) && hunter::equipped_weapon(actor) == Some(5));
+        check!(h.attack_power() == Some(360));
         check!(h.is_female() && hunter::is_female(actor));
         check!(movement::position(actor) == c.position() && c.position() == [4., 5., 6.]);
         check!(movement::scene_frames(actor) == c.scene_frames() && c.scene_frames() == 0.5);
@@ -148,6 +149,7 @@ pub unsafe extern "C" fn unequipped(actor: u32) -> u32 {
     let Some(h) = (unsafe { Hunter::from_raw(actor) }) else { return line!() };
     unsafe {
         check!(h.equipped_weapon().is_none());
+        check!(h.attack_power().is_none());
         check!(!h.has_skill(0x4000_0000) && !h.has_food_skill(0x4000_0000) && h.evasion_level() == 0);
     }
     0
@@ -413,6 +415,8 @@ def replay(path):
     check("unequipped", player)
     equipment = g.alloc(1280)
     g.put(player + 5060, equipment)
+    g.run(0xE174C, equipment + 4, 0, 360)
+    assert g.run(0xE173C, equipment + 4, 0) == 360
     g.put(equipment + 1236, 5)
     g.put(equipment + 1240, 1)
     g.put(player + 5280, 0x2000)

@@ -1,19 +1,22 @@
-//! Audit loose PC resources or DCX records at known offsets without exporting game data.
+//! Audit PC directories, loose resources or DCX records without exporting game data.
 #[path = "inspect/assets.rs"]
 mod assets;
+#[path = "inspect/index.rs"]
+mod index;
 use anyhow::{Context, Result, bail, ensure};
-use binrw::{BinRead, BinWrite};
+use binrw::BinWrite;
 use eldenring_resource::{
     asset_name,
     bnd4::Binder,
-    dcx::{Dcx, Header},
+    dcx::{Dcx, read_record},
     hkx::{Compendium, Hkx, animation::SplineAnimation},
+    regulation,
     tae::Tae,
+    vfs,
 };
 use std::{
     env,
-    fs::File,
-    io::{Cursor, Read, Seek, SeekFrom},
+    io::{Cursor, Read, Seek},
 };
 
 const LIMIT: usize = 512 << 20;
@@ -224,6 +227,7 @@ fn inspect(data: &[u8], name: &str, mode: Mode) -> Result<()> {
         data
     };
     match data.get(..4) {
+        Some(b"BHD5") => index::inspect(data, None, &[], mode),
         Some(b"BND4") => inspect_binder(data, mode),
         Some(b"TAE ") if let Mode::Animation(id) = mode => {
             ensure!(events(name, data, id)?, "missing TAE animation {id}");
@@ -235,27 +239,40 @@ fn inspect(data: &[u8], name: &str, mode: Mode) -> Result<()> {
     }
 }
 
-fn inspect_file(file: &mut File, path: &str, mode: Mode) -> Result<()> {
+fn inspect_file(file: &vfs::VfsPath, path: &str, mode: Mode) -> Result<()> {
     ensure!(
-        file.metadata()?.len() <= LIMIT as u64,
+        file.metadata()?.len <= LIMIT as u64,
         "large archive requires explicit DCX offsets"
     );
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    let mut bytes = vfs::read(file, LIMIT)?;
+    if file.filename().eq_ignore_ascii_case("regulation.bin")
+        && !bytes.starts_with(b"DCX\0")
+        && !bytes.starts_with(b"BND4")
+    {
+        bytes = regulation::decrypt(&bytes)?;
+    }
     inspect(&bytes, asset_name(path).unwrap_or(path), mode)
 }
 
-fn inspect_offset(file: &mut File, offset: u64, mode: Mode) -> Result<()> {
-    file.seek(SeekFrom::Start(offset))?;
-    let mut bytes = vec![0; Dcx::HEADER_SIZE];
-    file.read_exact(&mut bytes).context("reading DCX header")?;
-    let header = Header::read_be(&mut Cursor::new(&bytes))?;
-    let size = header.packed_size as usize;
-    ensure!(size <= LIMIT, "DCX input too large");
-    bytes.resize(Dcx::HEADER_SIZE + size, 0);
-    file.read_exact(&mut bytes[Dcx::HEADER_SIZE..])
-        .context("reading DCX payload")?;
+fn inspect_offset(file: &mut (impl Read + Seek), offset: u64, mode: Mode) -> Result<()> {
+    let bytes = read_record(file, offset, LIMIT + Dcx::HEADER_SIZE)?;
     inspect(&bytes, &offset.to_string(), mode)
+}
+
+fn inspect_bdt_paths(data: &vfs::VfsPath, paths: &[String], mode: Mode) -> Result<()> {
+    let name = data.filename();
+    let stem = name.rsplit_once('.').context("missing BDT extension")?.0;
+    let index = data.parent().join(format!("{stem}.bhd"))?;
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let tree = vfs::archive(&index, data, &refs, LIMIT)?;
+    for path in paths {
+        let member = tree.join(path.trim_start_matches(['/', '\\']))?;
+        ensure!(member.exists()?, "missing BHD5 path {path}");
+        println!("{} :: {path}", data.filename());
+        let bytes = vfs::read(&member, LIMIT).with_context(|| path.clone())?;
+        inspect(&bytes, asset_name(path).unwrap_or(path), mode).with_context(|| path.clone())?;
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -268,18 +285,37 @@ fn main() -> Result<()> {
         Mode::Summary
     };
     let path = args.next().context(
-        "usage: inspect [--sample | --animation ID] <BND4[.dcx] | resource | BDT> [decimal DCX offsets ...]",
+        "usage: inspect [--sample | --animation ID] <resource | BHD [game paths ... | --dictionary FILE] | BDT [game paths or decimal DCX offsets ...]>",
     )?;
-    let mut file = File::open(&path).with_context(|| path.clone())?;
-    if args.len() == 0 {
-        return inspect_file(&mut file, &path, mode).context(path);
+    let input = vfs::physical_file(path.as_ref())?;
+    if input
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bhd"))
+    {
+        return index::inspect_file(&input, &args.collect::<Vec<_>>(), mode).context(path);
     }
-    for arg in args {
-        let offset = arg
-            .parse::<u64>()
-            .with_context(|| format!("invalid offset {arg} for {path}"))?;
-        println!("{path} @ {offset}");
-        inspect_offset(&mut file, offset, mode).with_context(|| format!("{path} @ {offset}"))?;
+    let rest: Vec<String> = args.collect();
+    if rest.is_empty() {
+        return inspect_file(&input, &path, mode).context(path);
+    }
+    let mut offsets = Vec::new();
+    let mut game_paths = Vec::new();
+    for arg in rest {
+        if let Ok(offset) = arg.parse::<u64>() {
+            offsets.push(offset);
+        } else {
+            game_paths.push(arg);
+        }
+    }
+    if !game_paths.is_empty() {
+        inspect_bdt_paths(&input, &game_paths, mode).context(path.clone())?;
+    }
+    if !offsets.is_empty() {
+        let mut file = input.open_file().with_context(|| path.clone())?;
+        for offset in offsets {
+            println!("{path} @ {offset}");
+            inspect_offset(&mut file, offset, mode).with_context(|| format!("{path} @ {offset}"))?;
+        }
     }
     Ok(())
 }

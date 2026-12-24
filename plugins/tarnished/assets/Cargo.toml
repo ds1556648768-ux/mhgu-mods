@@ -1,0 +1,12 @@
+[package]
+name = "tarnished-assets"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+eldenring-motion-port = { path = "../../../tools/eldenring-motion-port" }
+eldenring-resource = { path = "../../../tools/eldenring-resource" }
+glam = "0.33"
+mhgu-resource = { path = "../../../crates/mhgu-resource", features = ["motion-read", "particle"] }

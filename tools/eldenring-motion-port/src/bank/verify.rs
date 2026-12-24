@@ -14,9 +14,8 @@ use mhgu_resource::lmt::{
 use std::{collections::BTreeMap, io::Cursor};
 
 pub(super) fn bank(
-    hunter: &Hunter,
     bank: &mut BakedBank,
-    mut motions: BTreeMap<u8, Motion>,
+    mut motions: BTreeMap<u8, Motion<'_>>,
     last: u8,
     slots: &[u8],
 ) -> Result<()> {
@@ -35,7 +34,7 @@ pub(super) fn bank(
             (None, _) | (Some(_), 0) => return Err(Error::Slot(slot)),
             (Some(motion), offset) => {
                 let clip = Clip::at(bytes, offset)?;
-                let (report, poses) = check(hunter, bytes, slot, &motion, &clip)?;
+                let (report, poses) = check(motion.hunter, bytes, slot, &motion, &clip)?;
                 bank.reports.push(report);
                 if slots.contains(&slot) {
                     bank.poses.insert(slot, poses);
@@ -80,7 +79,7 @@ fn check(
     hunter: &Hunter,
     bytes: &[u8],
     slot: u8,
-    motion: &Motion,
+    motion: &Motion<'_>,
     clip: &Clip,
 ) -> Result<(Report, Vec<Pose>)> {
     let invalid = |reason| Error::Readback { slot, reason };

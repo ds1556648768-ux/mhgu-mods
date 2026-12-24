@@ -11,10 +11,10 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 from monster_effect_routes import effect_routes
 from package_release import (
-    ACCEL_AXE, DALAMADUR, FRONTIER_EQUIPMENT, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
+    ACCEL_AXE, DALAMADUR, ER_WEAPONS_FOLDER, FRONTIER_EQUIPMENT, FRONTIER_MAPS, HOWLING_ZINOGRE, KINDS, MAGNET_SPIKE, MAPS_FOLDER,
     MH4U_MAPS, MH4U_MAPS_FOLDER, MH4U_MONSTERS_FOLDER, MONSTERS_FOLDER,
     PLUGINS, RELEASE_DIR, REPO, SDK_FOLDER, STYGIAN_ZINOGRE, SUPREMACY_DORAGYUROSU, TONFA, UTILITIES, UTILITIES_FOLDER,
-    VARUSABUROSU, VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
+    TARNISHED, VARUSABUROSU, VOLJANG, WEAPONS, WEAPONS_FOLDER, XR_WEAPONS_FOLDER,
 )
 
 sys.path.insert(0, str(PLUGINS / "great-sword-extreme/tests"))
@@ -216,7 +216,10 @@ def verify_private_sounds(resources):
                         assert priority == (120 if cue >= 21 else 110 if cue == 16 else 100)
                 continue
             assert command in (1, 2) and cap > 0 and equal == 1
-            if role in ("base", "plus"):
+            if name.startswith("sound\\se\\pl\\tarnished\\"):
+                assert command == 1 and (mode, k2, k3, cap) == (0, -1, -1, 2)
+                assert 0 <= k1 <= program and row[44:48] == bytes(4)
+            elif role in ("base", "plus"):
                 local = cue % 256
                 assert cue < (512 if role == "plus" else 256)
                 if local < 100:
@@ -343,7 +346,7 @@ def verify_relics(nx):
 
 def verify_payloads(
     release, *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False,
-    include_accel_axe=False,
+    include_accel_axe=False, include_tarnished=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
@@ -356,6 +359,8 @@ def verify_payloads(
         folders.append(MAPS_FOLDER)
     if include_accel_axe:
         folders.append(XR_WEAPONS_FOLDER)
+    if include_tarnished:
+        folders.append(ER_WEAPONS_FOLDER)
     if include_utilities:
         folders.append(UTILITIES_FOLDER)
     if include_dalamadur or include_stygian_zinogre:
@@ -528,6 +533,24 @@ def verify_payloads(
         verify_private_sounds(resources)
         assert any(kind == KINDS[".mrl"] and name.startswith("effect\\xr_ax\\")
                    for name, kind in resources)
+        expected_files += len(files)
+    if include_tarnished:
+        source = PLUGINS / TARNISHED / "dist" / TARNISHED / native
+        er = release / ER_WEAPONS_FOLDER / native
+        files = {"plugins/tarnished.nro", "arc/er/tarnished.arc", "GUI/er_tarnished/icon.tex",
+                 "table/equipment/weapon/w100/tarnished.json"}
+        for relative in files:
+            assert (er / relative).read_bytes() == (source / relative).read_bytes(), relative
+        resources = assets(er / "arc/er/tarnished.arc")
+        assert all("tarnished" in path.split("\\") for path, _ in resources)
+        verify_private_sounds(resources)
+        table = json.loads((er / "table/equipment/weapon/w100/tarnished.json").read_bytes())
+        assert table["weapon"] == 100
+        for row in table["equipments"]:
+            for key in ("model", "offhand_model"):
+                if key in row:
+                    assert (row[key], KINDS[".mod"]) in resources
+                    assert (row[key], KINDS[".mrl"]) in resources
         expected_files += len(files)
     assert len([f for f in release.rglob("*") if f.is_file()]) == expected_files
     if include_tonfa:
@@ -757,7 +780,7 @@ def verify_hooks(release):
 
 def verify_native_directory(
     release, *, include_frontier_equipment=False, include_magnet_spike=False,
-    include_tonfa=False, include_accel_axe=False,
+    include_tonfa=False, include_accel_axe=False, include_tarnished=False,
 ):
     # Run GU's actual rArchive parser for both the common bundle and the
     # largest private bundle. The child-loading callback substitutes resource
@@ -786,6 +809,9 @@ def verify_native_directory(
     if include_accel_axe:
         bundles.append("accel_axe")
         load_weapon(g, release, ACCEL_AXE, 0x9600000, XR_WEAPONS_FOLDER)
+    if include_tarnished:
+        bundles.append(TARNISHED)
+        load_weapon(g, release, TARNISHED, 0x9800000, ER_WEAPONS_FOLDER)
     heap, heap_vt = g.alloc(4), g.alloc(56)
     g.put(heap, heap_vt)
     g.put(0x18A6308, heap)
@@ -829,7 +855,9 @@ def verify_native_directory(
 
     for tag in bundles:
         cursor = heap_start
-        folder, namespace = (XR_WEAPONS_FOLDER, "xr") if tag == "accel_axe" else (WEAPONS_FOLDER, "frontier")
+        folder, namespace = {
+            "accel_axe": (XR_WEAPONS_FOLDER, "xr"), TARNISHED: (ER_WEAPONS_FOLDER, "er"),
+        }.get(tag, (WEAPONS_FOLDER, "frontier"))
         path = release / folder / "romfs/nativeNX/arc" / namespace / f"{tag}.arc"
         blob = path.read_bytes()
         expected = list(assets(path))
@@ -862,6 +890,7 @@ if __name__ == "__main__":
     parser.add_argument("--include-magnet-spike", action="store_true")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-tarnished", action="store_true")
     parser.add_argument("--include-utilities", action="store_true")
     parser.add_argument("--include-howling-zinogre", action="store_true")
     parser.add_argument("--include-supremacy-doragyurosu", action="store_true")
@@ -876,4 +905,5 @@ if __name__ == "__main__":
     verify_hooks(RELEASE_DIR)
     verify_native_directory(RELEASE_DIR, include_frontier_equipment=args.include_frontier_equipment,
                             include_magnet_spike=args.include_magnet_spike,
-                            include_tonfa=args.include_tonfa, include_accel_axe=args.include_accel_axe)
+                            include_tonfa=args.include_tonfa, include_accel_axe=args.include_accel_axe,
+                            include_tarnished=args.include_tarnished)

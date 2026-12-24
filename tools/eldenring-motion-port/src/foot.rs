@@ -4,7 +4,6 @@ use crate::{
     Joint::{self, *},
     Result,
     hunter::Pose,
-    retarget::swing,
 };
 use glam::{DVec3, Vec3};
 use serde::Deserialize;
@@ -17,10 +16,10 @@ pub enum Foot {
 }
 
 impl Foot {
-    fn chain(self) -> [Joint; 3] {
+    fn ankle(self) -> Joint {
         match self {
-            Foot::Left => [LeftThigh, LeftCalf, LeftFoot],
-            Foot::Right => [RightThigh, RightCalf, RightFoot],
+            Foot::Left => LeftFoot,
+            Foot::Right => RightFoot,
         }
     }
 }
@@ -45,7 +44,7 @@ pub struct PlantReport {
 
 impl Plant {
     fn points<'a>(self, hunter: &'a Hunter, poses: &'a [Pose]) -> impl Iterator<Item = Vec3> + 'a {
-        let ankle = self.foot.chain()[2];
+        let ankle = self.foot.ankle();
         poses[self.start..=self.end]
             .iter()
             .map(move |pose| pose.root + hunter.positions(pose)[ankle])
@@ -108,48 +107,14 @@ pub(crate) fn apply(
             let distance = i.abs_diff(i.clamp(start, end));
             let t = 1. - distance as f32 / (blend + 1) as f32;
             let weight = t * t * (3. - 2. * t);
-            solve(hunter, pose, foot, anchor - pose.root, weight)?;
+            let ankle = foot.ankle();
+            let (position, rotation) = hunter.transforms(pose);
+            let target = position[ankle].lerp(anchor - pose.root, weight);
+            hunter.place_limb(pose, ankle, target, rotation[ankle])?;
             if !pose.local.0.iter().all(|q| q.is_normalized()) {
                 return Err(Error::Pose(i));
             }
         }
     }
     Ok(reports)
-}
-
-/// Two rigid segments. Keep the original knee bend plane and foot orientation.
-/// An unreachable anchor leaves a measurable residual instead of stretching a leg.
-fn solve(hunter: &Hunter, pose: &mut Pose, foot: Foot, anchor: Vec3, weight: f32) -> Result<()> {
-    let [thigh, calf, ankle] = foot.chain();
-    let p = hunter.positions(pose);
-    let hip = p[thigh];
-    let target = p[ankle].lerp(anchor, weight) - hip;
-    let upper = pose.local[Pelvis] * pose.local[thigh];
-    let lower = upper * pose.local[calf];
-    let axis = target
-        .try_normalize()
-        .ok_or(Error::Setting("foot anchor coincides with hip"))?;
-    let a = hunter.offset(calf).length();
-    let b = hunter.offset(ankle).length();
-    let distance = target.length().clamp((a - b).abs(), a + b);
-    let along = (a * a - b * b + distance * distance) / (2. * distance);
-    let radius = (a * a - along * along).max(0.).sqrt();
-    let old_axis = (p[ankle] - hip).normalize_or(axis);
-    let bend = (p[calf] - hip).reject_from_normalized(old_axis);
-    let pole = if bend.length_squared() > a * a * 1e-8 {
-        bend
-    } else {
-        upper * Vec3::Z
-    };
-    let perpendicular = pole
-        .reject_from_normalized(axis)
-        .try_normalize()
-        .unwrap_or_else(|| axis.any_orthonormal_vector());
-    let knee = axis * along + perpendicular * radius;
-    let new_upper = swing(thigh, p[calf] - hip, knee)? * upper;
-    let new_lower = swing(calf, p[ankle] - p[calf], axis * distance - knee)? * lower;
-    pose.local[thigh] = (pose.local[Pelvis].conjugate() * new_upper).normalize();
-    pose.local[calf] = (new_upper.conjugate() * new_lower).normalize();
-    pose.local[ankle] = (new_lower.conjugate() * lower * pose.local[ankle]).normalize();
-    Ok(())
 }

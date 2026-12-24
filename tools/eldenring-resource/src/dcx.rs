@@ -1,13 +1,17 @@
 //! Big-endian DCX envelopes. Keep the original compressed stream, even for unknown codecs.
 use crate::layout::{read, slice};
 use binrw::{BinRead, BinWrite};
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use thiserror::Error;
 
 type Result<T> = std::result::Result<T, DcxError>;
 
 #[derive(Debug, Error)]
 pub enum DcxError {
+    #[error("cannot read DCX record")]
+    Read(#[from] std::io::Error),
+    #[error("DCX record is {size} bytes, limit {limit}")]
+    RecordLimit { size: u64, limit: usize },
     #[error(transparent)]
     Layout(#[from] crate::LayoutError),
     #[error("cannot write DCX header")]
@@ -32,6 +36,8 @@ pub enum DcxError {
     Zlib(#[from] flate2::DecompressError),
     #[error("truncated zlib stream at {offset:#x}")]
     TruncatedZlib { offset: usize },
+    #[error("zstd decompression failed: {0}")]
+    Zstd(String),
 }
 
 #[derive(Debug, Clone, BinRead, BinWrite)]
@@ -63,6 +69,22 @@ pub struct Dcx<'a> {
     pub header: Header,
     pub packed: &'a [u8],
     pub trailing: &'a [u8],
+}
+
+/// Read one plain DCX envelope at a known byte offset without consuming the
+/// next record. The bound covers the header and compressed payload together.
+pub fn read_record(source: &mut (impl Read + Seek), offset: u64, limit: usize) -> Result<Vec<u8>> {
+    source.seek(SeekFrom::Start(offset))?;
+    let mut bytes = vec![0; Dcx::HEADER_SIZE];
+    source.read_exact(&mut bytes)?;
+    let header: Header = read(&bytes)?;
+    let size = Dcx::HEADER_SIZE as u64 + u64::from(header.packed_size);
+    if size > limit as u64 {
+        return Err(DcxError::RecordLimit { size, limit });
+    }
+    bytes.resize(size as usize, 0);
+    source.read_exact(&mut bytes[Dcx::HEADER_SIZE..])?;
+    Ok(bytes)
 }
 
 impl<'a> Dcx<'a> {
@@ -115,6 +137,7 @@ impl<'a> Dcx<'a> {
                 Ok(out)
             }
             b"DFLT" => inflate(self.packed, size),
+            b"ZSTD" => decompress_zstd(self.packed, size),
             codec => Err(DcxError::UnsupportedCodec(*codec)),
         }
     }
@@ -134,6 +157,24 @@ impl<'a> Dcx<'a> {
         bytes.extend_from_slice(self.trailing);
         Ok(bytes)
     }
+}
+
+fn decompress_zstd(bytes: &[u8], size: usize) -> Result<Vec<u8>> {
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes)
+        .map_err(|e| DcxError::Zstd(e.to_string()))?;
+    let mut out = Vec::with_capacity(size.min(1 << 20));
+    (&mut decoder)
+        .take((size as u64).saturating_add(1))
+        .read_to_end(&mut out)
+        .map_err(|e| DcxError::Zstd(e.to_string()))?;
+    if out.len() != size {
+        return Err(DcxError::OutputSize {
+            codec: "ZSTD",
+            expected: size,
+            actual: out.len(),
+        });
+    }
+    Ok(out)
 }
 
 pub(crate) fn inflate(bytes: &[u8], size: usize) -> Result<Vec<u8>> {

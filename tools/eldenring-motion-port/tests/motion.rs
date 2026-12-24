@@ -1,5 +1,7 @@
 use binrw::BinRead;
-use eldenring_motion_port::{Bank, Clip, Error, Hunter, Joint, Profile, Retargeter};
+use eldenring_motion_port::{
+    Bank, Clip, Error, HandClearance, Hunter, Joint, Profile, Retargeter, Timing,
+};
 use eldenring_resource::hkx::{
     animation::{
         Binding, Bone, ReferenceFrame, Skeleton, SplineAnimation, SplineHeader, Transform,
@@ -246,6 +248,28 @@ fn rebase_root_reflect_forward_and_yaw_without_moving_the_pelvis_twice() {
 }
 
 #[test]
+fn accelerated_windup_keeps_the_attack_frame_and_root_in_sync() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(61, vec![[0.; 4], [0., 0., -2., 0.]]);
+    let timing = Timing::new(&[(0., 80. / 60., 1.25, 1.25)]).unwrap();
+    let mut bank = Bank::new(&rig);
+    bank.add_timed(&clip(""), &sampler, &binding, &timing)
+        .unwrap();
+    let (bytes, _) = bank.finish().unwrap();
+    let root = channel(&bytes, &slot(&bytes, 3), 255, 4);
+    assert_eq!(root.len(), 105);
+    for (src, gu) in [(40, 32), (80, 64), (90, 74), (96, 80), (120, 104)] {
+        assert_eq!(
+            (timing.elapsed(f64::from(src) / 60.) * 60.).round() as usize,
+            gu
+        );
+        assert!((root[gu].z - src as f32 / 30.).abs() < 0.001);
+    }
+}
+
+#[test]
 fn single_pose_preserves_bent_knee_and_hand_adjustment() {
     let mut source = skeleton();
     source.reference_pose[17].translation = [0., -3f32.sqrt(), -1., 0.];
@@ -274,6 +298,194 @@ fn single_pose_preserves_bent_knee_and_hand_adjustment() {
     );
     assert!((q(8) * Vec3::Y).abs_diff_eq(Vec3::Z, 1e-5));
     assert_eq!(q(12), Quat::IDENTITY);
+    // A post-rotation on the wrist must not rotate the attached weapon twice.
+    let (offset, orientation) = rig
+        .hand_socket(
+            Joint::LeftHand,
+            Vec3::new(1., 2., 3.),
+            Quat::from_rotation_y(FRAC_PI_2),
+        )
+        .unwrap();
+    assert!((q(8) * offset).abs_diff_eq(Vec3::new(2., 4., -6.), 1e-5));
+    assert!((q(8) * orientation * Vec3::Z).abs_diff_eq(Vec3::NEG_X, 1e-5));
+    assert!(
+        rig.hand_socket(Joint::Head, Vec3::ZERO, Quat::IDENTITY)
+            .is_err()
+    );
+}
+
+#[test]
+fn held_child_rotation_survives_baking_without_doubling_the_idle_grip() {
+    let mut source = skeleton();
+    source.bone_names.push("R_Weapon");
+    source.parents.push(15);
+    source.bones.push(zero());
+    source.reference_pose.push(Transform {
+        translation: [0.1, 0., 0., 0.],
+        rotation: Quat::from_rotation_y(FRAC_PI_2).to_array(),
+        scale: [1.; 4],
+    });
+    let body = Hunter::from_mod(&model()).unwrap();
+    let mut rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, mut binding) = motion(2, vec![]);
+    let drawn = sampler.sample_pose(&source, &binding, 0.).unwrap();
+    let (offset, socket) = rig
+        .bind_hand_socket(Joint::RightHand, "R_Weapon", &drawn)
+        .unwrap();
+    assert!(offset.abs_diff_eq(Vec3::X * 0.2, 1e-6));
+    let mut bank = Bank::new(&rig);
+    bank.add(&clip(""), &sampler, &binding).unwrap();
+    // The second clip animates just the weapon, returning it to identity.
+    binding.transform_track_to_bone = vec![22];
+    let mut second = clip("");
+    second.slot = 4;
+    bank.add(&second, &sampler, &binding).unwrap();
+    let (bytes, _) = bank.finish().unwrap();
+    for (slot_id, expected) in [(3, Vec3::NEG_X), (4, Vec3::Z)] {
+        let motion = slot(&bytes, slot_id);
+        let wrist = Quat::from_array(channel(&bytes, &motion, 12, 0)[0].to_array());
+        assert!((wrist * socket * Vec3::Z).abs_diff_eq(expected, 1e-5));
+    }
+}
+
+#[test]
+fn grounded_hand_clearance_tracks_the_edge_and_leaves_the_lower_body_alone() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(8, vec![[0.; 4], [0., 0., -2., 0.]]);
+    let edge = Vec3::new(-4., -26., 0.);
+    let clearance = HandClearance {
+        right: vec![Vec3::ZERO, edge, Vec3::new(-8., -10., 0.)],
+        left: vec![],
+        wrist_height: 5.,
+        head_radius: 0.,
+    };
+    let bake = |mut bank: Bank<'_>, settings| {
+        bank.add(&clip(settings), &sampler, &binding).unwrap();
+        bank.finish().unwrap().0
+    };
+    let before = bake(Bank::new(&rig), "");
+    let after = bake(Bank::new(&rig).with_hand_clearance(&clearance), "");
+    let (a, b) = (slot(&before, 3), slot(&after, 3));
+    for (bone, usage) in [(255, 4), (0, 1), (0, 0), (8, 0), (14, 0), (16, 0), (19, 0)] {
+        assert_eq!(
+            channel(&before, &a, bone, usage),
+            channel(&after, &b, bone, usage)
+        );
+    }
+    // The forearm, hand and held weapon turn about the right upper arm.
+    let shoulder_y = channel(&after, &b, 0, 1)[0].y + body.offset(Joint::Chest).y;
+    let point = body.offset(Joint::RightForearm) + body.offset(Joint::RightHand) + edge;
+    assert!(shoulder_y + point.y < -3.);
+    let q = Quat::from_array(channel(&after, &b, 10, 0)[0].normalize().to_array());
+    assert!((shoulder_y + (q * point).y).abs() < 0.01);
+    assert_eq!(
+        bake(Bank::new(&rig), "ground=false"),
+        bake(
+            Bank::new(&rig).with_hand_clearance(&clearance),
+            "ground=false"
+        )
+    );
+}
+
+#[test]
+fn helmet_clearance_moves_the_grip_without_changing_the_blade_direction() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(3, vec![]);
+    // In chest space the head is at (0, 4, 0), the hand at (-8, 0, 0).
+    let edge = Vec3::new(8., 4., 0.5);
+    let clearance = HandClearance {
+        right: vec![Vec3::ZERO, edge],
+        left: vec![],
+        wrist_height: 0.,
+        head_radius: 1.,
+    };
+    let mut bank = Bank::new(&rig).with_hand_clearance(&clearance);
+    bank.add(&clip(""), &sampler, &binding).unwrap();
+    let (bytes, _) = bank.finish().unwrap();
+    let baked = slot(&bytes, 3);
+    let rotation = |id| Quat::from_array(channel(&bytes, &baked, id, 0)[0].to_array());
+    let hand = -6. * Vec3::X + rotation(11) * body.offset(Joint::RightHand);
+    let blade = rotation(11) * rotation(12) * edge;
+    assert!(blade.abs_diff_eq(edge, 1e-5));
+    assert!(((hand + blade).distance(4. * Vec3::Y) - 1.).abs() < 1e-5);
+    assert_eq!(rotation(10), Quat::IDENTITY);
+}
+
+#[test]
+fn composed_wrist_targets_and_reversed_samples_survive_encoding() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let rig = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let (sampler, binding) = motion(2, vec![[0.; 4], [0., 0., -1., 0.]]);
+    let mut bank = Bank::new(&rig);
+    let mut samples = bank
+        .sample(&clip(""), &sampler, &binding, &Timing::default())
+        .unwrap();
+    let hand = Joint::LeftHand;
+    let (before, _) = body.transforms(&samples[1]);
+    let target = before[Joint::LeftUpperArm] + Vec3::new(1., 2., -1.);
+    let grip = Quat::from_rotation_y(FRAC_PI_2);
+    body.place_limb(&mut samples[1], hand, target, grip)
+        .unwrap();
+    let (after, q) = body.transforms(&samples[1]);
+    assert!(after[hand].abs_diff_eq(target, 1e-5));
+    assert!((q[hand] * Vec3::Z).abs_diff_eq(Vec3::X, 1e-5));
+    assert_eq!(before[Joint::RightHand], after[Joint::RightHand]);
+    let half = samples[0].interpolate(&samples[1], 0.5);
+    let reverse = vec![samples[1], half, samples[0]];
+    bank.add_poses(0, "draw", samples).unwrap();
+    bank.add_poses(1, "return", reverse).unwrap();
+    assert_eq!(
+        bank.poses(1).unwrap()[0].root,
+        bank.poses(0).unwrap()[1].root
+    );
+    let (bytes, _) = bank.finish().unwrap();
+    let translation = channel(&bytes, &slot(&bytes, 1), 255, 4);
+    assert!((translation[1].z - 0.5).abs() < 1e-4);
+    assert_eq!(translation[2].z, 0.);
+}
+
+#[test]
+fn body_variants_share_slots_and_keep_separate_pose_calibration() {
+    let source = skeleton();
+    let body = Hunter::from_mod(&model()).unwrap();
+    let main = Retargeter::new(&source, &body, &Profile::default()).unwrap();
+    let mut profile = Profile::default();
+    profile
+        .rotation_degrees
+        .insert(Joint::RightHand, [0., 0., 90.]);
+    let alternate = Retargeter::new(&source, &body, &profile).unwrap();
+    let (sampler, binding) = motion(2, vec![]);
+    let mut a = Bank::new(&main);
+    let mut b = Bank::new(&alternate);
+    let entry = clip("loop_frame=0");
+    a.add(&entry, &sampler, &binding).unwrap();
+    b.add(&entry, &sampler, &binding).unwrap();
+    let (bytes, reports) = a.finish_variants(b).unwrap();
+    assert_eq!(reports.iter().map(|r| r.slot).collect::<Vec<_>>(), [3, 131]);
+    for (index, axis) in [(3, Vec3::X), (131, Vec3::Y)] {
+        let c = slot(&bytes, index);
+        assert_eq!(c.header.loop_frame, 0);
+        let q = Quat::from_array(channel(&bytes, &c, 12, 0)[0].to_array());
+        assert!((q * Vec3::X).abs_diff_eq(axis, 1e-5));
+    }
+    let mut a = Bank::new(&main);
+    a.add(&entry, &sampler, &binding).unwrap();
+    assert!(matches!(
+        a.finish_variants(Bank::new(&alternate)),
+        Err(Error::Setting(_))
+    ));
+    let mut high = entry;
+    high.slot = 128;
+    let mut a = Bank::new(&main);
+    let mut b = Bank::new(&alternate);
+    a.add(&high, &sampler, &binding).unwrap();
+    b.add(&high, &sampler, &binding).unwrap();
+    assert!(matches!(a.finish_variants(b), Err(Error::Slot(128))));
 }
 
 #[test]

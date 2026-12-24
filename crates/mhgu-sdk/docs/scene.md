@@ -50,7 +50,7 @@ fn visible_health() -> Option<(u64, u64)> {
 [Scene](scene.md) 与 [entity::Monster](../src/entity.rs) 只复制不保留原生指针的只读值快照。在游戏线程回调内操作活体场景角色时，SDK 按 GU 1.4 的 `uFestaChar` 共同基类提供零开销借用句柄（不持有资源所有权，禁止跨回调保存）：
 
 - [`character::Character<'a>`](../src/character.rs)：对应 GU `uFestaChar`（猎人 `uPlayerBase`、武器部件 `uPlWeapon`、怪物 `uEnemy` 的公共基类），提供 `position()`（模型根坐标）、`scale()`、`has_model()`、`area()`、`model_yaw()`、`scene_frames()`、`motion_frame()` / `motion_sample()` / `packed_motion()` / `motion_ended()`、`draw_group_visible()` / `set_draw_group_visible()`、`particle_parent()`、`joint_position()` / `joint_transform()`（映射关节 `vtable + 208`）、`direct_joint_*()`（直调 `0xC1628`，绕过 `53AAD8`）、`ground_heights*()` 与 `floor_at()`。
-- [`hunter::Hunter<'a>`](../src/hunter.rs)：组合 `Character<'a>`，封装猎人专属的装备、体力、任务类型判定（`is_quest`）、目标朝向（`target_yaw`）、主手武器部件挂点（`weapon_parent` / `weapon_joint_pose`）、回避无敌与表面/防具接触音效（`ContactSound`）。
+- [`hunter::Hunter<'a>`](../src/hunter.rs)：组合 `Character<'a>`，封装猎人专属的装备、当前攻击力（`attack_power`）、体力、任务类型判定（`is_quest`）、目标朝向（`target_yaw`）、主手武器部件挂点（`weapon_parent` / `weapon_joint_pose`）、回避无敌与表面/防具接触音效（`ContactSound`）。
 - [`MonsterContext<'a>`](../src/monster/context.rs) 通过 `character()` 借出同一个 `Character<'_>` 视图，并保留怪物专有的模拟坐标（`simulation_position`）、模拟朝向（`yaw`）与区域可见性（`in_active_area`）；[`hurt::Monster<'a>`](../src/combat/collision/hurt.rs) 同样提供 `character()`，同时保留碰撞通行专用的 `in_displayed_area()` 与碰撞关节查询语义。
 - [`scene::camera`](../src/scene/camera.rs) 提供主相机方向（`direction`）、中心射线（`center_ray`）和 1280×720 HUD 投影（`hud_projection`）；[`scene::random_u32`](../src/scene/runtime.rs) 提供 GU `27C8F8` 场景随机源。
 - [`particle`](../src/particle.rs)、[`sound`](../src/sound.rs)、[`archive`](../src/archive.rs) 与 [`motion::MotionFrame`](../src/motion/mod.rs) 位于顶层，供猎人、怪物与工具插件共用。

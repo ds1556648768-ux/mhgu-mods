@@ -111,6 +111,22 @@ impl<'a> Source<'a> {
         self.world(values, None)
     }
 
+    pub fn child(&self, joint: Joint, name: &str) -> Result<usize> {
+        self.skeleton
+            .bone_names
+            .iter()
+            .enumerate()
+            .position(|(i, n)| {
+                n.eq_ignore_ascii_case(name)
+                    && self.skeleton.parents[i] as usize == self.bones[joint]
+            })
+            .ok_or_else(|| Error::Name {
+                joint,
+                name: name.into(),
+                count: 0,
+            })
+    }
+
     /// Accumulate in place, including all intermediate joints, helpers and scales.
     pub fn world(
         &self,

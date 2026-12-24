@@ -7,11 +7,13 @@ mod hunter;
 pub mod pack;
 mod retarget;
 mod source;
+mod timing;
 
-pub use bank::{BakedBank, Bank, LoopReport, Report};
+pub use bank::{BakedBank, Bank, HandClearance, LoopReport, Report};
 pub use foot::{Foot, Plant, PlantReport};
-pub use hunter::{Hunter, Joint};
+pub use hunter::{Hunter, Joint, Joints, Pose};
 pub use retarget::{Clip, Profile, Retargeter};
+pub use timing::Timing;
 
 use eldenring_resource::hkx::sample::SampleError;
 use thiserror::Error;
@@ -40,6 +42,8 @@ pub enum Error {
     Setting(&'static str),
     #[error(transparent)]
     Sample(#[from] SampleError),
+    #[error(transparent)]
+    Timeline(#[from] eldenring_resource::tae::TaeError),
     #[error("invalid pose at GU frame {0}")]
     Pose(usize),
     #[error("invalid or duplicate LMT slot {0}")]

@@ -1,5 +1,5 @@
 use crate::{
-    Error, Hunter, Joint, Plant, Result,
+    Error, Hunter, Joint, Plant, Result, Timing,
     hunter::{Joints, Pose},
     source::Source,
 };
@@ -147,6 +147,7 @@ pub struct Retargeter<'a> {
     source: Source<'a>,
     basis: Joints<Quat>,
     adjustments: Joints<Quat>,
+    held: Joints<Option<(usize, Quat)>>,
     scale: f32,
     ankle_height: f32,
 }
@@ -182,6 +183,7 @@ impl<'a> Retargeter<'a> {
             hunter,
             basis,
             adjustments,
+            held: Joints([None; 19]),
             scale,
             ankle_height: profile.ankle_height,
         })
@@ -191,17 +193,52 @@ impl<'a> Retargeter<'a> {
         self.scale
     }
 
+    /// Convert a rigid socket sampled in the source hand's local axes.
+    /// The mesh must use the socket's own pivot and the same unit scale.
+    pub fn hand_socket(
+        &self,
+        hand: Joint,
+        offset: Vec3,
+        orientation: Quat,
+    ) -> Result<(Vec3, Quat)> {
+        if !matches!(hand, LeftHand | RightHand) {
+            return Err(Error::Setting("expected a hand joint"));
+        }
+        let inverse = (self.basis[hand] * self.adjustments[hand]).conjugate();
+        Ok((
+            inverse * vector(offset) * self.scale,
+            (inverse * rotation(orientation)).normalize(),
+        ))
+    }
+
+    /// A rigid GU part shares its wrist with blade contacts. Keep the drawn
+    /// grip in the socket and fold the child bone's changing rotation into
+    /// the wrist track. The other joints keep their ordinary mapping.
+    pub fn bind_hand_socket(
+        &mut self,
+        hand: Joint,
+        child: &str,
+        drawn: &Frame,
+    ) -> Result<(Vec3, Quat)> {
+        let index = self.source.child(hand, child)?;
+        let rest = drawn.transforms.get(index).ok_or(Error::Hierarchy(index))?;
+        let socket = self.hand_socket(hand, rest.translation, rest.rotation)?;
+        self.held[hand] = Some((index, rest.rotation.conjugate()));
+        Ok(socket)
+    }
+
     pub(crate) fn bake(
         &self,
         sampler: &Sampler,
         binding: &Binding<'_>,
         clip: &Clip,
+        timing: &Timing,
         remaining: usize,
     ) -> Result<Vec<Pose>> {
         if !clip.root_scale.is_finite() || clip.root_scale < 0. || !clip.height_offset.is_finite() {
             return Err(Error::Setting("invalid root scale or height offset"));
         }
-        let duration = f64::from(sampler.duration());
+        let duration = timing.elapsed(f64::from(sampler.duration()));
         let intervals = if duration == 0. {
             0
         } else {
@@ -219,7 +256,8 @@ impl<'a> Retargeter<'a> {
         let mut lowest = f32::INFINITY;
         for i in 0..=intervals {
             // Include both exact endpoints even for non-integral 60 Hz durations.
-            let time = (duration * i as f64 / intervals.max(1) as f64) as f32;
+            let elapsed = duration * i as f64 / intervals.max(1) as f64;
+            let time = timing.source(elapsed) as f32;
             let pose = self.pose(bound.sample(time)?, start, clip)?;
             let positions = self.hunter.positions(&pose);
             if !pose.root.is_finite()
@@ -251,7 +289,13 @@ impl<'a> Retargeter<'a> {
     }
 
     fn pose(&self, frame: Frame, start: Option<RootMotion>, clip: &Clip) -> Result<Pose> {
-        let source = self.source.world(frame.transforms, Some(frame.time))?;
+        let hands = [LeftHand, RightHand].map(|hand| {
+            self.held[hand].map(|(i, inverse)| (hand, frame.transforms[i].rotation * inverse))
+        });
+        let mut source = self.source.world(frame.transforms, Some(frame.time))?;
+        for (hand, delta) in hands.into_iter().flatten() {
+            source[hand].rotation *= delta;
+        }
         let (root, yaw) = match (start, frame.root_motion) {
             (Some(a), Some(b)) => {
                 let origin = a.rotation.conjugate();

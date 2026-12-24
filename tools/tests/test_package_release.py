@@ -74,6 +74,21 @@ class ReleaseSelection(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "w11/frontier_relics.json"):
             release.package(include_frontier_equipment=True)
 
+    def test_tarnished_uses_its_own_optional_folder(self):
+        overlay = self.overlay(release.TARNISHED)
+        for path in ("arc/er/tarnished.arc", "GUI/er_tarnished/icon.tex"):
+            (overlay / path).parent.mkdir(parents=True)
+            (overlay / path).touch()
+        manifest = overlay / "table/equipment/weapon/w100/tarnished.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_bytes((release.REPO / "plugins/tarnished/equipment.json").read_bytes())
+        built = release.package(include_tarnished=True)
+        target = built / release.ER_WEAPONS_FOLDER / "romfs/nativeNX"
+        self.assertEqual((target / manifest.relative_to(overlay)).read_bytes(), manifest.read_bytes())
+        self.assertEqual(len([p for p in target.rglob("*") if p.is_file()]), 4)
+        self.assertFalse((built / release.XR_WEAPONS_FOLDER).exists())
+        self.assertFalse((release.package() / release.ER_WEAPONS_FOLDER).exists())
+
     def test_howling_keeps_quest_dependency_without_a_map_build(self):
         monster = self.howling_overlay()
         output = release.package(include_howling_zinogre=True)

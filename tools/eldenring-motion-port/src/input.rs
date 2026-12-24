@@ -4,18 +4,18 @@ use clap::Args;
 use eldenring_motion_port::{Clip, Hunter, pack};
 use eldenring_resource::{
     asset_name,
-    bnd4::Binder,
-    dcx::{Dcx, Header},
+    dcx::read_record,
     hkx::{
         Compendium, Hkx,
         animation::{Binding, Container, SplineAnimation},
     },
+    regulation,
     sound::Riff,
+    vfs,
 };
 use mhgu_resource::{arc, particle};
 use std::{
     collections::BTreeMap,
-    fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -23,36 +23,33 @@ use std::{
 const LIMIT: usize = 512 << 20;
 
 #[derive(Args)]
+#[command(group(clap::ArgGroup::new("bdt_selector").multiple(true)))]
 pub struct Inputs {
     /// BND4[.DCX] archives or individual resources.
     #[arg(required_unless_present = "bdt", value_name = "INPUT")]
     files: Vec<PathBuf>,
-    /// Read unencrypted DCX records at known byte offsets.
-    #[arg(long, requires = "offsets")]
+    /// Read members by game path (via companion .bhd) or plain DCX records by byte offset.
+    #[arg(long, requires = "bdt_selector")]
     bdt: Option<PathBuf>,
-    #[arg(long = "offset", requires = "bdt", value_name = "DECIMAL")]
+    #[arg(
+        long = "offset",
+        group = "bdt_selector",
+        requires = "bdt",
+        value_name = "DECIMAL"
+    )]
     offsets: Vec<u64>,
+    /// Game-relative archive paths to read from --bdt using its companion .bhd index.
+    #[arg(
+        long = "path",
+        group = "bdt_selector",
+        requires = "bdt",
+        value_name = "GAME_PATH"
+    )]
+    paths: Vec<String>,
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    File::open(path)?
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= LIMIT, "input exceeds 512 MiB");
-    Ok(bytes)
-}
-
-fn record(file: &mut File, offset: u64) -> Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(offset))?;
-    let header = Header::read(file)?;
-    let size = Dcx::HEADER_SIZE + header.packed_size as usize;
-    ensure!(size <= LIMIT, "DCX record exceeds 512 MiB");
-    file.seek(SeekFrom::Start(offset))?;
-    let mut bytes = Vec::new();
-    file.take(size as u64).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() == size, "truncated DCX record");
-    Ok(bytes)
+    Ok(vfs::read(&vfs::physical_file(path)?, LIMIT)?)
 }
 
 pub fn body(path: &Path) -> Result<Hunter> {
@@ -118,10 +115,16 @@ impl Inputs {
     pub fn check_output(&self, body: Option<&Path>, config: &Path, output: &Path) -> Result<()> {
         if output.try_exists()? {
             let dest = output.canonicalize()?;
+            let bhd = self
+                .bdt
+                .as_ref()
+                .filter(|_| !self.paths.is_empty())
+                .map(|p| p.with_extension("bhd"));
             for path in self
                 .files
                 .iter()
                 .chain(&self.bdt)
+                .chain(&bhd)
                 .map(PathBuf::as_path)
                 .chain(body)
                 .chain([config])
@@ -140,18 +143,18 @@ impl Inputs {
         let mut files = Vec::new();
         let mut remaining = LIMIT;
         for path in &self.files {
-            let name = path
-                .file_name()
-                .and_then(|p| p.to_str())
-                .context("invalid file name")?;
+            let input = vfs::physical_file(path)?;
+            let name = input.filename();
             let streams: BTreeMap<_, _> = plan
                 .into_iter()
                 .flat_map(|p| &p.sounds)
-                .filter(|s| s.file.eq_ignore_ascii_case(name))
+                .filter(|s| s.file.eq_ignore_ascii_case(&name))
                 .filter_map(|s| Some((s.offset?, s.input_name())))
                 .collect();
             if !streams.is_empty() {
-                let mut source = File::open(path).with_context(|| path.display().to_string())?;
+                let mut source = input
+                    .open_file()
+                    .with_context(|| path.display().to_string())?;
                 for (offset, name) in streams {
                     let bytes = read_wem(&mut source, offset, &mut remaining)
                         .with_context(|| format!("{} at {offset}", path.display()))?;
@@ -159,25 +162,44 @@ impl Inputs {
                 }
                 continue;
             }
-            let data = read(path).with_context(|| path.display().to_string())?;
-            collect(&mut files, &mut remaining, name, data, clips, plan)
+            let data = vfs::read(&input, LIMIT).with_context(|| path.display().to_string())?;
+            collect(&mut files, &mut remaining, &name, data, clips, plan)
                 .with_context(|| path.display().to_string())?;
         }
         if let Some(path) = &self.bdt {
-            let mut file = File::open(path).with_context(|| path.display().to_string())?;
-            for &offset in &self.offsets {
-                record(&mut file, offset)
-                    .and_then(|bytes| {
-                        collect(
-                            &mut files,
-                            &mut remaining,
-                            &offset.to_string(),
-                            bytes,
-                            clips,
-                            plan,
-                        )
-                    })
-                    .with_context(|| format!("{} at {offset}", path.display()))?;
+            let data = vfs::physical_file(path)?;
+            if !self.paths.is_empty() {
+                let bhd_path = path.with_extension("bhd");
+                let index = vfs::physical_file(&bhd_path)?;
+                let refs: Vec<&str> = self.paths.iter().map(String::as_str).collect();
+                let tree = vfs::archive(&index, &data, &refs, LIMIT)
+                    .with_context(|| bhd_path.display().to_string())?;
+                for game_path in &self.paths {
+                    let context = || format!("{} :: {game_path}", path.display());
+                    let member = tree.join(game_path.trim_start_matches(['/', '\\']))?;
+                    ensure!(member.exists()?, "missing BHD5 path {game_path}");
+                    let bytes = vfs::read(&member, LIMIT).with_context(context)?;
+                    collect(&mut files, &mut remaining, game_path, bytes, clips, plan)
+                        .with_context(context)?;
+                }
+            }
+            if !self.offsets.is_empty() {
+                let mut file = data
+                    .open_file()
+                    .with_context(|| path.display().to_string())?;
+                for &offset in &self.offsets {
+                    let context = || format!("{} at {offset}", path.display());
+                    let bytes = read_record(&mut file, offset, LIMIT).with_context(context)?;
+                    collect(
+                        &mut files,
+                        &mut remaining,
+                        &offset.to_string(),
+                        bytes,
+                        clips,
+                        plan,
+                    )
+                    .with_context(context)?;
+                }
             }
         }
         ensure!(!files.is_empty(), "no matching resources found");
@@ -185,7 +207,7 @@ impl Inputs {
     }
 }
 
-fn read_wem(file: &mut File, offset: u64, remaining: &mut usize) -> Result<Vec<u8>> {
+fn read_wem(file: &mut (impl Read + Seek), offset: u64, remaining: &mut usize) -> Result<Vec<u8>> {
     file.seek(SeekFrom::Start(offset))?;
     let riff = Riff::read(file)?;
     let size = riff.size as usize + 8;
@@ -226,21 +248,23 @@ fn collect(
     files: &mut Vec<Tag>,
     remaining: &mut usize,
     name: &str,
-    data: Vec<u8>,
+    mut data: Vec<u8>,
     clips: &[Clip],
     plan: Option<&pack::Plan>,
 ) -> Result<()> {
-    let bytes = if data.starts_with(b"DCX\0") {
-        Dcx::parse(&data)?.unpack(LIMIT)?
-    } else {
-        data
-    };
+    if name.eq_ignore_ascii_case("regulation.bin")
+        && !data.starts_with(b"DCX\0")
+        && !data.starts_with(b"BND4")
+    {
+        data = regulation::decrypt(&data)?;
+    }
+    let bytes = vfs::unpack(data, LIMIT)?;
     if bytes.starts_with(b"BND4") {
-        for member in Binder::parse(&bytes)?.members {
-            let path = member.path();
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-            let lower = name.to_ascii_lowercase();
-            let lower = lower.strip_suffix(".dcx").unwrap_or(&lower);
+        let root = vfs::mount_binder(bytes, *remaining)?;
+        for member in root.walk_dir()? {
+            let member = member?;
+            let name = member.filename();
+            let lower = name.strip_suffix(".dcx").unwrap_or(&name);
             let motion = (plan.is_none() || !clips.is_empty())
                 && (lower.ends_with(".compendium")
                     || lower == "skeleton.hkx"
@@ -249,17 +273,12 @@ fn collect(
                             || clips
                                 .iter()
                                 .any(|clip| clip.hkx.eq_ignore_ascii_case(lower))));
-            if motion || plan.is_some_and(|p| selected(p, lower)) {
-                let mut bytes = member
-                    .unpack(*remaining)
-                    .with_context(|| path.clone())?
-                    .into_owned();
-                if bytes.starts_with(b"DCX\0") {
-                    bytes = Dcx::parse(&bytes)?.unpack(*remaining)?;
-                }
+            if (motion || plan.is_some_and(|p| selected(p, lower))) && member.is_file()? {
+                let bytes = vfs::read_asset(&member, *remaining)
+                    .with_context(|| member.as_str().to_owned())?;
                 *remaining -= bytes.len();
                 files.push(Tag {
-                    name: name[..lower.len()].to_owned(),
+                    name: lower.to_owned(),
                     bytes,
                 });
             }

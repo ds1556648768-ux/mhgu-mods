@@ -314,46 +314,54 @@ impl<'a> Wem<'a> {
         })
     }
 
-    /// Decode interleaved source frames, mixing channels at equal gain.
+    /// Mix channels at equal gain. Keep Vorbis peaks in floating point until
+    /// the whole recording can be scaled to i16 without clipping transients.
     pub fn mono(&self) -> Result<Vec<i16>> {
         let f = &self.format;
         let channels = usize::from(f.channels);
         if channels == 0 || f.rate == 0 {
             return Err(SoundError::Invalid("channel count or sample rate"));
         }
-        let mut out = vec![];
-        let mut append = |pcm: &[i16]| {
-            out.extend(pcm.chunks_exact(channels).map(|frame| {
-                let sum: i32 = frame.iter().map(|&v| i32::from(v)).sum();
-                (sum / i32::from(f.channels)) as i16
-            }));
-        };
-        if let Some(info) = &self.vorbis {
+        let out: Vec<i16> = if let Some(info) = &self.vorbis {
             let mut packets =
                 WwiseRiffVorbis::new(Cursor::new(self.bytes), CodebookLibrary::aotuv_codebooks()?)?;
             let mut ogg = vec![];
             packets.generate_ogg(&mut ogg)?;
             let mut reader = lewton::inside_ogg::OggStreamReader::new(Cursor::new(ogg))?;
-            while let Some(pcm) = reader.read_dec_packet_itl()? {
-                append(&pcm)
+            let mut samples = Vec::new();
+            while let Some(pcm) = reader.read_dec_packet_generic::<Vec<Vec<f32>>>()? {
+                samples.extend(
+                    (0..pcm[0].len()).map(|i| {
+                        pcm.iter().map(|channel| channel[i]).sum::<f32>() / channels as f32
+                    }),
+                );
             }
-            out.truncate(info.frames as usize);
+            samples.truncate(info.frames as usize);
+            let peak = samples.iter().fold(1f32, |x, y| x.max(y.abs()));
+            let gain = f32::from(i16::MAX) / peak;
+            samples
+                .into_iter()
+                .map(|v| (v * gain).round() as i16)
+                .collect()
         } else if f.codec == 1 && f.bits == 16 {
             if !self.data.len().is_multiple_of(channels * 2) {
                 return Err(SoundError::Invalid("partial PCM frame"));
             }
-            let samples: Vec<_> = self
-                .data
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .copied()
-                .map(i16::from_le_bytes)
-                .collect();
-            append(&samples);
+            self.data
+                .chunks_exact(channels * 2)
+                .map(|frame| {
+                    let sum = frame
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|&v| i32::from(i16::from_le_bytes(v)))
+                        .sum::<i32>();
+                    (sum / i32::from(f.channels)) as i16
+                })
+                .collect()
         } else {
             return Err(SoundError::Codec(f.codec, f.bits));
-        }
+        };
         if out.is_empty() {
             return Err(SoundError::Invalid("empty stream"));
         }

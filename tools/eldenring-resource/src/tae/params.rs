@@ -86,6 +86,12 @@ pub enum Fields {
         unknown_05: u8,
         unknown_06: [u8; 2],
     },
+    #[br(pre_assert(id == 608))]
+    AnimSpeedGradient {
+        speed_at_start: f32,
+        speed_at_end: f32,
+        unknown_08: [u32; 2],
+    },
     #[br(pre_assert(id==792))]
     FootEffect {
         foot_effect_index: u16,
@@ -112,7 +118,7 @@ impl<'a> Event<'a> {
         let id = self.data.event_type;
         let mut cursor = Cursor::new(self.parameters.bytes);
         let fields = if event_bank == 37
-            && matches!(id, 0..=2 | 16 | 66 | 67 | 96 | 129 | 198 | 224 | 792)
+            && matches!(id, 0..=2 | 16 | 66 | 67 | 96 | 129 | 198 | 224 | 608 | 792)
         {
             Some(Fields::read_le_args(&mut cursor, (id,)).map_err(|source| {
                 TaeError::Parameters {

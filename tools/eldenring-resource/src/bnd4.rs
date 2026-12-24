@@ -120,8 +120,14 @@ impl<'a> Member<'a> {
     }
 
     pub fn unpack(&self, max_size: usize) -> Result<Cow<'a, [u8]>> {
-        let id = self.record.id;
-        let size = self.record.unpacked_size;
+        self.record.unpack(self.stored, max_size)
+    }
+}
+
+impl FileRecord {
+    pub(crate) fn unpack<'a>(&self, stored: &'a [u8], max_size: usize) -> Result<Cow<'a, [u8]>> {
+        let id = self.id;
+        let size = self.unpacked_size;
         if size > max_size as u64 {
             return Err(Bnd4Error::SizeLimit {
                 id,
@@ -131,13 +137,13 @@ impl<'a> Member<'a> {
         }
         let size = size as usize;
         // 0x74 uses reversed bit order on disk.
-        let data = if self.record.flags & 0x80 == 0 {
-            Cow::Borrowed(self.stored)
+        let data = if self.flags & 0x80 == 0 {
+            Cow::Borrowed(stored)
         } else {
-            let decoded = if self.stored.starts_with(b"DCX\0") {
-                dcx::Dcx::parse(self.stored).and_then(|file| file.unpack(size))
+            let decoded = if stored.starts_with(b"DCX\0") {
+                dcx::Dcx::parse(stored).and_then(|file| file.unpack(size))
             } else {
-                dcx::inflate(self.stored, size)
+                dcx::inflate(stored, size)
             };
             Cow::Owned(decoded.map_err(|source| Bnd4Error::Compression { id, source })?)
         };

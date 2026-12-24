@@ -2,8 +2,6 @@
 
 import argparse
 import json
-import os
-import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,24 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT.parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-from frontier_package import build_forge, stage_overlay
-
-
-def resource_root(value: Path | None, key: str) -> Path:
-    """Explicit paths and shell exports take priority over the local .env."""
-    if value is not None:
-        return value.expanduser().resolve()
-    if exported := os.environ.get(key):
-        return Path(exported).expanduser().resolve()
-    env = TOOLS.parent / ".env"
-    if env.is_file():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            name, sep, raw = line.strip().removeprefix("export ").partition("=")
-            if sep and name.strip() == key:
-                parts = shlex.split(raw, comments=True)
-                if len(parts) == 1 and parts[0]:
-                    return (env.parent / Path(parts[0]).expanduser()).resolve()
-    raise ValueError(f"Pass a path or set {key} in the environment or repository .env")
+from frontier_package import build_forge, resource_root, stage_overlay
 
 
 def package(mhxr: Path, romfs: Path) -> Path:

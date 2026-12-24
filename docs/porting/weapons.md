@@ -23,6 +23,8 @@
 
 探险武器使用 [mhxr-sdk](../../crates/mhxr-sdk/README.md) 的 `weapon::controller` 和 `weapon::Components`。沿用同一 GU 注册入口和控制器生命周期，按来源选择装备组与绘制规则。参考[爆速斧入口](../../plugins/accel-axe/src/lib.rs)和[特效路由](../../tools/mhxr-weapon-port/README.md#输出与特效)。
 
+[褪色者](../../plugins/tarnished/docs/implementation.md)在一个独立武器类型中按装备选择动作集。先登记词条模板，再注册类型。按实际武器槽解析招式和派生，展示挂点按预览装备解析。验收时用同类型的无词条装备和共用动作集的两件装备检查换装与输入清理。
+
 独立环境或事件需要接管猎人时，定义优先级大于 0 的组和成员。`matches` 声明持续条件，`select` 选择成员，也可从本地事件调用 `start`。在 `keep_native` 里明确允许继续执行的 GU 动作。退出时让管理器恢复仍有效的下层组。参考[独立插件示例](../../plugins/mhgu-sdk-runtime/examples/plugins/controller.rs)、[接口约定](../../crates/mhgu-sdk/docs/style.md#猎人控制器组)和[联机报文](../../plugins/mhgu-sdk-runtime/docs/network.md#控制器组报文)。运行时与使用方一起重建。
 
 ## 1. 确定类型与源行为

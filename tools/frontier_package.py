@@ -1,6 +1,7 @@
 """Shared staging, ARC unpacking, and Forge build helpers for plugin packages."""
 
 import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -25,6 +26,23 @@ EFFECT = {
     0x2749C8A8: "mrl",
     0x241F5DEB: "tex",
 }
+
+
+def resource_root(value: Path | None, key: str) -> Path:
+    """Explicit paths and shell exports take priority over the local .env."""
+    if value is not None:
+        return value.expanduser().resolve()
+    if exported := os.environ.get(key):
+        return Path(exported).expanduser().resolve()
+    env = REPO / ".env"
+    if env.is_file():
+        for line in env.read_text(encoding="utf-8").splitlines():
+            name, sep, raw = line.strip().removeprefix("export ").partition("=")
+            if sep and name.strip() == key:
+                parts = shlex.split(raw, comments=True)
+                if len(parts) == 1 and parts[0]:
+                    return (env.parent / Path(parts[0]).expanduser()).resolve()
+    raise ValueError(f"Pass a path or set {key} in the environment or repository .env")
 
 
 def build_forge(plugin_root: Path) -> None:

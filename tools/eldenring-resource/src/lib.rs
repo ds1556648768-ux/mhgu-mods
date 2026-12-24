@@ -2,6 +2,7 @@
 //! All file offsets are local to their containing resource. No game or GU runtime is needed.
 #![forbid(unsafe_code)]
 
+pub mod bhd5;
 pub mod bnd4;
 pub mod dcx;
 pub mod flver;
@@ -10,9 +11,11 @@ pub mod hkx;
 mod layout;
 pub mod matbin;
 pub mod param;
+pub mod regulation;
 pub mod sound;
 pub mod tae;
 pub mod tpf;
+pub mod vfs;
 
 pub use layout::{LayoutError, Raw};
 
@@ -35,9 +38,13 @@ pub fn asset_name(path: &str) -> Option<&str> {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
+    File(#[from] vfs::FileError),
+    #[error(transparent)]
     Fxr(#[from] fxr::FxrError),
     #[error(transparent)]
     Param(#[from] param::ParamError),
+    #[error(transparent)]
+    Regulation(#[from] regulation::RegulationError),
     #[error(transparent)]
     Sound(#[from] sound::SoundError),
     #[error(transparent)]
@@ -48,6 +55,8 @@ pub enum Error {
     Flver(#[from] flver::FlverError),
     #[error(transparent)]
     Dcx(#[from] dcx::DcxError),
+    #[error(transparent)]
+    Bhd5(#[from] bhd5::Bhd5Error),
     #[error(transparent)]
     Bnd4(#[from] bnd4::Bnd4Error),
     #[error(transparent)]

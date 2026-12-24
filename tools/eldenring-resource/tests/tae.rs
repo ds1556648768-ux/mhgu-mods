@@ -98,6 +98,33 @@ fn resolves_times_source_and_group_without_normalizing_unknowns() {
 }
 
 #[test]
+fn speed_gradient_preserves_unknown_words_and_alignment() {
+    use binrw::BinWrite;
+    let mut x = fixture();
+    x[0x198..0x19c].copy_from_slice(&608i32.to_le_bytes());
+    x[0x1a8..0x1ac].copy_from_slice(&1.25f32.to_le_bytes());
+    x[0x1ac..0x1b0].copy_from_slice(&1.4f32.to_le_bytes());
+    x[0x1b4..0x1b8].copy_from_slice(&0xdeadbeefu32.to_le_bytes());
+    let t = Tae::parse(&x).unwrap();
+    let event = &t.animations[0].events[0];
+    let decoded = event.decode(t.header.event_bank).unwrap();
+    let fields = decoded.fields.unwrap();
+    assert!(matches!(
+        fields,
+        Fields::AnimSpeedGradient {
+            speed_at_start: 1.25,
+            speed_at_end: 1.4,
+            unknown_08: [1234, 0xdeadbeef],
+        }
+    ));
+    let mut out = std::io::Cursor::new(Vec::new());
+    fields.write_le(&mut out).unwrap();
+    assert_eq!(out.into_inner(), x[0x1a8..0x1b8]);
+    assert_eq!(decoded.tail.bytes, [0xf5; 8]);
+    assert_eq!(t.to_bytes().unwrap(), x);
+}
+
+#[test]
 fn unknown_file_type_and_event_are_retained_in_full() {
     let mut x = fixture();
     x[0x130] = 0xcc;

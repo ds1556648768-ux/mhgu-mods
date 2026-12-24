@@ -16,8 +16,8 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
   --output dist/eldenring/hunter_m.lmt
 ```
 
-- 支持 ANIBND、ANIBND.DCX 和单独的 HKX、compendium 文件。输入拆分包时同时提供含 `skeleton.hkx` 的主包。类型表按 TCID 选择，动画和绑定按同一 HKX 的 ITEM 关联，骨架名以绑定为准。
-- 已知明文 DCX 的十进制偏移时，可以用 `--bdt "$BDT" --offset "$MAIN_OFFSET" --offset "$MOTION_OFFSET"` 代替包路径。单个输入、单次解压、选中的 HKX 与类型表合计、每个动作库暂存的姿势各限 512 MiB。
+- 支持 ANIBND、ANIBND.DCX 和单独的 HKX、compendium 文件。[输入层](src/input.rs)通过[虚拟文件系统](../eldenring-resource/README.md#虚拟文件系统)遍历包内目录，只解压需要的成员。输入拆分包时同时提供含 `skeleton.hkx` 的主包。类型表按 TCID 选择，动画和绑定按同一 HKX 的 ITEM 关联，骨架名以绑定为准。
+- 可用 `--bdt "$ELDENRING_DAT/Data3.bdt" --path chr/c0000.anibnd.dcx --path chr/c0000_a0x.anibnd.dcx` 通过同目录 `.bhd` 索引按游戏路径直接解密读取归档成员，或用 `--bdt "$BDT" --offset "$MAIN_OFFSET" --offset "$MOTION_OFFSET"` 读取已知明文 DCX 的十进制偏移。单个输入、单次解压、选中的 HKX 与类型表合计、每个动作库暂存的姿势各限 512 MiB。
 - `--body` 接受 MOD 0xd4 或只有一份 MOD 的 ARC。女猎人可用 `nativeNX/arc/player/com/f/001/body.arc`。转换器核对 MOD 的逻辑骨号、物理父骨索引和重映射表，从局部矩阵取得骨长与参考旋转。
 - `--output` 写入新动作库，拒绝覆盖输入文件。通过回读并写完临时文件后替换目标。槽数为最大槽号加一，未指定的槽偏移为零。四组 LMT 事件为空。`pack` 将 TAE 时间轴写到配套索引。动作派生和运行时注册由内容插件处理。
 
@@ -46,7 +46,7 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
 - `hunter = true` 沿用 [骨骼映射](#骨骼映射) 和校准方向。辅助骨权重合并到最近的映射祖先，同关节权重合并后归一化。未映射的布料、头发等附属骨随祖先运动。
 - 默认刚性模式生成单根骨的武器模型。可用 `pivot = "R_Hand"` 选择 FLVER 中的握持节点，按该节点的参考位置与朝向变换顶点和挂点。省略时保留模型自身原点。通过 `inspect --sample` 查询节点名和网格序号。
 - `sockets_only = true` 只为动作或判定提取 dummy，可省略材质和贴图。先用父节点变换位置与方向，再按挂接节点换到目标关节空间。索引 `sockets` 保留同号挂点。猎人根锚点为 255，主武器根为 `0x4000`。
-- 贴图按显式配置、FLVER 采样器路径、同名 MATBIN 默认值、材质名前缀的顺序解析。支持 `_a` 底色、`_n` 法线、`_m` 遮罩和 `_l` 低分辨率后缀。单独的 DDS 可覆盖 TPF 内同名贴图。若底色仍无匹配，按报错中的材质名填写 `[pack.model.materials."材质名"]`，可用 `"*"` 指定未列名材质的默认设置。
+- 底色依次查找显式配置、FLVER 采样器路径、同名 MATBIN 默认值、材质名前缀和 `P[部件名]_shader.mtd` 的方括号内容。部件材质可用通用名称并留空采样器路径，例如 `P[WP_A_0454]_metal.mtd` 对应 `WP_A_0454_a`。同组贴图支持 `_a` 底色、`_n` 法线、`_m` 遮罩和 `_l` 低分辨率后缀。单独的 DDS 可覆盖 TPF 内同名贴图。若底色仍无匹配，按报错中的材质名填写 `[pack.model.materials."材质名"]`，可用 `"*"` 指定未列名材质的默认设置。
 - `albedo`、`normal`、`specular` 指定贴图。`diffuse` 指定 RGBA 乘数，`uv_scale` 缩放第一套 UV，`double_sided` 覆盖源面组的双面标记。支持 `cutout` 透明测试和 `blend = "alpha"`、`"add_alpha"`、`"add"` 混合。透明混合使用无独立法线采样器的 GU 材质。法线从 XY 重建 Z，遮罩按红通道近似高光强度。源着色器的多层混合、动态布料和材质动画未转换。
 
 ### 特效和音效
@@ -58,7 +58,7 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
 
 ### 攻击判定
 
-`[pack.combat]` 读取解包后的明文 PARAM。TAE 1 的判定号与 `variation` 共同选择行为表的攻击引用，再取攻击行。可用 `rows = { "42" = 1234 }` 覆盖单个判定号。所有攻击都显式指定时可省略 `behavior` 和 `variation`。
+`[pack.combat]` 读取明文 PARAM 或直接传入发行版 `regulation.bin`（自动 AES-256-CBC 解密并解压其中的 BND4）。TAE 1 的判定号与 `variation` 共同选择行为表的攻击引用，再取攻击行。可用 `rows = { "42" = 1234 }` 覆盖单个判定号。所有攻击都显式指定时可省略 `behavior` 和 `variation`。
 
 - 选取半径为正的形状，第二个 dummy 为负时生成球体，有两个端点时生成胶囊。同号起点和终点按顺序配对，单端只有一个实例时复用。只含球体和同关节胶囊的判定号复用一个 HTS 组，`sampled_frames = 0`。
 - 两端位于不同猎人关节时，使用 LMT 回读姿势逐帧计算端点，写入以 255 为锚点的角色空间胶囊。根位移由角色运动提供。索引的 `group` 为第一个组，`sampled_frames` 为持续帧数，窗口内按 `group + (当前帧 - start)` 取组。组内其余形状同时保留。调用方应在同一次攻击内更新形状并复用命中身份。没有同槽 LMT 或跨越独立武器骨架时，需要提供可用的 `[[pack.combat.anchors]]`。
@@ -93,9 +93,19 @@ right_hand = [0, 15, 0]
 
 用双腿大腿和小腿总长之比换算单位。双髋中心定位骨盆，保留 GU 的肩宽和肢体长度。骨号 255 的用途 4 保存相对首帧的角色位移，骨号 0 的用途 1 保存骨盆位置，其余 19 条用途 0 轨道保存各骨局部旋转。
 
+固定挂点用 `Retargeter::hand_socket` 转成 GU 手腕坐标。武器子骨另有旋转曲线时，在创建 `Bank` 前调用 `bind_hand_socket`，传入手腕、直属子骨名和持刀姿势。返回的挂点保留持刀时的偏移和朝向，每帧相对持刀姿势的旋转写入手腕轨。模型、特效和判定共用该变换。子骨的独立平移仍取持刀时的值。见[双剑挂点](../../plugins/tarnished/assets/src/blades.rs)。
+
+可用 `Bank::with_hand_clearance` 为地面动作启用[手持武器避让](src/bank/clearance.rs)。`HandClearance` 的 `right`、`left` 是已应用挂点和缩放的手腕局部顶点，`wrist_height` 和 `head_radius` 分别指定手腕目标最低高度与头部避让半径，单位与 GU 模型一致。腰部抬手、前臂避让时反向补偿手腕以保留武器朝向，再从肩部调整武器最低点。修正在锁脚后、LMT 编码前执行，保留根位移和腿部轨道。省略设置或指定 `ground = false` 时跳过。头部按关节球体近似，地面按角色空间的 Y = 0 平面近似，仍需检查具体防具和坡面。
+
+将男女猎人分别加入两个 `Bank`，再用 `finish_variants` 一次编码。两个库须含相同的 0–127 槽号，第二套身体写入对应槽号加 128。每段按自身骨架回读验证。见[成对烘焙](../../plugins/tarnished/assets/src/motion.rs)。
+
+组合多个片段时用 `Bank::sample` 得到重定向后的 `Pose`，或用 `Bank::poses` 读取已处理的槽。前者尚未执行锁脚和手持武器避让。`Pose::local` 按 `Joint` 索引局部旋转。`Hunter::transforms` 给出不含根位移的角色空间位置和旋转，`Hunter::place_limb` 按同一空间的目标放置手腕或脚踝，保持骨长和原有弯曲方向。用 `Pose::interpolate` 插值，按实际持刀区间调用 `HandClearance::apply`。最后用 `Bank::add_poses` 写入准备好的 60 Hz 非循环片段，编码时保留四元数连续性和回读检查。见[双手取剑和反向收刀](../../plugins/tarnished/assets/src/motion/draw.rs)。
+
 ## 动作参数
 
 每个 `[[clips]]` 对应一个槽。按秒采样，以 60 Hz 时钟取最接近的整段帧间隔数，包含首尾两帧。正时长至少一个间隔，零时长输出一帧。循环点和锁脚区间均使用从零开始的 GU 帧号。
+
+对含固定变速的动作，内容转换器可以用 [`Timing::from_animation`](src/timing.rs) 读取 TAE 608，再把同一份时钟传给 `Bank::add_timed`。每个输出帧用 `source` 反查 HKX 采样时间，事件用 `elapsed` 换算为播放秒数。速度区间之外为原速。`Bank::add` 和命令行默认按原速采样。蓄力、命中停顿等依赖战斗状态的变速由插件决定。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |

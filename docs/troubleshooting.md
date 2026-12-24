@@ -12,6 +12,7 @@
 | 挥空正常，首次打中怪物时在特效和伤害数字出现前闪退 | 若加载了伤害数字插件，检查实机所用 SDK 的属性会心挂点。旧版挂在 `17729C`，Switch Forge 写入的第二个字覆盖了普通命中的跳转目标 `1772A0`。大剑接触红莲狮子的离线回放可在此复现无效指令。修订版改挂 `177290`，保留原版跳转目标。核对实际覆盖的 SDK 哈希，跨伤害服务版本升级时配套更新实用插件和武器插件。见[伤害入口](../plugins/mhgu-sdk-runtime/docs/combat.md)和[伤害数字回放](../plugins/mhgu-utilities/tests/verify_damage_numbers.py)。 |
 | IDE 或命令行报 `.json target specs require -Zjson-target-spec` | 从插件目录运行构建，确认 Cargo 读到了该插件的 `.cargo/config.toml` 和 `[unstable] json-target-spec`，并使用对应 nightly。 |
 | 代码已改，回放或游戏里还是旧行为 | 比对插件根目录、`dist` 及游戏模组目录里的 NRO 哈希。离线脚本通常加载 `dist` 中的成品。改了动作程序、音库或粒子等资源时，重新打包相关插件并同步配套资源。 |
+| 褪色者构建时找不到玩家动作包或武器部件 | 检查 `ELDENRING_DAT` 是否指向游戏资源根目录。展开文件优先于归档中的同名文件。使用归档时检查索引与数据文件是否成对、版本是否一致。见[资源输入](../plugins/tarnished/docs/implementation.md#资源输入)和[资源验证](../tools/eldenring-resource/README.md#验证)。 |
 | 从暂停菜单打开使用说明书时闪退 | GU 的两种提示栏分别写入第 1 组的子控件 13 和第 9 组的子控件 1。若日志调用栈依次经过 `5CB780 → 642B6C → 547564`，核对实际提示栏虚表和子控件数量。运行时通过当前布局的虚方法写提示，控件不足时仍可按 A 阅读。[说明书回放](../plugins/mhgu-sdk-runtime/tests/verify_manual.py) |
 | 暂停菜单操作手册返回时或启动期间崩溃 | 核对风格注册器 NRO 及故障栈是否经过 GU `65F7A4`。该入口第二条指令有 PC 相对取值，Forge 的旧 trampoline 复制后会读错位置。当前关闭钩子直接走原生对话框关闭和移除入口。用[共用武器验收](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py)检查无对话框、已有对话框、两个手册入口和返回。 |
 
@@ -20,6 +21,9 @@
 | 现象 | 已有案例与排查方法 |
 | --- | --- |
 | Switch 装备箱只出现部分极之型 | Forge 的插件初始化顺序可能随环境变化。武器入口通过 `registry::when_ready` 登记完整初始化函数。用[整合包启动回放](../plugins/mhgu-sdk-runtime/tests/verify_weapon_styles.py)验证注册器最先、按 NRO 文件名排序和最后启动两种情况。 |
+| 褪色者能预览模型却没有专属招式 | 检查 `w100` 清单中实际穿戴武器的 `traits`。确认 `tarnished:moveset` 的 `set` 对应[已登记动作集](../plugins/tarnished/src/equipment.rs)，并确认动作库与 NRO 来自同一次构建。见[换装回放](../plugins/tarnished/tests/verify_port.py)。 |
+| 碎星大剑的动作、外观或声音不对 | 核对[本篇资源输入](../plugins/tarnished/docs/implementation.md#资源输入)。构建日志应显示玩家部件 `wp_a_0454.flver`、普通重攻击 `a026_030505`、蓄力重攻击 `a026_030500`、唤星 `a832_040000` 和唤星追击 `a832_040010`。对照[动作槽表](../plugins/tarnished/docs/implementation.md#动作与判定)确认男女共 36 段，`tarnished.arc` 与 `tarnished.nro` 来自同一次构建。 |
+| 拔刀唤星时崩溃，日志出现 `no function at 0 (lr=2251dc)` | 检查唤星第 90 帧、唤星追击第 0 帧的双剑特效是否经 `Character::particle_parent()` 取到粒子父对象。直接传猎人地址会覆盖虚表，随后相机更新调用空函数。见[唤星的粒子挂点](../plugins/tarnished/docs/implementation.md#唤星的粒子挂点)。 |
 | 独立模式抢不到控制权或结束后没恢复 | 确认运行时与内容 NRO 已一起重建。检查组 ID 与优先级、组内成员 ID、独立槽和报文组冲突，再查 `matches`、`enter` 与 `resume` 返回值。检查猎人是否已换区、力尽、换装或进入 GU 受制动作。用[多组回放](../plugins/mhgu-sdk-runtime/tests/verify_controllers.py)检查回滚及暂停中失效。 |
 | 装备箱没显示自定义风格 | 检查注册器和当前武器的 NRO 是否都已加载、`when_ready` 回调是否执行、自定义风格编号是否冲突。注册器按当前 GU 武器筛选列表。未注册的编号或武器不匹配时会沿用原版。更新后在装备箱重新选择，并在 GU 保存游戏。详细配置见[注册器 README](../plugins/mhgu-sdk-runtime/README.md)。 |
 | 队友状态仍显示原版风格 | 核对双方 SDK 是否支持装备资料同步，以及查看方是否已注册对方的编号和武器。用 `verify_menu.py` 回放 `netPlData` 收发和状态页。GU 的装备风格字节始终保留原版值。 |

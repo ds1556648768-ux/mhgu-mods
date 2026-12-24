@@ -302,12 +302,19 @@ def check_case_coverage(repo):
     )
 
 
-def replay_load_order(repo, elf, *, include_accel_axe=False):
+def replay_load_order(repo, elf, *, include_accel_axe=False, extra=()):
     config = character_save({weapon: style for _, weapon, style, *_ in CASES})
     modules = [PROVIDER]
     names = [name + "-extreme" for name, *_ in CASES] + ["magnet-spike", "tonfa"]
     if include_accel_axe:
         names.append("accel-axe")
+    groups = {i: b"MHFZ" for i in range(10, 18)}
+    if include_accel_axe:
+        groups[18] = b"MHXR"
+    for plugin, style_id, group in extra:
+        assert style_id not in groups
+        names.append(plugin)
+        groups[style_id] = group
     for mod in names:
         modules.append(repo / "plugins" / mod / "dist" / mod / "romfs/nativeNX/plugins" / (mod.replace("-", "_") + ".nro"))
     ordered = sorted(modules, key=lambda p: p.name)
@@ -335,12 +342,12 @@ def replay_load_order(repo, elf, *, include_accel_axe=False):
         found = [name for name, weapon, style, *_ in CASES if g.run(selected, weapon) == style]
         assert len(found) == len(CASES), found
         ids = sorted(g.get(style) for style in registrations)
-        assert ids == list(range(10, 19 if include_accel_axe else 18))
+        assert ids == sorted(groups), (ids, groups)
         assert sorted(bindings) == ids, (bindings, ids)
         for style in registrations:
             owner = g.get(style + 20)
             group = g.get(owner + 8)
-            expected_group = b"MHXR" if g.get(style) == 18 else b"MHFZ"
+            expected_group = groups[g.get(style)]
             assert bytes(g.cpu.mem_read(group, 4)) == expected_group and g.get(group + 4) == 0
             assert g.get(owner + 12) == g.get(style) and not g.get(owner + 16)
             assert all(g.get(owner + offset) for offset in (0, 4, 24))

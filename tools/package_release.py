@@ -40,6 +40,8 @@ VOLJANG = "em111-voljang"
 FRONTIER_MAPS = "frontier-maps"
 MH4U_MONSTERS_FOLDER = "6-mh4u-monsters"
 MH4U_MAPS_FOLDER = "7-mh4u-maps"
+TARNISHED = "tarnished"
+ER_WEAPONS_FOLDER = "8-er-weapons"
 STYGIAN_ZINOGRE = "em057_01-stygian-zinogre"
 DALAMADUR = "em090-dalamadur"
 MH4U_MAPS = "mh4u-maps"
@@ -177,6 +179,7 @@ def write_arc(path, resources):
 
 def package(
     *, include_frontier_equipment=False, include_magnet_spike=False, include_tonfa=False, include_accel_axe=False,
+    include_tarnished=False,
     include_howling_zinogre=False, include_supremacy_doragyurosu=False,
     include_voljang=False, include_varusaburosu=False, include_frontier_maps=False, include_utilities=False,
     include_stygian_zinogre=False, include_dalamadur=False, include_mh4u_maps=False,
@@ -192,6 +195,7 @@ def package(
         (MAGNET_SPIKE, include_magnet_spike, WEAPONS_FOLDER, "frontier"),
         (TONFA, include_tonfa, WEAPONS_FOLDER, "frontier"),
         (ACCEL_AXE, include_accel_axe, XR_WEAPONS_FOLDER, "xr"),
+        (TARNISHED, include_tarnished, ER_WEAPONS_FOLDER, "er"),
     ):
         if enabled:
             tag = name.replace("-", "_")
@@ -366,6 +370,7 @@ if __name__ == "__main__":
                         help="include Magnet Spike and its equipment")
     parser.add_argument("--include-tonfa", action="store_true")
     parser.add_argument("--include-accel-axe", action="store_true")
+    parser.add_argument("--include-tarnished", action="store_true")
     parser.add_argument("--include-utilities", action="store_true",
                         help="include the optional MHGU utilities plugin with damage numbers")
     parser.add_argument("--include-howling-zinogre", action="store_true",
@@ -396,6 +401,7 @@ if __name__ == "__main__":
         include_magnet_spike=args.include_magnet_spike,
         include_tonfa=args.include_tonfa,
         include_accel_axe=args.include_accel_axe,
+        include_tarnished=args.include_tarnished,
         include_utilities=args.include_utilities,
         include_howling_zinogre=args.include_howling_zinogre,
         include_supremacy_doragyurosu=args.include_supremacy_doragyurosu,

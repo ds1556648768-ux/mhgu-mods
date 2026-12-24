@@ -12,7 +12,7 @@
 
 [边境装备](frontier-equipment/README.md)为 GU 原生大剑、片手剑和双剑增加三条名剑路线。装备插件、清单和私有 ARC 一起加载，配合同版 SDK 使用，可与各武器风格分别选用。
 
-六种极之型风格、磁斩锤、穿龙棍和爆速斧都可由外部插件通过[任务猎人接口](mhgu-sdk-runtime/docs/hunter-party.md)分配给模拟猎人。安装武器本身不会生成同伴。
+六种极之型风格、磁斩锤、穿龙棍、爆速斧和褪色者都可由外部插件通过[任务猎人接口](mhgu-sdk-runtime/docs/hunter-party.md)分配给模拟猎人。安装武器本身不会生成同伴。
 
 点击武器名查看操作和构建命令。FZ 编号决定源表和动作包，GU 类型决定装备与派发，风格 ID 用于注册和角色选择。三者分别记录。
 
@@ -29,6 +29,7 @@
 | [磁斩锤](magnet-spike/README.md) | 13 · `w13.mot`、`w13w.mot` | 16 | 16 | [战斗入口](magnet-spike/docs/battle.md) · [验收](magnet-spike/docs/validation.md) · [故障](magnet-spike/docs/troubleshooting.md) |
 | [穿龙棍](tonfa/README.md) | 11 · `w11goku.mot` | 17 | 17 | [空中派生与龙气](tonfa/docs/implementation.md) · [故障](tonfa/docs/troubleshooting.md) |
 | [爆速斧](accel-axe/README.md) | MHXR · `mot_w15`、`mot_wg15` | 18 | 18 | [接入与验收](accel-axe/docs/implementation.md) · [动作值](accel-axe/docs/moves.md) |
+| [褪色者](tarnished/README.md) | 碎星大剑 · 本篇玩家双持与唤星 | 100 | 100 | [装备词条与派生](tarnished/docs/implementation.md) |
 
 爆速斧使用独立的 [MHXR 装备控制器组](../crates/mhxr-sdk/README.md)，和八把边境武器共用同一份 GU 运行时。
 
@@ -38,7 +39,7 @@
 
 六种极之型、磁斩锤、穿龙棍和爆速斧在斜坡上冲刺和刹停时保持直立，转入攻击后按原有招式规则随坡调整。见[坡面姿态回放](mhgu-sdk-runtime/tests/verify_slope.py)。
 
-磁斩锤、穿龙棍和爆速斧使用独立装备。先通过商店或工房取得武器，再在「装备管理」中换装。存档与换装问题见[运行时说明](mhgu-sdk-runtime/docs/equipment.md#角色存档)。
+磁斩锤、穿龙棍、爆速斧和褪色者使用独立装备。先通过商店或工房取得武器，再在「装备管理」中换装。存档与换装问题见[运行时说明](mhgu-sdk-runtime/docs/equipment.md#角色存档)。
 
 ## 怪物与地图
 

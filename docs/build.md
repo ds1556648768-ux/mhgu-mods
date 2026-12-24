@@ -15,6 +15,7 @@
 | Rust 与 Forge | 插件目录的 `rust-toolchain.toml` 选择 nightly 和 `rust-src`。用 `cargo forge --help` 确认命令可用。插件按 ARM32 小端目标构建 |
 | Python 3.11 及以上 | [项目依赖](../pyproject.toml)包含 Unicorn 2。可用 `uv sync --frozen` 准备环境，激活后检查 `python3 -c 'import unicorn'` |
 | `MHXR_DAT` | 仅[爆速斧](../plugins/accel-axe/README.md)需要。Android 资源根下有 `arc_cmn/` 与 `arc_adrd/`，也支持[展开目录](../tools/mhxr-weapon-port/README.md) |
+| `ELDENRING_DAT` | [褪色者的本篇资源目录](../plugins/tarnished/docs/implementation.md#资源输入)，包含 `sd/sd.bdt`。玩家动作和武器部件从 `chr`、`parts` 或 `Data3`、`Data0` 的可读条目加载。宿主工具需要 OpenSSL 开发库，详见 [发行版归档索引](../tools/eldenring-resource/README.md#发行版归档索引) |
 | `MH4U_DAT` | [狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)、[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)和 [MH4U 地图](../plugins/mh4u-maps/README.md)需要。指向 MH4U 3DS 解包 RomFS 根，下含 `data/`、`loc/data/`、`eng/data/` 与 `sound/` |
 | `MH4U_ELF` | [4U 原生动作提取](../tools/mh4u-monster-port/README.md#选招与动作派生)和狱狼龙构建读取本地 3DS ARM32 ELF。默认使用 `research/mh4u/main.elf`，其他路径用此环境变量指定。未启用提取的插件无需该文件 |
 | `MHFZ_DAT` | 指向本地边境 `dat`，下含 `emmodel/`、`motion/`、`stage/`、`sound/` 与原始表 |
@@ -44,11 +45,12 @@ export MHFZ_PYTHON="$(command -v python3)"
 
 [MHGU 实用插件](../plugins/mhgu-utilities/README.md#构建与安装)单独构建，运行 `python3 plugins/mhgu-utilities/package.py` 即可生成可选目录。伤害数字需要同时更新 SDK 运行时。
 
-选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧依次传 MHXR 数据、GU 资源，省略时先读已导出的 `MHXR_DAT` 与 `MHGU_ROMFS`，再读仓库根目录的 `.env`。怪物与地图先传 GU 资源，再传 `--dat`。
+选择一条命令验证环境。边境武器脚本的两个位置参数依次为边境数据、GU 资源。爆速斧和褪色者依次传源数据目录、GU 资源目录。省略时先读环境变量，再读仓库根目录的 `.env`。源目录分别由 `MHXR_DAT` 和 `ELDENRING_DAT` 指定，GU 目录用 `MHGU_ROMFS`。怪物与地图先传 GU 资源，再传 `--dat`。
 
 ```sh
 python3 plugins/great-sword-extreme/package.py "$MHFZ_DAT" "$MHGU_ROMFS"
 python3 plugins/accel-axe/package.py
+python3 plugins/tarnished/package.py
 python3 plugins/em110-supremacy-doragyurosu/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/frontier-maps/package.py "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
@@ -144,6 +146,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 | `5-mhgu-utilities` | 用 `--include-utilities` 加入[实用插件](../plugins/mhgu-utilities/README.md)。伤害数字默认只显示本人的命中，可单独停用该目录 |
 | `6-mh4u-monsters` | 用 `--include-stygian-zinogre` 加入[狱狼龙](../plugins/em057_01-stygian-zinogre/README.md)及三条禁足地任务，可单独启用。用 `--include-dalamadur` 加入[蛇王龙与蛇帝龙](../plugins/em090-dalamadur/README.md)两对实体、登场演出、BGM、素材、报酬与三场常规任务 |
 | `7-mh4u-maps` | 用 `--include-mh4u-maps`（别名 `--include-speartip-crag`）加入[千剑山](../plugins/mh4u-maps/README.md)地图包。未启用时蛇王龙和蛇帝龙任务因 `required_map: 60` 自动保持锁定 |
+| `8-er-weapons` | 用 `--include-tarnished` 加入[褪色者](../plugins/tarnished/README.md)、碎星大剑、独立 ARC、图标和装备清单。默认关闭 |
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。
 

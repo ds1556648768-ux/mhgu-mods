@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Error, Result, retarget::swing};
 use glam::{Mat4, Quat, Vec3};
 use mhgu_resource::model::skeleton::Skeleton;
 use serde::Deserialize;
@@ -105,7 +105,7 @@ impl Joint {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Joints<T>(pub [T; Joint::ALL.len()]);
+pub struct Joints<T>(pub(crate) [T; Joint::ALL.len()]);
 
 impl<T> Index<Joint> for Joints<T> {
     type Output = T;
@@ -181,7 +181,7 @@ impl Hunter {
     }
 
     /// Actor space, before the separately applied root motion.
-    pub(crate) fn transforms(&self, pose: &Pose) -> (Joints<Vec3>, Joints<Quat>) {
+    pub fn transforms(&self, pose: &Pose) -> (Joints<Vec3>, Joints<Quat>) {
         let mut positions = Joints([pose.pelvis; 19]);
         let mut world = pose.local;
         for joint in Joint::ALL {
@@ -192,11 +192,73 @@ impl Hunter {
         }
         (positions, world)
     }
+
+    /// Place a wrist or ankle in actor space. Keep the original elbow or knee
+    /// plane and clamp an unreachable target to the length of the limb.
+    pub fn place_limb(
+        &self,
+        pose: &mut Pose,
+        end: Joint,
+        position: Vec3,
+        rotation: Quat,
+    ) -> Result<()> {
+        let (base, mid) = match end {
+            LeftHand => (LeftUpperArm, LeftForearm),
+            RightHand => (RightUpperArm, RightForearm),
+            LeftFoot => (LeftThigh, LeftCalf),
+            RightFoot => (RightThigh, RightCalf),
+            _ => return Err(Error::Setting("expected a hand or foot joint")),
+        };
+        let (p, q) = self.transforms(pose);
+        let target = position - p[base];
+        let axis = target
+            .try_normalize()
+            .ok_or(Error::Setting("limb target coincides with pivot"))?;
+        let a = self.offset(mid).length();
+        let b = self.offset(end).length();
+        let distance = target.length().clamp((a - b).abs(), a + b);
+        let along = (a * a - b * b + distance * distance) / (2. * distance);
+        let radius = (a * a - along * along).max(0.).sqrt();
+        let upper = p[mid] - p[base];
+        let old_axis = (p[end] - p[base]).normalize_or(axis);
+        let bend = upper.reject_from_normalized(old_axis);
+        let pole = if bend.length_squared() > a * a * 1e-8 {
+            bend
+        } else {
+            q[base] * Vec3::Z
+        };
+        let perpendicular = pole
+            .reject_from_normalized(axis)
+            .try_normalize()
+            .unwrap_or_else(|| axis.any_orthonormal_vector());
+        let joint = axis * along + perpendicular * radius;
+        let new_upper = swing(base, upper, joint)? * q[base];
+        let new_lower = swing(mid, p[end] - p[mid], axis * distance - joint)? * q[mid];
+        pose.local[base] = (q[base.parent().unwrap()].conjugate() * new_upper).normalize();
+        pose.local[mid] = (new_upper.conjugate() * new_lower).normalize();
+        pose.local[end] = (new_lower.conjugate() * rotation).normalize();
+        Ok(())
+    }
 }
 
+/// A retargeted GU frame. Translations use GU units, rotations are parent-local.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Pose {
+pub struct Pose {
     pub root: Vec3,
     pub pelvis: Vec3,
     pub local: Joints<Quat>,
+}
+
+impl Pose {
+    pub fn interpolate(&self, other: &Self, t: f32) -> Self {
+        let mut local = self.local;
+        for joint in Joint::ALL {
+            local[joint] = self.local[joint].slerp(other.local[joint], t).normalize();
+        }
+        Self {
+            root: self.root.lerp(other.root, t),
+            pelvis: self.pelvis.lerp(other.pelvis, t),
+            local,
+        }
+    }
 }

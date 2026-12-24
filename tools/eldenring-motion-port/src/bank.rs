@@ -1,7 +1,10 @@
 //! Release each unquantized clip once its LMT samples have passed readback.
+mod clearance;
 mod verify;
 
-use crate::{Clip, Error, Joint, PlantReport, Result, Retargeter, foot, hunter::Pose};
+pub use clearance::HandClearance;
+
+use crate::{Clip, Error, Joint, PlantReport, Result, Retargeter, Timing, foot, hunter::Pose};
 use eldenring_resource::hkx::{animation::Binding, sample::Sampler};
 use glam::{Vec3, Vec4};
 use mhgu_resource::lmt::{Track, Usage, Writer};
@@ -31,7 +34,8 @@ pub struct LoopReport {
     pub max_degrees: f32,
 }
 
-struct Motion {
+struct Motion<'a> {
+    hunter: &'a crate::Hunter,
     hkx: String,
     poses: Vec<Pose>,
     loop_frame: Option<u32>,
@@ -75,7 +79,8 @@ fn tracks(poses: &[Pose]) -> Vec<Track> {
 
 pub struct Bank<'a> {
     rig: &'a Retargeter<'a>,
-    motions: BTreeMap<u8, Motion>,
+    clearance: Option<&'a HandClearance>,
+    motions: BTreeMap<u8, Motion<'a>>,
     remaining: usize,
 }
 
@@ -92,17 +97,85 @@ impl<'a> Bank<'a> {
     pub fn new(rig: &'a Retargeter<'a>) -> Self {
         Self {
             rig,
+            clearance: None,
             motions: BTreeMap::new(),
             remaining: (512 << 20) / size_of::<Pose>(),
         }
     }
 
+    pub fn with_hand_clearance(mut self, clearance: &'a HandClearance) -> Self {
+        self.clearance = Some(clearance);
+        self
+    }
+
+    /// Retarget without applying foot or hand constraints. This allows a caller
+    /// to combine multiple clips before positioning limbs on the final rig.
+    pub fn sample(
+        &self,
+        clip: &Clip,
+        sampler: &Sampler,
+        binding: &Binding<'_>,
+        timing: &Timing,
+    ) -> Result<Vec<Pose>> {
+        self.rig
+            .bake(sampler, binding, clip, timing, self.remaining)
+    }
+
     pub fn add(&mut self, clip: &Clip, sampler: &Sampler, binding: &Binding<'_>) -> Result<()> {
+        self.add_timed(clip, sampler, binding, &Timing::default())
+    }
+
+    pub fn add_timed(
+        &mut self,
+        clip: &Clip,
+        sampler: &Sampler,
+        binding: &Binding<'_>,
+        timing: &Timing,
+    ) -> Result<()> {
         if self.motions.contains_key(&clip.slot) {
             return Err(Error::Slot(clip.slot));
         }
-        let mut poses = self.rig.bake(sampler, binding, clip, self.remaining)?;
+        let mut poses = self.sample(clip, sampler, binding, timing)?;
         let plants = foot::apply(self.rig.hunter, &mut poses, &clip.plants)?;
+        if clip.ground
+            && let Some(clearance) = self.clearance
+        {
+            clearance.apply(self.rig.hunter, &mut poses);
+        }
+        self.insert(clip.slot, &clip.hkx, poses, clip.loop_frame, plants);
+        Ok(())
+    }
+
+    /// Store an already composed, non-looping sequence at 60 Hz. Any contact
+    /// constraints have been applied by the caller to the relevant frames.
+    pub fn add_poses(&mut self, slot: u8, name: &str, poses: Vec<Pose>) -> Result<()> {
+        if self.motions.contains_key(&slot) {
+            return Err(Error::Slot(slot));
+        }
+        if poses.is_empty() || poses.len() > self.remaining {
+            return Err(Error::Setting("invalid prepared clip length"));
+        }
+        self.insert(slot, name, poses, None, Vec::new());
+        Ok(())
+    }
+
+    /// Already constrained, before LMT quantization. Reuse these poses when
+    /// composing a variant that must match the original starting at a cut.
+    pub fn poses(&self, slot: u8) -> Result<&[Pose]> {
+        self.motions
+            .get(&slot)
+            .map(|motion| motion.poses.as_slice())
+            .ok_or(Error::Slot(slot))
+    }
+
+    fn insert(
+        &mut self,
+        slot: u8,
+        name: &str,
+        mut poses: Vec<Pose>,
+        loop_frame: Option<u32>,
+        plants: Vec<PlantReport>,
+    ) {
         for i in 1..poses.len() {
             for joint in Joint::ALL {
                 if poses[i - 1].local[joint].dot(poses[i].local[joint]) < 0. {
@@ -112,20 +185,35 @@ impl<'a> Bank<'a> {
         }
         self.remaining -= poses.len();
         self.motions.insert(
-            clip.slot,
+            slot,
             Motion {
-                hkx: clip.hkx.clone(),
+                hunter: self.rig.hunter,
+                hkx: name.into(),
                 poses,
-                loop_frame: clip.loop_frame,
+                loop_frame,
                 plants,
             },
         );
-        Ok(())
     }
 
     pub fn finish(self) -> Result<(Vec<u8>, Vec<Report>)> {
         let bank = self.finish_with_poses(&[])?;
         Ok((bank.bytes, bank.reports))
+    }
+
+    /// GU selects the alternate body by setting bit 7 of the motion slot.
+    /// Keep each rig for FK readback, and quantize each clip only once.
+    pub fn finish_variants(mut self, alternate: Self) -> Result<(Vec<u8>, Vec<Report>)> {
+        if self.motions.keys().ne(alternate.motions.keys()) {
+            return Err(Error::Setting("body variants must use the same slots"));
+        }
+        for (slot, motion) in alternate.motions {
+            if slot >= 128 {
+                return Err(Error::Slot(slot));
+            }
+            self.motions.insert(slot | 128, motion);
+        }
+        self.finish()
     }
 
     pub fn finish_with_poses(self, slots: &[u8]) -> Result<BakedBank> {
@@ -151,7 +239,7 @@ impl<'a> Bank<'a> {
             reports: vec![],
             poses: BTreeMap::new(),
         };
-        verify::bank(self.rig.hunter, &mut bank, self.motions, last, slots)?;
+        verify::bank(&mut bank, self.motions, last, slots)?;
         Ok(bank)
     }
 }

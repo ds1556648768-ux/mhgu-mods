@@ -286,8 +286,20 @@ mod tests {
         assert!(Cli::try_parse_from(["port", "list"]).is_err());
         assert!(Cli::try_parse_from(["port", "list", "--bdt", "data.bdt"]).is_err());
         assert!(Cli::try_parse_from(["port", "list", "--offset", "42"]).is_err());
+        assert!(Cli::try_parse_from(["port", "list", "--path", "chr/c0000.anibnd.dcx"]).is_err());
         Cli::try_parse_from([
             "port", "list", "--bdt", "data.bdt", "--offset", "0", "--offset", "1",
+        ])
+        .unwrap();
+        Cli::try_parse_from([
+            "port",
+            "list",
+            "--bdt",
+            "Data3.bdt",
+            "--path",
+            "chr/c0000.anibnd.dcx",
+            "--path",
+            "chr/c0000_a0x.anibnd.dcx",
         ])
         .unwrap();
     }

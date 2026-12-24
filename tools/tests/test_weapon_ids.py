@@ -22,7 +22,7 @@ class WeaponIds(unittest.TestCase):
 
     def test_published_routes_and_sdk_example(self):
         files = list(weapon_sources())
-        self.assertEqual(check_weapons(files + files, sources=files), 26)
+        self.assertEqual(check_weapons(files + files, sources=files), 27)
         by_kind = {}
         for owner, path in files:
             data = json.loads(path.read_text())
@@ -31,12 +31,14 @@ class WeaponIds(unittest.TestCase):
             ("magnet-spike", 16): [4097, 4098],
             ("tonfa", 17): [4353, 4354],
             ("accel-axe", 18): [4609, 4610, 4611, 4865, 4866, 4867],
+            ("tarnished", 100): [40000],
             ("frontier-equipment", 0): list(range(10106, 10116)),
             ("frontier-equipment", 1): list(range(10116, 10119)),
             ("frontier-equipment", 11): list(range(10119, 10122)),
         })
         for plugin, expected in [("magnet-spike", [(4097, 8), (4098, 3)]),
-                                 ("tonfa", [(4353, 8), (4354, 4)])]:
+                                 ("tonfa", [(4353, 8), (4354, 4)]),
+                                 ("tarnished", [(40000, 8)])]:
             data = json.loads((PLUGINS / plugin / "equipment.json").read_text())
             rows = data["equipments"]
             self.assertEqual([(row["id"], len(row["levels"])) for row in rows], expected)

@@ -151,6 +151,13 @@ impl<'a> Hunter<'a> {
         Some(equipment.get(Field::at(1236)))
     }
 
+    /// Current primary attack including active modifiers. GU 169548 reads
+    /// the same signed field as E173C(equipment + 4, 0) for melee hits.
+    pub fn attack_power(self) -> Option<i16> {
+        let equipment = unsafe { Object::at(self.0.object().get(EQUIPMENT_PTR)) }?;
+        Some(equipment.get(Field::at(800)))
+    }
+
     pub fn is_female(self) -> bool {
         unsafe { Object::at(self.0.object().get(EQUIPMENT_PTR)) }
             .is_some_and(|equipment| equipment.get::<u8>(Field::at(1240)) == 1)

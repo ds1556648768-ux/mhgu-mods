@@ -1,0 +1,30 @@
+{
+  "weapon": 100,
+  "archive": "arc\\er\\tarnished",
+  "equipments": [
+    {
+      "id": 40000,
+      "rarity": 1,
+      "name": "碎星大剑",
+      "details": "左右手各持一柄的黑金特大剑。战技「唤星」能将小型怪物拉近，再次发动时以双剑追击。",
+      "model": "er\\tarnished\\model",
+      "offhand_model": "er\\tarnished\\offhand",
+      "traits": [
+        { "template": "tarnished:moveset", "params": { "set": "starscourge" } }
+      ],
+      "price": 100,
+      "shop": true,
+      "forge_recipe": { "materials": [[9, 1]] },
+      "levels": [
+        { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+      ]
+    }
+  ]
+}

@@ -111,6 +111,14 @@ impl<'a> Textures<'a> {
         self.sources.contains_key(&low).then_some(low)
     }
 
+    /// Parts can have a generic material name and empty FLVER sampler paths.
+    /// The bracketed identifier in P[part]_shader.mtd names the TPF set.
+    fn part_albedo(&self, definition: &str) -> Option<String> {
+        let name = stem(definition);
+        let (part, _) = name.strip_prefix("p[")?.split_once(']')?;
+        self.lookup(&format!("{part}_a"))
+    }
+
     fn bind(&mut self, name: &str, usage: Usage, out: &mut Output) -> Result<usize> {
         let key = self
             .lookup(name)
@@ -221,6 +229,7 @@ impl<'a> Textures<'a> {
             .clone()
             .or_else(|| albedo_slot.map(|s| s.0))
             .or(by_name)
+            .or_else(|| self.part_albedo(&definition))
             .ok_or_else(|| Error::Missing(format!("albedo for {source} ({definition})")))?;
         let key = stem(&albedo);
         let prefix = key.trim_end_matches("_l").strip_suffix("_a");
@@ -353,5 +362,25 @@ impl Textures<'_> {
         ))?;
         out.push("model", arc::MATERIAL, mrl);
         Ok(bindings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_definition_selects_its_own_texture_set() {
+        let mut files = Files::default();
+        files.insert("wp_a_0454_a.dds", b"paired").unwrap();
+        files.insert("wp_a_0455_a_l.dds", b"other").unwrap();
+        let textures = Textures::new(&files).unwrap();
+        for (name, expected) in [
+            (r"Parts\P[WP_A_0454]_metal.mtd", Some("wp_a_0454_a")),
+            ("p[WP_A_0455]_metal.mtd", Some("wp_a_0455_a_l")),
+            ("P[WP_A_0456]_metal.mtd", None),
+        ] {
+            assert_eq!(textures.part_albedo(name).as_deref(), expected);
+        }
     }
 }

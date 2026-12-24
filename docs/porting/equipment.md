@@ -29,6 +29,8 @@
 
 在武器条目的 `effects` 中直接声明[内建模板](../../plugins/mhgu-sdk-runtime/docs/equipment.md#特效与词条)。按 `part_slot` 选择主副手，用 `states` 和 `roles` 表达实际触发条件。等级切换用一基的 `weapon_levels`。常驻和收刀效果也要核对大厅、工房及名片展示。需要读取装备或注册自定义模板时，用[装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)。
 
+武器专属动作可以通过 `traits` 绑定。参考[碎星大剑清单](../../plugins/tarnished/equipment.json)中的 `tarnished:moveset` 和[动作集解析](../../plugins/tarnished/src/equipment.rs)。动作集由内容插件登记，词条参数指定所用的动作集名称。
+
 [边境装备](../../plugins/frontier-equipment/README.md)演示了按源武器行号和比例调用[通用转换器](../../tools/mhfz-weapon-port/README.md#装备模型与特效)，在清单中选取粒子、材质动画和绘制组。内容插件负责源行、等级对应和场景条件。
 
 ## 阶段与产物
