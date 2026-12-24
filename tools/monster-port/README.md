@@ -1,6 +1,6 @@
 # 怪物移植的公共配置
 
-[边境](../mhfz-monster-port/README.md)和 [MH4U](../mh4u-monster-port/README.md) 使用同一套 `port.toml`。旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
+[边境](../mhfz-monster-port/README.md)和 [MH4U](../mh4u-monster-port/README.md) 使用同一套 `port.toml`。
 
 普通怪物只需声明一次源资源和目标身份。
 

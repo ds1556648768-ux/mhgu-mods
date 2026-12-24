@@ -64,7 +64,7 @@ GU 从武器动作组派发已登记的招式编号（0–255）。`Input` 提�
 
 私有地面招式收招可用 `action::finish_weapon_state` 接回 GU 原生待机。需要指定混合时长时，`action::finish_weapon_state_with_blend` 通过 GU `2B6E94` 提交参数。正值经原生层播放多计两个 60 Hz 帧。
 
-`Style::commands` 可在 GU 装载命令表时追加一组有序的武器派生，由 GU 缓冲先接收的输入并在指定帧切换动作。`action::enter` 走 GU 的公共动作切换。已判定的单条派生可通过 `action::transition` 提交，狩技使用 `Transition::HUNTER_ART`。`action::play_motion` 使用猎人的原生动作编码。`Attack::submit` 把动作值和形状交给 GU 的攻击构造器及武器修正。注册器在大剑的首个有效攻击事件处理兽魂附身。`guard::Policy` 提供一次格挡结果，注册器负责把结果交给 GU 的受击、斩味和回正流程，内容插件可以用 `guard::take` 进入后续招式。
+`Style::commands` 可在 GU 装载命令表时追加一组有序的武器派生，由 GU 缓冲先接收的输入并在指定帧切换动作。`action::enter` 走 GU 的公共动作切换。已判定的单条派生可通过 `action::transition` 提交，狩技使用 `Transition::HUNTER_ART`。`action::play_motion` 使用猎人的原生动作编码。[`HitPolicy::submit`](combat.md#猎人攻击结算) 把动作值和形状交给 GU 的攻击构造器及武器修正。注册器在大剑的首个有效攻击事件处理兽魂附身。`guard::Policy` 提供一次格挡结果，注册器负责把结果交给 GU 的受击、斩味和回正流程，内容插件可以用 `guard::take` 进入后续招式。
 
 绕开 GU 原生回避动作的持刀回避，在动作被接受后调用一次 `movement::record_drawn_evade`。空中回避调用 `movement::record_airborne_evade` 以保留飞行地形标志。两个入口共用 GU 的异常恢复 `2A645C`（包括爆破）、火属性异常恢复 `2DF834` 和刃鳞研磨 `2DF9D0`。按这个顺序，`Roll` 使用类别 0／0／0，`Step` 使用 1／2／0，`LanceHop` 使用 1／1／3，`DemonStep` 使用 1／3／6。各状态、地形和消除阈值由 GU 处理。回避登记和无敌计时可在各自的事件帧独立调用。
 

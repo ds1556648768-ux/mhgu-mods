@@ -1,6 +1,6 @@
 # MHGU SDK 运行时示例
 
-本目录提供与 [mhgu-sdk-runtime](../README.md) 约定目录扫描（`equipment/`、`item/`、`monster_reward/` 与 `quest/`）、`EEF1`/`EES1`（特效与音效）、`ETR1`/`ETS1`（战斗与数值词条）、`ITM1`/`IMS1`（自定义素材/道具）、`MRW1`（物种捕获与部位破坏报酬）、`QST5`（自定义任务清单，兼容 `QST4`）、原生表只追加扩展及自定义 Rust 插件服务完全对齐的参考示例。
+本目录提供与 [mhgu-sdk-runtime](../README.md) 约定目录扫描（`equipment/`、`item/`、`monster_reward/` 与 `quest/`）、`EQM1`/`EQS1`（装备管理，兼容旧 `EEF1`/`EES1` 与 `ETR1`/`ETS1`）、`ITM1`/`IMS1`（自定义素材/道具）、`MRW1`（物种捕获与部位破坏报酬）、`QST5`（自定义任务清单，兼容 `QST4`）、原生表只追加扩展及自定义 Rust 插件服务完全对齐的参考示例。
 
 示例中的 `arc\example\...`、`weapon\example\...`、`sound\se\example\...` 和 `effect\example\...` 是占位路径。实机使用前需准备对应的 GU 资源和实际路径。
 

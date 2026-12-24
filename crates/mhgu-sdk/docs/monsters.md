@@ -6,7 +6,36 @@
 
 ## 统一注册
 
-从 `monster::when_ready` 调用 `monster::register(&DEFINITION)`。每个 `MonsterEntity` 填写一份 `SpeciesDefinition`，并按需选择行为、笔记、攻击方向、伤害回调、异常和联机编解码。`MonsterDefinition::entities` 可包含一个或多个物种，所有物种先登记，回调随后绑定。析构观察器 `on_destroy` 在整份定义上设置一次。参见[迁移示例与旧接口对照](migration.md#怪物服务迁移)和[声明类型](../src/monster/registration.rs)。
+用 [MonsterDefinition](../src/monster/registration.rs) 汇总插件的物种，每个 `MonsterEntity` 对应一个完整物种号。从 `monster::when_ready` 调用 `monster::register(&DEFINITION)`。
+
+```rust
+use mhgu_sdk::monster::{self, MonsterDefinition, MonsterEntity, Replication};
+
+static DEFINITION: MonsterDefinition = MonsterDefinition {
+    entities: &[MonsterEntity {
+        hooks: Some(&HOOKS),
+        note: Some(&NOTE),
+        replication: Some(Replication::Native(&CODEC)),
+        ..MonsterEntity::new(&SPECIES)
+    }],
+    ..MonsterDefinition::DEFAULT
+};
+
+extern "C" fn bind() {
+    if let Err(error) = monster::register(&DEFINITION) {
+        forge::log::prelude::error!("monster registration failed: {error:?}");
+    }
+}
+
+#[forge::entry]
+fn start() {
+    monster::when_ready(bind);
+}
+```
+
+- `MonsterEntity::new` 默认只登记物种，行为选择器精确匹配变种，省略的能力不注册。边境插件将 `monster::register` 换为 [`mhfz_sdk::monster::register_port`](../../mhfz-sdk/src/monster.rs) 以启用边境粒子渲染，参见[极吼入口](../../../plugins/em057_11-howling-zinogre/src/lib.rs)。
+- `combat: Some(&COMBAT)` 与 `behavior_ext: Some(&BEHAVIOR)` 限 `CommonLarge` / `CommonLargeNoTerrain`，旧运行时缺少所需服务时在登记首个物种前返回 `RegisterError::Unavailable`。物种登记成功后再登记[猎人交互](scene.md#猎人交互)与 `QuestManager::register_intro`。
+- 多实体时将本体、尾部等依次放入 `entities`，运行时先核对编号、重复项与所需服务，再按顺序登记物种并绑定回调。`on_destroy` 在整份定义顶层登记一次，会收到所有怪物的析构通知，回调须按实例筛选后释放句柄。参见[双蛇入口](../../../plugins/em090-dalamadur/src/lib.rs)。同一插件中只调用一次 `monster::when_ready`，不要在 `monster::register` 后重复登记同一能力。分组服务端点见[运行时怪物服务](../../../plugins/mhgu-sdk-runtime/docs/monsters.md#怪物服务与兼容)。
 
 ## 实体骨骼挂接
 
@@ -164,7 +193,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 ### 世界攻击与方向
 
-`MonsterWorldV1` 提供世界、挂接和扫掠接触体的创建、更新与取消。插件继续通过 `MonsterContext` 调用，旧服务兼容规则见[迁移指南](migration.md#运行时-abi-对照)。
+`MonsterWorldV1`（`MWD1`）提供世界、挂接和扫掠接触体的创建、更新与取消，半径调整单独发布 `MWR1`。插件统一通过 `MonsterContext` 调用，服务端点说明见[运行时怪物服务](../../../plugins/mhgu-sdk-runtime/docs/monsters.md#怪物服务与兼容)。怪物插件另可用 [`sound::Bank::play_monster`](../src/sound.rs) / `play_monster_at` 通过第 8 类怪物音源提交私有 SRQR 请求。
 
 物种回调可用 `MonsterContext::spawn_world_attack` 从自己的 HDE 和 HTS 创建独立世界攻击体。HTS 关节位的 `0xffff` 表示世界轴，`0xfffe` 表示按提交的朝向旋转。需要俯仰的调用方可用 `spawn_world_attack_with_pitch(attack, pitch)`，让定向端点先绕局部 X 轴旋转，再应用朝向。角度均以 65536 单位为一周。
 
@@ -187,6 +216,8 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 `world_attack_contact(id)` 同时支持 HDS 和 HDE 世界攻击。HDE 扫掠按轨迹顺序保留本轮第一个命中的接触字节，包括扫描后立即释放的中间段。返回 `255` 表示本轮已提交但没有命中。尚无扫描记录、未提交、已撤销或拥有者不匹配时返回 `None`。HDS 没有可用形状槽时也返回 `None`。
 
 按需填写原生怪物接收反应，`255` 沿用 HDS。用 `cancel_world_attack` 结束接触体，SDK 在脱离 GU 链表后释放持有的 HTS 引用。飞行、地形接触与表现由内容维护。[HDS 胶囊接口](../src/monster/world/sweep.rs)
+
+成组扫掠通过 `spawn_world_shell_group` 为一组 HTS 形状分配一个攻击句柄（形状数须与实际组相符，序号 `0xffff` 由 GU 分配或传入已有原生命中序号），再用 `sweep_world_group` 一次提交全组胶囊（各胶囊独立端点与半径，共用伤害、持续时间与状态；余量不足时整组跳过当轮扫描）。结果与取消复用 `world_attack_contact` 和 `cancel_world_attack`。`MWD1` 扫掠子表偏移 0/4/8 为单球创建/提交/查询，12/16 为成组创建/提交。
 
 物种可通过 `MonsterEntity::directions` 登记逐 HDE 行的传播方向。 `OwnerAtSpawn` 在打开攻击通道或创建独立接触体时保存物种模拟朝向，再应用有符号偏移。`RelativeToHunter` 在猎人碰撞中按防御面向应用偏移。两者均使用每周 65536 角度单位。未登记、未匹配或 `Native` 的行使用 GU 原生方向。[攻击方向接口](../src/monster/direction.rs)
 

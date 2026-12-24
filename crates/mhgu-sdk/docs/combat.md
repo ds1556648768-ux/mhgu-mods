@@ -16,7 +16,7 @@
 
 独立近战与场景攻击用 `HitHooks::on_strike` 取得受控猎人的动作值、会心倍率和可选的怪物出生标识。SDK 只为存活且与猎人同区的怪物提供类型、配置 ID 和复活序号。`on_monster` 在怪物控制端接收出招者对应风格的命中，包括队友的攻击。`begin_hunt` 可清理上一场任务的累计数据。
 
-[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中按 GU 怪物表顺序迭代同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [observe_hurt](../src/weapon/style/world_contact.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
+[HurtScene](../src/combat/collision/hurt.rs) 在碰撞回调中按 GU 怪物表顺序迭代同区活体怪物。借用的 `Monster` 可查询其出生标识、本地是否控制该怪物、当前启用的受击关节及关节的世界坐标，也可用 `overlaps` 查询世界坐标球是否接触其受击体积。用 `emit_joint_particle` 可在当前怪物关节上发射按世界方向定向的粒子，由 GU 原生模型父节点维持挂载。用 [`HitHooks::observe_hurt`](../src/combat/hit.rs) 可在当前猎人装备其他武器时继续观察碰撞通行，并查询本地或复制的受制动作。
 
 GU 在任务中持续维护怪物管理器的 10 个槽。SDK 直接读取 `5CEB4` 对应的槽表，并按当前区域和存活状态筛选。同一回调有多处使用名单时，可用 `HurtScene::snapshot_monsters` 在栈上采样一次。快照里的怪物借用只在该回调内有效。
 
@@ -112,7 +112,7 @@ GU 驱动各阶段。一个判定可访问多个目标，每次访问都有独�
 
 `finish_pass` 在 GU `16B15C` 清空上一轮队列并处理接触后运行。已知硬直部位的直接攻击用 `DirectHit::new(slot, part, amount, point).apply(monster, issuer)`。`mark_hit()` 另置原生命中标志，供 `97DDC` 选择部位反应。直接攻击跳过选部位、会心和停顿，`HitContext::is_direct()` 为真，`hit` 和 `serial` 均为零。原出招者已离场时不向替换者派发回调。非控制端可用 `preview` 显式上报展示值，不入伤害队列，不触发 `on_damage`。无猎人命中收益的持续伤害仍可使用 `Monster::queue_part_damage`，切断积蓄用 `queue_cut_buildup`。
 
-怪物插件可用 [`sound::Bank::play_monster_at`](../src/sound.rs) 提交私有 SRQR 请求。GU 用第 8 类怪物音源检查区域并复制声源的世界坐标。
+独立碰撞可用 [`HitPolicy::fixed`](../src/combat/hit.rs) 提交已经计算的固定物理、属性类型和属性值，再由风格提供世界形状。GU 仍应用目标防御和猎人归属，固定物理部分跳过斩打肉质。独立判定初始化后可调用 [`Contact::set_art_gain`](../src/combat/collision/mod.rs) 设置基础狩技积累值。未设置时沿用构造器写入的值，固定伤害判定默认为 0。GU 在确认命中后计算倍率并检查猎人归属、狩技状态和槽位上限。
 
 ## 防御与受制
 
@@ -126,14 +126,6 @@ GU 驱动各阶段。一个判定可访问多个目标，每次访问都有独�
 
 扩展武器可以在私有动作中使用 [`guard::Decision::InPlace`](../src/weapon/style/guard.rs)。风格提供格挡角度与窗口，GU 结算后通过 `GuardResult::on_block` 通知一次，当前动作继续播放，格挡免除伤害、耐力和斩味消耗。
 
-[guard::bind_sharpness](../src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。独立碰撞可用 [`HitPolicy::fixed`](../src/combat/hit.rs) 提交已经计算的固定物理、属性类型和属性值，再由风格提供世界形状。GU 仍应用目标防御和猎人归属，固定物理部分跳过斩打肉质。
-
-独立判定初始化后可调用 [`Contact::set_art_gain`](../src/combat/collision/mod.rs) 设置基础狩技积累值。未设置时沿用构造器写入的值，固定伤害判定默认为 0。GU 在确认命中后计算倍率并检查猎人归属、狩技状态和槽位上限。
+[guard::bind_sharpness](../src/weapon/style/guard.rs) 可为风格登记负向斩味变化的拦截条件。形态切换可用 `hunter::set_sharpness_points` 直接设定点数并刷新 GU 斩味档位。
 
 `guard::bind_in_place` 让私有防御姿势在生效时提供格挡半角和确认格挡后的结算回调。回调收到相对正面的来袭角、GU 有效防御威力及命中伤害，可请求普通防御受击动作，并返回剩余的削血。攻击排除和防御强化资格由 GU 运行时检查。
-
-## 怪物世界攻击的成组扫掠
-
-`MonsterWorldV1`（`MWD1`）的成组扫掠通过 `spawn_world_shell_group` 为一组 HTS 形状分配一个攻击句柄。形状数必须与实际组相符，序号 `0xffff` 由 GU 分配，也可传入本次攻击已有的原生命中序号。用 `sweep_world_group` 一次提交全组，每个胶囊有独立端点及半径，共用伤害、持续时间与状态。碰撞管理器余量不足时整组跳过当轮扫描。结果和取消复用 `world_attack_contact` 和 `cancel_world_attack`。
-
-`MWD1` 内的扫掠子表在偏移 0、4、8 提供创建、单球提交、结果查询，在 12、16 提供成组创建和提交。单球在同一轮重复提交时取最后一次有效提交。缺少 `MWD1` 时成组创建返回 `None`，提交返回 `false`。使用成组功能的内容与新版运行时成套部署。

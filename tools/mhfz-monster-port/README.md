@@ -2,8 +2,6 @@
 
 `mhfz-monster-port` 从标准画质的 Frontier 怪物 PAC 生成 GU 1.4 敌人 ARC，同时生成物种插件可直接包含的 Rust 绑定。每个怪物使用一份 TOML 资源配置。模型、骨骼动作、战斗表和粒子可独立转换。需要物种原生选招和动作分派时，通过构建入口注册 `Extensions::behavior`，生成 GU EMC 和动作映射。
 
-旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
-
 [mhfz-resource](../mhfz-resource/README.md) 提供 PAC、模型、骨架、动作、粒子和音库的共用读写能力。本工具处理怪物的资源发现、通道绑定、战斗表和插件绑定。
 
 标准画质 PAC 的成员 0–5 依次存放本体模型与骨架、贴图、动作、特效模型、特效贴图和特效库。动作按 MOT 通道绑定到 FSKL 第一棵根骨架上的对应标签。

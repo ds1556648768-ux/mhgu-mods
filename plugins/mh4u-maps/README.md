@@ -24,6 +24,6 @@ python3 plugins/mh4u-maps/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 [区域音频](docs/speartip-crag.md#5-场地音频)取自千剑山两区原始音效库和音源表。`verify_m60.py` 检查 12 份波形、14 个请求、声源几何和路径，另验碰撞、地貌切换、场景和环境音流。
 
 ```sh
-.venv/bin/python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
-.venv/bin/python3 plugins/mh4u-maps/tests/verify_m60.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
+python3 plugins/mh4u-maps/tests/verify_m60.py
 ```

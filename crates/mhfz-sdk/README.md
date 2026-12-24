@@ -11,7 +11,7 @@
 | [combat](src/combat.rs) | 按 Frontier SDT 计算命中延迟和剩余有效帧，将攻击者停顿的源刻数换算成 GU 场景帧，并提供弹刀阈值、格挡和回避技能补正及受身判定。`GuardSuccessProtection` 统一按原版写入语义（取较大值或直接覆盖）在切入成功动作后的下一次源武器更新交付入场保护，`apply_guard_hitstop` 在 GP 卡肉期间暂停无敌倒计时。 |
 | [feedback](src/feedback.rs) | 按 Frontier 镜头预设的纵向振幅、距离衰减和持续时间请求 GU 镜头震动。手柄预设随武器资源打包，各武器按 FZ 原版事件及自己的动作结果请求相应波形。 |
 | [monster::target](src/monster/target.rs) | 使用边境仇恨规则的物种实现 `Targeting`，按出场实例保存 `Tracking`。视野取 GU 的 DTT 首行，识别时长取 DTB。物种指定近距感知和缺少时长时的处理。主控用 `position`、`geometry` 和 `current` 读取实时仇恨目标，处理选招和宏续行。招式内使用 `motion_target` 和 `motion_bearing`。联机双方读取 GU 动作确认的目标点，主控暂时丢失猎人时留到下次选敌再清除目标槽。单机沿用实时追踪。保留 GU EMC 选敌的物种可单独调用 `engage_all` 和 `update_native`，由物种指定接战时机和全向感知半径，复用 GU 的仇恨与计时。 |
-| [monster](src/monster.rs) | 在 `mhgu_sdk::monster::when_ready` 回调中用 `mhfz_sdk::monster::register_port` 提交 `MonsterDefinition`，同时启用边境模型粒子渲染。见[迁移指南](../mhgu-sdk/docs/migration.md#怪物服务迁移)。 |
+| [monster](src/monster.rs) | 在 `mhgu_sdk::monster::when_ready` 回调中用 `mhfz_sdk::monster::register_port` 提交 `MonsterDefinition`，同时启用边境模型粒子渲染。见[统一注册](../mhgu-sdk/docs/monsters.md#统一注册)。 |
 | [motion](src/motion.rs) | 把 Frontier 1000、1200、1400 三组片段映射到男女模型共用的 GU LMT 库，并将模型专用槽解码回源片段号。支持任务初始化时预加载、持刀左右回避和公共收刀接入冲刺片段。 |
 | [sprint](src/sprint.rs) | 每个成员持有一份 `Sprint`，按 `81ECC418` 识别同向双推及第二推方向修正。共用急停和经过 GU 攀爬、落地动作后的恢复规则。 |
 | [sound](src/sound.rs) | 武器游标 `update_with` 将跨过的请求交给武器选择音库或 GU 地形、防具声音。怪物用 `MonsterAudio` 保存单次出场的音轨进度和标签历史。单库用 `play_monster_event`。双库先按 `next_index()` 处理物种替换，再调用 `MonsterBanks::event`。程序直接触发时区分 `base_at`、`tagged_extra_at` 和 `inherited_extra_at`。仅在实例状态锁内选请求号，释放锁后提交给 GU。见[调用入口](../../docs/reference/sound-requests.md#边境)。 |

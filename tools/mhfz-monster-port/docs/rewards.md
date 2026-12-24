@@ -35,7 +35,7 @@
 
 边境插件的 `package.py` 共用 [怪物打包脚本](../../frontier_monster.py)，使用 Python 3.11 以上版本。插件的 [quest.json](../../../plugins/em057_11-howling-zinogre/quest.json) 顶层 `quests` 存放 GU 任务登记项，`main_rewards` 定义共用主报酬。单个任务可用同名字段完整覆盖，空数组表示该任务无主报酬。行格式与剥取相同，最多 39 行。构建时仅将任务登记字段写入 `nativeNX/table/quest/`，主报酬写入各任务 ARC 的第一栏 REM。第二栏和支线报酬保持为空。
 
-GU `39C8F4` 读取 REM，`381D30 → 38211C` 在讨伐结算时对类型 1 的表固定发放首行，后续格子按全表权重抽选。调整行序会改变首格。运行 `python3 tools/tests/test_monster_rewards.py` 检查逐任务覆盖、引用和容量限制。两插件的成品回放覆盖实际任务选表和 100 个随机值。
+GU `39C8F4` 读取 REM，`381D30 → 38211C` 在讨伐结算时对类型 1 的表固定发放首行，后续格子按全表权重抽选。调整行序会改变首格。运行 `python3 tools/tests/test_monster_rewards.py` 检查逐任务覆盖、引用和容量限制。各边境怪物插件的成品回放覆盖实际任务选表和 100 个随机值。
 
 ## 任务图标
 

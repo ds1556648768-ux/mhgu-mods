@@ -58,7 +58,7 @@ impl Target {
 pub fn load<C: DeserializeOwned>(file: &Path) -> Result<Vec<(String, Entity<C>)>> {
     parse(&fs::read_to_string(file)?).with_context(|| {
         format!(
-            "parse {} (see docs/porting/resource-migration.md)",
+            "parse {} (see tools/monster-port/README.md)",
             file.display()
         )
     })

@@ -2,8 +2,6 @@
 
 基于 **knivesphere** 的探险武器转换库。归档、模型、材质、动作轨道、贴图和声音由 [mhxr-resource](../mhxr-resource/README.md) 解析，本库负责骨骼适配、特效格式转换和成品组装。见[许可](../../plugins/accel-axe/LICENSE)与[致谢](../../plugins/accel-axe/CREDITS.md)。正常构建从[插件入口](../../plugins/accel-axe/README.md#构建与验证)运行，单独构建资源时向[爆速斧资源入口](../../plugins/accel-axe/assets/src/main.rs)传入三个目录。
 
-旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
-
 ```sh
 cargo run --release --manifest-path plugins/accel-axe/assets/Cargo.toml -- "$MHXR_DAT" "$MHGU_ROMFS" "$OUT"
 ```

@@ -80,7 +80,7 @@ python3 plugins/em057_11-howling-zinogre/tests/verify_detached.py "$MHFZ_DECODED
 
 ## 部位与断尾
 
-`EM146_FMOD` 指向解包后的 `em146_b.pac` 成员 `0 → 0`。`EM057_11_PREVIOUS_ARC` 指向单独保存的旧版 ARC，供断尾回放对照。
+`EM146_FMOD` 指向解包后的 `em146_b.pac` 成员 `0 → 0`。如需与旧版 ARC 做字节比对，可额外传 `--baseline "$EM057_11_PREVIOUS_ARC"`。
 
 离线回放直接执行两作的 ARM 程序，输入解码后的 `mhfemd.bin` 和上述 FMOD 成员。它在倍率 1 下逐点跨越耐久边界，核对原版登记、GU 剩余耐久、GU 绘制掩码及对应网格。断尾回放还检查 111 在重复和跳帧采样下仅按序提交 15 条基础音效。回放覆盖所有 40 个本体绘制项，含断面与尾尖互换，并以同一初始随机数对照原版眼睑计时、暂停和跨刻采样。两个独立的 GU 实例通过 `CB330` 和 `CC154` 交换后腿硬直动作。部位 5 从计数 12 开始，第 13 次硬直播放片段 100，第 14–17 次均读到 14 并播放片段 103。每次收包前清空客机的剩余耐久，第 15 次后交换主控。双方耐久均恢复为 1150，动作扩展中没有部位进度。
 
@@ -93,8 +93,7 @@ python3 plugins/em057_11-howling-zinogre/tests/verify_breaks.py \
 
 ```sh
 python3 plugins/em057_11-howling-zinogre/tests/verify_tail.py \
-  --arc "$EM057_11_ARC" --plugin "$EM057_11_PLUGIN" --sdk "$MHGU_SDK_NRO" \
-  --baseline "$EM057_11_PREVIOUS_ARC"
+  --arc "$EM057_11_ARC" --plugin "$EM057_11_PLUGIN" --sdk "$MHGU_SDK_NRO"
 ```
 
 ## 常驻背光
@@ -114,8 +113,6 @@ python3 plugins/em057_11-howling-zinogre/tests/verify_tail.py \
 | `em057_11 motion`、`em057_11 frame=` | 前 32 次换片的朝向和双方坐标。第 1、60、180 个有效模拟帧的动作、EMC 状态、片段和采样，区分静止和待机 |
 | `em057_11 detected hunters`、`em057_11 combat macro` | 首次进入战斗子脚本前的发现掩码变化与首次战斗调用 |
 
-排查吸收防御后被击飞时，`em057_11 contact` 记录每只极吼前 64 次进入猎人受击处理的接触，含当前片段、动作采样、猎人动作、GU 回避无敌剩余时间、接触序号、攻击威力、反应编号、来袭方向、猎人朝向和坐标。`em057_11 burst` 同时记录升空爆点球心和当时的目标坐标，每只极吼最多 44 条。该记录表示进入受击处理，最终扣血与格挡结果还需结合猎人动作核对。
-
-实机曾记录片段 173 第 58 帧斧吸收防御成功，第 73 帧另一序号的爆点在旧版保护已到期时命中。斩斧插件现在按原版顺序执行成功动作的保护事件，SDT 14 按 `81E1B136` 计入生成时消耗的一刻。离线检查覆盖原版壳体退休、GU 最后一个爆点的寿命及斩斧重叠时的受击资格。
+排查吸收防御后被击飞时，`em057_11 contact` 记录每只极吼前 64 次进入猎人受击处理的接触（含片段、采样、猎人动作、无敌余量、接触序号、威力、反应、来袭方向、朝向与坐标），`em057_11 burst` 记录最多 44 条升空爆点球心与目标坐标。该记录表示进入受击处理，最终格挡与保护余量排查见[武器与共享入口排查](../../../docs/troubleshooting.md#扩展武器偶尔播放底层武器动作)。
 
 [怪物移植验收](../../../docs/porting/monsters.md#按功能验收)

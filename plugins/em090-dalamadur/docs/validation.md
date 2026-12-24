@@ -1,18 +1,18 @@
 # 蛇王龙与蛇帝龙验收记录
 
-[改动前的对照和本次修复](mh4u-comparison.md)与以下检查配套。先[构建 SDK、双蛇和千剑山](../README.md#构建与安装)。在仓库根目录用本地 `research/mh4u/main.elf`、`research/mhgu/main.elf` 和成品执行。默认回放包括任务、登场、攀爬、主控剥取、动作、同步和死亡。独立选项会提前结束，需分别运行。
+先[构建 SDK、双蛇和千剑山](../README.md#构建与安装)。在仓库根目录用本地 `research/mh4u/main.elf`、`research/mhgu/main.elf` 和成品执行。默认回放包括任务、登场、攀爬、主控剥取、动作、同步和死亡。独立选项会提前结束，需分别运行。
 
 ```sh
 for species in "" "--shah"; do
     for mode in "" "--responses" "--rain" "--carves" "--tail-kill"; do
-        .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py $species $mode || exit 1
+        python3 plugins/em090-dalamadur/tests/verify_dalamadur.py $species $mode || exit 1
     done
-    .venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py $species --sbc --mechanics || exit 1
+    python3 plugins/em090-dalamadur/tests/verify_dalamadur.py $species --sbc --mechanics || exit 1
 done
-.venv/bin/python plugins/em090-dalamadur/tests/verify_surfaces.py
-.venv/bin/python plugins/mh4u-maps/tests/verify_m60.py
-.venv/bin/python plugins/mhgu-sdk-runtime/tests/verify_monster_services.py
-.venv/bin/python plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
+python3 plugins/em090-dalamadur/tests/verify_surfaces.py
+python3 plugins/mh4u-maps/tests/verify_m60.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_monster_services.py
+python3 plugins/mhgu-sdk-runtime/tests/verify_world_sweep.py
 ```
 
 ## 原版与成品交叉检查

@@ -4,7 +4,7 @@
 //! Keep this file in an external plugin crate targeting `armv7a-none-eabi`;
 //! do not compile it directly into host tools.
 
-use mhgu_sdk::item::{self, ItemDefinition, ItemRowData, ItemText};
+use mhgu_sdk::item::{self, ItemDefinition, ItemRegistry, ItemRowData, ItemText};
 
 const EXAMPLE_SCALE_ID: u16 = 3201;
 const EXAMPLE_GEM_ID: u16 = 5201;
@@ -64,13 +64,18 @@ const EXAMPLE_HIGH_ID_GEM: ItemDefinition = ItemDefinition {
     ),
 };
 
+extern "C" fn register_custom_items() {
+    let Some(reg) = ItemRegistry::current() else {
+        return;
+    };
+    if reg.is_available(EXAMPLE_SCALE.data.id) {
+        let _ = reg.register(&EXAMPLE_SCALE);
+    }
+    if reg.is_available(EXAMPLE_HIGH_ID_GEM.data.id) {
+        let _ = reg.register(&EXAMPLE_HIGH_ID_GEM);
+    }
+}
+
 pub fn init_custom_items() {
-    item::when_ready(|reg| {
-        if reg.is_available(EXAMPLE_SCALE.data.id) {
-            let _ = reg.register(&EXAMPLE_SCALE);
-        }
-        if reg.is_available(EXAMPLE_HIGH_ID_GEM.data.id) {
-            let _ = reg.register(&EXAMPLE_HIGH_ID_GEM);
-        }
-    });
+    item::when_ready(register_custom_items);
 }

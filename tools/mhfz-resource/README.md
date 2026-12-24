@@ -2,8 +2,6 @@
 
 [武器](../mhfz-weapon-port/README.md)、[怪物](../mhfz-monster-port/README.md)和[场地](../mhfz-stage-port/README.md)转换器共用的 Frontier 资源库。提供源数据读取和跨内容复用的转换，GU 文件格式由 [mhgu-resource](../../crates/mhgu-resource) 读写。各转换器选择资源、分配槽位并组装成品。
 
-旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
-
 | 输入或用途 | 模块 |
 | --- | --- |
 | PAC、MHA、压缩包与图像 | [pac](src/pac.rs)、[jkr](src/jkr.rs)、[image](src/image.rs) |

@@ -1,6 +1,6 @@
 # Credits & Acknowledgements / 致谢与引用项目清单
 
-本项目（**MHGU Recomp 爆速斧 / Accel Axe Mod**，作者：**knivesphere (Bilibili)**）离不开以下开源项目、逆向工程基础设施与社区开发者的贡献，谨致以诚挚感谢：
+本插件（**爆速斧 / Accel Axe**，原作者：**knivesphere (Bilibili)**）离不开以下开源项目、逆向工程基础设施与社区开发者的贡献，谨致以诚挚感谢：
 
 ---
 
@@ -33,5 +33,5 @@ Android 资源读取另使用 RustCrypto 的 `blowfish`、`flate2` 和 `tempfile
 ## 3. 版权与免责声明（Disclaimer）
 
 - *Monster Hunter Generations Ultimate (MHGU)*、*Monster Hunter Explore (MHXR)* 以及 **爆速斧（Accel Axe）** 的角色、模型、动作、音效、特效等原始游戏素材版权均归 **CAPCOM Co., Ltd.** 所有。
-- **本 GitHub 仓库不包含任何 CAPCOM 受版权保护的游戏原始素材或编译产物**（如 `.arc` / `.tex` / `.mod` / `.lmt` / `.efl` / `.mca` / `.nro`）；开发者如需自行构建资源包，需使用合法自持的 MHGU 1.4 RomFS 与 MHXR 客户端资源运行[爆速斧打包脚本](package.py)。
+- **本仓库不包含任何 CAPCOM 受版权保护的游戏原始素材或编译产物**（如 `.arc` / `.tex` / `.mod` / `.lmt` / `.efl` / `.mca` / `.nro`）；开发者如需自行构建资源包，需使用合法自持的 MHGU 1.4 RomFS 与 MHXR 客户端资源运行[爆速斧打包脚本](package.py)。
 - 如需在本 MOD 基础上制作二次兼容扩展（例如新增自定义爆速斧武器或魔改派生），请在发布说明中保留原作者署名 **`knivesphere`（Bilibili）** 以及上述上游项目致谢。

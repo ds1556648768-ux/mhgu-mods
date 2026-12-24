@@ -1,6 +1,6 @@
 # 蛇王龙与蛇帝龙
 
-[插件索引](../README.md) · [原版调查](docs/research.md) · [MH4U 原版与修复前后对照](docs/mh4u-comparison.md) · [验收记录](docs/validation.md) · [千剑山](../mh4u-maps/README.md) · [编号约定](../../docs/content-ids.md)
+[插件索引](../README.md) · [原版调查](docs/research.md) · [验收记录](docs/validation.md) · [千剑山](../mh4u-maps/README.md) · [编号约定](../../docs/content-ids.md)
 
 一个 crate 生成一个 NRO，分别登记 MH4U 蛇王龙和蛇帝龙。每种都有独立的本体和后半身，同一任务只生成选中的一对。两段都按原版固定为 100% 体型，与千剑山岩柱和攀爬面保持对齐。
 
@@ -23,7 +23,7 @@
 | `14000002` 高难度：千剑山脉的霸主 | `10721` | 上位 | 43 / 102 / 77 | 无 | 2600 / 25200 / 0 |
 | `14000007` 高难度：永恒的帝王 | `11030` | G | 65 / 109 / 79 | 破背 | 3600 / 35400 / 4200 |
 
-[任务读取器](quests.py)直接从 MH4U 的 `loc/data/quest01.arc` 读取这三场，不包含活动任务。来源和道具映射见[常规任务范围](docs/mh4u-comparison.md#常规任务范围)。
+[任务读取器](quests.py)直接从 MH4U 的 `loc/data/quest01.arc` 读取这三场，不包含活动任务。来源和道具映射见[常规任务范围](docs/research.md#常规任务范围)。
 
 ## 登场与战斗
 
@@ -61,9 +61,9 @@ python3 tools/package_release.py --include-dalamadur --include-mh4u-maps
 在任务列表和锁定目标处检查蛇帝龙图标。头部左边不应混入相邻图标，后半身应保留完整尾尖。
 
 ```sh
-.venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py
-.venv/bin/python plugins/em090-dalamadur/tests/verify_dalamadur.py --shah
-.venv/bin/python plugins/em090-dalamadur/tests/verify_surfaces.py
+python3 plugins/em090-dalamadur/tests/verify_dalamadur.py
+python3 plugins/em090-dalamadur/tests/verify_dalamadur.py --shah
+python3 plugins/em090-dalamadur/tests/verify_surfaces.py
 ```
 
 `--responses`、`--carves`、`--rain` 和 `--intro` 分别检查受击、客机剥取、逐颗陨石和登场演出。两种都要运行，蛇帝龙加 `--shah`。回放需要本地 `research/mh4u/main.elf`、`research/mhgu/main.elf` 和已构建的成品。其他命令、演出转换限制和实机清单见[验收记录](docs/validation.md)。

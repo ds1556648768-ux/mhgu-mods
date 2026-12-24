@@ -2,8 +2,6 @@
 
 探险的 Android 归档读取与资源转换库，基于 **knivesphere** 的实现，见[许可](../../plugins/accel-axe/LICENSE)与[致谢](../../plugins/accel-axe/CREDITS.md)。[武器转换器](../mhxr-weapon-port/README.md)负责选择爆速斧的资源、处理部件骨骼、适配动作与生成 HUD。
 
-旧工具路径和依赖的替换方法见[资源转换器迁移指南](../../docs/porting/resource-migration.md)。
-
 | 模块 | 职责 |
 | --- | --- |
 | [arcc](src/arcc.rs) | 读取 ARCC v7 目录，按调用方提供的类型和路径筛选成员，校验输出路径与解压长度 |

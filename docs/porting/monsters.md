@@ -56,7 +56,7 @@ cargo run --release --manifest-path tools/mhfz-monster-port/Cargo.toml -- \
 | --- | --- |
 | `port.toml` | `source`、`target`、可选 `target_variant` 和具名附属实体。主实体战斗参数写在 `[combat]`，附属实体写在 `[entities.<角色名>.combat]`。`base_hp` 覆盖 GU 任务倍率前的体力，边境另用 `rank` 选择 EMD 等级 |
 | `assets/src/main.rs` | 调用 `mhfz_monster_port::run`，通过 [Extensions](../../tools/mhfz-monster-port/src/lib.rs)登记所需构建回调。仅资源调查可使用默认扩展 |
-| `src/lib.rs` 和模块 | 每个物种用 `MonsterEntity` 声明行为、联机、伤害和笔记。将关联实体合入同一份 [MonsterDefinition](../../crates/mhgu-sdk/src/monster/registration.rs)，在 `monster::when_ready` 中调用 `monster::register`。边境使用 [register_port](../../crates/mhfz-sdk/src/monster.rs) 启用模型粒子。详见[迁移指南](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)。 |
+| `src/lib.rs` 和模块 | 每个物种用 `MonsterEntity` 声明行为、联机、伤害和笔记。将关联实体合入同一份 [MonsterDefinition](../../crates/mhgu-sdk/src/monster/registration.rs)，在 `monster::when_ready` 中调用 `monster::register`。边境使用 [register_port](../../crates/mhfz-sdk/src/monster.rs) 启用模型粒子。详见[统一注册](../../crates/mhgu-sdk/docs/monsters.md#统一注册)。 |
 | `src/network.rs` | 需要额外同步时，在物种内集中定义 `Synced`、`Stream`、动作编解码和可选的快照收发。见[联机状态分工](#联机状态分工) |
 | `quest.json`、`rewards.json`、`gathering.json` | 任务与主报酬、捕获和部位报酬、本体和尾部剥取。引用最终物品 ID |
 | `package.py` | 传入本物种的语言文本、地图和出生点，调用[共用打包脚本](../../tools/frontier_monster.py)。需要完整的行为构建入口生成命令成员 |
@@ -72,7 +72,7 @@ python3 "$PLUGIN/package.py" "$MHGU_ROMFS" --dat "$MHFZ_DAT"
 
 上例单独构建地图，供极吼的古迹任务联调。仅构建怪物或使用 GU 原生场地时可跳过地图命令。
 
-核对 `target/assets/bindings.rs` 和 `dist/<插件>/romfs/nativeNX/` 中的 NRO、敌人 ARC、`enemy/<标识>/main.emc` 和任务资源。独立 EMC 应与 ARC 内的命令成员一致。先在原生对象和测试个体同时存在时验证隔离，再增加攻击。
+核对 `$PLUGIN/target/assets/bindings.rs` 和 `$PLUGIN/dist/<插件>/romfs/nativeNX/` 中的 NRO、敌人 ARC、`enemy/<标识>/main.emc` 和任务资源。独立 EMC 应与 ARC 内的命令成员一致。先在原生对象和测试个体同时存在时验证隔离，再增加攻击。
 
 ## 4. 让选招与动作稳定循环
 

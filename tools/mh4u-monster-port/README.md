@@ -1,6 +1,6 @@
 # MH4U 怪物转换器
 
-从 MH4U 3DS 资源生成 GU 1.4 的敌人 ARC、独立指令表和 Rust 绑定。配置遵循[怪物移植公共格式](../monster-port/README.md)。普通资源转换只需原始 ARC 的文件名主体和 GU 目标号。旧清单请先按[资源转换器迁移指南](../../docs/porting/resource-migration.md)更新。
+从 MH4U 3DS 资源生成 GU 1.4 的敌人 ARC、独立指令表和 Rust 绑定。配置遵循[怪物移植公共格式](../monster-port/README.md)。普通资源转换只需原始 ARC 的文件名主体和 GU 目标号。
 
 以下配置可在临时目录检查共享动作的亚种。
 

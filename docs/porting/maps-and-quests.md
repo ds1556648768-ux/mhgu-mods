@@ -9,11 +9,11 @@
 | 阶段 | 操作和交付物 | 通过条件 |
 | --- | --- | --- |
 | 1. 场地调查 | 核对原版地图表、区域 PAC、昼夜差异、营地、门、场景对象、声音与小地图来源。列出区域号和坐标变换 | 营地、战斗区和每个入口有明确对应关系，出生点可在目标坐标中复核 |
-| 2. 几何与场景 | 在[场地工具](../../tools/mhfz-stage-port/README.md)解析模型、材质和场景表，应用一致的缩放、轴向和平移。区分静态、可破坏和带动画对象 | 几何、场地碰撞、小地图和实际出生点重叠。透明层、远景与区域专属动画可分别检查 |
+| 2. 几何与场景 | 在[边境场地工具](../../tools/mhfz-stage-port/README.md)或 [MH4U 场地工具](../../tools/mh4u-stage-port/README.md)解析模型、材质和场景表，应用一致的缩放、轴向和平移。区分静态、可破坏和带动画对象 | 几何、场地碰撞、小地图和实际出生点重叠。透明层、远景与区域专属动画可分别检查 |
 | 3. 碰撞与交互 | 转换地面、墙面、相机和动态碰撞，绑定出入口、床、补给箱、交纳点及返回路径 | 能在两端换区，从营地出发再返回。破坏前后模型和碰撞同时变化 |
-| 4. GU 登记 | 在[地图插件](../../plugins/frontier-maps/src/lib.rs)登记基础 `MapId`、区域数和名称，在[打包入口](../../plugins/frontier-maps/package.py)汇入同一地图模组 | 原生地图无变化，自定义区域和全局资源可找到，地图缺失时对应任务保持锁定 |
+| 4. GU 登记 | 在[边境地图插件](../../plugins/frontier-maps/src/lib.rs)或 [MH4U 地图插件](../../plugins/mh4u-maps/src/lib.rs)登记基础 `MapId`、区域数和名称，并在对应 `package.py` 汇入同一地图模组 | 原生地图无变化，自定义区域和全局资源可找到，地图缺失时对应任务保持锁定 |
 
-当前转换器按古迹的 `st460` 和 `st461` 取源文件与平移量。`--map-id` 只改变输出编号。移植另一张地图需要接入它自己的源区域、坐标、场景与交互数据。参考[古迹转换记录](../../plugins/frontier-maps/docs/ancient-ruins.md)核对特例。
+边境场地转换器当前按古迹的 `st460` 和 `st461` 取源文件与平移量（`--map-id` 只改变输出编号）；MH4U 场地转换器负责将 `m08` 转为千剑山 `m60`（见[千剑山转换记录](../../plugins/mh4u-maps/docs/speartip-crag.md)）。移植另一张地图需要接入它自己的源区域、坐标、场景与交互数据。参考[古迹转换记录](../../plugins/frontier-maps/docs/ancient-ruins.md)核对特例。
 
 ```sh
 python3 plugins/mhgu-sdk-runtime/package.py
@@ -25,7 +25,7 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_stage.py
 
 ## 任务清单
 
-有两种输入。仅扩展 GU 任务时参考[运行时示例](../../plugins/mhgu-sdk-runtime/examples/quest/example_hub_quests.json)和[清单解析](../../plugins/mhgu-sdk-runtime/src/quest/manifest.rs)。边境怪物讨伐任务通过插件目录中的 `quest.json` 与 [package_monster](../../tools/frontier_monster.py) 生成资源和登记清单，支持范围见下表。
+有两种输入。仅扩展 GU 任务时参考[运行时示例](../../plugins/mhgu-sdk-runtime/examples/quest/example_hub_quests.json)和[清单解析](../../plugins/mhgu-sdk-runtime/src/quest/manifest.rs)。怪物讨伐任务通过插件目录中的 `quest.json` 生成资源和登记清单：边境插件调用 [frontier_monster.py](../../tools/frontier_monster.py)，MH4U 插件调用 [mh4u_monster.py](../../tools/mh4u_monster.py)（专属字段见 [MH4U 转换器说明](../../tools/mh4u-monster-port/README.md#内容扩展与验收)），支持范围见下表。
 
 | 项目 | 通用服务 | 当前怪物打包器 |
 | --- | --- | --- |

@@ -31,13 +31,13 @@ def actors(profile):
         if unknown:
             raise ValueError(
                 f"unknown fields in {profile} for {role}: {', '.join(sorted(unknown))}. "
-                "See docs/porting/resource-migration.md"
+                "See tools/monster-port/README.md"
             )
         source = row.get("source")
         if not isinstance(source, str) or not source.strip():
             raise ValueError(
                 f"expected a non-empty source string in {profile} for {role}. "
-                "See docs/porting/resource-migration.md"
+                "See tools/monster-port/README.md"
             )
         base, variant = row.get("target"), row.get("target_variant", 0)
         if type(base) is not int or not 1 <= base <= 255 or type(variant) is not int or not 0 <= variant <= 15:

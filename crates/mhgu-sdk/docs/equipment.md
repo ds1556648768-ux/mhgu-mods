@@ -66,7 +66,7 @@ fn target_for(id: EquipmentId) -> Option<EquipmentTarget> {
 
 GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能可以由游戏的命中与装备逻辑消费。音效请求号、音色目前可通过装备定义查询。自定义招式的刀光、粒子和时间点由风格的动作事件提供。
 
-角色 JSON 以实例号关联装备 ID、强化等级、装饰品、格位和组合。[磁斩锤注册示例](../../../plugins/magnet-spike/src/lib.rs)
+角色 JSON 以实例号关联装备 ID、强化等级、装饰品、格位和组合。类型与风格注册见[磁斩锤入口](../../../plugins/magnet-spike/src/lib.rs)，装备条目清单见[扩展武器示例](../../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json)。
 
 ### 商店、生产与派生
 
@@ -129,7 +129,7 @@ SDK 实例的工房列表预留一行同名强化，另有七个派生目标。�
 [特效模板](../src/equipment/effects.rs)通过 `manager.effects()` 登记，使用新增武器或防具部位的显示模型。防具可跟随幻化。
 
 - 插件用 `EffectTemplate::new(name, schema, instantiate)` 声明常驻描述符，调用 `manager.effects().register_template(&TEMPLATE)` 登记。`ParamField` 支持布尔、整数、浮点、字符串、资源路径、三种数组和原始 JSON。管理器解析预设、范围和默认值后传入只读的 `ParamView`。模板需要保留的字符串或数组须在回调返回前复制。
-- **生命周期与自定义武器状态**：模板按需实现回调 `on_preload`、`on_attach`、`on_part_update`（接收 `PartUpdateContext`，含 `native_state` 位标、`motion_id`、`delta_frames` 与 `custom_states`）、`on_detach`、`on_particle_release` 及 `resolve_arc`。扩展武器插件可通过 `bind_state_provider(weapon_id, StateProviderFn)` 提交自定义武器状态掩码，并在动作或音效回调中用 `resolve_for_actor` / `resolve_for_target` 查询当前绑定的模板实例句柄。
+- **生命周期与自定义武器状态**：模板按需实现回调 `on_preload`、`on_attach`、`on_part_update`（接收 `PartUpdateContext`，含 `native_states` 位标、`motion_id`、`delta_frames` 与 `custom_states`）、`on_detach`、`on_particle_release` 及 `resolve_arc`。扩展武器插件可通过 `bind_state_provider(weapon_id, StateProviderFn)` 提交自定义武器状态掩码，并在动作或音效回调中用 `resolve_for_actor` / `resolve_for_target` 查询当前绑定的模板实例句柄。
 - **共用原生部件原语（`part_fx`）**：内置模板与第三方插件共用 `equipment::effects::part_fx`，覆盖绘制组开关（`set_draw_group` / `get_draw_group`）、MRL 材质动画与跳转末尾（`play_material_anim`）、部件 LMT 运动层管理（`ensure_motion_layers`、`bind_lmt_bank`、`play_motion_layer`、`stop_motion_layer`）、原生/外部 SRQR 音效挂载与触发（`bind_native_sound_request`、`play_native_weapon_se`、`play_srqr_cue`）以及 PEL 显式选择器粒子发射（`emit_pel_selectors`）。运行时亦可通过 `attach_json` 与 `register_preset_json` 动态追加预设与绑定。
 
 ## 装备战斗与数值词条（`equipment::traits`）

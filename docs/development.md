@@ -20,8 +20,6 @@
 
 ## 资源工具分层
 
-更新已有工具调用、Cargo 路径或怪物配置时，按[资源转换器迁移指南](porting/resource-migration.md)核对调用方和转换产物。
-
 `tools/<系列>-resource` 负责源格式解析和跨内容复用的转换。`tools/<系列>-<类型>-port` 选择资源、适配骨架与行为、分配槽位并组装成品。各类型的转换器直接依赖系列资源库。新增共用能力时放入对应库，避免一个转换器引用另一个转换器的可执行包或内部目录。
 
 [monster-port](../tools/monster-port/README.md) 定义跨系列怪物清单。系列转换器解析 `source`，优先从输入资源推导字段。GU 文件的通用读写放在 [mhgu-resource](../crates/mhgu-resource)。

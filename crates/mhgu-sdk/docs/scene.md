@@ -59,6 +59,12 @@ fn visible_health() -> Option<(u64, u64)> {
 
 [`stage::trace_segment`](../src/stage.rs) 以区域、起点、终点和两组原生筛选位调用 `1838FC`。命中时返回 `TerrainHit { position, kind }`，由调用方解释碰撞位。无碰撞管理器、无命中、零长度、输入坐标非有限或区域越界时返回 `None`。
 
+### 语义边界与注意事项
+
+- **模型姿态 vs 模拟/目标姿态**：`Character::position()`（`+64`）与 `model_yaw()`（`+4076`）读取模型姿态（怪物含 GU `A8138` 视觉偏移）；怪物模拟姿态继续使用 `MonsterContext::simulation_position()`（`status + 64`）与 `yaw()`（`status + 84`），猎人目标朝向使用 `Hunter::target_yaw()`（`+5280`）。
+- **三种关节查询语义**：`Character::joint_position` / `joint_transform` 预检 `joint <= 254` 并经 `vtable + 208`（`53AAD8`）；`Character::direct_joint_*` 直调 `0xC1628` 并过滤根矩阵 `actor + 176`（绕过 `53AAD8`）；`hurt::Monster::joint_position` 为碰撞通道 `< 1000` 虚表查询并过滤非有限坐标。三者语义不同，切勿混用。
+- **区域可见性与写入边界**：`MonsterContext::in_active_area()`（允许区号 `255` 且场景缺失时放行）、`Hunter::in_displayed_area()`（场景缺失时回退本机猎人）、`Hunter::visible_to()`（额外核对观察者同区）与 `hurt::Monster::in_displayed_area()`（使用碰撞通道缓存区号）各自适用不同场景。`MonsterContext::set_draw_group_visible(&mut self, ...)` 保留安全 `&mut` 入口；`Character::set_draw_group_visible` 与 `Hunter::{has_skill, has_food_skill, evasion_level}` 维持 `unsafe`。
+
 ### 猎人交互
 
 动态地面和远端搬运共用 [`hunter::interaction`](../src/hunter/interaction.rs)。运行时只发布一张 `mhgu::HunterInteractionV1`（`HIN1`）函数表。两个入口均在游戏线程上登记，回调须常驻。服务缺失或线程不符时返回 `false`，重复登记同一提供者返回 `true`，不会重复派发。

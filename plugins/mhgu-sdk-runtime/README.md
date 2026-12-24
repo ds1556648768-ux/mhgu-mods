@@ -1,14 +1,6 @@
 # MHGU SDK 运行时
 
-独立武器的近战命中只结算主属性。双剑保留 GU 原版的左右手分开结算。见[武器属性](docs/equipment.md#武器属性)。
-
-任务清单可通过 `player_start_area` 指定 STG2 注册地图的首次出生区。运行时按当前任务读取字段，并检查区域编号小于地图的登记区数。省略字段或区域超出范围时沿用地图默认规则。
-
-[控制器组](docs/styles.md#控制器组)通过 `mhgu::ControllerManagerV1` 统一管理装备风格、扩展武器和独立模式。每名猎人只运行当前组的一个成员。新旧 ABI 不混用，升级时一并替换运行时和武器 NRO。参见[接入流程](../../docs/porting/weapons.md#控制器组接入)和[离线回放](tests/verify_controllers.py)。
-
-`mhgu::HunterHitV1`（`HIT1`）统一接收武器的攻击策略、接触回调和直接伤害。旧武器接口保留兼容转接。新武器需使用提供该服务的运行时。见[接口迁移](../../crates/mhgu-sdk/docs/migration.md#猎人攻击结算迁移)与[结算回放](tests/verify_hit_lifecycle.py)。
-
-Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、猎人装备箱和装备组合扩容、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。
+Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供武器和风格注册、控制器组、统一猎人攻击结算、猎人装备箱和装备组合扩容、武器交易、自定义物种、自定义地图和角色存档服务。Rust 模组通过 [mhgu-sdk](../../crates/mhgu-sdk/README.md) 注册武器、风格、物种与地图。升级涉及 ABI 变更的服务时一并替换运行时与内容 NRO。
 
 | 文档 | 适用场景 |
 | --- | --- |
@@ -21,7 +13,7 @@ Forge 插件由 `mhgu-sdk-runtime` 构建，发布为 `mhgu-sdk.nro`。它提供
 | [联机与资源](docs/network.md) | 猎人与大型怪动作包、物种状态快照、装备身份、预读、绘制回调 |
 | [装备与角色存档](docs/equipment.md) | [素材注册与战斗道具栏](docs/equipment.md#物品登记与配方)、换装、工房、资料和持久化 |
 | [装备故障排查](docs/equipment-troubleshooting.md) | 按装备箱、存档、预览、交易症状定位 |
-| [物种、任务与地图](docs/monsters.md) | [怪物服务迁移](../../crates/mhgu-sdk/docs/migration.md#怪物服务迁移)、独立物种、地形校正、EMC、世界攻击、[可选的受击、承载与演出](docs/monsters.md#可选的受击承载与演出)、任务清单与地图 |
+| [物种、任务与地图](docs/monsters.md) | [怪物统一注册](../../crates/mhgu-sdk/docs/monsters.md#统一注册)、独立物种、地形校正、EMC、世界攻击、[可选的受击、承载与演出](docs/monsters.md#可选的受击承载与演出)、任务清单与地图 |
 
 ## 道具箱扩展
 
@@ -74,7 +66,7 @@ V1 角色存档会在首次成功保存时自动备份并升级。旧存档中�
 - [装备管理服务](../../crates/mhgu-sdk/docs/equipment.md#装备管理服务)按七个槽位查询武器、防具和护石，管理新增武器及防具的模板绑定。[插件回放](tests/verify_equipment_manager.py)覆盖两种加载顺序、延迟模型、旧接口与回调重入。[原生详情页](tests/verify_weapon_views.py)覆盖等级、轻重弩弹表、弓蓄力箭和同款不同等级比较。
 - [武器装备 ID 回放](tests/verify_weapon_ids.py)检查原生和独立装备的全局编号、14 类高编号原生武器的图标、原版装备绘制回退、确认期间母级变化、旧版读档与房间同步。
 - [商店和工房](../great-sword-extreme/tests/verify_trade.py)使用 GU 金额和材料函数，检查购买、制造、容量、扣除失败、强化等级重载、跨页镶拆和商店出售。[装备箱回放](tests/verify_equipment_box.py)检查同款武器跨页强化、原生武器与溢出防具写回、占位显示和整理顺序。
-- [怪物服务兼容回放](tests/verify_monster_services.py)检查新旧函数表、注册顺序、重复实体与缺失能力。可用 `--sdk` 指定要验证的运行时 NRO。
+- [怪物服务兼容回放](tests/verify_monster_services.py)检查分组服务、已移除的旧端点、注册顺序、重复实体与缺失能力。可用 `--sdk` 指定要验证的运行时 NRO。
 - [粒子库引用回放](tests/verify_particle_bank.py)构建独立 ARM32 调用方，检查临时加载、克隆、发射失败、最后一个粒子退场和常驻预载。
 - [采集点和物种回放](tests/verify_bgm_and_query.py)用独立 ARM32 调用方检查采集槽位复用、动作包过滤、战斗 BGM、查询和析构。
 - [物种和 EMC](docs/monsters.md#离线验证)覆盖原生脚本与插件扩展。怪物回放用 `StrictGame` 检查 ARM 低地址读写，见[边界测试](tests/verify_low_memory.py)和[成品验收](../../docs/porting/monsters.md#按功能验收)。
