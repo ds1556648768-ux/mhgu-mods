@@ -1,39 +1,11 @@
 //! Monster damage submission, attack rate and confirmed hunter hit callbacks.
 
-#[deprecated(note = "use mhgu_sdk::combat::damage::DamageSource")]
-pub type DamageSource = crate::combat::damage::DamageSource;
-#[deprecated(note = "use mhgu_sdk::combat::damage::HunterDamage")]
-pub type HunterDamage = crate::combat::damage::HunterDamage;
-
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 mod runtime {
-    use crate::{combat::damage, monster::MonsterKind};
-
-    #[deprecated(note = "use mhgu_sdk::combat::damage::HunterDamageFn")]
-    pub type HunterDamageFn = damage::HunterDamageFn;
-    #[doc(hidden)]
-    #[deprecated(note = "use mhgu_sdk::combat::damage::HunterDamageService")]
-    pub type HunterDamageService = damage::HunterDamageService;
-
-    #[deprecated(note = "use mhgu_sdk::combat::damage::observe_hunter_damage")]
-    pub fn observe_hunter_damage(callback: damage::HunterDamageFn) -> bool {
-        damage::observe_hunter_damage(callback)
-    }
-
-    #[deprecated(note = "use mhgu_sdk::combat::damage::report_hunter_damage")]
-    pub fn report_hunter_damage(hit: &damage::HunterDamage) -> bool {
-        damage::report_hunter_damage(hit)
-    }
-
-    /// # Safety
-    /// Only the resident runtime may publish the observer service.
-    #[doc(hidden)]
-    #[deprecated(note = "use mhgu_sdk::combat::damage::publish_hunter_damage")]
-    pub unsafe fn publish_hunter_damage(api: &'static damage::HunterDamageService) -> bool {
-        unsafe { damage::publish_hunter_damage(api) }
-    }
-
-    use crate::{hunter::Hunter, monster::context::MonsterContext, service};
+    use crate::{
+        hunter::Hunter,
+        monster::{MonsterKind, context::MonsterContext},
+    };
     use core::marker::PhantomData;
 
     /// GU 97DDC computes these fields immediately before 9A828 chooses an action.
@@ -172,34 +144,15 @@ mod runtime {
     /// Callback invoked after GU confirms a monster-to-hunter hit (`0x178b00`).
     pub type HunterHitFn = extern "C" fn(ctx: &MonsterContext<'_>, hit: &mut HunterHit<'_>);
 
-    pub(in crate::monster) const SERVICE: service::Endpoint<Service> =
-        service::Endpoint::new(c"mhgu::MonsterHunterHit", *b"MHH1");
-
     #[repr(C)]
     #[doc(hidden)]
     pub struct Service {
         pub register: unsafe extern "C" fn(MonsterKind, HunterHitFn) -> bool,
     }
 
-    /// Register a confirmed-hit callback for one monster species on GU's game thread.
-    ///
-    /// Re-registering the same `(kind, callback)` pair is idempotent.
-    #[deprecated(note = "use monster::MonsterEntity::on_hunter_hit with monster::register")]
-    pub fn register(kind: MonsterKind, callback: HunterHitFn) -> bool {
-        bind(kind, callback)
-    }
-
     pub(in crate::monster) fn bind(kind: MonsterKind, callback: HunterHitFn) -> bool {
-        crate::monster::services::MonsterCombatV1::hit()
+        crate::monster::services::MonsterCombatV2::hit()
             .is_some_and(|s| unsafe { (s.register)(kind, callback) })
-    }
-
-    /// # Safety
-    /// Call once during provider initialization with a process-lifetime service.
-    #[doc(hidden)]
-    #[deprecated(note = "publish monster::services::MonsterCombatV2 instead")]
-    pub unsafe fn publish(api: &'static Service) -> bool {
-        unsafe { SERVICE.publish(api) }
     }
 
     /// Called for each positive damage submission accepted by GU for an owned monster.
@@ -212,9 +165,6 @@ mod runtime {
     /// A positive GU hit credited to a hunter roster slot, or `u8::MAX` for other sources.
     pub type DamageCreditFn = extern "C" fn(ctx: &MonsterContext<'_>, source: u8);
 
-    pub(in crate::monster) const DAMAGE_SERVICE: service::Endpoint<DamageService> =
-        service::Endpoint::new(c"mhgu::MonsterDamageV1", *b"MDM1");
-
     #[repr(C)]
     #[doc(hidden)]
     pub struct DamageService {
@@ -223,51 +173,28 @@ mod runtime {
         pub register_attack_bonus: unsafe extern "C" fn(MonsterKind, AttackRateBonusFn) -> bool,
     }
 
-    #[deprecated(note = "use monster::MonsterEntity::on_damage_queued with monster::register")]
-    pub fn register_damage_queued(kind: MonsterKind, callback: DamageQueuedFn) -> bool {
-        bind_damage_queued(kind, callback)
-    }
-
     pub(in crate::monster) fn bind_damage_queued(
         kind: MonsterKind,
         callback: DamageQueuedFn,
     ) -> bool {
-        crate::monster::services::MonsterCombatV1::damage()
+        crate::monster::services::MonsterCombatV2::damage()
             .is_some_and(|service| unsafe { (service.register_queued)(kind, callback) })
-    }
-
-    #[deprecated(note = "use monster::MonsterEntity::on_damage_credit with monster::register")]
-    pub fn register_damage_credit(kind: MonsterKind, callback: DamageCreditFn) -> bool {
-        bind_damage_credit(kind, callback)
     }
 
     pub(in crate::monster) fn bind_damage_credit(
         kind: MonsterKind,
         callback: DamageCreditFn,
     ) -> bool {
-        crate::monster::services::MonsterCombatV1::damage()
+        crate::monster::services::MonsterCombatV2::damage()
             .is_some_and(|service| unsafe { (service.register_credit)(kind, callback) })
-    }
-
-    #[deprecated(note = "use monster::MonsterEntity::attack_rate_bonus with monster::register")]
-    pub fn register_attack_rate_bonus(kind: MonsterKind, callback: AttackRateBonusFn) -> bool {
-        bind_attack_rate_bonus(kind, callback)
     }
 
     pub(in crate::monster) fn bind_attack_rate_bonus(
         kind: MonsterKind,
         callback: AttackRateBonusFn,
     ) -> bool {
-        crate::monster::services::MonsterCombatV1::damage()
+        crate::monster::services::MonsterCombatV2::damage()
             .is_some_and(|service| unsafe { (service.register_attack_bonus)(kind, callback) })
-    }
-
-    /// # Safety
-    /// Provider only, during initialization with a process-lifetime service.
-    #[doc(hidden)]
-    #[deprecated(note = "publish monster::services::MonsterCombatV2 instead")]
-    pub unsafe fn publish_damage(api: &'static DamageService) -> bool {
-        unsafe { DAMAGE_SERVICE.publish(api) }
     }
 }
 

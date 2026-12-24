@@ -80,7 +80,7 @@ mod runtime {
         original!(quest, species)
     }
 
-    /// Promote any pending JSON manifest rows whose custom species (`SPC7`) and
+    /// Promote any pending JSON manifest rows whose custom species (`MGR1`) and
     /// custom item (`ITM1`) dependencies are now registered.
     ///
     /// Callers must NOT hold `SPECIES` or `ITEMS` locks when invoking this function.

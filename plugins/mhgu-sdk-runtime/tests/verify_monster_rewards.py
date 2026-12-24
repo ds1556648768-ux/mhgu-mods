@@ -14,7 +14,7 @@ from gu_replay import MANAGER, QUEST, SDK_NRO, StrictGame as Game
 
 ELF = (ROOT / "research/mhgu/main.elf").read_bytes()
 
-# All hooks that may be installed when SPC7, ITM1, and MRW1 are active.
+# All hooks that may be installed when MGR1, ITM1, and MRW1 are active.
 SPECIES_HOOKS = {
     0x50B64, 0x4EBFC, 0x6FB14, 0x152960, 0x4ED10, 0x4ED48, 0x4ED9C, 0x4EDEC,
     0x560CA4, 0x6B3FC, 0x264240, 0x55BC4C, 0x55BAC0, 0x551E1C, 0xACB1C,
@@ -53,7 +53,7 @@ def make_game(files=None) -> Game:
     g.inline_hooks |= SPECIES_HOOKS | ITEM_HOOKS | REWARD_HOOKS
     # Exercise 2-instruction (8-byte) Switch Forge trampoline on 0x3A3874.
     g.grid_hooks |= REWARD_HOOKS
-    # Initialize uFestaEnemy DTI (0x18533F8) in .bss so CommonLarge SPC7 registration succeeds.
+    # Initialize uFestaEnemy DTI (0x18533F8) in .bss so CommonLarge MGR1 registration succeeds.
     festa_dti_vtbl = g.alloc(16)
     g.put(0x18533F8, festa_dti_vtbl)
     g.put(0x18533F8 + 24, 0x3000)
@@ -68,7 +68,7 @@ def make_game(files=None) -> Game:
 
 
 def register_species_abi(g: Game, species_id: int) -> int:
-    spc_svc = find_service(g, b"mhgu::Species", b"SPC7")
+    spc_svc = g.get(find_service(g, b"mhgu::MonsterRegistryV1", b"MGR1"))
     reg_fn = g.get(spc_svc)
     keys = g.alloc(53 * 4)
     g.put(keys, path_hash(f"enemy\\em{species_id & 0xff:03d}_00\\mod\\model"))

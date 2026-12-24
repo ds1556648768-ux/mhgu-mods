@@ -183,7 +183,8 @@ def main():
     # 1. SDK-alone check: BattleBgmV1 published, 0x4E60D4 NOT hooked yet (pure native path).
     bgm_svc = find_service(g, b"mhgu::BattleBgmV1", b"BBG1")
     fn_reg_bgm = g.get(bgm_svc)
-    query_svc = find_service(g, b"mhgu::MonsterQueryV1", b"MHQ1")
+    behavior_grp = find_service(g, b"mhgu::MonsterBehaviorV3", b"MHB3")
+    query_svc = g.get(behavior_grp + 4)
     fn_reg_query = g.get(query_svc)
     assert 0x4E60D4 not in g.hooks, "BGM hook must remain uninstalled before registration"
 
@@ -298,8 +299,8 @@ def main():
     assert g.get(sound + 6800) == 0
     assert g.cpu.mem_read(bank_out, 1)[0] == 1
 
-    # 3. Verify MonsterQueryV1 (MHQ1) registration & vtable[133] dispatch on a custom species.
-    spc_svc = find_service(g, b"mhgu::Species", b"SPC7")
+    # 3. Verify MHB3 EMC query registration & vtable[133] dispatch on a custom species.
+    spc_svc = g.get(find_service(g, b"mhgu::MonsterRegistryV1", b"MGR1"))
     fn_reg_species = g.get(spc_svc)
 
     # Register a minimal CommonLarge custom species 93 with 1 model key.
@@ -352,8 +353,9 @@ def main():
     assert g.run(emc_query_fn, actor, 5) == 105
 
     # Only a matching, explicitly checked codec may discard the GU action.
-    checked = find_service(g, b"mhgu::MonsterReplication::Checked", b"MRC1")
-    legacy = find_service(g, b"mhgu::MonsterReplication", b"MRP1")
+    net_grp = find_service(g, b"mhgu::MonsterNetworkV1", b"MNW1")
+    legacy = g.get(net_grp)
+    checked = g.get(net_grp + 4)
     codec, unpack, packet = g.alloc(12), g.alloc(4), g.alloc(192)
     g.put(codec, q_stub)
     g.put(codec + 4, unpack)
@@ -384,8 +386,8 @@ def main():
     receive(["GU"])
     g.cpu.mem_write(actor + 46576, struct.pack("<H", 93))
 
-    # 4. Verify MonsterDestroyV1 (MHD1) observer registration, deduplication, and 0xC9D98 dispatch.
-    dtor_svc = find_service(g, b"mhgu::MonsterDestroyV1", b"MHD1")
+    # 4. Verify MHB3 destroy observer registration, deduplication, and 0xC9D98 dispatch.
+    dtor_svc = g.get(behavior_grp + 8)
     fn_reg_dtor = g.get(dtor_svc)
     assert 0xC9D98 in g.trampolines
     g.stub(g.trampolines[0xC9D98], lambda _a, *_: 0)

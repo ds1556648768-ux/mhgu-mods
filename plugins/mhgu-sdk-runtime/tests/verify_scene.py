@@ -118,7 +118,7 @@ def replay(elf, example=None, consumer_first=False):
     template = game.get(0x1731E2C + 4 * 44)
     game.put(template, game.alloc(16))
     game.put(template + 24, 0x3000)
-    species = find_service(game, b"mhgu::Species", b"SPC7")
+    species = game.get(find_service(game, b"mhgu::MonsterRegistryV1", b"MGR1"))
     clone = pack_reg(game, species_id=VARIANT, base_kind=1, base_template=57,
                      resource_kind=1, resource_template=57, keys=alloc_keys(game, []))
     assert game.run(game.get(species), clone) == 0

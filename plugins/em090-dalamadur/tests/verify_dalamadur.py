@@ -1125,7 +1125,8 @@ def main():
     check_surfaces(body_actor, [2000, 2100, 2200, 2300])
 
     # --- TEST C (Finding #3): REAL mhgu_sdk_runtime WorldAttack spawning on ALL 4 HDE rows (69..72) ---
-    mwa_svc = find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1")
+    mwd_svc = find_service(g, b"mhgu::MonsterWorldV1", b"MWD1")
+    mwa_svc = g.get(mwd_svc)
     fn_wa_create, fn_wa_cancel, _fn_wa_keep = struct.unpack("<3I", g.cpu.mem_read(mwa_svc, 12))
     wa_struct = g.alloc(48)
     for row in range(69, 69 + len(WORLD_RADII)):
@@ -1272,10 +1273,10 @@ def main():
     g.cpu.mem_write(body_actor + 1204, struct.pack("<H", 0))
 
     # --- TEST F2 (Finding #11): Meteor landing keeps swept contact live for 1 collision pass before cancel ---
-    # Non-destructively spy on MWA1.cancel and MWH2.sweep via Unicorn UC_HOOK_CODE while letting the
+    # Non-destructively spy on MWD1 world.cancel and swept via Unicorn UC_HOOK_CODE while letting the
     # real compiled mhgu_sdk_runtime code execute unmodified!
     from unicorn import UC_HOOK_CODE, arm_const as arm
-    mwh2_svc = find_service(g, b"mhgu::MonsterWorldAttack::HdeSweep", b"MWH2")
+    mwh2_svc = g.get(mwd_svc + 16)
     real_mwa_cancel = g.get(mwa_svc + 4)
     real_mwh2_sweep = g.get(mwh2_svc)
     emitted, moved, stopped, rotated = [], [], [], []
@@ -1556,7 +1557,7 @@ def main():
     g.cpu.mem_write(kowares[0] + 388, bytes(1))
     del koware_triggers[stage_mark:]
     verify_zones(g, body_actor, tail_actor, hunter, hunter_mgr)
-    sweep_svc = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
+    sweep_svc = g.get(mwd_svc + 20)
     with verify_audio(g, body_actor, banks, BODY_TAG, SHAH):
         g.put(0x1885B58,hunter_mgr)
         g.put(hunter+10376,0)
@@ -2300,10 +2301,10 @@ def main():
     assert g.get(gather_mgr + 92) == 0
 
     # Verify AilmentRules & MonsterNotes & MonsterReplication services.
-    ail_svc = find_service(g, b"mhgu::MonsterAilments", b"MAI1")
+    ail_svc = g.get(find_service(g, b"mhgu::MonsterCombatV2", b"MCB2") + 8)
     assert g.run(g.get(ail_svc + 4), BODY) == 0 and g.run(g.get(ail_svc + 4), TAIL) == 0
-    assert find_service(g, b"mhgu::MonsterNotes", b"MNT1") != 0
-    assert find_service(g, b"mhgu::MonsterReplication", b"MRP1") != 0
+    assert g.get(find_service(g, b"mhgu::MonsterRegistryV1", b"MGR1") + 4) != 0
+    assert g.get(find_service(g, b"mhgu::MonsterNetworkV1", b"MNW1")) != 0
 
     print(f"verify_dalamadur: {BODY_TAG} + {TAIL_TAG} OK")
 

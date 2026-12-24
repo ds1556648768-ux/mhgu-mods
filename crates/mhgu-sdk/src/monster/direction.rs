@@ -1,7 +1,7 @@
 //! Opt-in travel directions for monster HDE contacts.
 
 use super::{MonsterKind, context::MonsterContext};
-use crate::{combat::collision::Contact, memory::Field, service, sync::Shared};
+use crate::{combat::collision::Contact, memory::Field, sync::Shared};
 use alloc::vec::Vec;
 
 /// Travel yaw, before GU reverses it for the hunter's guard check.
@@ -14,29 +14,19 @@ pub enum AttackDirection {
     RelativeToHunter(i16),
 }
 
-pub(in crate::monster) const SERVICE: service::Endpoint<Service> =
-    service::Endpoint::new(c"mhgu::MonsterAttackDirections", *b"MAD1");
-
 #[repr(C)]
 pub struct Service {
     register: unsafe extern "C" fn(MonsterKind, *const AttackDirection, usize) -> bool,
     record: unsafe extern "C" fn(u32, u16, u32),
 }
 
-/// Register directions indexed by HDE row for one species. Unlisted rows use GU
-/// semantics. Covers channels opened via MonsterContext and independent contacts.
-#[deprecated(note = "use monster::MonsterEntity::directions with monster::register")]
-pub fn register(kind: MonsterKind, rows: &'static [AttackDirection]) -> bool {
-    bind(kind, rows)
-}
-
 pub(in crate::monster) fn bind(kind: MonsterKind, rows: &'static [AttackDirection]) -> bool {
-    crate::monster::services::MonsterCombatV1::directions()
+    crate::monster::services::MonsterCombatV2::directions()
         .is_some_and(|s| unsafe { (s.register)(kind, rows.as_ptr(), rows.len()) })
 }
 
 pub(super) fn record_channel(ctx: &MonsterContext<'_>, row: u16, raw: u32) {
-    if let Some(s) = crate::monster::services::MonsterCombatV1::directions() {
+    if let Some(s) = crate::monster::services::MonsterCombatV2::directions() {
         unsafe { (s.record)(ctx.actor_address(), row, raw) };
     }
 }
@@ -78,16 +68,6 @@ pub static API: Service = Service {
 #[doc(hidden)]
 pub unsafe fn set_activation(activate: fn()) {
     DIRECTIONS.with(|state| state.activate = Some(activate));
-}
-
-/// # Safety
-/// Install once on the serialized Forge init thread.
-#[doc(hidden)]
-#[deprecated(note = "use set_activation and publish MonsterCombatV2")]
-pub unsafe fn publish(activate: fn()) {
-    if unsafe { SERVICE.publish(&API) } {
-        unsafe { set_activation(activate) };
-    }
 }
 
 unsafe extern "C" fn register_rows(

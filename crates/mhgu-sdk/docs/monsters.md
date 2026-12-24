@@ -140,7 +140,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 `CommonLarge` 与 `CommonLargeNoTerrain` 物种通过 `MonsterEntity::replication` 设置 `Some(Replication::Native(&CODEC))`，按完整物种号登记常驻 [Codec](../src/monster/network.rs)。调用方随动作发送四个 `u32`。控制端在 GU 打包动作时收到 `pack`，此时应按传入的 `ActionId` 选择数据，当前动作仍可能是上一招。客机 `unpack` 在 GU 切入该动作前执行，插件按动作匹配并在入场时消费。不同步本地指针或容器。
 
-需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`MRP1`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
+需要在 GU 改写动作和姿态之前拒绝过期动作包时，可改用 `Replication::Checked(&CODEC)` 登记 `CheckedCodec`。仅对匹配的带标记动作包调用 `unpack`。返回 `false` 会丢弃整包，返回 `true` 交给 GU。原有 `Codec`（`Replication::Native`）保持原签名，同一物种只能选择其中一种。两种接口共用快照通道。
 
 只需给动作排序时，每个个体可保存一份 `network::ActionSequence`。发送时把 `issue()` 返回的 16 位序号写进自己的扩展字。接收时先验证内容，再用 `accept(ctx, serial)` 排除旧包和重复包。序号允许回绕，主控或出场代次变化时重新建立顺序。动作与状态快照共用序号、需要处理快照先到的物种继续在编解码器中联合校验。
 
@@ -176,7 +176,7 @@ GU `CB330` 已为 8 个部位各写入 16 位数据，高 4 位是硬直次数�
 
 `spawn_attached_attack(row, elapsed)` 为物种创建带独立寿命的绑骨 HDE 接触体。GU 按场景时钟扣除剩余帧，每次碰撞按本体当前骨骼和部位状态展开 HTS。换动作保留接触地址和命中序号，调用方传入越过起始标记的 GU 帧数。
 
-需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。运行时不提供句柄接口或创建失败时返回 `None`。旧运行时分别使用 `MAA1` 和 `MAA2` 提供布尔值和句柄。
+需要提前结束绑骨判定时，使用 `spawn_attached_attack_with_handle(row, elapsed)`。成功后用返回的句柄调用 `cancel_world_attack(id)`，不影响同一动作的其他判定。运行时缺少 `MonsterWorldV1` 或创建失败时返回 `None`。
 
 需要保留粒子句柄的物种可用 [`particle::observe_release`](../src/particle.rs) 订阅原生释放事件。[世界攻击接口](../src/monster/world.rs)
 

@@ -10,16 +10,13 @@ use super::{
     network::{self, CheckedCodec, Codec},
     policy::BehaviorProfile,
     program::BehaviorProgram,
-    services::{
-        MonsterBehaviorV2, MonsterBehaviorV3, MonsterCombatV1, MonsterCombatV2, MonsterNetworkV1,
-        MonsterRegistryV1,
-    },
+    services::{MonsterBehaviorV3, MonsterCombatV2, MonsterNetworkV1, MonsterRegistryV1},
     species::{self, MonsterBase, SpeciesDefinition, SpeciesManager, notes::MonsterNote},
 };
 use crate::service;
 
 service::startup_queue!(
-    @ready || MonsterBehaviorV2::behavior().is_some(),
+    @ready || MonsterBehaviorV3::behavior().is_some(),
     c"mhgu::MonsterBehaviorStartupV1",
     b"MBS1",
     "Run a plugin's monster behavior or extension setup once `mhgu-sdk-runtime` is ready.",
@@ -107,31 +104,31 @@ impl MonsterEntity {
         if self.note.is_some() && MonsterRegistryV1::notes().is_none() {
             return Err(RegisterError::Unavailable("notes"));
         }
-        if self.needs_behavior() && MonsterBehaviorV2::behavior().is_none() {
+        if self.needs_behavior() && MonsterBehaviorV3::behavior().is_none() {
             return Err(RegisterError::Unavailable("behavior"));
         }
-        if self.behavior_ext.is_some() && MonsterBehaviorV3::current().is_none() {
+        if self.behavior_ext.is_some() && MonsterBehaviorV3::register().is_none() {
             return Err(RegisterError::Unavailable("behavior_ext"));
         }
-        if self.combat.is_some() && MonsterCombatV2::current().is_none() {
+        if self.combat.is_some() && MonsterCombatV2::register().is_none() {
             return Err(RegisterError::Unavailable("combat"));
         }
-        if self.emc_query.is_some() && MonsterBehaviorV2::query().is_none() {
+        if self.emc_query.is_some() && MonsterBehaviorV3::query().is_none() {
             return Err(RegisterError::Unavailable("emc_query"));
         }
-        if self.directions.is_some() && MonsterCombatV1::directions().is_none() {
+        if self.directions.is_some() && MonsterCombatV2::directions().is_none() {
             return Err(RegisterError::Unavailable("directions"));
         }
-        if self.ailments.is_some() && MonsterCombatV1::ailments().is_none() {
+        if self.ailments.is_some() && MonsterCombatV2::ailments().is_none() {
             return Err(RegisterError::Unavailable("ailments"));
         }
-        if self.on_hunter_hit.is_some() && MonsterCombatV1::hit().is_none() {
+        if self.on_hunter_hit.is_some() && MonsterCombatV2::hit().is_none() {
             return Err(RegisterError::Unavailable("hunter_hit"));
         }
         if (self.on_damage_queued.is_some()
             || self.on_damage_credit.is_some()
             || self.attack_rate_bonus.is_some())
-            && MonsterCombatV1::damage().is_none()
+            && MonsterCombatV2::damage().is_none()
         {
             return Err(RegisterError::Unavailable("damage"));
         }
@@ -177,13 +174,13 @@ impl MonsterEntity {
             }
         };
         if let Some(callbacks) = self.behavior_ext {
-            let api =
-                MonsterBehaviorV3::current().ok_or(RegisterError::Unavailable("behavior_ext"))?;
-            check("behavior_ext", (api.register)(id, callbacks))?;
+            let register =
+                MonsterBehaviorV3::register().ok_or(RegisterError::Unavailable("behavior_ext"))?;
+            check("behavior_ext", register(id, callbacks))?;
         }
         if let Some(callbacks) = self.combat {
-            let api = MonsterCombatV2::current().ok_or(RegisterError::Unavailable("combat"))?;
-            check("combat", (api.register)(id, callbacks))?;
+            let register = MonsterCombatV2::register().ok_or(RegisterError::Unavailable("combat"))?;
+            check("combat", register(id, callbacks))?;
         }
         if let Some(query) = self.emc_query {
             check("emc_query", behavior::bind_emc_query(id, query))?;
@@ -252,7 +249,7 @@ pub fn register(definition: &MonsterDefinition) -> Result<(), RegisterError> {
         return Err(RegisterError::Empty);
     }
     let manager = SpeciesManager::current().ok_or(RegisterError::Unavailable("species"))?;
-    if definition.on_destroy.is_some() && MonsterBehaviorV2::destroy().is_none() {
+    if definition.on_destroy.is_some() && MonsterBehaviorV3::destroy().is_none() {
         return Err(RegisterError::Unavailable("on_destroy"));
     }
     for (i, entity) in entities.iter().enumerate() {

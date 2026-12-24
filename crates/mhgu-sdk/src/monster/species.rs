@@ -137,7 +137,7 @@ pub const ALERTS_FALSE: u8 = 1;
 #[doc(hidden)]
 pub const ALERTS_TRUE: u8 = 2;
 
-/// FFI payload passed across the `mhgu::Species` (`SPC7`) ABI boundary.
+/// FFI payload passed across the `mhgu::MonsterRegistryV1` (`MGR1`) ABI boundary.
 #[repr(C)]
 #[doc(hidden)]
 pub struct SpeciesRegistration {
@@ -168,20 +168,11 @@ pub struct Service {
     pub hunting_record: unsafe extern "C" fn(MonsterKind, *mut HuntingRecord) -> bool,
 }
 
-pub(in crate::monster) const SERVICE: crate::service::Endpoint<Service> =
-    crate::service::Endpoint::new(c"mhgu::Species", *b"SPC7");
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     ServiceUnavailable,
     InvalidDefinition,
     Occupied,
-}
-
-/// Defer initialization until the runtime has installed its monster and species services.
-#[deprecated(note = "use monster::when_ready")]
-pub fn when_ready(init: extern "C" fn()) {
-    super::when_ready(init);
 }
 
 /// Game-thread handle to `mhgu-sdk-runtime`'s species service.
@@ -297,12 +288,4 @@ fn status(value: i32) -> Result<(), Error> {
         1 => Err(Error::Occupied),
         _ => Err(Error::InvalidDefinition),
     }
-}
-
-/// # Safety
-/// Call once during provider initialization with a process-lifetime service.
-#[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterRegistryV1 instead")]
-pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { SERVICE.publish(api) }
 }

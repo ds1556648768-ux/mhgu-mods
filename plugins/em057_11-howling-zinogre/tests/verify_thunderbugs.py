@@ -224,9 +224,9 @@ def check(plugin, arc, sdk, bindings):
     g.inline_hooks |= {0x16B15C, 0x178B00}
     boot(g, ElfImage(sdk) if sdk.read_bytes().startswith(b"\x7fELF") else sdk, 0x9000000)
     label = g.alloc(40)
-    g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV1\0")
+    g.cpu.mem_write(label, b"mhgu::MonsterBehaviorV3\0")
     service = g.run(0x7AEF68, g.run(0x7CBDB4, label, 0xFFFFFFFF) & 0x7FFFFFFF)
-    api = g.get(service + 36)
+    api = g.get(g.get(service + 36))
     register = g.get(api)
     registered = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: registered.append(c.reg_read(arm.UC_ARM_REG_R1)),

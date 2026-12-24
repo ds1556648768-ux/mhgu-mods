@@ -11,8 +11,8 @@ use mhgu_sdk::{
     monster::{
         ActionDecision, ActionId, BehaviorEvent, MonsterKind, MonsterSelector, TransitionMode,
         behavior::{
-            BehaviorHooks, DestroyServiceV1, EffectFn, EmcQueryFn, EngineMiddleware,
-            MonsterDestroyFn, PredicateFn, QueryServiceV1, ServiceV1,
+            BehaviorHooks, DestroyService, EffectFn, EmcQueryFn, EngineMiddleware,
+            MonsterDestroyFn, PredicateFn, QueryService, Service,
         },
         context::MonsterContext,
         emc::{EXT_EFFECT_OP, EXT_PRED_OP, EmcOverlay, skip_ext_pred_branch},
@@ -1106,7 +1106,7 @@ unsafe extern "C" fn register_hunter_hit(kind: MonsterKind, callback: HunterHitF
     true
 }
 
-static SERVICE: ServiceV1 = ServiceV1 {
+static SERVICE: Service = Service {
     register_hooks,
     register_profile,
     register_program,
@@ -1282,7 +1282,7 @@ pub(crate) fn dispatch_emc_query(actor: u32, selector: u32) -> Option<i32> {
     Some(handler(&ctx, selector as u8))
 }
 
-static QUERY_SERVICE: QueryServiceV1 = QueryServiceV1 {
+static QUERY_SERVICE: QueryService = QueryService {
     register: register_emc_query_entry,
 };
 
@@ -1300,34 +1300,30 @@ unsafe extern "C" fn register_destroy_observer(callback: MonsterDestroyFn) -> bo
     true
 }
 
-static DESTROY_SERVICE: DestroyServiceV1 = DestroyServiceV1 {
+static DESTROY_SERVICE: DestroyService = DestroyService {
     register: register_destroy_observer,
 };
 
 pub(super) fn install(base: u32) {
     use mhgu_sdk::monster::{
         direction,
-        services::{MonsterBehaviorV2, MonsterBehaviorV3, MonsterCombatV1, MonsterCombatV2},
+        services::{MonsterBehaviorV3, MonsterCombatV2},
     };
     damage::publish();
     network::install();
     unsafe {
         static COMBAT: MonsterCombatV2 = MonsterCombatV2 {
-            base: MonsterCombatV1 {
-                hit: &HIT_SERVICE,
-                damage: &DAMAGE_SERVICE,
-                ailments: &crate::monster_ailments::SERVICE,
-                directions: &direction::API,
-            },
+            hit: &HIT_SERVICE,
+            damage: &DAMAGE_SERVICE,
+            ailments: &crate::monster_ailments::SERVICE,
+            directions: &direction::API,
             register: crate::species::response::register_combat,
         };
         COMBAT.publish();
         static BEHAVIOR: MonsterBehaviorV3 = MonsterBehaviorV3 {
-            base: MonsterBehaviorV2 {
-                behavior: &SERVICE,
-                query: &QUERY_SERVICE,
-                destroy: &DESTROY_SERVICE,
-            },
+            behavior: &SERVICE,
+            query: &QUERY_SERVICE,
+            destroy: &DESTROY_SERVICE,
             register: crate::species::response::register_behavior,
         };
         BEHAVIOR.publish();

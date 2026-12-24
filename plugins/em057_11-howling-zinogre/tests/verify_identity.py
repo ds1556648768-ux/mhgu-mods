@@ -3301,10 +3301,10 @@ def check(reverse, quest, native, *, selection_only=False):
         return
     assert g.get(create(g, species)) == g.get(extra)
     label = g.alloc(32)
-    g.cpu.mem_write(label, b"mhgu::Species\0")
+    g.cpu.mem_write(label, b"mhgu::MonsterRegistryV1\0")
     service = g.run(0x7AEF68, g.run(0x7CBDB4, label, 0xFFFFFFFF) & 0x7FFFFFFF)
-    assert g.get(service + 32) == int.from_bytes(b"SPC7", "little")
-    register = g.get(g.get(service + 36))
+    assert g.get(service + 32) == int.from_bytes(b"MGR1", "little")
+    register = g.get(g.get(g.get(service + 36)))
     empty_keys = g.alloc(53 * 4)
 
     def reg_native(species_id, template_id, cb=0):

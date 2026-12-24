@@ -40,16 +40,6 @@ pub struct Registration {
 pub struct Service {
     pub register: unsafe extern "C" fn(*const Registration) -> i32,
 }
-pub(in crate::monster) const SERVICE: crate::service::Endpoint<Service> =
-    crate::service::Endpoint::new(c"mhgu::MonsterNotes", *b"MNT1");
-
-/// # Safety
-/// Publish once during provider initialization with a process-lifetime table.
-#[doc(hidden)]
-#[deprecated(note = "publish monster::services::MonsterRegistryV1 instead")]
-pub unsafe fn publish(api: &'static Service) -> bool {
-    unsafe { SERVICE.publish(api) }
-}
 
 impl SpeciesManager {
     pub fn register_note(&self, kind: MonsterKind, note: &MonsterNote) -> Result<(), Error> {

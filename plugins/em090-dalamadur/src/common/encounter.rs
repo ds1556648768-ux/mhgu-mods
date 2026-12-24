@@ -404,7 +404,7 @@ impl Encounter {
     }
 }
 
-/// Game-thread destroy observer subscribed to `mhgu::MonsterDestroyV1` (`0xC9D98`).
+/// Game-thread destroy observer registered via `MonsterDefinition::on_destroy` (`0xC9D98`).
 /// Releases every dynamic collision surface, mining node, meteor node, and encounter handle
 /// on quest exit, abandon, cart, or despawn.
 pub(crate) fn on_actor_destroyed(pair: &super::Pair, actor: u32) {

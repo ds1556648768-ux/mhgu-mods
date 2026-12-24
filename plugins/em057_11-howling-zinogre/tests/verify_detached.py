@@ -202,8 +202,8 @@ def guest(plugin, arc, bindings, sdk, source_data):
     image = lambda path: ElfImage(path) if path.read_bytes().startswith(b"\x7fELF") else path
     boot(g, image(sdk), 0x9000000)
     check_sdk_default(g)
-    g.cpu.mem_write(name, b"mhgu::MonsterBehaviorV1\0")
-    api = g.get(g.run(0x7aef68, g.run(0x7cbdb4, name, 0xffffffff) & 0x7fffffff) + 36)
+    g.cpu.mem_write(name, b"mhgu::MonsterBehaviorV3\0")
+    api = g.get(g.get(g.run(0x7aef68, g.run(0x7cbdb4, name, 0xffffffff) & 0x7fffffff) + 36))
     register = g.get(api)
     hooks = []
     g.cpu.hook_add(UC_HOOK_CODE, lambda c, *_: hooks.append(c.reg_read(arm.UC_ARM_REG_R1)), begin=register, end=register)

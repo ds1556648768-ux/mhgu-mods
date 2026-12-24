@@ -1,4 +1,4 @@
-"""ARM32 monster registration, legacy aliases and capability fallback."""
+"""ARM32 monster registration, grouped service upgrades and capability checks."""
 import argparse
 import struct
 import sys
@@ -11,31 +11,29 @@ from verify_monster_rewards import ELF, ROOT, SPECIES_HOOKS
 sys.path.insert(0, str(ROOT / "tools/tests"))
 from monster_replay import bind_atan2
 
-# Table order and magic are part of the cross-NRO ABI. A legacy entry must
-# point at the very same subtable as its new group, including extended MWS1.
+# Grouped monster services and their subtable counts (4-byte pointers on ARM32).
 GROUPS = {
-    ("MonsterRegistryV1", "MGR1"): [("Species", "SPC7"), ("MonsterNotes", "MNT1")],
-    ("MonsterBehaviorV2", "MHB2"): [
-        ("MonsterBehaviorV1", "MHB1"), ("MonsterQueryV1", "MHQ1"), ("MonsterDestroyV1", "MHD1"),
-    ],
-    ("MonsterCombatV1", "MCB1"): [
-        ("MonsterHunterHit", "MHH1"), ("MonsterDamageV1", "MDM1"),
-        ("MonsterAilments", "MAI1"), ("MonsterAttackDirections", "MAD1"),
-    ],
-    ("MonsterNetworkV1", "MNW1"): [
-        ("MonsterReplication", "MRP1"), ("MonsterReplication::Checked", "MRC1"),
-    ],
-    ("MonsterWorldV1", "MWD1"): [
-        ("MonsterWorldAttack", "MWA1"), ("MonsterPitchedWorldAttack", "MPW1"),
-        ("MonsterAttachedAttack", "MAA1"), ("MonsterAttachedAttack::Handle", "MAA2"),
-        ("MonsterWorldAttack::HdeSweep", "MWH2"), ("MonsterWorldAttack::Sweep", "MWS1"),
-    ],
+    ("MonsterRegistryV1", "MGR1"): 2,
+    ("MonsterBehaviorV3", "MHB3"): 4,
+    ("MonsterCombatV2", "MCB2"): 5,
+    ("MonsterNetworkV1", "MNW1"): 2,
+    ("MonsterWorldV1", "MWD1"): 6,
 }
+
+# Pre-consolidation individual and superseded group endpoints must not be published.
+REMOVED_LEGACY = [
+    "Species", "MonsterNotes",
+    "MonsterBehaviorV1", "MonsterBehaviorV2", "MonsterQueryV1", "MonsterDestroyV1",
+    "MonsterCombatV1", "MonsterHunterHit", "MonsterDamageV1", "MonsterAilments",
+    "MonsterAttackDirections",
+    "MonsterReplication", "MonsterReplication::Checked",
+    "MonsterWorldAttack", "MonsterPitchedWorldAttack",
+    "MonsterAttachedAttack", "MonsterAttachedAttack::Handle",
+    "MonsterWorldAttack::HdeSweep", "MonsterWorldAttack::Sweep",
+]
 
 # The new ABI is the old table prefix followed by one registration slot.
 UPGRADES = {
-    ("MonsterBehaviorV3", "MHB3"): (("MonsterBehaviorV2", "MHB2"), 3),
-    ("MonsterCombatV2", "MCB2"): (("MonsterCombatV1", "MCB1"), 4),
     ("QuestV5", "QST5"): (("Quest", "QST4"), 4),
 }
 
@@ -45,7 +43,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use mhgu_sdk::monster::{
     self, ActionId, MonsterDefinition, MonsterEntity, MonsterKind, RegisterError, Replication,
     behavior::BehaviorHooks, context::MonsterContext, network::{CheckedCodec, Words},
-    species::{self, Resource, ResourceSlot, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName},
+    species::{Resource, ResourceSlot, SpeciesDefinition, SpeciesIcon, SpeciesManager, SpeciesName},
 };
 
 static STATUS: AtomicU32 = AtomicU32::new(0);
@@ -87,20 +85,16 @@ extern "C" fn ready() {
         Ok(()) if manager.is_registered(BODY.id) && manager.is_registered(TAIL.id) => 1,
         Err(RegisterError::Unavailable("checked replication"))
             if !manager.is_registered(BODY.id) && !manager.is_registered(TAIL.id) => 2,
+        Err(RegisterError::Unavailable("damage"))
+            if !manager.is_registered(BODY.id) && !manager.is_registered(TAIL.id) => 4,
         _ => 3,
     };
     STATUS.fetch_add(status, Ordering::Relaxed);
 }
 
-extern "C" fn legacy_ready() {
-    STATUS.fetch_add(16, Ordering::Relaxed);
-}
-
 #[forge::entry]
-#[allow(deprecated)]
 fn start() {
     monster::when_ready(ready);
-    species::when_ready(legacy_ready);
 }
 
 #[unsafe(no_mangle)]
@@ -468,29 +462,33 @@ def verify(sdk, probe, mode):
                 0x14FC5C, 0x14FCBC, 0x69F0B4, 0x14FBFC, 0x9A34C, 0xC09C8, 0xA79F8} & game.hooks.keys()
     for slot, original in ((38, 0xAFBBC), (209, 0x6C18C), (240, 0xC0908), (247, 0x75224)):
         assert game.get(0x1734D44 + slot * 4) == original
-    for key, members in GROUPS.items():
+    for name in REMOVED_LEGACY:
+        assert not find(game, name), f"legacy endpoint {name} must not be published"
+    for key, count in GROUPS.items():
         group = descriptor(game, key)
         api = game.get(group + 36)
-        for i, member in enumerate(members):
-            old = descriptor(game, member)
-            assert game.get(api + i * 4) == game.get(old + 36), member
-            # Simulate an incompatible/missing endpoint in this replay only.
-            if mode in ("latest", "group") or (mode == "missing" and member[1] == "MRC1"):
-                game.put(old + 32, 0)
-        if mode in ("legacy", "missing") or (mode == "latest" and key[1] in ("MCB1", "MHB2")):
+        for i in range(count):
+            assert game.get(api + i * 4), (key, i)
+        if (mode == "missing" and key[1] == "MNW1") or mode == key[1]:
             game.put(group + 32, 0)
     for tag, entry in upgrades.items():
-        if mode in ("group", "legacy", "missing") or mode == tag:
+        if mode in ("missing", tag):
             game.put(entry + 32, 0)
-    for key in [("MonsterRewards", "MRW1"), ("GatherNodeV1", "GTN1"), ("HunterDamageV2", "HDM2")]:
+    for key in [
+        ("MonsterWorldAttack::Radius", "MWR1"),
+        ("MonsterRewards", "MRW1"),
+        ("GatherNodeV1", "GTN1"),
+        ("HunterDamageV2", "HDM2"),
+    ]:
         descriptor(game, key)
     if mode != "early":
         client = load(probe, 0x9200000)
     status = game.run(client["probe_status"])
-    assert status == (18 if mode == "missing" else 17), (mode, status)
-    expected = 2 if mode == "MCB2" else 3 if mode in ("group", "legacy", "missing", "MHB3") else 1
+    expected_status = {"missing": 2, "MCB2": 4, "MHB3": 0}.get(mode, 1)
+    assert status == expected_status, (mode, status)
+    expected = 2 if mode == "MCB2" else 3 if mode == "MHB3" else 1
     assert game.run(client["probe_extensions"]) == expected, mode
-    old_quest = mode in ("group", "legacy", "missing", "QST5")
+    old_quest = mode in ("missing", "QST5")
     assert game.run(client["probe_intro"]) == (2 if old_quest else 1), mode
     assert not {0x14CAD8, 0x14DFDC, 0x69F4D8} & game.hooks.keys()
     check_terrain(game, client["probe_terrain"])
@@ -505,5 +503,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory() as directory:
         probe = build_probe(Path(directory), "monster-services-probe", PROBE)
-        for mode in ("early", "latest", "group", "legacy", "missing", "MCB2", "MHB3", "QST5"):
+        for mode in ("early", "latest", "missing", "MCB2", "MHB3", "QST5"):
             verify(args.sdk, probe, mode)

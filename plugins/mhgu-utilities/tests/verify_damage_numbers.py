@@ -284,7 +284,7 @@ def replay(image, order):
     affinity = 1.
     # A species listener may share the queue. Direct part writes and zero
     # contacts must never inherit a preceding hit's credit or position.
-    species = find_service(g, b"mhgu::MonsterDamageV1", b"MDM1")
+    species = g.get(find_service(g, b"mhgu::MonsterCombatV2", b"MCB2") + 4)
     parts = []
     callback = g.alloc(4)
     g.stub(callback, lambda _, index, amount, __: parts.append((index, amount)))

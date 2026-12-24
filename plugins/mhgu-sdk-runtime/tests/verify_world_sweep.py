@@ -22,9 +22,11 @@ def verify(elf):
     ex = g.load(SDK_NRO, 0x6000000)
     g.run(ex["forge_onLoad"], MANAGER)
     g.run(ex["forge_onInit"], MANAGER)
-    api = find_service(g, b"mhgu::MonsterWorldAttack::Sweep", b"MWS1")
+    world = find_service(g, b"mhgu::MonsterWorldV1", b"MWD1")
+    world_api = g.get(world)
+    api = g.get(world + 20)
     spawn, sweep, contact = struct.unpack("<3I", g.cpu.mem_read(api, 12))
-    cancel = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1") + 4)
+    cancel = g.get(world_api + 4)
 
     def write(addr, fmt, *values):
         g.cpu.mem_write(addr, struct.pack(fmt, *values))
@@ -135,9 +137,9 @@ def verify(elf):
     assert g.run(sweep, owner, identity, capsule) == 0
 
     # With only the SDK loaded, opt in explicitly to a tracked joint hit.
-    # The original boolean API stays available alongside the new handle.
-    simple = g.get(find_service(g, b"mhgu::MonsterAttachedAttack", b"MAA1"))
-    tracked = g.get(find_service(g, b"mhgu::MonsterAttachedAttack::Handle", b"MAA2"))
+    # The boolean and tracked-handle entries live in MonsterWorldV1.
+    simple = g.get(g.get(world + 8))
+    tracked = g.get(g.get(world + 12))
     collect = 0x16abac
     g.stub(collect, lambda *_: 0)
     g.stub(0x887648, lambda *_: 0)
@@ -159,8 +161,8 @@ def verify(elf):
         return g.get(manager + 8224)
 
     assert not collect_head()
-    create = g.get(find_service(g, b"mhgu::MonsterWorldAttack", b"MWA1"))
-    move = g.get(find_service(g, b"mhgu::MonsterWorldAttack::HdeSweep", b"MWH2"))
+    create = g.get(world_api)
+    move = g.get(g.get(world + 16))
     resize = g.get(find_service(g, b"mhgu::MonsterWorldAttack::Radius", b"MWR1"))
 
     def set_radius(actor, handle, radius):

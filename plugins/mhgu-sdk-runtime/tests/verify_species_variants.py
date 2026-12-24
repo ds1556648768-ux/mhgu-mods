@@ -1,4 +1,4 @@
-"""Offline ARM32 replay test for mhgu-sdk-runtime's species & variant registration (SPC7)."""
+"""Offline ARM32 replay test for mhgu-sdk-runtime's species & variant registration (MGR1)."""
 
 import struct
 import sys
@@ -219,7 +219,7 @@ def main():
     g.run(ex["forge_onLoad"], MANAGER)
     g.run(ex["forge_onInit"], MANAGER)
 
-    svc = find_service(g, b"mhgu::Species", b"SPC7")
+    svc = g.get(find_service(g, b"mhgu::MonsterRegistryV1", b"MGR1"))
     fn_register = g.get(svc)
     fn_is_native = g.get(svc + 4)
     fn_is_registered = g.get(svc + 8)
@@ -440,7 +440,7 @@ def main():
     verify_terrain(g, plain, False)
     assert g.get(g.get(hybrid_actor) + 680) == g.get(zinogre_vtbl + 680)
 
-    print("verified SPC7 registration, terrain isolation, slot inheritance, localization, DTI, and hunting records")
+    print("verified MGR1 registration, terrain isolation, slot inheritance, localization, DTI, and hunting records")
 
 
 if __name__ == "__main__":

@@ -186,12 +186,6 @@ impl<'a> MonsterContext<'a> {
         MonsterKind(self.actor.get(MONSTER_ID))
     }
 
-    /// Runtime MT Framework class name from `vtable[5]` (`getDTI()->mName`), e.g. `"uEm001_00"`.
-    #[deprecated(note = "use ctx.character().class_name()")]
-    pub fn class_name(&self) -> Option<&'static str> {
-        self.character().class_name()
-    }
-
     pub fn is_small(&self) -> bool {
         self.character()
             .class_name()
@@ -208,17 +202,6 @@ impl<'a> MonsterContext<'a> {
 
     pub fn spawn(&self) -> MonsterSpawn {
         MonsterSpawn::from_live(self.actor, self.status)
-    }
-
-    #[deprecated(note = "use ctx.character().area()")]
-    pub fn area(&self) -> u8 {
-        self.character().area()
-    }
-
-    /// Current active area index on GU's `sScene` singleton (`0x188CA48`), matching `sub_4DF890`.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::active_area()")]
-    pub fn active_area() -> Option<u8> {
-        Scene::active_area()
     }
 
     /// Whether this actor belongs to GU's active scene area (`255` matches any area).
@@ -418,23 +401,6 @@ impl<'a> MonsterContext<'a> {
     /// Slot occupied by this exact actor in the current large monster roster.
     pub fn roster_slot(&self) -> Option<usize> {
         crate::entity::roster::slot_of(self.actor_address())
-    }
-    /// World translation of a joint on the active monster model (uEnemy virtual +208).
-    #[deprecated(note = "use ctx.character().joint_position(joint)")]
-    pub fn joint_position(&self, joint: u16) -> Option<[f32; 3]> {
-        self.character().joint_position(joint)
-    }
-
-    /// Column-major world transform of a mapped joint on the current pose.
-    #[deprecated(note = "use ctx.character().joint_transform(joint)")]
-    pub fn joint_transform(&self, joint: u16) -> Option<[f32; 16]> {
-        self.character().joint_transform(joint)
-    }
-
-    /// Probe the active area's floor at an arbitrary world position using the actor's native collision mask.
-    #[deprecated(note = "use ctx.character().floor_at(position)")]
-    pub fn floor_at(&self, position: [f32; 3]) -> Option<f32> {
-        self.character().floor_at(position)
     }
     /// Eligible airborne hunters in this actor's area. GU 16ABAC uses the same roster and activity predicates.
     pub fn airborne_hunters(&self) -> [Option<[f32; 3]>; 4] {
@@ -892,22 +858,6 @@ impl<'a> MonsterContext<'a> {
         self.status.get(GROUND_Y)
     }
 
-    #[deprecated(note = "use ctx.character().position()")]
-    pub fn position(&self) -> [f32; 3] {
-        self.character().position()
-    }
-
-    /// Whether GU has bound an rModel to this actor (the resource set by 939DA4).
-    #[deprecated(note = "use ctx.character().has_model()")]
-    pub fn has_model(&self) -> bool {
-        self.character().has_model()
-    }
-
-    #[deprecated(note = "use ctx.character().scale()")]
-    pub fn scale(&self) -> [f32; 3] {
-        self.character().scale()
-    }
-
     pub fn current_action(&self) -> ActionId {
         ActionId::new(self.actor.get(ACTION_GROUP), self.actor.get(ACTION_SLOT))
     }
@@ -928,12 +878,6 @@ impl<'a> MonsterContext<'a> {
         x = (x ^ (x >> 16)).wrapping_mul(0x85eb_ca6b);
         x = (x ^ (x >> 13)).wrapping_mul(0xc2b2_ae35);
         x ^ (x >> 16)
-    }
-
-    /// Current sample on the active GU animation track.
-    #[deprecated(note = "use ctx.character().motion_sample()")]
-    pub fn motion_sample(&self) -> f32 {
-        self.character().motion_sample()
     }
 
     /// Remaining GU frames for sleep, paralysis or stun (A28BC/A2C04/A2F0C).
@@ -1294,12 +1238,6 @@ impl<'a> MonsterContext<'a> {
             }
         }
         !entering && self.character().motion_ended()
-    }
-
-    /// Whether GU has reported the terminal sample of the active motion.
-    #[deprecated(note = "use ctx.character().motion_ended()")]
-    pub fn motion_ended(&self) -> bool {
-        self.character().motion_ended()
     }
 
     /// Restart the motion sequence owned by this action's behavior callback.
@@ -1735,12 +1673,6 @@ impl<'a> MonsterContext<'a> {
             return 0;
         }
         self.status.get(Field::at(956 + 12 * usize::from(part)))
-    }
-
-    /// Quest difficulty with zero-based rank values.
-    #[deprecated(note = "use mhgu_sdk::scene::Scene::quest_rank()")]
-    pub fn quest_rank_raw(&self) -> u8 {
-        Scene::quest_rank().map_or(0, |rank| rank as u8)
     }
 
     /// Active `EMC` table index (`actor+29436`).

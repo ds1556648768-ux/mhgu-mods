@@ -334,12 +334,12 @@ def main():
         assert g.cpu.mem_read(answer, 1)[0] == 0, f"expected {qid} locked before species registration"
 
     sp_label = g.alloc(32)
-    g.cpu.mem_write(sp_label, b"mhgu::Species\0")
+    g.cpu.mem_write(sp_label, b"mhgu::MonsterRegistryV1\0")
     sp_svc = g.run(0x7AEF68, g.run(0x7CBDB4, sp_label, 0xFFFFFFFF) & 0x7FFFFFFF)
-    assert g.get(sp_svc + 32) == int.from_bytes(b"SPC7", "little")
-    sp_register = g.get(g.get(sp_svc + 36))
+    assert g.get(sp_svc + 32) == int.from_bytes(b"MGR1", "little")
+    sp_register = g.get(g.get(g.get(sp_svc + 36)))
 
-    # Initialize retail Zinogre (57, row 44) DTI metadata & resource directory pointer for SPC7 clone registration.
+    # Initialize retail Zinogre (57, row 44) DTI metadata & resource directory pointer for MGR1 clone registration.
     g.put(0x1839618, 0x1732A68)
     g.stub(0xC067EC, lambda *_: 0)
     zinogre_dti = g.get(0x1731E2C + 4 * 44)

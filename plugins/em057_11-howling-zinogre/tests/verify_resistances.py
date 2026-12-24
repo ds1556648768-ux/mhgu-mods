@@ -47,7 +47,7 @@ def verify_resistances(g, actor, tick, animation):
     pitfall = g.get(g.get(tune + 188))
     assert struct.unpack("<3h", g.cpu.mem_read(pitfall, 6)) == (480,) * 3
     assert g.half(g.get(tune + 180) + 2) == 0x140A
-    api = find_service(g, b"mhgu::MonsterAilments", b"MAI1")
+    api = g.get(find_service(g, b"mhgu::MonsterCombatV2", b"MCB2") + 8)
     assert not g.run(g.get(api + 4), HOWLING) and g.run(g.get(api + 4), 1)
     # An unregistered actor still queues the original dose and sees the quest NAN.
     put16(actor + 46576, 1)

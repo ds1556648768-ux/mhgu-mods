@@ -29,7 +29,7 @@
 
 ## 怪物服务迁移
 
-下文列出的怪物分组服务保留旧端点，可先升级运行时再迁移内容插件。新 SDK 优先读取分组表，找不到时逐项查询旧端点。旧运行时缺少插件明确要求的能力时，`monster::register` 返回 `RegisterError::Unavailable`。同一进程只加载一份运行时。[猎人交互](#猎人交互)需同批更新运行时与使用方。
+旧版分散怪物 Rust 入口、`MonsterContext` 的角色转发方法以及 19 个旧怪物端点（`SPC7`、`MNT1`、`MHB1`、`MHB2`、`MHQ1`、`MHD1`、`MCB1`、`MHH1`、`MDM1`、`MAI1`、`MAD1`、`MRP1`、`MRC1`、`MWA1`、`MPW1`、`MAA1`、`MAA2`、`MWH2`、`MWS1`）已移除。内容插件统一使用现行分组服务与 `MonsterDefinition` 登记；旧运行时缺少插件明确要求的能力时，`monster::register` 返回 `RegisterError::Unavailable`。同一进程只加载一份运行时。[猎人交互](#猎人交互)需同批更新运行时与使用方。
 
 ### 注册单个物种
 
@@ -76,11 +76,11 @@ fn start() {
 
 在同一插件中只排队一次。新旧就绪入口共用 `MBS1`，每次调用都会独立排队。不要在 `monster::register` 之后重复登记同一项能力。空清单、重复编号、编号不匹配、已占用物种和缺失能力在写入前返回错误。后续底层注册若拒绝某项配置，已经登记的项目会保留。记录错误并停止后续初始化，修正配置后重启游戏。
 
-### 弃用接口对照
+### 已移除旧接口对照
 
-以下 Rust 入口保留并标记为 `#[deprecated]`。迁移时保持回调签名不变，将原来分散的参数填入同一份定义。
+以下旧 Rust 入口已移除。迁移时保持回调签名不变，将原来分散的参数填入同一份定义。
 
-| 原调用 | 新调用或字段 |
+| 原调用（已移除） | 现行调用或字段 |
 | --- | --- |
 | `species::when_ready`、`behavior::when_ready`、`mhfz_sdk::monster::when_ready` | `mhgu_sdk::monster::when_ready` |
 | `mhfz_sdk::monster::MonsterPort`、`register`、`RegisterError` | `MonsterDefinition`、`MonsterEntity`、`mhfz_sdk::monster::register_port` 和 `mhgu_sdk::monster::RegisterError` |
@@ -94,20 +94,20 @@ fn start() {
 
 ### 运行时 ABI 对照
 
-[分组服务](../src/monster/services.rs)和[世界攻击服务](../src/monster/world.rs)引用旧客户端使用的同一组函数表。兼容期内旧端点仍会发布，注册状态与原生挂钩只有一份。
+[分组服务](../src/monster/services.rs)和[世界攻击服务](../src/monster/world.rs)仅发布以下现行分组端点，旧单项端点及 `MHB2`、`MCB1` 不再发布。
 
-| 主服务 | 兼容端点 |
+| 主服务 | 说明 |
 | --- | --- |
-| `MonsterRegistryV1` / `MGR1` | `SPC7` 物种、`MNT1` 图鉴 |
-| `MonsterBehaviorV3` / `MHB3` | `MHB2` 原分组、`MHB1` 行为、`MHQ1` 查询、`MHD1` 析构 |
-| `MonsterCombatV2` / `MCB2` | `MCB1` 原分组、`MHH1` 命中、`MDM1` 伤害、`MAI1` 异常、`MAD1` 方向 |
-| `MonsterWorldV1` / `MWD1` | `MWA1`、`MPW1`、`MAA1`、`MAA2`、`MWH2`、`MWS1` |
-| `MonsterNetworkV1` / `MNW1` | `MRP1` 普通编解码和快照、`MRC1` 可拒绝动作的编解码 |
+| `MonsterRegistryV1` / `MGR1` | 物种与图鉴 |
+| `MonsterBehaviorV3` / `MHB3` | 行为、EMC 查询、析构与 `BehaviorExt` |
+| `MonsterCombatV2` / `MCB2` | 命中、伤害、异常、方向与 `CombatHooks` |
+| `MonsterWorldV1` / `MWD1` | 世界攻击、俯仰、绑骨、句柄、HDE 扫掠与 HDS 成组扫掠；半径调整单独发布 `MWR1` |
+| `MonsterNetworkV1` / `MNW1` | 普通编解码/快照与可拒绝动作编解码 |
 | `MonsterRewards` / `MRW1` | 原服务和 `monster::rewards::register` 不变 |
 
-`MonsterBehaviorV3`、`MonsterCombatV2` 和 `QuestV5`（`QST5`）各把上一版表放在起始位置，旧名称、标签和布局不变。新接口通过新版端点查询，禁止对旧表直接读取新增字段。[兼容回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)会分别隐藏新旧端点，核对物种预检、任务服务回退与空注册。
+[兼容回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)会核对全部旧端点不再发布，并检查现行分组、任务服务 `QST5`/`QST4` 回退、物种预检与缺失能力拒绝。
 
-`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变。旧 `MWS1` 可能只有三个函数，使用扩展能力前仍须查询长度。`MAA1` 返回布尔值，`MAA2` 返回句柄，两者保持各自的签名。
+`HunterDamageV2` / `HDM2` 和 `GatherNodeV1` / `GTN1` 独立发布。`MonsterContext` 的世界攻击方法不变，`MonsterWorldV1` 同时提供布尔和句柄两个绑骨入口。
 
 构建运行时后，在仓库根目录运行以下[兼容性回放](../../../plugins/mhgu-sdk-runtime/tests/verify_monster_services.py)，检查启动顺序、函数表地址、新旧端点单独可见和能力缺失时的拒绝路径。
 
@@ -155,6 +155,8 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py --mods dist/
 ## 二、旧接口与新接口对照
 
 ### 1. 角色公共属性与动作采样
+
+其中 `MonsterContext` 上的旧转发方法已移除，直接通过 `ctx.character()` 访问。
 
 | 旧接口 | 新接口 | 说明 |
 | --- | --- | --- |
@@ -220,10 +222,10 @@ python3 plugins/mhgu-sdk-runtime/tests/verify_hunter_interaction.py --mods dist/
 
 | 旧接口 | 新接口 | 说明 |
 | --- | --- | --- |
-| `stage::active_area()`、`MonsterContext::active_area()` | `scene::Scene::active_area()` | 轻量读取当前显示区域，不复制怪物名单 |
+| `stage::active_area()`、`MonsterContext::active_area()`（已移除） | `scene::Scene::active_area()` | 轻量读取当前显示区域，不复制怪物名单 |
 | `HurtScene::has_active_quest()` | `scene::Scene::has_quest_data()` | 仅表示任务描述符已加载；判断是否身处任务请匹配 `Scene::Quest` |
 | `HurtScene::quest_rank()` | `scene::Scene::quest_rank()` | 返回 `Option<QuestRank>` |
-| `MonsterContext::quest_rank_raw()` | `scene::Scene::quest_rank().map_or(0, \|rank\| rank as u8)` | 保留原有从零开始的等级编码与缺省值 |
+| `MonsterContext::quest_rank_raw()`（已移除） | `scene::Scene::quest_rank().map_or(0, \|rank\| rank as u8)` | 保留原有从零开始的等级编码与缺省值 |
 
 ---
 
