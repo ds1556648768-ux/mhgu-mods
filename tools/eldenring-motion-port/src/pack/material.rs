@@ -66,7 +66,36 @@ enum Usage {
     Albedo,
     Normal,
     Specular,
-    Atlas,
+    Atlas(u32),
+}
+
+fn downscale_rgba(rgba: &mut Vec<u8>, w: &mut u32, h: &mut u32, max_dim: u32) {
+    while (*w > max_dim || *h > max_dim) && (*w > 1 || *h > 1) {
+        let (ow, oh) = (*w as usize, *h as usize);
+        let (nw, nh) = ((ow / 2).max(1), (oh / 2).max(1));
+        let mut out = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut sum = [0u32; 4];
+                let mut count = 0u32;
+                for sy in y * oh / nh..(y + 1) * oh / nh {
+                    for sx in x * ow / nw..(x + 1) * ow / nw {
+                        let p = &rgba[(sy * ow + sx) * 4..];
+                        for k in 0..4 {
+                            sum[k] += u32::from(p[k]);
+                        }
+                        count += 1;
+                    }
+                }
+                for v in sum {
+                    out.push(((v + count / 2) / count.max(1)) as u8);
+                }
+            }
+        }
+        *rgba = out;
+        *w = nw as u32;
+        *h = nh as u32;
+    }
 }
 
 pub(super) struct Textures<'a> {
@@ -127,8 +156,13 @@ impl<'a> Textures<'a> {
             return Ok(i);
         }
         let dds = Dds::parse(self.sources[&key])?;
-        let (w, h) = (dds.header.width, dds.header.height);
+        let (mut w, mut h) = (dds.header.width, dds.header.height);
         let mut rgba = dds.rgba8()?;
+        if let Usage::Atlas(max_dim) = usage
+            && max_dim > 0
+        {
+            downscale_rgba(&mut rgba, &mut w, &mut h, max_dim);
+        }
         if usage == Usage::Normal {
             for p in rgba.as_chunks_mut::<4>().0 {
                 let [x, y] = [p[0], p[1]].map(|c| c as f32 / 127.5 - 1.);
@@ -141,7 +175,7 @@ impl<'a> Textures<'a> {
             }
         }
         let tex = gu(match usage {
-            Usage::Atlas => tex::rgba8_unmipped(w, h, &rgba),
+            Usage::Atlas(_) => tex::rgba8_unmipped(w, h, &rgba),
             Usage::Normal | Usage::Specular => tex::rgba8_with_mask(w, h, &rgba),
             Usage::Albedo => tex::rgba8(w, h, &rgba),
         })?;
@@ -152,8 +186,8 @@ impl<'a> Textures<'a> {
         Ok(i)
     }
 
-    pub fn atlas(&mut self, name: &str, out: &mut Output) -> Result<String> {
-        let i = self.bind(name, Usage::Atlas, out)?;
+    pub fn atlas_capped(&mut self, name: &str, max_dim: u32, out: &mut Output) -> Result<String> {
+        let i = self.bind(name, Usage::Atlas(max_dim), out)?;
         Ok(self.paths[i].clone())
     }
 

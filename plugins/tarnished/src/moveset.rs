@@ -43,9 +43,24 @@ pub struct Hit {
 }
 
 #[derive(Clone, Copy)]
-pub struct WorldSphere {
-    pub radius: f32,
-    pub priority: mhgu_sdk::combat::hit::PartPriority,
+pub enum WorldArea {
+    /// Stationary world sphere spawned at hunter joint 0 (e.g. Starcaller Cry follow-up).
+    Sphere {
+        radius: f32,
+        priority: mhgu_sdk::combat::hit::PartPriority,
+    },
+    /// Forward-propagating line of terrain-snapped gravity bursts (e.g. Ruins Greatsword).
+    GroundWave {
+        radius: f32,
+        priority: mhgu_sdk::combat::hit::PartPriority,
+        start_distance: f32,
+        step_distance: f32,
+        steps: u8,
+        step_frames: f32,
+        effect_route: usize,
+        sound_first: u8,
+        sound_takes: u8,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +73,7 @@ pub enum Damage {
         percent: u8,
         stun: u8,
         art_gain: u16,
-        world: Option<WorldSphere>,
+        world: Option<WorldArea>,
     },
 }
 
@@ -162,11 +177,19 @@ pub struct Graph {
     pub moves: &'static [Move],
     /// Matched poses (previous slot, next slot, last matching frame, blend).
     pub transitions: &'static [(u8, u8, u16, u16)],
+    /// Bindable Ashes of War supported by this moveset: (ash_id, move_slot).
+    pub ashes: &'static [(u16, u8)],
 }
 
 impl Graph {
     pub fn find(&self, slot: u8) -> Option<&'static Move> {
         self.moves.iter().find(|m| m.slot == slot)
+    }
+
+    pub fn ash_slot(&self, id: u16) -> Option<u8> {
+        self.ashes
+            .iter()
+            .find_map(|&(ash, slot)| (ash == id && self.find(slot).is_some()).then_some(slot))
     }
 
     pub fn release(&self, slot: u8, frame: f32, held: bool) -> Option<u8> {

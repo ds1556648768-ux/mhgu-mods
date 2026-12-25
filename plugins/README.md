@@ -29,7 +29,7 @@
 | [磁斩锤](magnet-spike/README.md) | 13 · `w13.mot`、`w13w.mot` | 16 | 16 | [战斗入口](magnet-spike/docs/battle.md) · [验收](magnet-spike/docs/validation.md) · [故障](magnet-spike/docs/troubleshooting.md) |
 | [穿龙棍](tonfa/README.md) | 11 · `w11goku.mot` | 17 | 17 | [空中派生与龙气](tonfa/docs/implementation.md) · [故障](tonfa/docs/troubleshooting.md) |
 | [爆速斧](accel-axe/README.md) | MHXR · `mot_w15`、`mot_wg15` | 18 | 18 | [接入与验收](accel-axe/docs/implementation.md) · [动作值](accel-axe/docs/moves.md) |
-| [褪色者](tarnished/README.md) | 碎星大剑 · 本篇玩家双持与唤星 | 100 | 100 | [装备词条与派生](tarnished/docs/implementation.md) |
+| [褪色者](tarnished/README.md) | 碎星大剑、遗迹大剑 · 本篇玩家动作、重力波与战灰 | 100 | 100 | [装备词条与派生](tarnished/docs/implementation.md) |
 
 爆速斧使用独立的 [MHXR 装备控制器组](../crates/mhxr-sdk/README.md)，和八把边境武器共用同一份 GU 运行时。
 

@@ -22,7 +22,12 @@ def package(dat: Path, romfs: Path) -> Path:
         ], cwd=TOOLS, check=True)
         assets = ROOT / "target/assets"
         assets.mkdir(parents=True, exist_ok=True)
-        for name in ("starscourge.rs", "routes.bin"):
+        for name in (
+            "starscourge.rs",
+            "starscourge_routes.bin",
+            "ruins.rs",
+            "ruins_routes.bin",
+        ):
             shutil.copy2(stage / name, assets)
         build_forge(ROOT)
 

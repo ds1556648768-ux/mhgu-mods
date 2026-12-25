@@ -65,7 +65,13 @@ impl State {
     fn select(&mut self, actor: u32, binding: Binding) -> bool {
         let replaced = self.weapon != 0 && self.weapon != binding.weapon;
         if replaced {
-            self.stop(actor);
+            if let Some(play) = self.playing.take() {
+                self.take = play.take;
+                unsafe {
+                    play.blades.cancel(actor);
+                    media::stop_all(play.index);
+                }
+            }
             self.pad = Pad::default();
         }
         self.weapon = binding.weapon;
@@ -82,7 +88,7 @@ pub fn clear(actor: u32) {
 pub unsafe extern "C" fn exit(actor: u32, reason: ExitReason) {
     if reason == ExitReason::Retired {
         if let Some(play) = STATES.take(actor).and_then(|s| s.playing) {
-            unsafe { media::stop(play.index) };
+            unsafe { media::stop_all(play.index) };
         }
     } else {
         clear(actor);
@@ -115,7 +121,7 @@ pub unsafe extern "C" fn filter(actor: u32, buttons: &mut Buttons) {
             return;
         }
         state.select(actor, binding);
-        let has_ash = unsafe { ash::bound_for_actor(actor, binding.category) }.is_some();
+        let has_ash = unsafe { ash::bound_slot_for_actor(actor, binding) }.is_some();
         if !unsafe { state.pad.capture(actor, buttons, drawn, active, has_ash) }
             && let Some(play) = &mut state.playing
         {
@@ -207,11 +213,11 @@ unsafe fn neutral(
         return unsafe { action::transition_to(actor, 1, 1) };
     }
     if key == Key::Ash {
-        let Some(bound) = (unsafe { ash::bound_for_actor(actor, binding.category) }) else {
+        let Some(slot) = (unsafe { ash::bound_slot_for_actor(actor, binding) }) else {
             return false;
         };
         let entry = if drawn { Entry::Free } else { Entry::Draw };
-        return unsafe { enter(actor, binding, bound.slot, entry) };
+        return unsafe { enter(actor, binding, slot, entry) };
     }
     let graph = &binding.set.graph;
     let (links, entry) = if drawn {
@@ -331,7 +337,7 @@ unsafe fn advance(
     if now >= f32::from(m.timeline.chain) && unsafe { action::activate_hunter_art(actor) } {
         return false;
     }
-    let ash_slot = unsafe { ash::bound_for_actor(actor, binding.category) }.map(|a| a.slot);
+    let ash_slot = unsafe { ash::bound_slot_for_actor(actor, binding) };
     if let Some(branch) = m.branch(now, key, ash_slot, &mut play.queued) {
         let accepted = match branch {
             Branch::Roll(world_yaw) => unsafe {
@@ -492,9 +498,11 @@ unsafe extern "C" fn peer(actor: u32, id: u8) {
 }
 
 pub extern "C" fn gravity(scene: &HurtScene<'_>, active: bool) {
+    let local_actor = scene.hunter().actor_address();
     if active {
         pull_from(scene, scene.hunter());
     }
+    crate::shock::step_terrain_for(scene, local_actor);
     // Only the player pass visits remote casters. A simulated hunter gets its own pass.
     if !scene
         .hunter()
@@ -507,6 +515,7 @@ pub extern "C" fn gravity(scene: &HurtScene<'_>, active: bool) {
         return;
     };
     for member in roster.iter().filter(|m| m.role == Role::Remote) {
+        crate::shock::step_terrain_for(scene, member.actor);
         if STATES.owner(member.actor).is_none() {
             continue;
         }

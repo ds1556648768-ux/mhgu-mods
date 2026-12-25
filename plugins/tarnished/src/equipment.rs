@@ -1,4 +1,4 @@
-use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, starscourge};
+use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, ruins, starscourge};
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
@@ -28,7 +28,7 @@ pub struct Set {
     pub media: Media,
 }
 
-static SETS: &[&Set] = &[&starscourge::SET];
+static SETS: &[&Set] = &[&starscourge::SET, &ruins::SET];
 
 pub static ACTIONS: Actions = {
     let mut actions = Actions::new(0);

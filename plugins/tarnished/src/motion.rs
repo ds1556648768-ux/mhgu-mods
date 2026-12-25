@@ -1,4 +1,4 @@
-use crate::{battle, equipment, starscourge};
+use crate::{battle, equipment, ruins, starscourge};
 use mhgu_sdk::weapon::style::{
     PASS,
     action::NO_MOTION,
@@ -128,7 +128,7 @@ extern "C" fn off_hand(pose: Pose, frame: f32, _: f32) -> Socket {
 }
 
 pub static PRIMARY: Motions = Motions {
-    banks: &[starscourge::BANK],
+    banks: &[starscourge::BANK, ruins::BANK],
     select: rigid,
     socket: Some(main_hand),
 };

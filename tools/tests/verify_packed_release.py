@@ -542,7 +542,7 @@ def verify_payloads(
         for relative in files:
             assert (er / relative).read_bytes() == (source / relative).read_bytes(), relative
         resources = assets(er / "arc/er/tarnished.arc")
-        assert all("tarnished" in path.split("\\") for path, _ in resources)
+        assert all(any(seg.startswith("tarnished") for seg in path.split("\\")) for path, _ in resources)
         verify_private_sounds(resources)
         table = json.loads((er / "table/equipment/weapon/w100/tarnished.json").read_bytes())
         assert table["weapon"] == 100

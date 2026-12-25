@@ -49,12 +49,19 @@ pub struct Key {
     pub uv: [f32; 2],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Blend {
     Add = 0,
     Alpha = 1,
     ReverseSubtract = 6,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Orientation {
+    #[default]
+    Camera,
+    World,
 }
 
 pub struct Template {
@@ -170,6 +177,20 @@ impl Template {
         delay: u32,
         keys: &[Key],
     ) -> Result<Vec<u8>> {
+        self.emit_oriented(mesh, blend, Orientation::Camera, count, delay, keys)
+    }
+
+    /// Model particle with explicit camera-facing or world-oriented basis.
+    /// Frames are 60 Hz ticks.
+    pub fn emit_oriented(
+        &self,
+        mesh: &str,
+        blend: Blend,
+        orientation: Orientation,
+        count: u16,
+        delay: u32,
+        keys: &[Key],
+    ) -> Result<Vec<u8>> {
         if mesh.len() >= 64
             || count == 0
             || !(2..=255).contains(&keys.len())
@@ -194,7 +215,13 @@ impl Template {
             model.patch(i, 1f32.to_bits())
         }
         model[80..80 + mesh.len()].copy_from_slice(mesh.as_bytes());
-        model.patch(256, 0x160);
+        model.patch(
+            256,
+            match orientation {
+                Orientation::Camera => 0x160,
+                Orientation::World => 0x060,
+            },
+        );
         vector(&mut model, 304, keys, |k| k.rotation);
         vector(&mut model, 306, keys, |k| k.scale);
         let color = model.len() as u16;
@@ -259,7 +286,11 @@ impl Template {
         }
         block(&mut data, 12, u8::from(moving), &movement);
         let mut joint = self.joint;
-        put(&mut joint, 0, (word(&self.joint, 0)? & !0xf000) | 0x2000);
+        let mode = match orientation {
+            Orientation::Camera => 0x2000,
+            Orientation::World => 0x0000,
+        };
+        put(&mut joint, 0, (word(&self.joint, 0)? & !0xf000) | mode);
         for (i, x) in keys[0].position.into_iter().enumerate() {
             put(&mut joint, 32 + 4 * i, x.to_bits())
         }
@@ -334,6 +365,13 @@ mod tests {
         let speed = u16::from_le_bytes(at(travel, 58)?) as usize;
         assert_eq!(f32::from_bits(word(travel, speed + 8)?), 5.);
         assert_eq!(word(travel, speed + 20)?, 0);
+
+        let world = template.emit_oriented("mesh", Blend::Add, Orientation::World, 1, 0, &[first, last])?;
+        let wdata = &world[48..];
+        let wmodel = &wdata[(word(wdata, 4)? >> 8) as usize..];
+        let wjoint = &wdata[word(wdata, 16)? as usize..];
+        assert_eq!(word(wmodel, 256)?, 0x060);
+        assert_eq!(word(wjoint, 0)? & 0xf000, 0);
         Ok(())
     }
 }

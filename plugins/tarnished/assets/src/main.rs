@@ -1,4 +1,5 @@
-//! Bake the Tarnished overlay from the supplied character binders and GU templates.
+//! Bake the Tarnished overlay (Starscourge Greatsword & Ruins Greatsword)
+//! from retail Elden Ring binders, common FXR archives, and GU templates.
 mod blades;
 mod effects;
 mod motion;
@@ -11,9 +12,9 @@ use eldenring_resource::vfs::PhysicalFS;
 use mhgu_resource::arc::{self, Asset};
 use std::{env, fs, path::Path};
 
-struct Gravity {
-    pull: f32,
-    shock: f32,
+pub struct Gravity {
+    pub pull: f32,
+    pub shock: f32,
 }
 
 fn asset(name: &str, kind: u32, data: Vec<u8>) -> Asset {
@@ -47,13 +48,15 @@ fn main() -> Result<()> {
     let source =
         source::Player::read(&dat).with_context(|| Path::new(&input).display().to_string())?;
     let mut assets = Vec::new();
-    let mut generated = String::new();
-    let gravity = motion::bake(&source, &root, &mut assets, &mut generated)?;
-    effects::bake(&root, output, &mut assets, gravity)?;
+    let mut starscourge_gen = String::new();
+    let mut ruins_gen = String::new();
+    let baked = motion::bake_all(&source, &root, &mut assets, &mut starscourge_gen, &mut ruins_gen)?;
+    effects::bake(&source, &root, output, baked.scale, &mut assets)?;
     sound::bake(&dat, &mut assets)?;
     fs::write(output.join("icon.tex"), presentation::icon()?)?;
     let bytes = arc::encode(&assets)?;
-    fs::write(output.join("starscourge.rs"), generated)?;
+    fs::write(output.join("starscourge.rs"), starscourge_gen)?;
+    fs::write(output.join("ruins.rs"), ruins_gen)?;
     fs::write(output.join("tarnished.arc"), &bytes)?;
     println!(
         "tarnished.arc · {} resources · {} bytes",

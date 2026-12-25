@@ -1,10 +1,10 @@
 //! 碎星大剑的双持轻攻击、重攻击和战技「唤星」。时序取自动作库，动作值和耐力按 GU 设置。
 use crate::{
-    ash::WeaponCategory,
+    ash::{LIONS_CLAW_ID, WeaponCategory},
     equipment::Set,
     media::Media,
     moveset::{
-        Charge, Cue, Damage, Graph, Hit, Key::*, Links, Move, Pull, Timeline, Transfer, WorldSphere,
+        Charge, Cue, Damage, Graph, Hit, Key::*, Links, Move, Pull, Timeline, Transfer, WorldArea,
     },
 };
 use mhgu_sdk::{
@@ -32,7 +32,7 @@ const fn gravity(
     percent: u8,
     stun: u8,
     art_gain: u16,
-    world: Option<WorldSphere>,
+    world: Option<WorldArea>,
 ) -> Hit {
     Hit {
         frames,
@@ -76,6 +76,7 @@ pub static SET: Set = Set {
             (LIGHT_2, LIGHT_3, LIGHT_2_TIME.chain + 10, 5),
             (CRY, CRY_FOLLOWUP, CRY_TIME.chain + 19, 3),
         ],
+        ashes: &[(LIONS_CLAW_ID, LIONS_CLAW)],
         moves: &[
             Move {
                 slot: LIGHT_1,
@@ -176,7 +177,7 @@ pub static SET: Set = Set {
                         60,
                         25,
                         48,
-                        Some(WorldSphere {
+                        Some(WorldArea::Sphere {
                             radius: SHOCK_RADIUS,
                             priority: PartPriority::BestStun,
                         }),
@@ -207,9 +208,10 @@ pub static SET: Set = Set {
         shapes: CachedHitShape::new(cr"er\tarnished\starscourge"),
         effects: particle::Bank::new(
             cr"effect\pel\tarnished\starscourge",
-            include_bytes!("../target/assets/routes.bin"),
+            include_bytes!("../target/assets/starscourge_routes.bin"),
         ),
+        routes: include_bytes!("../target/assets/starscourge_routes.bin"),
         sounds: sound::Bank::new(cr"sound\se\pl\tarnished\starscourge"),
-        edges: EDGES,
+        edges: &EDGES,
     },
 };

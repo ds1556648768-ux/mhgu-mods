@@ -25,6 +25,29 @@
         { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
         { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
       ]
+    },
+    {
+      "id": 40001,
+      "rarity": 1,
+      "name": "遗迹大剑",
+      "details": "以崩塌遗迹石块打磨而成的双手特大剑。蓄力重攻击与战技「崩坏波」能引发沿地面推进的重力爆破。",
+      "model": "er\\tarnished_ruins\\model",
+      "traits": [
+        { "template": "tarnished:moveset", "params": { "set": "ruins", "category": "colossal_sword" } }
+      ],
+      "price": 100,
+      "shop": true,
+      "forge_recipe": { "materials": [[9, 1]] },
+      "levels": [
+        { "attack": 100, "sharpness_type": 12, "sharpness_level": 0, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 110, "sharpness_type": 17, "sharpness_level": 5, "slots": 0, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 140, "sharpness_type": 13, "sharpness_level": 7, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 170, "sharpness_type": 16, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 210, "sharpness_type": 18, "sharpness_level": 9, "slots": 1, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 245, "sharpness_type": 68, "sharpness_level": 9, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 280, "sharpness_type": 14, "sharpness_level": 10, "slots": 2, "upgrade_recipe": { "materials": [[9, 1]] } },
+        { "attack": 320, "sharpness_type": 129, "sharpness_level": 10, "slots": 3 }
+      ]
     }
   ]
 }

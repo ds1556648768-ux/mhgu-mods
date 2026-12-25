@@ -12,14 +12,25 @@ use mhgu_sdk::{
     hunter::{Hunter, party::PLAYER_COUNT},
     particle::{self, Anchor, TrackedUnits},
     sound,
+    sync::Shared,
     weapon::Element,
 };
 
 pub struct Media {
     pub shapes: CachedHitShape,
     pub effects: particle::Bank,
+    pub routes: &'static [u8],
     pub sounds: sound::Bank,
-    pub edges: [[f32; 3]; 2],
+    /// Blade-attached effect offsets in wrist local space (1 for single sword, 2 for paired).
+    pub edges: &'static [[f32; 3]],
+}
+
+fn route_len(routes: &[u8], route: usize) -> usize {
+    let off = route * 4;
+    if off + 4 > routes.len() {
+        return 0;
+    }
+    usize::from(u16::from_le_bytes([routes[off + 2], routes[off + 3]]))
 }
 
 #[derive(Default)]
@@ -65,17 +76,29 @@ impl Blades {
     }
 }
 
-// Four weapon layers, two gathering layers and three release layers per hunter.
-const PER_HUNTER: usize = 9;
+// 28 tracked particle slots per hunter:
+// - 0..4: blade-attached layers
+// - 4..12: action-owned world layers (stopped if the action is interrupted)
+// - 12..28: detached wave/shockwave burst ring buffer (survives post-release roll/cancel)
+const BLADE_SLOTS: usize = 4;
+const ACTION_WORLD_SLOTS: usize = 8;
+const ACTION_SLOTS: usize = BLADE_SLOTS + ACTION_WORLD_SLOTS;
+const DETACHED_SLOTS: usize = 16;
+const PER_HUNTER: usize = ACTION_SLOTS + DETACHED_SLOTS;
 static UNITS: TrackedUnits<{ PER_HUNTER * PLAYER_COUNT }> = TrackedUnits::new();
+static ACTION_CURSOR: Shared<[usize; PLAYER_COUNT]> = Shared::new([0; PLAYER_COUNT]);
+static DETACHED_CURSOR: Shared<[usize; PLAYER_COUNT]> = Shared::new([0; PLAYER_COUNT]);
 
 pub fn bind() -> bool {
     extern "C" fn released(unit: u32) {
         UNITS.forget(unit);
     }
-    // Ask the runtime to restore the stage bindings after drawing our two native sprites.
+    // Restore GU stage bindings after drawing our retail FXR model particles.
     unsafe extern "C" fn matches(params: u32) -> bool {
-        unsafe { particle::model_path_starts_with(params, b"effect\\tarnished\\") }
+        unsafe {
+            particle::model_path_starts_with(params, b"er\\tarnished")
+                || particle::model_path_starts_with(params, b"effect\\tarnished\\")
+        }
     }
     unsafe extern "C" fn draw(
         native: particle::DrawModel,
@@ -91,12 +114,96 @@ pub fn bind() -> bool {
 }
 
 pub unsafe fn stop(index: usize) {
-    unsafe { UNITS.stop_slots(index * PER_HUNTER..(index + 1) * PER_HUNTER) };
+    // Stop blade-attached and action-owned world layers when an attack stops/cancels.
+    // Detached shockwaves and propagating ground waves finish naturally.
+    let base = index * PER_HUNTER;
+    unsafe { UNITS.stop_slots(base..base + ACTION_SLOTS) };
+    ACTION_CURSOR.with(|cursors| cursors[index] = 0);
+}
+
+pub unsafe fn stop_all(index: usize) {
+    let base = index * PER_HUNTER;
+    unsafe { UNITS.stop_slots(base..base + PER_HUNTER) };
+    ACTION_CURSOR.with(|cursors| cursors[index] = 0);
+    DETACHED_CURSOR.with(|cursors| cursors[index] = 0);
+}
+
+unsafe fn emit_ring(
+    cursors: &Shared<[usize; PLAYER_COUNT]>,
+    ring_offset: usize,
+    ring_size: usize,
+    fx: &particle::Bank,
+    routes: &[u8],
+    index: usize,
+    route: usize,
+    position: [f32; 3],
+    yaw: u16,
+) {
+    let layers = route_len(routes, route).min(ring_size);
+    if layers == 0 {
+        return;
+    }
+    let slot = cursors.with(|state| {
+        let cur = &mut state[index];
+        if *cur + layers > ring_size {
+            *cur = 0;
+        }
+        let start = *cur;
+        *cur = (*cur + layers) % ring_size;
+        index * PER_HUNTER + ring_offset + start
+    });
+    unsafe { UNITS.emit_layers(fx, route, Anchor::World(position, yaw), u32::MAX, slot) };
+}
+
+pub unsafe fn emit_world_route(
+    fx: &particle::Bank,
+    routes: &[u8],
+    index: usize,
+    route: usize,
+    position: [f32; 3],
+    yaw: u16,
+) {
+    unsafe {
+        emit_ring(
+            &ACTION_CURSOR,
+            BLADE_SLOTS,
+            ACTION_WORLD_SLOTS,
+            fx,
+            routes,
+            index,
+            route,
+            position,
+            yaw,
+        )
+    };
+}
+
+pub unsafe fn emit_detached_route(
+    fx: &particle::Bank,
+    routes: &[u8],
+    index: usize,
+    route: usize,
+    position: [f32; 3],
+    yaw: u16,
+) {
+    unsafe {
+        emit_ring(
+            &DETACHED_CURSOR,
+            ACTION_SLOTS,
+            DETACHED_SLOTS,
+            fx,
+            routes,
+            index,
+            route,
+            position,
+            yaw,
+        )
+    };
 }
 
 impl Set {
     pub unsafe fn cue(&self, hunter: Hunter<'_>, index: usize, cue: Cue, take: &mut u8) {
-        let first = index * PER_HUNTER;
+        let base = index * PER_HUNTER;
         let fx = &self.media.effects;
         match cue {
             Cue::Sound { first, takes } => {
@@ -110,26 +217,34 @@ impl Set {
                 let Some(parent) = hunter.character().particle_parent() else {
                     return;
                 };
-                for (i, hand) in self.hands.iter().enumerate() {
+                let stride = route_len(self.media.routes, 0).max(1);
+                for (i, &edge) in self.media.edges.iter().enumerate() {
+                    let offset = i * stride;
+                    if offset >= BLADE_SLOTS {
+                        break;
+                    }
                     let anchor = Anchor::JointPose {
                         parent,
-                        joint: hand.joint as i16,
-                        offset: Some(self.media.edges[i]),
+                        joint: self.hands[i].joint as i16,
+                        offset: Some(edge),
                     };
-                    unsafe { UNITS.emit_layers(fx, 0, anchor, u32::MAX, first + i * 2) };
+                    unsafe { UNITS.emit_layers(fx, 0, anchor, u32::MAX, base + offset) };
                 }
             }
             Cue::World { route, offset } => {
                 let (position, yaw) = hunter.world_offset(offset);
-                let slot = first + if route == 0 { 4 } else { 6 };
-                unsafe {
-                    UNITS.emit_layers(fx, route, Anchor::World(position, yaw), u32::MAX, slot)
-                };
+                unsafe { emit_world_route(fx, self.media.routes, index, route, position, yaw) };
             }
         }
     }
 
-    pub unsafe fn strike(&self, hunter: Hunter<'_>, hit: Hit, duration: f32, blades: &mut Blades) {
+    pub unsafe fn strike(
+        &'static self,
+        hunter: Hunter<'_>,
+        hit: Hit,
+        duration: f32,
+        blades: &mut Blades,
+    ) {
         let actor = hunter.actor_address();
         let Some(shape) = (unsafe { self.media.shapes.load() }) else {
             return;
@@ -152,9 +267,9 @@ impl Set {
                     stun,
                     duration,
                 };
-                if let Some(sphere) = world {
+                if let Some(area) = world {
                     unsafe {
-                        crate::shock::spawn(hunter, sphere, hit.group, damage, art_gain, &shape)
+                        crate::shock::spawn(self, hunter, area, hit.group, damage, art_gain, &shape)
                     };
                 } else {
                     unsafe { blades.fixed(actor, &shape, hit.group, damage, art_gain) };

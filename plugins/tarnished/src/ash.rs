@@ -1,5 +1,5 @@
 //! Tarnished weapon categories and bindable Ashes of War.
-use crate::{equipment, starscourge};
+use crate::equipment;
 use core::ffi::{CStr, c_char};
 use mhgu_sdk::{
     sync::Shared,
@@ -135,7 +135,6 @@ pub struct AshOfWar {
     pub bind_label: &'static CStr,
     pub panel_label: &'static CStr,
     pub compatible: CategoryMask,
-    pub slot: u8,
 }
 
 pub const LIONS_CLAW_ID: u16 = 1;
@@ -160,7 +159,6 @@ pub static ASHES: &[AshOfWar] = &[AshOfWar {
     bind_label: c"战灰：狮子斩",
     panel_label: c"战灰：狮子斩",
     compatible: LIONS_CLAW_COMPATIBLE,
-    slot: starscourge::LIONS_CLAW,
 }];
 
 pub const fn decode_id(params: CustomParams) -> u16 {
@@ -185,9 +183,10 @@ pub fn resolve_for_category(
         .find(|ash| ash.id == id && ash.compatible.contains(category))
 }
 
-pub unsafe fn bound_for_actor(actor: u32, category: WeaponCategory) -> Option<&'static AshOfWar> {
+pub unsafe fn bound_slot_for_actor(actor: u32, binding: equipment::Binding) -> Option<u8> {
     let params = unsafe { customization::params_for_actor(actor) }?;
-    resolve_for_category(category, params)
+    let ash = resolve_for_category(binding.category, params)?;
+    binding.set.graph.ash_slot(ash.id)
 }
 
 static DETAILS_BUF: Shared<[u8; 256]> = Shared::new([0; 256]);
@@ -257,7 +256,8 @@ unsafe extern "C" fn list_options(
     let current = resolve_for_category(binding.category, unsafe { *params }).map_or(0, |a| a.id);
     let mut count = 0usize;
     for ash in ASHES {
-        if !ash.compatible.contains(binding.category) || binding.set.graph.find(ash.slot).is_none()
+        if !ash.compatible.contains(binding.category)
+            || binding.set.graph.ash_slot(ash.id).is_none()
         {
             continue;
         }

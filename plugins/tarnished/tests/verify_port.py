@@ -16,7 +16,7 @@ NX = ROOT / "dist/tarnished/romfs/nativeNX"
 PLUGIN = NX / "plugins/tarnished.nro"
 MANIFEST = NX / "table/equipment/weapon/w100/tarnished.json"
 CATALOG = json.loads(MANIFEST.read_bytes())
-ITEM, = CATALOG["equipments"]
+ITEM, RUINS = CATALOG["equipments"]
 sys.path[:0] = [str(REPO / subdir) for subdir in (
     "tools/tests", "plugins/mhgu-sdk-runtime/tests", "plugins/great-sword-extreme/tests",
     "plugins/magnet-spike/tests",
@@ -36,11 +36,17 @@ BANK = r"player\mot\tarnished\starscourge"
 SHAPE = r"er\tarnished\starscourge"
 SOUND = r"sound\se\pl\tarnished\starscourge"
 PEL = r"effect\pel\tarnished\starscourge"
+RUINS_BANK = r"player\mot\tarnished\ruins"
+RUINS_SHAPE = r"er\tarnished\ruins"
+RUINS_SOUND = r"sound\se\pl\tarnished\ruins"
+RUINS_PEL = r"effect\pel\tarnished\ruins"
 X, A, R, B, Y, ZL = 0x20, 0x100, 0x40, 0x80, 0x10, 0x200
 SPECIAL = 0x1000
 BLADE_RADIUS = 20.8
 PULL_RADIUS, SHOCK_RADIUS = 876.928, 438.464
+RUINS_HEAVY_WAVE_RADIUS, RUINS_SKILL_WAVE_RADIUS = 87.692825, 175.38565
 DRAW_CUTS, DRAW_DASH, DRAW_CRY, LIONS_CLAW, DRAW_LIONS_CLAW = 15, 16, 17, 18, 19
+RUINS_DRAW_POKE, RUINS_DRAW_DASH, RUINS_DRAW_WAVE, RUINS_LIONS_CLAW, RUINS_DRAW_LIONS_CLAW = 12, 13, 14, 15, 16
 SUPER_ARMOR = 10288
 CS_MAIN = [
     (337360267, 48000), (494448665, 48000), (961144889, 48000), (526556379, 44100),
@@ -48,6 +54,13 @@ CS_MAIN = [
     (187768499, 44100), (348036303, 44100), (522904447, 44100), (657220531, 44100),
     (940890873, 44100), (52829672, 48000), (709866910, 48000), (87829957, 48000),
     (422034569, 48000), (481993628, 48000), (734404455, 48000),
+]
+RUINS_CS_MAIN = [
+    (337360267, 48000), (494448665, 48000), (961144889, 48000), (283153297, 48000),
+    (775910358, 48000), (526556379, 44100), (52829672, 48000), (709866910, 48000),
+    (940890873, 44100), (278157976, 44100), (972366766, 44100), (187768499, 44100),
+    (348036303, 44100), (381079827, 44100), (307106572, 44100), (495537731, 44100),
+    (87829957, 48000), (422034569, 48000), (481993628, 48000), (734404455, 48000),
 ]
 
 
@@ -57,7 +70,7 @@ def verify_cry(sounds):
     assert sorted(ids[1:5]) == [2, 5, 6, 12] and sorted(ids[5:7]) == [2, 7], ids
 
 
-def check_gravity_hit(g, actor, group, power, duration=6.):
+def check_gravity_hit(g, actor, group, power, duration=6., *, expected_stun=None):
     hit = g.gravity_hits[actor, group]
     if group == 3:
         assert hit == actor + 12320
@@ -65,9 +78,11 @@ def check_gravity_hit(g, actor, group, power, duration=6.):
         assert hit not in (actor + 12320, actor + 12504)
     assert g.cpu.mem_read(hit + 5, 1)[0] and g.get(hit + 12) == actor
     assert g.get(hit + 136) == group and g.half(hit + 56) == power, (group, g.half(hit + 56))
-    assert struct.unpack("<ff", g.cpu.mem_read(hit + 92, 8)) == (0., duration)
+    if duration is not None:
+        assert struct.unpack("<ff", g.cpu.mem_read(hit + 92, 8)) == (0., duration)
     assert g.get(hit + 48) == 0x02000000 and g.half(hit + 80) == 0
-    assert (g.cpu.mem_read(hit + 86, 1)[0], g.half(hit + 156)) == {3: (5, 20), 4: (25, 48)}[group]
+    default_meta = {1: (15, 24), 2: (25, 48), 3: (5, 20), 4: (25, 48)}[group]
+    assert (g.cpu.mem_read(hit + 86, 1)[0], g.half(hit + 156)) == (expected_stun or default_meta)
     return g.half(hit + 52)
 
 
@@ -89,13 +104,15 @@ def check_super_armor(g, actor, frames, *, impact=0.):
 
 def verify_assets():
     assert MANIFEST.read_bytes() == (ROOT / "equipment.json").read_bytes()
-    assert CATALOG["weapon"] == 100 and ITEM["id"] == 40000
-    assert check_weapons([("tarnished", ROOT / "equipment.json")], sources=weapon_sources()) == 1
-    assert [row["attack"] for row in ITEM["levels"]] == [100, 110, 140, 170, 210, 245, 280, 320]
+    assert CATALOG["weapon"] == 100 and ITEM["id"] == 40000 and RUINS["id"] == 40001
+    assert "offhand_model" not in RUINS
+    assert check_weapons([("tarnished", ROOT / "equipment.json")], sources=weapon_sources()) == 2
+    for weapon in (ITEM, RUINS):
+        assert [row["attack"] for row in weapon["levels"]] == [100, 110, 140, 170, 210, 245, 280, 320]
     icon = (NX / "GUI/er_tarnished/icon.tex").read_bytes()
     assert len(icon) == 16408 and icon.startswith(b"TEX\0")
     arc = assets(NX / "arc/er/tarnished.arc")
-    assert all("tarnished" in name.split("\\") for name, _ in arc)
+    assert all(any(seg.startswith("tarnished") for seg in name.split("\\")) for name, _ in arc)
     for path in (ITEM["model"], ITEM["offhand_model"]):
         model = arc[path, KINDS[".mod"]]
         assert model.startswith(b"MOD\0")
@@ -105,6 +122,14 @@ def verify_assets():
         dims = [struct.unpack_from("<I", arc[key, KINDS[".tex"]], 8)[0] for key in maps]
         assert {(1024, 2048), (512, 1024)} <= {((d >> 6) & 8191, d >> 19) for d in dims}
     assert arc[ITEM["model"], KINDS[".mod"]] == arc[ITEM["offhand_model"], KINDS[".mod"]]
+    ruins_model = arc[RUINS["model"], KINDS[".mod"]]
+    assert ruins_model.startswith(b"MOD\0")
+    assert struct.unpack_from("<II", ruins_model, 12) == (2208, 3612 * 4)
+    ruins_maps = material_refs(arc[RUINS["model"], KINDS[".mrl"]])
+    assert len(ruins_maps) >= 3 and all((key, KINDS[".tex"]) in arc for key in ruins_maps)
+    ruins_dims = [struct.unpack_from("<I", arc[key, KINDS[".tex"]], 8)[0] for key in ruins_maps]
+    assert (1024, 1024) in {((d >> 6) & 8191, d >> 19) for d in ruins_dims}
+
     motion = arc[BANK, KINDS[".lmt"]]
     assert motion[:6] == b"LMT\0C\0"
     count, = struct.unpack_from("<H", motion, 6)
@@ -130,54 +155,110 @@ def verify_assets():
         for slot, variant in ((6, DRAW_CUTS), (7, DRAW_DASH), (8, DRAW_CRY), (LIONS_CLAW, DRAW_LIONS_CLAW)):
             assert travel(slot) == travel(variant)
         assert travel(LIONS_CLAW)[2] > 350.
+
+    ruins_motion = arc[RUINS_BANK, KINDS[".lmt"]]
+    assert ruins_motion[:6] == b"LMT\0C\0"
+    rcount, = struct.unpack_from("<H", ruins_motion, 6)
+    rslots = struct.unpack_from(f"<{rcount}I", ruins_motion, 8)
+    rframes = [181, 45, 123, 124, 139, 126, 111, 124, 161, 171, 45, 61, 111, 124, 161, 154, 154]
+    assert [i for i, offset in enumerate(rslots) if offset] == [
+        i + body for body in (0, 128) for i, length in enumerate(rframes) if length
+    ]
+    for body in (0, 128):
+        for i, length in enumerate(rframes):
+            n, ticks, repeat = struct.unpack_from("<3I", ruins_motion, rslots[body + i] + 4)
+            assert n == 21 and ticks == length and repeat == (0 if i < 2 else 0xFFFFFFFF)
+        def rtravel(i):
+            return struct.unpack_from("<3f", ruins_motion, rslots[body + i] + 16)
+
+        x, y, z = rtravel(1)
+        assert x == y == 0 and 351 < z * 60 / (rframes[1] - 1) < 353
+        for slot, variant in (
+            (6, RUINS_DRAW_POKE), (7, RUINS_DRAW_DASH),
+            (8, RUINS_DRAW_WAVE), (RUINS_LIONS_CLAW, RUINS_DRAW_LIONS_CLAW),
+        ):
+            assert rtravel(slot) == rtravel(variant)
+        assert rtravel(RUINS_LIONS_CLAW)[2] > 350.
+
     shapes = arc[SHAPE, KINDS[".hts"]]
     groups = [struct.unpack_from("<II", shapes, 16 + 8 * i) for i in range(5)]
     assert [n for n, _ in groups] == [4, 4, 8, 1, 1]
     for (n, offset), joints in zip(groups, [[12]*4, [8]*4, [12]*4+[8]*4, [0], [0]]):
         assert [struct.unpack_from("<H", shapes, offset + 48*i)[0] for i in range(n)] == joints
-    for group, layer, expected in ((3, 2, PULL_RADIUS), (4, 6, SHOCK_RADIUS)):
+    for group, expected in ((3, PULL_RADIUS), (4, SHOCK_RADIUS)):
         radius, = struct.unpack_from("<f", shapes, groups[group][1] + 12)
         assert abs(radius - expected) < .001
-        # At the second key the bright ring lies at 80% of the sprite radius.
-        efl = arc[rf"effect\tarnished\e{layer}", KINDS[".efl"]]
-        model = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
-        scale = model + struct.unpack_from("<H", efl, model + 306)[0]
-        frame, diameter = struct.unpack_from("<If", efl, scale + 4 + 28)
-        assert frame == (3 if group == 3 else 4) and abs(.4 * diameter - radius) < .001, (group, frame, diameter)
-        if group == 3:
-            end, = struct.unpack_from("<I", efl, scale + 4 + 2 * 28)
-            assert end - frame == 16  # Contraction runs from motion frame 72 through 88.
-    for name, kind in arc:
-        if kind == KINDS[".efl"]:
-            assert name.encode() in arc[PEL, KINDS[".pel"]]
-    assert sum(k == KINDS[".efl"] for _, k in arc) == 8
-    requests = sound_requests(arc[SOUND, KINDS[".srqr"]])
-    assert set(requests) == set(range(19)) - {4}
+
+    ruins_shapes = arc[RUINS_SHAPE, KINDS[".hts"]]
+    rgroups = [struct.unpack_from("<II", ruins_shapes, 16 + 8 * i) for i in range(3)]
+    assert [n for n, _ in rgroups] == [4, 1, 1]
+    for (n, offset), joints in zip(rgroups, [[12]*4, [0], [0]]):
+        assert [struct.unpack_from("<H", ruins_shapes, offset + 48*i)[0] for i in range(n)] == joints
+    for group, expected in ((1, RUINS_HEAVY_WAVE_RADIUS), (2, RUINS_SKILL_WAVE_RADIUS)):
+        radius, = struct.unpack_from("<f", ruins_shapes, rgroups[group][1] + 12)
+        assert abs(radius - expected) < .001
+
+    # Retail FXR banks: 13 layers (4 routes) for Starscourge, 10 layers (3 routes) for Ruins.
+    def check_fx_bank(pel_path, prefix, count):
+        pel = arc[pel_path, KINDS[".pel"]]
+        world_oriented = 0
+        max_verts = 0
+        for i in range(count):
+            efl_name = rf"{prefix}\e{i}"
+            mod_name = rf"{prefix}\fx{i}"
+            assert efl_name.encode() in pel
+            efl = arc[efl_name, KINDS[".efl"]]
+            model_off = 48 + (struct.unpack_from("<I", efl, 52)[0] >> 8)
+            orient = struct.unpack_from("<H", efl, model_off + 256)[0]
+            if (orient & 0x100) == 0:
+                world_oriented += 1
+            mod = arc[mod_name, KINDS[".mod"]]
+            assert mod.startswith(b"MOD\0")
+            verts, _ = struct.unpack_from("<II", mod, 12)
+            max_verts = max(max_verts, verts)
+            fx_maps = material_refs(arc[mod_name, KINDS[".mrl"]])
+            assert fx_maps and all((key, KINDS[".tex"]) in arc for key in fx_maps)
+        return world_oriented, max_verts
+
+    sc_world, sc_max_verts = check_fx_bank(PEL, r"er\tarnished_fx_sc", 13)
+    ruins_world, ruins_max_verts = check_fx_bank(RUINS_PEL, r"er\tarnished_fx_ruins", 10)
+    assert sc_world >= 3 and sc_max_verts > 16  # Horizontal rings + s83041 3D shockwave mesh.
+    assert ruins_world >= 4 and ruins_max_verts >= 8  # Crossed-quad lightning pillars (606) + ground rings (604).
+    assert sum(k == KINDS[".efl"] for _, k in arc) == 23
+
+    def check_sound_bank(bank_path, expected_waves, expected_cues):
+        requests = sound_requests(arc[bank_path, KINDS[".srqr"]])
+        assert set(requests) == expected_cues
+        bank = arc[bank_path, KINDS[".sbkr"]]
+        waves = list(sound_refs(bank))
+        assert len(waves) == len(expected_waves)
+        for i, (cue, (media, rate)) in enumerate(zip(sorted(requests), expected_waves, strict=True)):
+            name, params = waves[i]
+            assert name == rf"sound\se\pl\tarnished\{media}"
+            assert params[75:78] == bytes([60]*3) and params[16:18] == bytes(2)
+            assert struct.unpack_from("<H", requests[cue], 30)[0] == cue
+            assert struct.unpack_from("<II", bank, 20 + 12 * i) == (cue | (1 << 17), i)
+            assert struct.unpack_from("<I", arc[name, KINDS[".adpcm"]], 100)[0] == rate
+
+    check_sound_bank(SOUND, CS_MAIN, set(range(19)) - {4})
+    check_sound_bank(RUINS_SOUND, RUINS_CS_MAIN, set(range(20)))
     assert (r"sound\se\pl\tarnished\556509778", KINDS[".adpcm"]) not in arc
-    bank = arc[SOUND, KINDS[".sbkr"]]
-    waves = list(sound_refs(bank))
-    assert len(waves) == sum(k == KINDS[".adpcm"] for _, k in arc) == len(CS_MAIN)
-    for i, (cue, (media, rate)) in enumerate(zip(sorted(requests), CS_MAIN, strict=True)):
-        name, params = waves[i]
-        assert name == rf"sound\se\pl\tarnished\{media}"
-        assert params[75:78] == bytes([60]*3) and params[16:18] == bytes(2)
-        assert struct.unpack_from("<H", requests[cue], 30)[0] == cue
-        assert struct.unpack_from("<II", bank, 20 + 12 * i) == (cue | (1 << 17), i)
-        assert struct.unpack_from("<I", arc[name, KINDS[".adpcm"]], 100)[0] == rate
-    print("Verified paired blades, five HTS groups, 36 LMT slots, eight EFL layers and 18 cs_main recordings")
+    assert sum(k == KINDS[".adpcm"] for _, k in arc) == len({m for m, _ in (*CS_MAIN, *RUINS_CS_MAIN)})
+    print("Verified Starscourge & Ruins meshes, HTS groups, 36+34 LMT slots, 23 retail FXR layers and 24 cs_main waves")
     return arc
 
 
-def load(elf, order, *, extra=()):
-    g = boot(elf, character_save({}, equipment=ITEM["id"]), ())
+def load(elf, order, *, extra=(), equipment=None):
+    g = boot(elf, character_save({}, equipment=ITEM["id"] if equipment is None else equipment), ())
     if extra:
-        manifest = dict(CATALOG, equipments=[ITEM, *extra])
+        manifest = dict(CATALOG, equipments=[ITEM, RUINS, *extra])
         g.romfs["app:/nativeNX/table/equipment/weapon/w100/tarnished.json"] = json.dumps(manifest).encode()
     callbacks = {}
     for path in order:
         if path == PLUGIN and order[0] == PROVIDER:
             api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
             assert not g.run(g.get(api + 24), 40000)  # SDK only.
+            assert not g.run(g.get(api + 24), 40001)  # SDK only.
             for name, magic in (("WeaponRegistryV9", b"WPN9"), ("WeaponPartMotion", b"WPMT"),
                                 ("WeaponOffhandTemplate", b"WOFT"),
                                 ("StylePlaybackV1", b"SPB1")):
@@ -195,14 +276,16 @@ def load(elf, order, *, extra=()):
     assert not any("failed" in msg.lower() for _, msg in g.logs), g.logs
     select_character(g, 0)
     api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
-    base = g.run(g.get(api + 24), 40000)
-    assert base and g.half(base + 2) == 100, (base, g.logs)
-    assert g.string(g.run(g.get(api + 32), 40000, 0)) == ITEM["model"]
-    for i, level in enumerate(ITEM["levels"]):
-        row = g.run(g.get(api + 28), 40000, i)
-        assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(row, 12)) == (
-            level["attack"], 0, 0, 0, 0, level["slots"], level["sharpness_type"], level["sharpness_level"])
-    assert not g.run(g.get(api + 28), 40000, 8)
+    for weapon in (ITEM, RUINS):
+        ident = weapon["id"]
+        base = g.run(g.get(api + 24), ident)
+        assert base and g.half(base + 2) == 100, (ident, base, g.logs)
+        assert g.string(g.run(g.get(api + 32), ident, 0)) == weapon["model"]
+        for i, level in enumerate(weapon["levels"]):
+            row = g.run(g.get(api + 28), ident, i)
+            assert struct.unpack("<3hBb3Bx", g.cpu.mem_read(row, 12)) == (
+                level["attack"], 0, 0, 0, 0, level["slots"], level["sharpness_type"], level["sharpness_level"])
+        assert not g.run(g.get(api + 28), ident, 8)
     assert all(len(values) == 1 for values in callbacks.values())
     return g, {k: v[0] for k, v in callbacks.items()}
 
@@ -213,9 +296,10 @@ def bind_skeleton(g, actor):
     g.run(0x887958, actor + 4048)  # GU's embedded particle parent, returned by 6BE88.
 
 
-def setup_hunt(g, arc, callbacks):
+def setup_hunt(g, arc, callbacks, *, equipment=None):
     desc = callbacks["WeaponRegistryV9"]
-    assert (g.get(desc), g.get(desc + 4), g.get(desc + 28)) == (100, 0x10064, 0x7fc | (1 << LIONS_CLAW))
+    expected_actions = 0x7fc | (1 << RUINS_LIONS_CLAW) | (1 << LIONS_CLAW)
+    assert (g.get(desc), g.get(desc + 4), g.get(desc + 28)) == (100, 0x10064, expected_actions)
     controls = g.get(desc + 20)
     assert bytes(g.cpu.mem_read(g.get(controls + 8), 4)) == b"ELDR"
     manager, actor, vt = (g.alloc(n) for n in (40032, 14000, 2224))
@@ -270,18 +354,21 @@ def setup_hunt(g, arc, callbacks):
     g.stub(0x13EFD7C, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))
     g.stub(g.originals[INIT_HUNTER], lambda *_: 7)
     set_action(1, 0)
-    # Parse the actual HTS through GU and bind its native shape group getter.
+    # Parse both HTS archives through GU and bind their native shape group getters.
     for addr in (0x7AF37C, 0x7AF3A0):
         g.stub(addr, g.alloc)
-    data = arc[SHAPE, KINDS[".hts"]]
-    shape, raw, vt, getter = (g.alloc(n) for n in (112, len(data), 72, 4))
-    g.stub(getter, lambda obj, index, *_: g.get(g.get(obj + 104) + 4 * index))
-    g.cpu.mem_write(raw, data)
-    g.put(shape, vt)
-    g.put(vt + 68, getter)
-    g.put(shape + 80, 1)
-    g.put(shape + 100, raw)
-    assert g.run(0x16A1D8, shape) == 1
+    shapes = {}
+    for shape_name in (SHAPE, RUINS_SHAPE):
+        data = arc[shape_name, KINDS[".hts"]]
+        shape_obj, raw, svt, getter = (g.alloc(n) for n in (112, len(data), 72, 4))
+        g.stub(getter, lambda obj, index, *_: g.get(g.get(obj + 104) + 4 * index))
+        g.cpu.mem_write(raw, data)
+        g.put(shape_obj, svt)
+        g.put(svt + 68, getter)
+        g.put(shape_obj + 80, 1)
+        g.put(shape_obj + 100, raw)
+        assert g.run(0x16A1D8, shape_obj) == 1
+        shapes[shape_name] = shape_obj
     loader, vt, load_file, release = (g.alloc(n) for n in (128, 64, 4, 4))
     g.put(loader, vt)
     g.put(vt + 48, load_file)
@@ -293,8 +380,8 @@ def setup_hunt(g, arc, callbacks):
         name = g.string(path)
         events["paths"].append(name)
         if kind == 0x1857810:
-            assert name == SHAPE
-            return shape
+            assert name in shapes, name
+            return shapes[name]
         obj = g.alloc(228)
         g.put(obj + 80, 1)
         if kind == 0x2124DF0:
@@ -313,13 +400,16 @@ def setup_hunt(g, arc, callbacks):
             g.put(obj + 104, count)
             g.put(obj + 108, rows)
         else:
-            assert (kind, name) == (0x1889FDC, PEL)
+            assert kind == 0x1889FDC and name in (PEL, RUINS_PEL), (kind, name)
         return obj
 
     g.stub(load_file, resource)
     g.put(0x1896F5C, g.alloc(512))
+    is_ruins = equipment == RUINS["id"]
+
     def play_sound(_, group, bank, cue):
-        assert cue != 4100, "unexpected sword return sound"
+        if not is_ruins:
+            assert cue != 4100, "unexpected sword return sound"
         events["sounds"].append(cue)
         return 1
 
@@ -344,7 +434,7 @@ def setup_hunt(g, arc, callbacks):
         who, ptr, hts, policy = [cpu.reg_read(reg) for reg in (
             arm.UC_ARM_REG_R0, arm.UC_ARM_REG_R1, arm.UC_ARM_REG_R2, arm.UC_ARM_REG_R3)]
         delay, duration, power = struct.unpack("<ffH", g.cpu.mem_read(ptr, 10))
-        assert hts == shape and delay == 0.
+        assert hts in shapes.values() and delay == 0.
         events["owners"].append(who)
         group, _, targeted = hits_api.group_tag(g, policy)
         assert not targeted and g.get(policy) == hits_api.NATIVE
@@ -355,9 +445,9 @@ def setup_hunt(g, arc, callbacks):
     def fixed(cpu, *_):
         policy = cpu.reg_read(arm.UC_ARM_REG_R2)
         group, _, targeted = hits_api.group_tag(g, policy)
-        assert not targeted and group in (3, 4)
+        assert not targeted and group in (1, 2, 3, 4)
         g.gravity_hits[cpu.reg_read(arm.UC_ARM_REG_R0), group] = cpu.reg_read(arm.UC_ARM_REG_R1)
-        assert g.get(policy) == (hits_api.BEST_STUN if group == 4 else hits_api.NATIVE)
+        assert g.get(policy) == (hits_api.BEST_STUN if group in (1, 2, 4) else hits_api.NATIVE)
 
     record = g.get(hits_api.service(g) + 12)
     g.cpu.hook_add(UC_HOOK_CODE, fixed, begin=record, end=record)
@@ -368,12 +458,18 @@ def setup_hunt(g, arc, callbacks):
     g.stub(0x13EFDC4, lambda dst, size, *_: g.cpu.mem_write(dst, bytes(size)))
     for offset in (12320, 12504):
         g.run(0x1687A8, actor + offset)
+    expected_paths = (
+        {CATALOG["archive"], RUINS_SHAPE, RUINS_BANK, RUINS_SOUND, RUINS_PEL}
+        if is_ruins else {CATALOG["archive"], SHAPE, BANK, SOUND, PEL}
+    )
+    common = ({0: 5001, 1: 5004, 10: 5002, 11: 5003} if is_ruins
+              else {0: 5001, 1: 5004, 13: 5002, 14: 5003})
+    slot_list = tuple(range(17)) if is_ruins else (*range(11), *range(13, 20))
     for female in (1, 0):
         g.cpu.mem_write(g.get(actor + 5060) + 1240, bytes([female]))
         assert g.run(g.hooks[INIT_HUNTER], actor) == 7
-        assert set(events["paths"]) == {CATALOG["archive"], SHAPE, BANK, SOUND, PEL}, (events, g.logs)
-        common = {0: 5001, 1: 5004, 13: 5002, 14: 5003}
-        for slot in (*range(11), *range(13, 20)):
+        assert set(events["paths"]) == expected_paths, (events, g.logs)
+        for slot in slot_list:
             request = common.get(slot, 0x10000 | slot)
             packed = g.run(ENCODE, actor, request)
             assert packed < 0xFFFF and packed & 255 == slot + 128 * female, (slot, packed)
@@ -517,7 +613,7 @@ def verify_combat(g, arc, callbacks):
     assert not hits
     check_gravity_hit(g, actor, 3, 15)
     verify_cry(sounds)
-    assert events["fx"] == [0, 1, 2, 3, 4, 0, 1, 0, 1], events
+    assert events["fx"] == [2, 3, 4, 5, 6, 7, 8, 0, 1, 0, 1], events
     tick(114)
     tick(115, R)
     start(9, previous=8, blend=3)
@@ -527,7 +623,7 @@ def verify_combat(g, arc, callbacks):
         tick(frame)
     assert hits == [(0, 43, 7.), (1, 43, 7.)], hits
     check_gravity_hit(g, actor, 4, 60)
-    assert events["fx"][-7:] == [0, 1, 0, 1, 5, 6, 7]
+    assert events["fx"][-8:] == [0, 1, 0, 1, 9, 10, 11, 12]
     ids = [cue - 4096 for cue in sounds[8:]]
     assert len(ids) == 9 and ids[0] == 6 and ids[4] == 12, ids
     assert sorted(ids[1:4]) in ([0, 2, 7], [1, 2, 7])
@@ -561,11 +657,11 @@ def verify_combat(g, arc, callbacks):
     tick(0, R)
     start(8)
     tick(72)
-    assert len(events["fx"]) == 9
+    assert len(events["fx"]) == 11
     g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
     set_action(64, 0)
     assert tick(74, R) == (64, 0) and not g.cpu.mem_read(actor + 12325, 1)[0]
-    assert len(events["stopped"]) == 9
+    assert len(events["stopped"]) == 11
     reset()
     tick(0, X)
     start(2)
@@ -1225,7 +1321,7 @@ def verify_gravity(g, actor, hurt, tick, start, reset):
 
 
 def verify_trade(elf, smith):
-    from verify_trade import A, B, Facility, preview_meshes, setup_items, verify_save
+    from verify_trade import A, B, DOWN, UP, Facility, preview_meshes, setup_items, verify_save
 
     g, _ = load(elf, (PROVIDER, PLUGIN))
     api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
@@ -1244,10 +1340,13 @@ def verify_trade(elf, smith):
         g.put(facility.owner + 12816, g.alloc(160))
         g.stub(0x4AD0E8, lambda *_: 0)
     facility.open("褪色者", 252)
-    assert facility.rows == {0: "碎星大剑"}, facility.rows
+    assert facility.rows == {0: "碎星大剑", 1: "遗迹大剑"}, facility.rows
     if smith:
         with preview_meshes(g, g.alloc(40032)) as preview:
             preview(ITEM["model"], ITEM["offhand_model"])
+            facility.press(DOWN)
+            preview(RUINS["model"])
+            facility.press(UP)
     facility.press(A)
     facility.press(A)
     facility.answer_equip(False)
@@ -1276,8 +1375,8 @@ def verify_selection(elf, arc):
 
     # Fixtures are confined to this replay. A duplicate mesh/weapon class must
     # not select this moveset unless its actual equipment binds the trait.
-    other = dict(ITEM, id=40001, name="No trait", traits=[])
-    shared = dict(ITEM, id=40002, name="Shared set")
+    other = dict(ITEM, id=40004, name="No trait", traits=[])
+    shared = dict(ITEM, id=40005, name="Shared set")
     g, callbacks = load(elf, (PROVIDER, PLUGIN), extra=(other, shared))
     actor, pad, set_action, events = setup_hunt(g, arc, callbacks)
     api = api_for(g, b"mhgu::WeaponRegistryV9", b"WPN9")
@@ -1300,26 +1399,31 @@ def verify_selection(elf, arc):
         pad.poll(A)
         pad.dispatch()
 
-    for ident in (40002, 40001):
+    for ident in (40005, 40004, 40001):
         begin()
         choose(ident)
         g.cpu.mem_write(actor + 1280, struct.pack("<2f", 66., 135.))
         pad.poll(0)
         pad.dispatch()
         assert (g.half(actor + 9478), g.half(actor + 9482)) == (1, 0)
-    assert g.run(ENCODE, actor, 0x10002) == 0xffff
-    g.put(actor + SUPER_ARMOR, 0)
-    pad.poll(X)
-    pad.dispatch()
-    check_super_armor(g, actor, 0)
-    assert (g.half(actor + 9478), g.half(actor + 9482)) != (16, 0x8002)
-    choose(40000)
+        if ident == 40001:
+            # Hot-swapped to Ruins: preload and verify Ruins bank encodes slot 2.
+            assert g.run(g.hooks[INIT_HUNTER], actor) == 7
+            assert (g.run(ENCODE, actor, 0x10002) & 255) == 2
+        if ident == 40004:
+            assert g.run(ENCODE, actor, 0x10002) == 0xffff
+            g.put(actor + SUPER_ARMOR, 0)
+            pad.poll(X)
+            pad.dispatch()
+            check_super_armor(g, actor, 0)
+            assert (g.half(actor + 9478), g.half(actor + 9482)) != (16, 0x8002)
+        choose(40000)
     begin()
     g.cpu.mem_write(actor + 1280, struct.pack("<2f", 66., 135.))
     pad.poll(0)
     pad.dispatch()
     assert g.half(actor + 9482) == 0x8005
-    print("Verified same-class swap, shared moveset, missing trait and stale input cleanup")
+    print("Verified same-class swap (including Starscourge<->Ruins), shared moveset, missing trait and stale input cleanup")
 
 
 def verify_peer(elf, arc):
@@ -1382,7 +1486,7 @@ def verify_peer(elf, arc):
     assert check_gravity_hit(g, peer, 3, 54) == serial
     action(g, peer, 64, 1)
     g.run(observe, scene, 0)
-    assert len(events["stopped"]) == 9 and not g.cpu.mem_read(peer + 12325, 1)[0]
+    assert len(events["stopped"]) == 11 and not g.cpu.mem_read(peer + 12325, 1)[0]
     action(g, peer, 16, 0x8009)
     g.run(WEAPON_DISPATCH, peer)
     for frame in (59, 64):
@@ -1745,6 +1849,394 @@ def verify_ash_of_war(elf, arc):
     print("Verified weapon categories, panel display, smithy Ash of War binding/unbinding, V3 save, Special Attack layouts and Lion's Claw combat")
 
 
+def verify_ruins_sockets(g, actor, callbacks, arc):
+    main = callbacks["WeaponPartMotion"]
+    out = g.alloc(40)
+    shapes = arc[RUINS_SHAPE, KINDS[".hts"]]
+
+    def rotate(q, v):
+        x, y, z = v
+        a, b, c, w = q
+        u, v, t = 2*(b*z-c*y), 2*(c*x-a*z), 2*(a*y-b*x)
+        return (x + w*u + b*t-c*v, y + w*v + c*u-a*t, z + w*t + a*v-b*u)
+
+    model = arc[RUINS["model"], KINDS[".mod"]]
+    low = struct.unpack_from("<3f", model, 80)
+    high = struct.unpack_from("<3f", model, 96)
+    axis = max(range(3), key=lambda j: high[j] - low[j])
+    tip = max((high[axis], low[axis]), key=abs)
+    socket = g.get(main + 12)
+    g.run(socket, out, actor, 0, 0, 0, 0)
+    joint, *back = struct.unpack("<I8f", g.cpu.mem_read(out, 36))
+    assert joint == 2 and back[:3] == [-26., 48., -23.], (joint, back[:3])
+    g.run(socket, out, actor, 0x10002, 1, 0, 0)
+    joint, *pose = struct.unpack("<I8f", g.cpu.mem_read(out, 36))
+    assert joint == 12 and abs(back[7] / pose[7] - .78) < 1e-4
+    assert abs((high[axis] - low[axis]) * pose[7] - 210.) < 0.05
+    for request, frames in (
+        (5002, (9., 10., 17., 23.)), (5003, (47., 46., 37., 28.)),
+        *((0x10000 | slot, (1., 2., 5.5, 9.)) for slot in (
+            RUINS_DRAW_POKE, RUINS_DRAW_DASH, RUINS_DRAW_WAVE, RUINS_DRAW_LIONS_CLAW)),
+    ):
+        for frame, parent, scale in zip(
+            frames, (2, 12, 12, 12), (back[7], back[7], (pose[7] + back[7]) / 2, pose[7])
+        ):
+            bits, = struct.unpack("<I", struct.pack("<f", frame))
+            g.run(socket, out, actor, request, int(request != 5003), bits, 0)
+            joint, *actual = struct.unpack("<I8f", g.cpu.mem_read(out, 36))
+            assert joint == parent and actual[:7] == (back if joint == 2 else pose)[:7]
+            assert abs(actual[7] - scale) < .01, (request, frame, actual[7], scale)
+    count, offset = struct.unpack_from("<2I", shapes, 16)
+    assert count == 4
+    previous = None
+    for segment in range(count):
+        a = struct.unpack_from("<3f", shapes, offset + 48*segment + 16)
+        b = struct.unpack_from("<3f", shapes, offset + 48*segment + 32)
+        assert previous is None or previous == a
+        previous = b
+        for point, k in [(a, segment), (b, segment + 1)]:
+            delta = [(point[j] - pose[j])/pose[7] for j in range(3)]
+            local = rotate([-v for v in pose[3:6]] + [pose[6]], delta)
+            assert abs(local[axis]/tip - .19*(k+1)) < 1e-4, local
+            assert all(low[j]-.01 <= local[j] <= high[j]+.01 for j in range(3)), local
+
+
+def verify_ruins(elf, arc):
+    from damage_target import damage_target
+    from verify_hunter_party import Hunt, action, replace
+    from verify_style import SAVE
+
+    g, callbacks = load(elf, (PROVIDER, PLUGIN), equipment=RUINS["id"])
+    actor, pad, set_action, events = setup_hunt(g, arc, callbacks, equipment=RUINS["id"])
+    verify_ruins_sockets(g, actor, callbacks, arc)
+    hits, sounds, costs = events["hits"], events["sounds"], events["costs"]
+
+    def current():
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    def tick(frame, buttons=0, strength=0, *, elapsed=2., stick=0):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 300.))
+        pad.poll(buttons, strength=strength, elapsed=elapsed, stick=stick)
+        pad.dispatch()
+        return current()
+
+    def start(slot, previous=None, blend=None, variant=None):
+        assert current() == (16, 0x8000 + slot), (slot, current(), events)
+        if previous is not None:
+            request = 5001 if previous == 0 else 0x10000 | previous
+            packed = g.run(ENCODE, actor, request)
+            g.cpu.mem_write(actor + 1204, struct.pack("<H", packed))
+        g.run(WEAPON_DISPATCH, actor)
+        assert g.half(actor + 1204) == (slot if variant is None else variant)
+        assert current() == (16, 0x8000 + slot)
+        if blend is not None:
+            actual, = struct.unpack("<f", g.cpu.mem_read(actor + 4340, 4))
+            assert actual == blend, (previous, slot, actual, blend)
+
+    def reset(drawn=True, stamina=900.):
+        set_action(1, 0)
+        g.put(actor + 10057, int(drawn))
+        g.put(actor + SUPER_ARMOR, 0)
+        g.put(actor + 10296, 0)
+        g.cpu.mem_write(actor + 5088, struct.pack("<f", stamina))
+        g.cpu.mem_write(actor + 64, struct.pack("<3f", 0., 0., 0.))
+        g.put(actor + 4076, 0)
+        g.put(actor + 5280, 0)
+        g.run(callbacks["begin_hunt"])
+        tick(0)
+        for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
+            events[key].clear()
+        g.gravity_hits.clear()
+        for offset in (12320, 12504):
+            g.run(0x1687A8, actor + offset)
+
+    # Sheathed draw variants: X -> draw, X+stick -> Dash (53), X+A -> Crouch Poke (50), R+X+A -> Wave.
+    reset(False)
+    assert tick(0, X) == (1, 1)
+    reset(False)
+    tick(0, X, 96)
+    start(7, variant=RUINS_DRAW_DASH)
+    tick(30)
+    assert hits == [(0, 53, 8.)], hits
+    reset(False)
+    tick(0, X | A)
+    start(6, variant=RUINS_DRAW_POKE)
+    tick(26)
+    assert hits == [(0, 50, 4.)], hits
+
+    # Drawn Light 1 -> Light 2 -> Light 3 (55 -> 56 -> 60) & Crouch Poke -> Light 2.
+    reset()
+    tick(0, X)
+    start(2, previous=0, blend=3)
+    tick(26)
+    assert hits == [(0, 55, 7.)], hits
+    tick(40, X)
+    assert tick(48) == (16, 0x8002)
+    tick(49)
+    start(3, previous=2, blend=5)
+    tick(34)
+    assert hits[-1] == (0, 56, 6.), hits
+    tick(50, X)
+    tick(58)
+    start(4, previous=3, blend=5)
+    tick(35)
+    assert hits[-1] == (0, 60, 7.), hits
+    tick(82, X | A)
+    start(6)
+    tick(26)
+    assert hits[-1] == (0, 50, 4.), hits
+    tick(49, X)
+    start(3, previous=6, blend=5)
+
+    # Tap A (release before HEAVY_CHARGE_END=43) -> HEAVY (61 MV, no wave).
+    reset()
+    tick(0, A)
+    start(9, previous=0, blend=0)
+    assert tick(10) == (16, 0x8005)
+    start(5, previous=9)
+    tick(26)
+    assert hits == [(0, 61, 3.)] and not g.gravity_hits, (hits, g.gravity_hits)
+
+    # Terrain & damage target setup for Charged Heavy (3-step) and Wave of Destruction (7-step).
+    monster, status, _, part, collision, credit = damage_target(g, 0x174D838)
+    scene = g.alloc(4)
+    g.put(scene, actor)
+    g.put(0x21270E0, g.alloc(64))
+    g.put(0x1851FE0, g.alloc(96))
+    replace(g, 0x7E11C, lambda *_: 0)
+    wall_at = None
+    floor_fn = lambda x, z: 0.
+
+    def terrain_ray(_, owner, start_ptr, end_ptr, *_rest):
+        if wall_at is None:
+            return 0
+        _, _, z0 = struct.unpack("<3f", g.cpu.mem_read(start_ptr, 12))
+        _, _, z1 = struct.unpack("<3f", g.cpu.mem_read(end_ptr, 12))
+        return int(z0 <= wall_at <= z1 or z1 <= wall_at <= z0)
+
+    def surface_height(_, owner, position, __):
+        x, _, z = struct.unpack("<3f", g.cpu.mem_read(position, 12))
+        height = floor_fn(x, z)
+        if height is None:
+            return 0
+        stack = g.cpu.reg_read(arm.UC_ARM_REG_SP)
+        g.cpu.mem_write(g.get(stack + 4), struct.pack("<f", height))
+        g.cpu.mem_write(g.get(stack + 8) + 20, struct.pack("<f", -100000.))
+        return 1
+
+    replace(g, 0x49C0C, terrain_ray)
+    replace(g, 0x18192C, surface_height)
+
+    def expand_wave(wave_hit):
+        g.put(collision + 10288, 0)
+        count = g.run(g.hooks[0x1696FC], wave_hit)
+        assert count == 1, count
+        return struct.unpack("<B3x7f", g.cpu.mem_read(collision + 8240, 32))
+
+    # Charged Heavy: hold A past 43 -> blade 66 MV + 3-step GroundWave (20% fixed, 15 stun).
+    reset()
+    set_attack(g, actor, 100)
+    tick(0, A)
+    start(9)
+    for frame in (20, 42, 43, 76, 79):
+        tick(frame, A)
+    assert hits == [(0, 66, 5.)], hits
+    wave = g.gravity_hits[actor, 1]
+    check_gravity_hit(g, actor, 1, 20, duration=12.)
+    g.cpu.mem_write(g.get(0x2126764) + 104, struct.pack("<f", 1.))
+    floor_fn = lambda x, z: z * 0.05  # Gentle upward slope.
+    seen_z = []
+    for step_tick in range(10):
+        g.run(callbacks["observe_hurt"], scene, 1)
+        g.put(collision + 8224, 0)
+        g.run(callbacks["enqueue"], collision)
+        if g.get(collision + 8224) == wave:
+            kind, radius, cx, cy, cz, *_ = expand_wave(wave)
+            assert kind == 1 and abs(radius - RUINS_HEAVY_WAVE_RADIUS) < .01
+            assert abs(cy - cz * 0.05) < .01
+            if not seen_z or abs(seen_z[-1] - cz) > 1.:
+                seen_z.append(cz)
+            g.run(0x16919C, wave)
+    assert [round(z) for z in seen_z] == [120, 225, 330], seen_z
+    assert events["fx"] == [2, 3, 4] * 3, events["fx"]
+    assert len([s for s in sounds if s in (4096 + 11, 4096 + 12)]) == 3, sounds
+
+    # Wave of Destruction: R, 150 stamina, NO heavy armor (+10296==0), NO opening guard.
+    replace(g, g.originals[0x2F2BA0], lambda *_: 0)
+    reset(stamina=149.)
+    assert tick(0, R) == (1, 0) and not costs
+    reset()
+    floor_fn = lambda x, z: z * 0.04
+    set_attack(g, actor, 100)
+    tick(0, R)
+    assert g.run(g.hooks[0x2F2BA0], actor, 0) == 0  # No opening guard.
+    start(8, previous=0, blend=3)
+    assert costs == [(actor, -150.)]
+    check_super_armor(g, actor, 4., impact=0.)  # Super armor only, no heavy armor.
+    tick(24)
+    assert events["fx"] == [0, 1] and events["anchors"] == [(actor + 4048, 12)] * 2
+    tick(70)
+    check_super_armor(g, actor, 4., impact=0.)
+    assert hits == [(0, 41, 5.)], hits
+    wave = g.gravity_hits[actor, 2]
+    wave_serial = check_gravity_hit(g, actor, 2, 60, duration=31.)
+    # Interrupt the hunter immediately after release: blade FX stops, detached wave keeps going!
+    g.stub(0x2B99D4, lambda *_: 0)  # Native damage reaction owns the next tick.
+    set_action(64, 0)
+    tick(72)
+    assert len(events["stopped"]) == 2
+    assert g.cpu.mem_read(wave + 5, 1)[0] == 1
+    events["fx"].clear()
+    events["sounds"].clear()
+    g.cpu.mem_write(g.get(0x2126764) + 104, struct.pack("<f", 2.))
+    # Verify all 7 terrain-following steps, GU's real serial deduplication (0x16B15C -> max 1 hit),
+    # and 60% fixed damage + 25 stun independent of physical hitzones.
+    zone = g.run(0xBAB60, monster, 0)
+    g.cpu.mem_write(zone, bytes([0, 0, 0, 0, 0, 0, 0, 0, 100]))
+    g.cpu.mem_write(monster + 46585, b"\1")
+    g.cpu.mem_write(status + 416, b"\1")
+    for pc in (0x17260C, 0x276748, 0x258FFC):
+        replace(g, pc, lambda *_: 0)
+    for pc in (0x70824, 0x81A14):
+        replace(g, pc, lambda *_: 1)
+    replace(g, 0x5CEB4, lambda _, i, *__: monster if i == 0 else 0)
+    g.put(status + 880, 1000)
+    g.cpu.mem_write(status + 904, struct.pack("<f", 1.))
+    seen_steps = []
+    hits_landed = 0
+    for _ in range(18):
+        g.run(callbacks["observe_hurt"], scene, 1)
+        g.put(collision + 8224, 0)
+        g.run(callbacks["enqueue"], collision)
+        if g.get(collision + 8224) == wave:
+            kind, radius, cx, cy, cz, *_ = expand_wave(wave)
+            assert kind == 1 and abs(radius - RUINS_SKILL_WAVE_RADIUS) < .01
+            assert abs(cy - cz * 0.04) < .01
+            assert g.half(wave + 52) == wave_serial
+            if not seen_steps or abs(seen_steps[-1] - cz) > 1.:
+                seen_steps.append(cz)
+            g.cpu.mem_write(collision + 28, struct.pack("<B3x7f", 1, 5., cx, cy, cz, 0., 0., 0.))
+            before = g.get(status + 880)
+            g.run(0x9D67C, monster)
+            g.run(0x16B15C, collision)
+            pending_ko = g.half(status + 1234)
+            g.run(0x97DDC, monster)
+            if before != g.get(status + 880):
+                hits_landed += 1
+                assert before - g.get(status + 880) == 60, before - g.get(status + 880)
+                assert pending_ko == 25, pending_ko
+            g.run(0x16919C, wave)
+    assert [round(z) for z in seen_steps] == [158 + 193 * k for k in range(7)], seen_steps
+    assert hits_landed == 1, hits_landed
+    assert g.run(0x16BA4C, status, status + 1096, wave_serial) == 1
+    assert events["fx"] == [5, 6, 7, 8, 9] * 7, len(events["fx"])
+    assert len([s for s in events["sounds"] if s in (4096 + 13, 4096 + 14, 4096 + 15)]) == 7
+
+    # Wall obstruction stops wave cleanly at step 2.
+    reset()
+    wall_at = 450.
+    floor_fn = lambda x, z: 0.
+    tick(0, R)
+    start(8)
+    tick(70)
+    wave = g.gravity_hits[actor, 2]
+    events["fx"].clear()
+    for _ in range(10):
+        g.run(callbacks["observe_hurt"], scene, 1)
+    assert not g.cpu.mem_read(wave + 5, 1)[0]
+    assert len(events["fx"]) == 5 * 2  # Steps at 158 and 351 only; 544 blocked by wall at 450.
+
+    # Cliff drop (>80 height change) stops wave cleanly at step 1.
+    reset()
+    wall_at = None
+    floor_fn = lambda x, z: -120. if z > 300. else 0.
+    tick(0, R)
+    start(8)
+    tick(70)
+    wave = g.gravity_hits[actor, 2]
+    events["fx"].clear()
+    for _ in range(10):
+        g.run(callbacks["observe_hurt"], scene, 1)
+    assert not g.cpu.mem_read(wave + 5, 1)[0]
+    assert len(events["fx"]) == 5 * 1  # Step 0 at 158 only; step 1 at 351 drops -120.
+
+    # All 8 attack levels scale Charged Heavy wave (20%) and Wave of Destruction (60%).
+    wall_at = None
+    floor_fn = lambda x, z: 0.
+    for upgrade, row in enumerate(RUINS["levels"]):
+        atk = row["attack"]
+        reset()
+        set_attack(g, actor, atk)
+        tick(0, A)
+        start(9)
+        tick(43, A)
+        tick(79, A)
+        check_gravity_hit(g, actor, 1, atk * 20 // 100, duration=12.)
+        reset()
+        set_attack(g, actor, atk)
+        tick(0, R)
+        start(8)
+        tick(70)
+        check_gravity_hit(g, actor, 2, atk * 60 // 100, duration=31.)
+
+    # Ash of War (Lion's Claw) on Ruins Greatsword via V3 save -> slot 15/16, 115 MV, heavy armor [0,77).
+    data = json.loads(character_save({}, equipment=RUINS["id"]))
+    data["version"] = 3
+    data["data"]["equipment_box"]["instances"]["1"]["parameters"] = {"custom": [1]}
+    g.files[SAVE] = json.dumps(data).encode()
+    select_character(g, 0)
+    reset(True)
+    assert tick(0, SPECIAL) == (16, 0x8000 + RUINS_LIONS_CLAW)
+    check_super_armor(g, actor, 4., impact=4.)
+    start(RUINS_LIONS_CLAW, previous=0, blend=3)
+    assert costs == [(actor, -150.)]
+    tick(68)
+    assert hits == [(0, 115, 5.)], hits
+    check_super_armor(g, actor, 4., impact=4.)
+    g.put(actor + 10296, 0)
+    tick(77)
+    check_super_armor(g, actor, 4., impact=0.)
+    reset(False)
+    assert tick(0, SPECIAL) == (16, 0x8000 + RUINS_LIONS_CLAW)
+    start(RUINS_LIONS_CLAW, variant=RUINS_DRAW_LIONS_CLAW)
+
+    # Remote peer playback of Ruins Greatsword Wave of Destruction (slot 14, buffed attack 360 -> 216).
+    h = Hunt(g)
+    h.occupied.add(3)
+    g.put(0x18843F0, g.alloc(0x16280))
+    for address in (0x4D31E8, 0x4D399C, 0x561F44, 0x2861C4):
+        replace(g, address, lambda *_: 0)
+    replace(g, 0x13EFE3C, lambda dst, src, n, _: g.cpu.mem_write(dst, bytes(g.cpu.mem_read(src, n))))
+    packet = g.alloc(1472)
+    g.cpu.mem_write(packet + 8, bytes(g.cpu.mem_read(h.record(3), 1376)))
+    g.put(packet + 1400, 0x98000000 | (7 << 17) | (RUINS["id"] << 1))
+    g.run(0x202894, g.alloc(128), packet, 3)
+    loader = g.get(0x2126A64)
+    g.put(0x2126A64, 0)
+    local = h.spawn(0, h.record(0))
+    peer = h.spawn(3, h.record(3))
+    set_attack(g, local, 100)
+    stats = g.alloc(24)
+    g.put(stats + 16, 360)
+    g.run(0x203C68, 0, stats, 3)
+    bind_skeleton(g, peer)
+    g.put(0x2126A64, loader)
+    for offset in (12320, 12504):
+        g.run(0x1687A8, peer + offset)
+    events["costs"].clear()
+    events["hits"].clear()
+    g.put(peer + 10057, 0)
+    action(g, peer, 16, 0x8008)
+    g.run(WEAPON_DISPATCH, peer)
+    assert g.half(peer + 1204) == RUINS_DRAW_WAVE
+    g.cpu.mem_write(peer + 1280, struct.pack("<ff", 70., 161.))
+    g.run(WEAPON_DISPATCH, peer)
+    assert events["hits"] == [(0, 41, 5.)] and events["owners"][-1] == peer
+    assert not events["costs"]
+    check_gravity_hit(g, peer, 2, 216, duration=31.)
+    print("Verified Ruins Greatsword sockets, moveset, Crouch Poke, Charged Heavy & Wave of Destruction terrain waves, Lion's Claw and peer playback")
+
+
 def replay():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all-weapons", action="store_true", help="Also exercise the other weapon plugins and a temporary release")
@@ -1753,8 +2245,8 @@ def replay():
     elf = (REPO / "research/mhgu/main.elf").read_bytes()
     first, _ = load(elf, (PLUGIN, PROVIDER))
     models = [(4, name.encode()) for name, kind in arc
-              if kind == KINDS[".mod"] and name.startswith("effect\\tarnished\\")]
-    assert len(models) == 2
+              if kind == KINDS[".mod"] and ("_fx_" in name or name.startswith("effect\\tarnished\\"))]
+    assert len(models) == 23
     binding_stack(first, models)
     verify_manual(first)
     g, callbacks = load(elf, (PROVIDER, PLUGIN))
@@ -1762,6 +2254,7 @@ def replay():
                               "StylePlaybackV1", "observe_hurt", "begin_hunt", "enqueue", "expand"}
     print("Verified w100 registration in both load orders and all eight equipment levels")
     verify_combat(g, arc, callbacks)
+    verify_ruins(elf, arc)
     verify_ash_of_war(elf, arc)
     for smith in (False, True):
         verify_trade(elf, smith)

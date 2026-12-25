@@ -12,8 +12,10 @@ use mhgu_resource::{
 };
 use std::{fmt::Write, path::Path};
 
-const LENGTH: f32 = 201.;
-const RADIUS: f32 = 20.8;
+const STARSCOURGE_LENGTH: f32 = 201.;
+const STARSCOURGE_RADIUS: f32 = 20.8;
+const RUINS_LENGTH: f32 = 210.;
+const RUINS_RADIUS: f32 = 22.0;
 
 pub struct DrawTarget {
     pub hand: Joint,
@@ -28,6 +30,11 @@ pub struct Blades {
     pub gravity: Gravity,
 }
 
+pub struct SingleBlade {
+    pub clearance: HandClearance,
+    pub target: DrawTarget,
+}
+
 // The part's origin is the weapon pivot. Infer its axes from the rigid MOD
 // that GU will actually draw, including the FLVER node transforms.
 struct Blade {
@@ -38,7 +45,7 @@ struct Blade {
 }
 
 impl Blade {
-    fn read(data: &[u8]) -> Result<Self> {
+    fn read(data: &[u8], target_length: f32) -> Result<Self> {
         let header = Skeleton::parse(data)?.header;
         let low = Vec3::from_slice(&header.bounds_min);
         let high = Vec3::from_slice(&header.bounds_max);
@@ -62,7 +69,7 @@ impl Blade {
             })
             .collect::<Vec<_>>();
         let reach = high[long].max(-low[long]);
-        // Use cross sections of the curved blade, excluding the grip and pommel.
+        // Use cross sections of the blade, excluding the grip and pommel.
         let centers = [0.19, 0.38, 0.57, 0.76, 0.95].map(|fraction| {
             let along = reach * fraction;
             let mut distance = f32::INFINITY;
@@ -96,25 +103,15 @@ impl Blade {
             Quat::from_mat3(&Mat3::from_cols(across, axis, across.cross(axis))).conjugate();
         Ok(Self {
             to_weapon,
-            scale: LENGTH / span[long],
+            scale: target_length / span[long],
             centers,
             vertices,
         })
     }
 }
 
-pub fn bake(
-    source: &Player,
-    root: &Path,
-    rig: &Rig,
-    assets: &mut Vec<Asset>,
-    generated: &mut String,
-) -> Result<Blades> {
-    let mut files = Files::default();
-    for (name, data) in &source.parts {
-        files.insert(name, data)?;
-    }
-    let templates = Templates {
+fn weapon_templates(root: &Path) -> Result<Templates> {
+    Ok(Templates {
         skin: template(
             root,
             "weapon/w00/005.arc",
@@ -128,7 +125,21 @@ pub fn bake(
             r"enemy\em023\em023_00\mod\em023_00",
         )?,
         particles: None,
-    };
+    })
+}
+
+pub fn bake_starscourge(
+    source: &Player,
+    root: &Path,
+    rig: &Rig,
+    assets: &mut Vec<Asset>,
+    generated: &mut String,
+) -> Result<Blades> {
+    let mut files = Files::default();
+    for (name, data) in &source.starscourge_parts {
+        files.insert(name, data)?;
+    }
+    let templates = weapon_templates(root)?;
     let plan = Plan {
         name: "tarnished".into(),
         scale: Some(rig.scale),
@@ -154,7 +165,7 @@ pub fn bake(
             motion: None,
         },
     )?;
-    let geometry = index.geometry.context("missing player blade geometry")?;
+    let geometry = index.geometry.context("missing Starscourge blade geometry")?;
     println!(
         "{} · {} vertices · {} triangles",
         geometry.file, geometry.vertices, geometry.triangles
@@ -172,8 +183,9 @@ pub fn bake(
         &assets
             .iter()
             .find(|a| a.name == geometry.path && a.kind == arc::MODEL)
-            .context("missing converted player blade")?
+            .context("missing converted Starscourge blade")?
             .data,
+        STARSCOURGE_LENGTH,
     )?;
     let spark = index
         .sockets
@@ -213,7 +225,7 @@ pub fn bake(
         groups.push(
             centers
                 .windows(2)
-                .map(|p| hts::shape(grip.hand.id().into(), RADIUS, p[0], Some(p[1])))
+                .map(|p| hts::shape(grip.hand.id().into(), STARSCOURGE_RADIUS, p[0], Some(p[1])))
                 .collect::<Vec<_>>(),
         );
         let side = if i == 0 { 1f32 } else { -1. };
@@ -274,6 +286,152 @@ pub fn bake(
             right,
             left,
             // Leave room for the guard, gauntlets and helmet.
+            wrist_height: 24.,
+            head_radius: 22.5,
+        },
+    })
+}
+
+pub fn bake_ruins(
+    source: &Player,
+    root: &Path,
+    rig: &Rig,
+    assets: &mut Vec<Asset>,
+    generated: &mut String,
+) -> Result<SingleBlade> {
+    let mut files = Files::default();
+    for (name, data) in &source.ruins_parts {
+        files.insert(name, data)?;
+    }
+    let templates = weapon_templates(root)?;
+    let plan = Plan {
+        name: "tarnished_ruins".into(),
+        scale: Some(rig.scale),
+        model: Some(Model {
+            file: "wp_a_0623.flver".into(),
+            hunter: false,
+            sockets_only: false,
+            pivot: None,
+            meshes: vec![],
+            materials: Default::default(),
+        }),
+        effects: vec![],
+        sounds: vec![],
+        timelines: vec![],
+        combat: None,
+    };
+    let (bytes, index) = plan.build(
+        &files,
+        Target {
+            hunter: None,
+            profile: &Profile::default(),
+            templates: &templates,
+            motion: None,
+        },
+    )?;
+    let geometry = index.geometry.context("missing Ruins Greatsword geometry")?;
+    println!(
+        "{} · {} vertices · {} triangles",
+        geometry.file, geometry.vertices, geometry.triangles
+    );
+    for entry in arc::entries(&bytes)? {
+        assets.push(asset(entry.name, entry.kind, entry.unpack()?));
+    }
+    let blade = Blade::read(
+        &assets
+            .iter()
+            .find(|a| a.name == geometry.path && a.kind == arc::MODEL)
+            .context("missing converted Ruins Greatsword blade")?
+            .data,
+        RUINS_LENGTH,
+    )?;
+    let spark = index
+        .sockets
+        .iter()
+        .find(|s| s.id == 110)
+        .map(|s| Vec3::from_array(s.position))
+        .context("missing wp_a_0623 dummy 110")?;
+    let grip = &rig.hands[0];
+    let rotation = (grip.rotation * blade.to_weapon).normalize();
+    let position = |v: Vec3| grip.position + rotation * (v * blade.scale);
+    let right_mesh: Vec<Vec3> = blade.vertices.iter().copied().map(position).collect();
+    let edge = position(spark).to_array();
+    let centers = blade.centers.map(|p| position(p).to_array());
+    let blade_group = centers
+        .windows(2)
+        .map(|p| hts::shape(grip.hand.id().into(), RUINS_RADIUS, p[0], Some(p[1])))
+        .collect::<Vec<_>>();
+
+    // Single colossal sword mounted diagonally across the back on chest joint 2.
+    let tilt = Quat::from_rotation_x(4f32.to_radians());
+    let turn = Quat::from_rotation_z((-145f32).to_radians());
+    let mirror = Quat::from_rotation_y(std::f32::consts::PI);
+    let back_rot = (tilt * turn * mirror * blade.to_weapon).normalize();
+    let back_pos = [-26., 48., -23.];
+    let back_scale = blade.scale * 0.78;
+
+    writeln!(
+        generated,
+        "pub const GRIPS: [Socket; 2] = [\n\
+         Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
+         Socket {{ joint: {}, offset: {:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
+         ];",
+        grip.hand.id(),
+        grip.position.to_array(),
+        rotation.to_array(),
+        blade.scale,
+        grip.hand.id(),
+        grip.position.to_array(),
+        rotation.to_array(),
+        blade.scale,
+    )?;
+    writeln!(generated, "pub const EDGES: [[f32; 3]; 1] = [{edge:?}];")?;
+    writeln!(
+        generated,
+        "pub const BACK: [Socket; 2] = [\n\
+         Socket {{ joint: 2, offset: {back_pos:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
+         Socket {{ joint: 2, offset: {back_pos:?}, rotation: {:?}, scale: {:?}, blend_motion: false }},\n\
+         ];",
+        back_rot.to_array(),
+        back_scale,
+        back_rot.to_array(),
+        back_scale,
+    )?;
+
+    // Bullet 2278 (Charged R2) radius = 0.80 m (padded to 1.0 m in GU for reliable hit feel).
+    // Bullet 3011..3009 (Wave of Destruction) radius = 2.00 m.
+    let heavy_wave_radius = 1.0 * rig.scale;
+    let skill_wave_radius = 2.0 * rig.scale;
+    writeln!(
+        generated,
+        "pub const HEAVY_WAVE_RADIUS: f32 = {:?};",
+        heavy_wave_radius
+    )?;
+    writeln!(
+        generated,
+        "pub const SKILL_WAVE_RADIUS: f32 = {:?};",
+        skill_wave_radius
+    )?;
+    let groups = vec![
+        blade_group,
+        vec![hts::shape(0, heavy_wave_radius, [0.; 3], None)],
+        vec![hts::shape(0, skill_wave_radius, [0.; 3], None)],
+    ];
+    assets.push(asset(
+        r"er\tarnished\ruins",
+        hts::KIND,
+        ShapeGroups::new(groups).encode()?,
+    ));
+    Ok(SingleBlade {
+        target: DrawTarget {
+            hand: grip.hand,
+            grip: grip.position,
+            back: back_pos.into(),
+            wrist: (back_rot * rotation.conjugate()).normalize(),
+        },
+        clearance: HandClearance {
+            right: right_mesh,
+            left: Vec::new(),
             wrist_height: 24.,
             head_radius: 22.5,
         },

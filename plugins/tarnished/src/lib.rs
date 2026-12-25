@@ -10,6 +10,7 @@ mod equipment;
 mod media;
 mod motion;
 mod moveset;
+mod ruins;
 mod shock;
 mod starscourge;
 

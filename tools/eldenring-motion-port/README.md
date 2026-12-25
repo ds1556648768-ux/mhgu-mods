@@ -51,8 +51,8 @@ port=tools/eldenring-motion-port/target/release/eldenring-motion-port
 
 ### 特效和音效
 
-- 每个 `[[pack.effects]]` 读取一份 FXR v5。按需用 `configs = [0, 2]` 选择配置，省略时转换所有配置中的 600 点精灵与 603 广告板。纹理按 `textures` 的十进制 ID 映射，或查找 `s` 加五位、八位补零编号。粒子寿命来自动作 129，非正或缺失时填写 `duration` 秒。
-- 每层生成面向相机的 MOD、MRL、TEX 与 EFL，共用一份 PEL。烘焙位移、尺寸、旋转、颜色和分格 UV，长曲线上限为 255 键，保留首尾帧。TAE 96 按 FXR ID 关联 `selectors`。EFL 表示单次发射，周期、次数及并发上限另存到索引供调用方调度。只取基础属性，不执行状态切换、随机修饰器和完整粒子物理。其他渲染动作及近似处理见 `notes`。
+- 每个 `[[pack.effects]]` 读取一份 FXR v5。按需用 `configs = [0, 2]` 选择配置，省略时转换所有配置中的 600 点精灵、603 广告板、604 水平/定向世界面片、605 3D 特效 FLVER 网格（自动查找 `s{id:05}.flver` / `s{id:08}.flver`）与 606 竖直交叉电柱。纹理按 `textures` 的十进制 ID 映射，或查找 `s{id:05}`、`s{id:05}_a`、`s{id:08}`；可用 `max_texture_dim` 限制贴图最大边长、`scale` 为单条 FXR 乘以额外尺寸倍率。粒子寿命来自动作 129，非正或缺失时填写 `duration` 秒。
+- 每层按渲染器类型生成面向相机（600/603）或世界空间定向（604/605/606）的 MOD、MRL、TEX 与 EFL，共用一份 PEL。HDR 颜色按保色相方式压限到 `[0, 255]`。烘焙位移、尺寸、旋转、颜色和分格 UV，长曲线上限为 255 键，保留首尾帧。TAE 96 按 FXR ID 关联 `selectors`。EFL 表示单次发射，周期、次数及并发上限另存到索引供调用方调度。只取基础属性，不执行状态切换、随机修饰器和完整粒子物理。其他渲染动作及近似处理见 `notes`。
 - 每个 `[[pack.sounds]]` 用 `sound_type` 和 `sound_id` 关联 TAE 129，`request` 从 4096 起分配。单独的 WEM 只填文件名。读取 BNK 时加 `media`，读取音频数据包内的明文 RIFF 时加 `offset`，命令行直接传入该数据包路径。相同媒体只生成一份单声道 DSP ADPCM，保留采样率并写入 SBKR 和 SRQR。
 - 可用 `event = { file = "character.moaei", id = 1234 }` 另行关联音频事件设置。索引保留键值对和 TAE 的基础播放事件名。媒体 ID、事件 ID 和 TAE 编号分别指定。未求值运行时的编号偏移、随机分支和混音状态。
 
