@@ -1,0 +1,8 @@
+[package]
+name="t157-source-main-link"
+version="0.1.0"
+edition="2024"
+[workspace]
+[dependencies]
+mhgu-monster-dsl={path="../../../../crates/mhgu-monster-dsl"}
+mhgu-resource={path="../../../../crates/mhgu-resource"}

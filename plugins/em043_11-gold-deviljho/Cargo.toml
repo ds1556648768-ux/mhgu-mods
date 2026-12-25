@@ -1,0 +1,23 @@
+[package]
+name = "em043-11-source-bindings"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/source_bindings.rs"
+
+[features]
+default = []
+build-input = ["dep:mhfz-monster-port"]
+actor-edge = ["dep:mhgu-sdk", "dep:mhfz-sdk"]
+native43 = ["actor-edge"]
+source-main = ["native43"]
+common-large = ["source-main"]
+native43-team-probe = ["native43"]
+
+[dependencies]
+mhfz-sdk = { path = "local/mhfz-sdk-tracking-extension", optional = true }
+libm = "0.2"
+mhfz-monster-port = { path = "../../tools/mhfz-monster-port", optional = true }
+mhgu-sdk = { path = "../../crates/mhgu-sdk", optional = true }

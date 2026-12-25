@@ -1,0 +1,6 @@
+# Frontier quest 54849; no registration by init
+source = "em155_b"
+target = 43
+target_variant = 11
+[combat]
+rank = 7

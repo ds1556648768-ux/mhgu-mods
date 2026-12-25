@@ -1,0 +1,26 @@
+[package]
+name = "em043-11-gold-deviljho-forge-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+em043-11-source-bindings = { path = "..", features = ["actor-edge"] }
+mhgu-sdk = { path = "../../../crates/mhgu-sdk" }
+mhgu-forge = "=1.5.0"
+crc32fast = {version="=1.5.6",default-features=false}
+
+[features]
+default = ["common-large"]
+isolated-short-lane = []
+internal-native-emc = []
+native43 = ["em043-11-source-bindings/native43"]
+source-main = ["native43","em043-11-source-bindings/source-main"]
+common-large = ["source-main","em043-11-source-bindings/common-large"]
+native43-team-probe = ["native43", "em043-11-source-bindings/native43-team-probe"]
+original-leaf10 = []
+offline-nro = []

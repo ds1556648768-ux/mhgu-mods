@@ -1,0 +1,548 @@
+{
+  "items": [
+    {
+      "id": 21090,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 3600,
+      "buy_price": 1,
+      "icon_type": 9,
+      "icon_color": 3,
+      "name": {
+        "chT": "甲殼種的秘晶石",
+        "chS": "甲壳种的秘晶石"
+      },
+      "description": {
+        "chT": "甲殼種生出的活體礦物。頻繁\n被當作裝飾使用。",
+        "chS": "甲壳种生出的活体矿物。频繁\n被当作装饰使用。"
+      }
+    },
+    {
+      "id": 21272,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 320,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 7,
+      "name": {
+        "chT": "牙獸種的鋭牙",
+        "chS": "牙兽种的鋭牙"
+      },
+      "description": {
+        "chT": "代表牙獸種的品格。蘊含粗暴\n之美。",
+        "chS": "代表牙兽种的品格。蕴含粗暴\n之美。"
+      }
+    },
+    {
+      "id": 21362,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2000,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 6,
+      "name": {
+        "chT": "魚龍種的鋭牙",
+        "chS": "鱼龙种的鋭牙"
+      },
+      "description": {
+        "chT": "顎内一排長滿滿無縫隙，無數\n尖牙的其中一顆魚龍種之牙。",
+        "chS": "颚内一排长满满无缝隙，无数\n尖牙的其中一颗鱼龙种之牙。"
+      }
+    },
+    {
+      "id": 21386,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 1000,
+      "buy_price": 1,
+      "icon_type": 9,
+      "icon_color": 8,
+      "name": {
+        "chT": "鳥龍種的貴石",
+        "chS": "鸟龙种的贵石"
+      },
+      "description": {
+        "chT": "鳥龍種為了輔助消化而呑下，\n最後在體内變質的石頭。",
+        "chS": "鸟龙种为了辅助消化而呑下，\n最後在体内变质的石头。"
+      }
+    },
+    {
+      "id": 21402,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的重殼",
+        "chS": "古龙种的重壳"
+      },
+      "description": {
+        "chT": "覆蓋古龍種身體表面堅硬的殼。\n帶有威嚴氣息。",
+        "chS": "覆盖古龙种身体表面坚硬的壳。\n带有威严气息。"
+      }
+    },
+    {
+      "id": 21405,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的特上毛",
+        "chS": "古龙种的特上毛"
+      },
+      "description": {
+        "chT": "優雅且柔軟的古龍種毛。作為\n象征高貴的素材。",
+        "chS": "优雅且柔软的古龙种毛。作为\n象征高贵的素材。"
+      }
+    },
+    {
+      "id": 21408,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 11,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的特上皮",
+        "chS": "古龙种的特上皮"
+      },
+      "description": {
+        "chT": "古龍種充滿神秘感的皮。可使\n古龍擁有適應各種極端難耐環\n境的能力。",
+        "chS": "古龙种充满神秘感的皮。可使\n古龙拥有适应各种极端难耐环\n境的能力。"
+      }
+    },
+    {
+      "id": 21411,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的剛爪",
+        "chS": "古龙种的刚爪"
+      },
+      "description": {
+        "chT": "富含高強力量，超越人類想像。\n可輕易破天穿地。",
+        "chS": "富含高强力量，超越人类想像。\n可轻易破天穿地。"
+      }
+    },
+    {
+      "id": 21412,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2000,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的尾巴",
+        "chS": "古龙种的尾巴"
+      },
+      "description": {
+        "chT": "古龍種一蟀即能掃除岩石塊的\n強靭尾巴。",
+        "chS": "古龙种一蟀即能扫除岩石块的\n强靭尾巴。"
+      }
+    },
+    {
+      "id": 21417,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的特濃血",
+        "chS": "古龙种的特浓血"
+      },
+      "description": {
+        "chT": "支澂古龍種生存於神秘生態的\n血液。是神祕性的起源。",
+        "chS": "支澂古龙种生存於神秘生态的\n血液。是神秘性的起源。"
+      }
+    },
+    {
+      "id": 21418,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2000,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的翅膀",
+        "chS": "古龙种的翅膀"
+      },
+      "description": {
+        "chT": "一振翅就帶來災禍的古龍種之\n翼。也被稱為掌控天理之翼。",
+        "chS": "一振翅就带来灾祸的古龙种之\n翼。也被称为掌控天理之翼。"
+      }
+    },
+    {
+      "id": 21421,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2000,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的角",
+        "chS": "古龙种的角"
+      },
+      "description": {
+        "chT": "宛如王者頭冠的古龍種的角。\n有著傲視群雄、壓倒性的存在\n感。",
+        "chS": "宛如王者头冠的古龙种的角。\n有着傲视群雄、压倒性的存在\n感。"
+      }
+    },
+    {
+      "id": 21426,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 4000,
+      "buy_price": 1,
+      "icon_type": 12,
+      "icon_color": 5,
+      "name": {
+        "chT": "古龍種的厚鱗",
+        "chS": "古龙种的厚鳞"
+      },
+      "description": {
+        "chT": "有氣質感古龍種的鱗片。即便\n苛刻的環境也不會有半點折損，\n驚異的龍鱗。",
+        "chS": "有气质感古龙种的鳞片。即便\n苛刻的环境也不会有半点折损，\n惊异的龙鳞。"
+      }
+    },
+    {
+      "id": 25324,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2000,
+      "buy_price": 1,
+      "icon_type": 12,
+      "icon_color": 1,
+      "name": {
+        "chT": "獸龍種的上鱗",
+        "chS": "兽龙种的上鳞"
+      },
+      "description": {
+        "chT": "覆蓋在獸龍種身上的鱗片，堅\n硬如鐵壁鎧甲，任何攻撃都無\n法傷害。",
+        "chS": "覆盖在兽龙种身上的鳞片，坚\n硬如铁壁铠甲，任何攻撃都无\n法伤害。"
+      }
+    },
+    {
+      "id": 25747,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 2500,
+      "buy_price": 1,
+      "icon_type": 11,
+      "icon_color": 3,
+      "name": {
+        "chT": "海龍種的上皮",
+        "chS": "海龙种的上皮"
+      },
+      "description": {
+        "chT": "光滑亮澤的海龍種之皮。超群\n的強靭程度，能適應各種環境\n的變化。",
+        "chS": "光滑亮泽的海龙种之皮。超群\n的强靭程度，能适应各种环境\n的变化。"
+      }
+    },
+    {
+      "id": 26748,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 160,
+      "buy_price": 1,
+      "icon_type": 28,
+      "icon_color": 6,
+      "name": {
+        "chT": "絶玉",
+        "chS": "絶玉"
+      },
+      "description": {
+        "chT": "在魔物體内生成的結晶。生命\n力的來源，能作為各種武器的\n素材。",
+        "chS": "在魔物体内生成的结晶。生命\n力的来源，能作为各种武器的\n素材。"
+      }
+    },
+    {
+      "id": 26749,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 1,
+      "name": {
+        "chT": "烈火袋",
+        "chS": "烈火袋"
+      },
+      "description": {
+        "chT": "製造強力生火物質的器官。處\n理得非常謹慎、小心注意，嚴\n加管理。",
+        "chS": "制造强力生火物质的器官。处\n理得非常谨慎、小心注意，严\n加管理。"
+      }
+    },
+    {
+      "id": 26750,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 3,
+      "name": {
+        "chT": "水泡袋",
+        "chS": "水泡袋"
+      },
+      "description": {
+        "chT": "可儲存大量水分的器官。處理\n得非常謹慎、小心注意，嚴加\n管理。",
+        "chS": "可储存大量水分的器官。处理\n得非常谨慎、小心注意，严加\n管理。"
+      }
+    },
+    {
+      "id": 26751,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 4,
+      "name": {
+        "chT": "雷撃袋",
+        "chS": "雷撃袋"
+      },
+      "description": {
+        "chT": "能發出強力電撃的器官。處理\n得非常謹慎、小心注意，嚴加\n管理。",
+        "chS": "能发出强力电撃的器官。处理\n得非常谨慎、小心注意，严加\n管理。"
+      }
+    },
+    {
+      "id": 26752,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 0,
+      "name": {
+        "chT": "凍結袋",
+        "chS": "冻结袋"
+      },
+      "description": {
+        "chT": "製造強力結冰物質的器官。處\n理得非常謹慎、小心注意，嚴\n加管理。",
+        "chS": "制造强力结冰物质的器官。处\n理得非常谨慎、小心注意，严\n加管理。"
+      }
+    },
+    {
+      "id": 26753,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 5,
+      "name": {
+        "chT": "疫毒袋",
+        "chS": "疫毒袋"
+      },
+      "description": {
+        "chT": "製造強力有毒物質的器官。處\n理得非常謹慎、小心注意，嚴\n加管理。",
+        "chS": "制造强力有毒物质的器官。处\n理得非常谨慎、小心注意，严\n加管理。"
+      }
+    },
+    {
+      "id": 26754,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 4,
+      "name": {
+        "chT": "虚麻痺袋",
+        "chS": "虚麻痹袋"
+      },
+      "description": {
+        "chT": "製造強力神經毒的器官。處理\n得非常謹慎、小心注意，嚴加\n管理。",
+        "chS": "制造强力神经毒的器官。处理\n得非常谨慎、小心注意，严加\n管理。"
+      }
+    },
+    {
+      "id": 26755,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 35,
+      "buy_price": 1,
+      "icon_type": 29,
+      "icon_color": 6,
+      "name": {
+        "chT": "爆睡袋",
+        "chS": "爆睡袋"
+      },
+      "description": {
+        "chT": "製造強力催眠物質的器官。處\n理得非常謹慎、小心注意，嚴\n加管理。",
+        "chS": "制造强力催眠物质的器官。处\n理得非常谨慎、小心注意，严\n加管理。"
+      }
+    },
+    {
+      "id": 26756,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 120,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 2,
+      "name": {
+        "chT": "龍尾",
+        "chS": "龙尾"
+      },
+      "description": {
+        "chT": "強而有力的龍尾。容易加工，\n耐久力高，用途廣泛。",
+        "chS": "强而有力的龙尾。容易加工，\n耐久力高，用途广泛。"
+      }
+    },
+    {
+      "id": 26757,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 120,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 2,
+      "name": {
+        "chT": "龍翼",
+        "chS": "龙翼"
+      },
+      "description": {
+        "chT": "強而有力的龍翼。容易加工，\n耐久力高，用途廣泛。",
+        "chS": "强而有力的龙翼。容易加工，\n耐久力高，用途广泛。"
+      }
+    },
+    {
+      "id": 26758,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 150,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 2,
+      "name": {
+        "chT": "上龍尾",
+        "chS": "上龙尾"
+      },
+      "description": {
+        "chT": "強而有力的上等龍尾。容易加\n工，耐久力高，用途廣泛。",
+        "chS": "强而有力的上等龙尾。容易加\n工，耐久力高，用途广泛。"
+      }
+    },
+    {
+      "id": 26759,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 150,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 2,
+      "name": {
+        "chT": "上龍翼",
+        "chS": "上龙翼"
+      },
+      "description": {
+        "chT": "強而有力的上等龍翼。容易加\n工，耐久力高，用途廣泛。",
+        "chS": "强而有力的上等龙翼。容易加\n工，耐久力高，用途广泛。"
+      }
+    },
+    {
+      "id": 27267,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 0,
+      "buy_price": 1,
+      "icon_type": 36,
+      "icon_color": 3,
+      "name": {
+        "chT": "極征貢獻證",
+        "chS": "极征贡献证"
+      },
+      "description": {
+        "chT": "贈予在極限征伐任務中，留下\n難能可貴成績的獵人，證明貢\n獻之證。",
+        "chS": "赠予在极限征伐任务中，留下\n难能可贵成绩的猎人，证明贡\n献之证。"
+      }
+    },
+    {
+      "id": 27479,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 0,
+      "buy_price": 1,
+      "icon_type": 9,
+      "icon_color": 0,
+      "name": {
+        "chT": "輝累石",
+        "chS": "辉累石"
+      },
+      "description": {
+        "chT": "強力魔物的表皮質變硬化的稀\n有礦石。非常硬，加工困難。",
+        "chS": "强力魔物的表皮质变硬化的稀\n有矿石。非常硬，加工困难。"
+      }
+    },
+    {
+      "id": 27480,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 0,
+      "buy_price": 1,
+      "icon_type": 9,
+      "icon_color": 4,
+      "name": {
+        "chT": "絢累石",
+        "chS": "绚累石"
+      },
+      "description": {
+        "chT": "強力魔物的表皮質變硬化的稀\n有礦石。非常硬，加工困難。",
+        "chS": "强力魔物的表皮质变硬化的稀\n有矿石。非常硬，加工困难。"
+      }
+    },
+    {
+      "id": 31470,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 0,
+      "buy_price": 1,
+      "icon_type": 36,
+      "icon_color": 3,
+      "name": {
+        "chT": "公會頭冠",
+        "chS": "公会头冠"
+      },
+      "description": {
+        "chT": "由公會公認的雕金師親製，精\n密加工而製的公會頭冠。集渾\n身技術於一品。",
+        "chS": "由公会公认的雕金师亲制，精\n密加工而制的公会头冠。集浑\n身技术於一品。"
+      }
+    },
+    {
+      "id": 34016,
+      "rarity": 4,
+      "max_carry": 99,
+      "sell_price": 0,
+      "buy_price": 1,
+      "icon_type": 36,
+      "icon_color": 3,
+      "name": {
+        "chT": "群青解放券Ｄ",
+        "chS": "群青解放券Ｄ"
+      },
+      "description": {
+        "chT": "記載了群青Ｄ系列\n解放方法的紙張。\n快拿到工房去把！",
+        "chS": "记载了群青Ｄ系列\n解放方法的纸张。\n快拿到工房去把！"
+      }
+    }
+  ]
+}

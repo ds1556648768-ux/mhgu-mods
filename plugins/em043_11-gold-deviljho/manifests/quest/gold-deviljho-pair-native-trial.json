@@ -1,0 +1,19 @@
+[
+  {
+    "quest_id": 11954852,
+    "category": "hub",
+    "star": 14,
+    "prowler": false,
+    "group": [
+      0,
+      0,
+      1
+    ],
+    "unlock": {
+      "kind": "mirror",
+      "quest_id": 11408
+    },
+    "required_species": 2859,
+    "required_map": 70
+  }
+]
