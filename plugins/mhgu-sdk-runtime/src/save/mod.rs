@@ -304,10 +304,21 @@ mod tests {
             LightBowgun(6),
             Kinsect([0; 22]),
             Kinsect([32; 22]),
+            Custom([0; 8]),
         ] {
             save.data.equipment_box.weapon_mut(a).unwrap().parameters = Some(bad);
             assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());
         }
+        save.data.equipment_box.weapon_mut(a).unwrap().parameters =
+            Some(Custom([1, 0, 0, 0, 0, 0, 0, 0]));
+        assert_eq!(save.data.version(), PARAMETERS_VERSION);
+        let custom_bytes = serde_json::to_vec(&save).unwrap();
+        assert!(
+            core::str::from_utf8(&custom_bytes)
+                .unwrap()
+                .contains(r#""parameters":{"custom":[1]}"#)
+        );
+        assert_eq!(Save::decode(&custom_bytes, 0).unwrap().data, save.data);
         save.data.equipment_box.weapon_mut(a).unwrap().parameters = None;
         assert_eq!(save.data.version(), VERSION);
         assert!(Save::decode(&serde_json::to_vec(&save).unwrap(), 0).is_none());

@@ -1,4 +1,5 @@
 //! Independent weapons, hunter styles and combat integration.
+pub(crate) mod customization;
 pub(crate) mod decorations;
 mod guild;
 mod hud;
@@ -80,6 +81,7 @@ pub(super) fn install(base: u32) -> bool {
     }
     forge::install_hook!(base, information_input);
     inventory::install(base);
+    customization::install();
     decorations::install(base);
     guild::install(base);
     hud::install(base);

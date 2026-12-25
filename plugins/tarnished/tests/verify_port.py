@@ -37,15 +37,17 @@ SHAPE = r"er\tarnished\starscourge"
 SOUND = r"sound\se\pl\tarnished\starscourge"
 PEL = r"effect\pel\tarnished\starscourge"
 X, A, R, B, Y, ZL = 0x20, 0x100, 0x40, 0x80, 0x10, 0x200
+SPECIAL = 0x1000
 BLADE_RADIUS = 20.8
 PULL_RADIUS, SHOCK_RADIUS = 876.928, 438.464
-DRAW_CUTS, DRAW_DASH, DRAW_CRY = 15, 16, 17
+DRAW_CUTS, DRAW_DASH, DRAW_CRY, LIONS_CLAW, DRAW_LIONS_CLAW = 15, 16, 17, 18, 19
 SUPER_ARMOR = 10288
 CS_MAIN = [
     (337360267, 48000), (494448665, 48000), (961144889, 48000), (526556379, 44100),
     (890051266, 44100), (972366766, 44100), (778193425, 44100),
     (187768499, 44100), (348036303, 44100), (522904447, 44100), (657220531, 44100),
     (940890873, 44100), (52829672, 48000), (709866910, 48000), (87829957, 48000),
+    (422034569, 48000), (481993628, 48000), (734404455, 48000),
 ]
 
 
@@ -74,12 +76,13 @@ def set_attack(g, actor, attack):
     g.run(0xE174C, g.get(actor + 5060) + 4, 0, attack)
 
 
-def check_super_armor(g, actor, frames):
+def check_super_armor(g, actor, frames, *, impact=0.):
     timer, = struct.unpack("<f", g.cpu.mem_read(actor + SUPER_ARMOR, 4))
     assert timer == frames, (timer, frames)
     assert g.run(0x2F4EE0, actor) == bool(frames)
-    assert g.get(actor + 10296) == 0  # No separate impact resistance.
-    assert g.run(0x2F147C, actor, 2) == 0
+    heavy, = struct.unpack("<f", g.cpu.mem_read(actor + 10296, 4))
+    assert heavy == impact, (heavy, impact)
+    assert g.run(0x2F147C, actor, 2) == bool(impact)
     assert g.run(0x2F147C, actor, 7) == 0
     assert g.get(actor + 11072) == 0
 
@@ -106,7 +109,7 @@ def verify_assets():
     assert motion[:6] == b"LMT\0C\0"
     count, = struct.unpack_from("<H", motion, 6)
     slots = struct.unpack_from(f"<{count}I", motion, 8)
-    frames = [181, 45, 135, 139, 150, 111, 140, 131, 191, 203, 169, 0, 0, 45, 61, 140, 131, 191]
+    frames = [181, 45, 135, 139, 150, 111, 140, 131, 191, 203, 169, 0, 0, 45, 61, 140, 131, 191, 154, 154]
     assert [i for i, offset in enumerate(slots) if offset] == [
         i + body for body in (0, 128) for i, length in enumerate(frames) if length
     ]
@@ -124,8 +127,9 @@ def verify_assets():
         # Faster attacks keep the full step and the draw variants use the same root.
         for slot, distance in enumerate((156.16, 159.40, 159.40, 186.07, 314.07, 334.44, 41.51, 37.90, 141.03), 2):
             assert abs(travel(slot)[2] - distance) < .01
-        for slot, variant in ((6, DRAW_CUTS), (7, DRAW_DASH), (8, DRAW_CRY)):
+        for slot, variant in ((6, DRAW_CUTS), (7, DRAW_DASH), (8, DRAW_CRY), (LIONS_CLAW, DRAW_LIONS_CLAW)):
             assert travel(slot) == travel(variant)
+        assert travel(LIONS_CLAW)[2] > 350.
     shapes = arc[SHAPE, KINDS[".hts"]]
     groups = [struct.unpack_from("<II", shapes, 16 + 8 * i) for i in range(5)]
     assert [n for n, _ in groups] == [4, 4, 8, 1, 1]
@@ -148,7 +152,7 @@ def verify_assets():
             assert name.encode() in arc[PEL, KINDS[".pel"]]
     assert sum(k == KINDS[".efl"] for _, k in arc) == 8
     requests = sound_requests(arc[SOUND, KINDS[".srqr"]])
-    assert set(requests) == set(range(16)) - {4}
+    assert set(requests) == set(range(19)) - {4}
     assert (r"sound\se\pl\tarnished\556509778", KINDS[".adpcm"]) not in arc
     bank = arc[SOUND, KINDS[".sbkr"]]
     waves = list(sound_refs(bank))
@@ -160,7 +164,7 @@ def verify_assets():
         assert struct.unpack_from("<H", requests[cue], 30)[0] == cue
         assert struct.unpack_from("<II", bank, 20 + 12 * i) == (cue | (1 << 17), i)
         assert struct.unpack_from("<I", arc[name, KINDS[".adpcm"]], 100)[0] == rate
-    print("Verified paired blades, five HTS groups, 32 LMT slots, eight EFL layers and 15 cs_main recordings")
+    print("Verified paired blades, five HTS groups, 36 LMT slots, eight EFL layers and 18 cs_main recordings")
     return arc
 
 
@@ -211,7 +215,7 @@ def bind_skeleton(g, actor):
 
 def setup_hunt(g, arc, callbacks):
     desc = callbacks["WeaponRegistryV9"]
-    assert (g.get(desc), g.get(desc + 4), g.get(desc + 28)) == (100, 0x10064, 0x7fc)
+    assert (g.get(desc), g.get(desc + 4), g.get(desc + 28)) == (100, 0x10064, 0x7fc | (1 << LIONS_CLAW))
     controls = g.get(desc + 20)
     assert bytes(g.cpu.mem_read(g.get(controls + 8), 4)) == b"ELDR"
     manager, actor, vt = (g.alloc(n) for n in (40032, 14000, 2224))
@@ -369,7 +373,7 @@ def setup_hunt(g, arc, callbacks):
         assert g.run(g.hooks[INIT_HUNTER], actor) == 7
         assert set(events["paths"]) == {CATALOG["archive"], SHAPE, BANK, SOUND, PEL}, (events, g.logs)
         common = {0: 5001, 1: 5004, 13: 5002, 14: 5003}
-        for slot in (*range(11), *range(13, 18)):
+        for slot in (*range(11), *range(13, 20)):
             request = common.get(slot, 0x10000 | slot)
             packed = g.run(ENCODE, actor, request)
             assert packed < 0xFFFF and packed & 255 == slot + 128 * female, (slot, packed)
@@ -410,6 +414,8 @@ def verify_combat(g, arc, callbacks):
     def reset(drawn=True, stamina=900.):
         set_action(1, 0)
         g.put(actor + 10057, int(drawn))
+        g.put(actor + SUPER_ARMOR, 0)
+        g.put(actor + 10296, 0)
         g.cpu.mem_write(actor + 5088, struct.pack("<f", stamina))
         tick(0)
         for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
@@ -1410,7 +1416,18 @@ def verify_peer(elf, arc):
         g.run(WEAPON_DISPATCH, peer)
         assert events["hits"][-1] == (0, power, 5.) and events["owners"][-1] == peer
     assert not events["costs"] and len(events["hits"]) == 4
+    # Remote peer playback of Lion's Claw (drawn and sheathed draw-variant).
+    for drawn_flag, expected_slot in ((1, LIONS_CLAW), (0, DRAW_LIONS_CLAW)):
+        g.put(peer + 10057, drawn_flag)
+        action(g, peer, 16, 0x8000 + LIONS_CLAW)
+        g.run(WEAPON_DISPATCH, peer)
+        assert g.half(peer + 1204) == expected_slot
+        g.cpu.mem_write(peer + 1280, struct.pack("<f", 68.))
+        g.run(WEAPON_DISPATCH, peer)
+        assert events["hits"][-1] == (0, 115, 5.) and events["owners"][-1] == peer
+    assert not events["costs"] and len(events["hits"]) == 6
     assert g.get(peer + SUPER_ARMOR) == g.get(local + SUPER_ARMOR) == 0
+    assert g.get(peer + 10296) == g.get(local + 10296) == 0
     print("Verified full-width equipment reception, remote cast, strike ownership and local stamina isolation")
 
 
@@ -1447,7 +1464,7 @@ def verify_sockets(g, actor, callbacks, arc):
         # grip before changing joints, then grow around that point.
         for request, frames in (
             (5002, (9., 10., 17., 23.)), (5003, (47., 46., 37., 28.)),
-            *((0x10000 | slot, (1., 2., 5.5, 9.)) for slot in (DRAW_CUTS, DRAW_DASH, DRAW_CRY)),
+            *((0x10000 | slot, (1., 2., 5.5, 9.)) for slot in (DRAW_CUTS, DRAW_DASH, DRAW_CRY, DRAW_LIONS_CLAW)),
         ):
             for frame, parent, scale in zip(
                 frames, (2, wrist, wrist, wrist), (back[7], back[7], (pose[7] + back[7]) / 2, pose[7])
@@ -1509,6 +1526,225 @@ def verify_manual(g):
     print(f"Verified all {len(pages)} pages in the hunter notes and pause menu")
 
 
+def verify_ash_of_war(elf, arc):
+    from verify_style import SAVE, save_character
+    from verify_trade import A, B, DOWN, Facility, setup_items
+    from verify_weapon_catalogue import stub
+    from verify_weapon_views import presentation, special_tables
+
+    spear = dict(
+        ITEM,
+        id=40003,
+        name="Test Spear",
+        traits=[{"template": "tarnished:moveset", "params": {"set": "starscourge", "category": "spear"}}],
+    )
+    g, callbacks = load(elf, (PROVIDER, PLUGIN), extra=(spear,))
+    wcm = api_for(g, b"mhgu::WeaponCustomizationV1", b"WCM1")
+    params_for_instance = g.get(wcm + 8)
+    buf = g.alloc(8)
+    assert g.run(params_for_instance, 0, buf) == 1
+    assert bytes(g.cpu.mem_read(buf, 8)) == bytes(8)
+
+    def open_smithy():
+        f = Facility(g, True)
+        f.connect()
+        f.press(B)
+        f.open_upgrades()
+        return f, f.owner
+
+    def check_panel(expected_cat, expected_ash):
+        p, cur, cat, lbls, _, sh = presentation(g)
+        special_tables(g, cat)
+        stub(g, 0x13C208, lambda *_: 0)
+        for pg, ep in ((0, 1), (1, 5)):
+            g.cpu.mem_write(cur + 13, bytes([pg]))
+            lbls.clear()
+            sh.clear()
+            g.run(0x57F468, p, record, 0, 0, 0, 0x10048, 0, 0)
+            assert g.get(p + 248) == ep
+            if ep == 1:
+                assert sh[2, 39] == 1 and lbls[2, 40] == expected_cat, (sh, lbls)
+                assert sh[2, 50] == 1 and lbls[2, 51] == expected_ash, (sh, lbls)
+                assert sh[2, 52] == 0
+            else:
+                assert expected_cat in lbls[6, 1] and expected_ash in lbls[6, 1], lbls
+
+    # 1. Detail panel before binding: category + unbound Ash of War + page 5 suffix.
+    g.put(0x1899220, g.alloc(64))
+    g.put(0x1899458, g.alloc(64))
+    if g.get(0x1885B58) == 0:
+        mgr = g.alloc(40032)
+        g.put(0x1885B58, mgr)
+    local_eq = g.get(0x1885B58) + 124
+    g.stub(0x276278, lambda *_: 0)
+    g.stub(0x275A30, lambda *_: local_eq)
+    record = local_eq + 24
+    g.put(record + 4, 7 | (1 << 16))
+    check_panel("武器类型：特大剑", "战灰：无")
+
+    # 2. Smithy Equipment Upgrade: bind Lion's Claw, save V3, reload, unbind back to V2.
+    wallet = g.get(0x1897F78)
+    g.put(wallet + 36, 10000)
+    g.put(0x188C670, g.alloc(27704))
+    setup_items(g)
+    facility, owner = open_smithy()
+    assert g.get(owner + 11808) & 4, "customization flag missing in smithy box_details"
+    facility.press(A)
+    assert g.half(owner + 100) == 2  # Level Up + 战灰：狮子斩
+    assert g.half(owner + 10464 + 48) == 0x4000
+    assert g.half(owner + 10452 + 48) == 0
+    assert g.string(g.get(owner + 11616 + 24 + 16)) == "战灰：狮子斩"
+    for key in (DOWN, A, A, 0):
+        facility.press(key)
+    assert g.get(wallet + 36) == 10000  # Free Ash of War binding.
+    assert g.run(params_for_instance, 0, buf) == 1
+    assert bytes(g.cpu.mem_read(buf, 8)) == bytes([1, 0, 0, 0, 0, 0, 0, 0])
+
+    # Detail panel after binding Lion's Claw.
+    check_panel("武器类型：特大剑", "战灰：狮子斩")
+
+    # Save V3 round-trip and reload.
+    old_save = g.files[SAVE]
+    backup = SAVE.replace(".json", ".v2.bak")
+    save_character(g)
+    saved = json.loads(g.files[SAVE])
+    assert saved["version"] == 3 and g.files[backup] == old_save
+    assert saved["data"]["equipment_box"]["instances"]["1"]["parameters"] == {"custom": [1]}
+    select_character(g, 0)
+    assert g.run(params_for_instance, 0, buf) == 1
+    assert bytes(g.cpu.mem_read(buf, 8)) == bytes([1, 0, 0, 0, 0, 0, 0, 0])
+
+    # Re-open upgrade menu: Lion's Claw is dimmed (active) and 卸下战灰 is selectable.
+    facility, owner = open_smithy()
+    facility.press(A)
+    assert g.half(owner + 100) == 3  # Level Up, 战灰：狮子斩 (active), 卸下战灰
+    assert g.half(owner + 10452 + 48) == 0x200
+    assert g.half(owner + 10452 + 96) == 0
+    assert g.string(g.get(owner + 11616 + 48 + 16)) == "卸下战灰"
+    for key in (DOWN, DOWN, A, A, 0):
+        facility.press(key)
+    assert g.run(params_for_instance, 0, buf) == 1
+    assert bytes(g.cpu.mem_read(buf, 8)) == bytes(8)
+    save_character(g)
+    assert json.loads(g.files[SAVE])["version"] == 2
+
+    # Max level (Lv.8) still allows opening customization menu via flags |= 4.
+    g.files[SAVE] = character_save({}, equipment=40000, upgrade=7)
+    select_character(g, 0)
+    facility, owner = open_smithy()
+    assert g.get(owner + 11808) & 4
+    facility.press(A)
+    assert g.half(owner + 100) == 1 and g.string(g.get(owner + 11616 + 16)) == "战灰：狮子斩"
+
+    # Incompatible weapon category (spear) shows its category and omits Lion's Claw.
+    g.files[SAVE] = character_save({}, equipment=40003, upgrade=7)
+    select_character(g, 0)
+    check_panel("武器类型：枪", "战灰：无")
+    facility, owner = open_smithy()
+    assert not (g.get(owner + 11808) & 4)
+
+    # 3. Combat: unbound passthrough vs bound Lion's Claw via Special Attack key.
+    g, callbacks = load(elf, (PROVIDER, PLUGIN))
+    actor, pad, set_action, events = setup_hunt(g, arc, callbacks)
+    settings = g.get(0x1897F78)
+
+    def current():
+        return g.half(actor + 9478), g.half(actor + 9482)
+
+    def tick(frame, buttons=0, *, elapsed=2.):
+        g.cpu.mem_write(actor + 1280, struct.pack("<ff", frame, 300.))
+        pad.poll(buttons, elapsed=elapsed)
+        pad.dispatch()
+        return current()
+
+    def reset(drawn=True, stamina=900.):
+        set_action(1, 0)
+        g.put(actor + 10057, int(drawn))
+        g.put(actor + SUPER_ARMOR, 0)
+        g.put(actor + 10296, 0)
+        g.cpu.mem_write(actor + 5088, struct.pack("<f", stamina))
+        tick(0)
+        for key in ("changes", "costs", "hits", "sounds", "fx", "anchors", "stopped", "owners"):
+            events[key].clear()
+        for offset in (12320, 12504):
+            g.run(0x1687A8, actor + offset)
+
+    # Without bound Ash of War, Special Attack is not intercepted and does not trigger Lion's Claw.
+    reset(True)
+    for key in (SPECIAL, 0x4000, 0x2000):
+        assert tick(0, key) == (1, 0)
+    # Verify filter left 0x4000 intact when no Ash is bound.
+    g.cpu.mem_write(settings + 17517, b"\x00")
+    pad.poll(0x4000)
+    assert g.half(actor + 5112) & 0x4000
+
+    # Bind Lion's Claw via V3 save reload.
+    data = json.loads(character_save({}, equipment=40000))
+    data["version"] = 3
+    data["data"]["equipment_box"]["instances"]["1"]["parameters"] = {"custom": [1]}
+    g.files[SAVE] = json.dumps(data).encode()
+    select_character(g, 0)
+
+    # Drawn neutral + virtual 0x1000 triggers Lion's Claw (slot 18), blend 3 from idle.
+    reset(True)
+    assert tick(0, SPECIAL) == (16, 0x8000 + LIONS_CLAW)
+    check_super_armor(g, actor, 4., impact=4.)
+    # Longer existing impact resistance is preserved without truncation.
+    g.cpu.mem_write(actor + 10296, struct.pack("<f", 18.))
+    packed_idle = g.run(ENCODE, actor, 5001)
+    g.cpu.mem_write(actor + 1204, struct.pack("<H", packed_idle))
+    g.run(WEAPON_DISPATCH, actor)
+    assert g.half(actor + 1204) == LIONS_CLAW
+    blend, = struct.unpack("<f", g.cpu.mem_read(actor + 4340, 4))
+    assert blend == 3.
+    assert events["costs"] == [(actor, -150.)], events["costs"]
+    tick(10)
+    check_super_armor(g, actor, 4., impact=18.)
+    g.put(actor + 10296, 0)
+    for frame in (26, 34, 35, 38, 62, 68, 71, 73):
+        tick(frame)
+    assert events["hits"] == [(0, 115, 5.)], events["hits"]
+    assert len(events["sounds"]) == 6
+    check_super_armor(g, actor, 4., impact=4.)
+    # Heavy armor tapers to the exact end of the flip/slam window (frame 77) and stops during recovery.
+    for frame, expected_impact in ((75, 2.), (76, 1.), (77, 0.), (90, 0.)):
+        g.put(actor + 10296, 0)
+        tick(frame)
+        check_super_armor(g, actor, 4., impact=expected_impact)
+    # Cancel at frame 111 via X into LIGHT_3 (slot 4); ordinary attacks never grant +10296.
+    assert tick(100, X) == (16, 0x8000 + LIONS_CLAW)
+    check_super_armor(g, actor, 4., impact=0.)
+    assert tick(111) == (16, 0x8004)
+    check_super_armor(g, actor, 4., impact=0.)
+
+    # Physical Special Attack key: default (0x4000) and swapped (0x2000).
+    for flag, key in ((0, 0x4000), (1, 0x2000)):
+        g.cpu.mem_write(settings + 17517, bytes([flag]))
+        reset(True)
+        assert tick(0, key) == (16, 0x8000 + LIONS_CLAW)
+
+    # Sheathed neutral + Special Attack enters draw variant (slot 19) with heavy armor active on entry.
+    g.cpu.mem_write(settings + 17517, b"\x00")
+    reset(False)
+    assert tick(0, 0x4000) == (16, 0x8000 + LIONS_CLAW)
+    check_super_armor(g, actor, 4., impact=4.)
+    g.run(WEAPON_DISPATCH, actor)
+    assert g.half(actor + 1204) == DRAW_LIONS_CLAW
+
+    # Chain from LIGHT_1 via Special Attack into Lion's Claw.
+    reset(True)
+    assert tick(0, X) == (16, 0x8002)
+    g.run(WEAPON_DISPATCH, actor)
+    assert tick(58, SPECIAL) == (16, 0x8002)
+    assert tick(66) == (16, 0x8000 + LIONS_CLAW)
+
+    # Recovery to idle at frame 116.
+    g.run(WEAPON_DISPATCH, actor)
+    assert tick(113) == (16, 0x8000 + LIONS_CLAW)
+    assert tick(116) == (1, 0)
+    print("Verified weapon categories, panel display, smithy Ash of War binding/unbinding, V3 save, Special Attack layouts and Lion's Claw combat")
+
+
 def replay():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all-weapons", action="store_true", help="Also exercise the other weapon plugins and a temporary release")
@@ -1526,6 +1762,7 @@ def replay():
                               "StylePlaybackV1", "observe_hurt", "begin_hunt", "enqueue", "expand"}
     print("Verified w100 registration in both load orders and all eight equipment levels")
     verify_combat(g, arc, callbacks)
+    verify_ash_of_war(elf, arc)
     for smith in (False, True):
         verify_trade(elf, smith)
     verify_selection(elf, arc)

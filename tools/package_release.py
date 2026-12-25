@@ -343,17 +343,29 @@ def archive_7z(release_dir, destination):
     entries = sorted(p.name for p in release_dir.iterdir() if p.is_dir())
     if not entries:
         raise ValueError(f"No mod folders found in {release_dir}")
+    changelog = REPO / "CHANGELOG.md"
+    if not changelog.is_file():
+        raise ValueError(f"Missing release changelog: {changelog}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         staged = Path(staging) / destination.name
         if tool := (shutil.which("7zz") or shutil.which("7z")):
-            cmd = [tool, "a", "-t7z", "-mx=9", str(staged), *entries]
-            subprocess.run(cmd, cwd=release_dir, check=True)
+            subprocess.run(
+                [tool, "a", "-t7z", "-mx=9", str(staged), *entries],
+                cwd=release_dir,
+                check=True,
+            )
+            subprocess.run(
+                [tool, "a", "-t7z", "-mx=9", str(staged), changelog.name],
+                cwd=changelog.parent,
+                check=True,
+            )
         elif tool := shutil.which("bsdtar"):
             cmd = [
                 tool, "-cf", str(staged), "--format", "7zip",
                 "--options", "7zip:compression=lzma2",
                 "-C", str(release_dir), *entries,
+                "-C", str(changelog.parent), changelog.name,
             ]
             subprocess.run(cmd, check=True)
         else:

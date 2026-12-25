@@ -1,8 +1,20 @@
 //! GU equipment-box inventory, status and equipment-set panels.
-use crate::weapon::records;
-use super::{gu, icon, inventory, profile, read, set};
+use super::{customization, gu, icon, inventory, profile, read, set};
 use crate::equipment::sets;
+use crate::weapon::records;
+use alloc::{collections::BTreeMap, vec::Vec};
+use core::ffi::{CStr, c_char};
 use mhgu_sdk::sync::Shared;
+
+static DETAIL_TEXT: Shared<BTreeMap<u32, Vec<u8>>> = Shared::new(BTreeMap::new());
+
+unsafe fn cstr_eq(a: *const c_char, b: *const c_char) -> bool {
+    match (a.is_null(), b.is_null()) {
+        (true, true) => true,
+        (false, false) => unsafe { CStr::from_ptr(a).to_bytes() == CStr::from_ptr(b).to_bytes() },
+        _ => false,
+    }
+}
 
 /// Native weapons use GU's own page builder. Independent classes have
 /// no corresponding GU pages and supply their own layout below.
@@ -68,7 +80,28 @@ unsafe fn details_with_stats(panel: u32, weapon: records::DisplayEquipment, stat
         clear_level_badge(panel);
         if read::<u32>(panel, 248) == 5 {
             gu!(0x56e528, panel, 6, 1);
-            gu!(0x56e808, panel, 6, 1, entry.details.as_ptr() as u32);
+            let suffix = customization::panel_info(weapon)
+                .map(|info| info.details_suffix)
+                .filter(|p| !p.is_null());
+            let text_ptr = if let Some(suffix) = suffix {
+                let base = entry.details.to_bytes();
+                let extra = CStr::from_ptr(suffix).to_bytes();
+                let mut combined = Vec::with_capacity(base.len() + extra.len() + 2);
+                combined.extend_from_slice(base);
+                if !base.is_empty() && !extra.is_empty() {
+                    combined.push(b'\n');
+                }
+                combined.extend_from_slice(extra);
+                combined.push(0);
+                DETAIL_TEXT.with(|map| {
+                    let entry = map.entry(panel).or_default();
+                    *entry = combined;
+                    entry.as_ptr() as u32
+                })
+            } else {
+                entry.details.as_ptr() as u32
+            };
+            gu!(0x56e808, panel, 6, 1, text_ptr);
             gu!(0x56e530, panel, 6, 5, 0);
         } else {
             stat_page(panel, weapon, stats);
@@ -220,6 +253,42 @@ unsafe fn stat_page(panel: u32, weapon: records::DisplayEquipment, stats: Detail
             return;
         }
         sharpness_bar(panel, weapon, stats.equipment, stats.compared_equipment);
+        if let Some(info) = customization::panel_info(weapon) {
+            let compared_info = (compared != 0)
+                .then(|| records::for_record(compared).and_then(customization::panel_info))
+                .flatten();
+            if !info.primary.is_null() {
+                gu!(0x56e530, panel, 2, 39, 1);
+                gu!(0x56e808, panel, 2, 40, info.primary as u32);
+                let changed = compared != 0
+                    && compared_info.is_none_or(|other| !cstr_eq(info.primary, other.primary));
+                stat_color(panel, 2, 40, if changed { 6 } else { 0 });
+            }
+            if !info.secondary_label.is_null() {
+                gu!(0x56e530, panel, 2, 50, 1);
+                gu!(0x56ea08, panel, 2, 51, info.secondary_label as u32);
+                let label_changed = compared != 0
+                    && compared_info.is_none_or(|other| {
+                        !cstr_eq(info.secondary_label, other.secondary_label)
+                    });
+                stat_color(panel, 2, 51, if label_changed { 6 } else { 0 });
+                if info.secondary_value >= 0 {
+                    gu!(0x56e530, panel, 2, 52, 1);
+                    gu!(0x56fe88, panel, 2, 52, info.secondary_value as u32, 0, 0);
+                    let other_val = compared_info
+                        .map(|o| o.secondary_value)
+                        .filter(|&v| v >= 0);
+                    stat_color(
+                        panel,
+                        2,
+                        52,
+                        comparison_color(info.secondary_value, other_val, 0),
+                    );
+                } else {
+                    gu!(0x56e530, panel, 2, 52, 0);
+                }
+            }
+        }
     }
 }
 

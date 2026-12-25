@@ -10,6 +10,7 @@ const R: u16 = PadButton::R as u16;
 const B: u16 = PadButton::B as u16;
 const Y: u16 = PadButton::Y as u16;
 const ZL: u16 = PadButton::Zl as u16;
+pub const SPECIAL: u16 = 0x1000;
 
 pub fn free(current: (u16, u16), drawn: bool) -> bool {
     movement::ground_idle(current)
@@ -37,14 +38,23 @@ impl Pad {
         buttons: &mut Buttons,
         drawn: bool,
         active: bool,
+        has_ash: bool,
     ) -> bool {
         let held = buttons.held | buttons.pressed;
         if held & ZL != 0 || unsafe { input::item_selector_owns_buttons(actor, buttons) } {
             *self = Self::default();
             return false;
         }
+        let special = if has_ash {
+            SPECIAL | unsafe { input::special_attack_mask() }
+        } else {
+            0
+        };
         self.held = held;
-        self.pressed |= buttons.pressed;
+        self.pressed |= buttons.pressed & !special;
+        if special != 0 && buttons.pressed & special != 0 {
+            self.pressed |= SPECIAL;
+        }
         if active && buttons.pressed & B != 0 {
             // Lock the world direction on the press, even if the camera or
             // the hunter turns before this buffered roll can start.
@@ -53,15 +63,16 @@ impl Pad {
             self.roll_world_yaw = facing.wrapping_sub(relative);
         }
         // Keep free roll/sheathe and sheathed item, gathering and sprint commands in GU.
-        let mask = if active {
-            X | A | R | B | Y
-        } else if drawn {
-            X | A | R
-        } else if held & X != 0 {
-            X | A
-        } else {
-            0
-        };
+        let mask = special
+            | if active {
+                X | A | R | B | Y
+            } else if drawn {
+                X | A | R
+            } else if held & X != 0 {
+                X | A
+            } else {
+                0
+            };
         buttons.held &= !mask;
         buttons.pressed &= !mask;
         buttons.previous_pressed &= !mask;
@@ -81,6 +92,9 @@ impl Pad {
         }
         if drawn && pressed & Y != 0 {
             return Some(Key::Sheathe);
+        }
+        if pressed & SPECIAL != 0 {
+            return Some(Key::Ash);
         }
         if down & (X | A) == (X | A) && pressed & (X | A) != 0 {
             return Some(if !drawn && down & R != 0 {

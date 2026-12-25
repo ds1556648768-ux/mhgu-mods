@@ -38,6 +38,12 @@ impl DisplayEquipment {
         )
     }
 
+    pub fn custom_bytes(self) -> [u8; 8] {
+        self.parameters
+            .and_then(WeaponParameters::custom)
+            .unwrap_or([0; 8])
+    }
+
     pub fn level(self) -> mhgu_sdk::weapon::EquipmentLevel {
         self.definition.levels[usize::from(self.upgrade)]
     }
@@ -83,7 +89,9 @@ impl DisplayEquipment {
             set(record, 4, header);
             set(record, 8, 0u16);
             set(record, 10, self.jewels);
-            if let Some(params) = self.parameters {
+            if let Some(params) = self.parameters
+                && self.definition.native.is_some()
+            {
                 set(record, 16, params.bytes());
                 return;
             }
@@ -109,11 +117,14 @@ impl DisplayEquipment {
     pub(crate) fn stored(item: StoredWeapon) -> Option<Self> {
         let mut display = Self::registered(item.equipment, item.upgrade)?;
         display.jewels = item.decorations;
-        display.parameters = item.parameters.filter(|p| {
-            display
-                .definition
-                .native
-                .is_some_and(|n| n.kind == p.kind())
+        display.parameters = item.parameters.filter(|p| match (display.definition.native, p) {
+            (Some(n), WeaponParameters::Custom(_)) => {
+                let _ = n;
+                false
+            }
+            (Some(n), _) => n.kind == p.kind(),
+            (None, WeaponParameters::Custom(_)) => true,
+            (None, _) => false,
         });
         Some(display)
     }

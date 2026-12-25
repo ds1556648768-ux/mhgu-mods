@@ -76,7 +76,7 @@ struct Branch {
 
 static DERIVATIONS: Shared<BTreeMap<u16, Vec<Branch>>> = Shared::new(BTreeMap::new());
 
-fn valid_recipe(recipe: &Recipe) -> bool {
+pub(super) fn valid_recipe(recipe: &Recipe) -> bool {
     !recipe.materials.iter().enumerate().any(|(i, m)| {
         if m.item == 0 {
             m.quantity != 0

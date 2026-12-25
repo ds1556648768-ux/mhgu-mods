@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+mod ash;
 mod battle;
 mod controls;
 mod equipment;
@@ -19,6 +20,7 @@ use mhgu_sdk::{
     weapon::{
         Weapon, WeaponId,
         controller::{ControllerGroup, HunterController},
+        customization,
         registry::{self, WeaponRegistry},
         style::{RegisterError, Style, manual, part_motion, preload, remote, rules},
     },
@@ -82,8 +84,9 @@ fn register() -> Result<(), RegisterError> {
         &STYLE,
         c"褪色者",
         c"褪色者",
-        c"招式与派生随装备改变。碎星大剑可使出三段双持轻攻击和战技「唤星」。",
+        c"招式与派生随装备改变，可在工房强化页面绑定战灰，按特殊攻击键发动战技。",
     )?;
+    customization::bind(TYPE, &ash::PROVIDER)?;
     if !archive::bind(archive::Route {
         namespace: c"tarnished",
         archive: cr"arc\er\tarnished",

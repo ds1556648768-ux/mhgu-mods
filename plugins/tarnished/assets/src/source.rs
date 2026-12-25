@@ -87,7 +87,7 @@ pub struct Player {
 fn selected(name: &str) -> bool {
     name == "skeleton.hkx"
         || name.ends_with(".compendium")
-        || matches!(name, "a26.tae" | "a026.tae" | "a832.tae")
+        || matches!(name, "a26.tae" | "a026.tae" | "a600.tae" | "a832.tae")
         || motion_files().any(|file| file == name)
 }
 
@@ -116,7 +116,7 @@ impl Player {
                 }
             })
             .with_context(|| path.as_str().to_owned())?;
-            if ["skeleton.hkx", "a026.tae", "a832.tae"]
+            if ["skeleton.hkx", "a026.tae", "a600.tae", "a832.tae"]
                 .iter()
                 .all(|s| player.files.contains_key(*s))
                 && motion_files().all(|file| player.files.contains_key(file))
@@ -198,7 +198,7 @@ mod tests {
                     found.insert(name.to_owned());
                 })?;
             }
-            for required in ["skeleton.hkx", "a026.tae", "a832.tae"] {
+            for required in ["skeleton.hkx", "a026.tae", "a600.tae", "a832.tae"] {
                 assert!(
                     found.contains(required),
                     "missing {required} from Data3.bdt"
@@ -250,6 +250,7 @@ mod tests {
         for file in [
             "skeleton.hkx",
             "a26.tae",
+            "a600.tae",
             "a832.tae",
             "a002_020100.hkx",
             "a002_029106.hkx",
@@ -257,6 +258,7 @@ mod tests {
             "a026_030500.hkx",
             "a026_030505.hkx",
             "a026_034000.hkx",
+            "a600_040000.hkx",
             "a832_040000.hkx",
             "a832_040010.hkx",
         ] {

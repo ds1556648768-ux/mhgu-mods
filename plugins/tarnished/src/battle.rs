@@ -1,4 +1,5 @@
 use crate::{
+    ash,
     controls::{self, Pad},
     equipment::{self, Binding},
     media,
@@ -114,7 +115,8 @@ pub unsafe extern "C" fn filter(actor: u32, buttons: &mut Buttons) {
             return;
         }
         state.select(actor, binding);
-        if !unsafe { state.pad.capture(actor, buttons, drawn, active) }
+        let has_ash = unsafe { ash::bound_for_actor(actor, binding.category) }.is_some();
+        if !unsafe { state.pad.capture(actor, buttons, drawn, active, has_ash) }
             && let Some(play) = &mut state.playing
         {
             play.queued = None;
@@ -203,6 +205,13 @@ unsafe fn neutral(
         && matches!(unsafe { action::current(actor) }, (1, 0 | 46))
     {
         return unsafe { action::transition_to(actor, 1, 1) };
+    }
+    if key == Key::Ash {
+        let Some(bound) = (unsafe { ash::bound_for_actor(actor, binding.category) }) else {
+            return false;
+        };
+        let entry = if drawn { Entry::Free } else { Entry::Draw };
+        return unsafe { enter(actor, binding, bound.slot, entry) };
     }
     let graph = &binding.set.graph;
     let (links, entry) = if drawn {
@@ -322,7 +331,8 @@ unsafe fn advance(
     if now >= f32::from(m.timeline.chain) && unsafe { action::activate_hunter_art(actor) } {
         return false;
     }
-    if let Some(branch) = m.branch(now, key, &mut play.queued) {
+    let ash_slot = unsafe { ash::bound_for_actor(actor, binding.category) }.map(|a| a.slot);
+    if let Some(branch) = m.branch(now, key, ash_slot, &mut play.queued) {
         let accepted = match branch {
             Branch::Roll(world_yaw) => unsafe {
                 let accepted =
@@ -438,11 +448,19 @@ pub unsafe extern "C" fn update(actor: u32, input: &Input) -> u32 {
             // motion starts. Stop refreshing as soon as GU takes over.
             let (group, slot) = hunter.current_action();
             let graph = &binding.set.graph;
-            if action::custom_id(group, slot)
-                .and_then(|id| graph.find(id))
-                .is_some()
-            {
-                hunter.grant_super_armor(f32::from(graph.super_armor_frames));
+            if let Some(m) = action::custom_id(group, slot).and_then(|id| graph.find(id)) {
+                let armor = f32::from(graph.super_armor_frames);
+                hunter.grant_super_armor(armor);
+                if let Some((start, end)) = m.timeline.heavy_armor {
+                    let frame = match &state.playing {
+                        Some(play) if play.id == m.slot => play.previous.max(0.),
+                        _ => 0.,
+                    };
+                    let remaining = f32::from(end) - frame;
+                    if frame >= f32::from(start) && remaining > 0. {
+                        hunter.grant_impact_resistance(remaining.min(armor));
+                    }
+                }
             }
             0
         })

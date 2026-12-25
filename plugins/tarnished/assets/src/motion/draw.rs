@@ -18,12 +18,16 @@ const MERGE_START: usize = 7;
 const MERGE_END: usize = 21;
 
 fn attacks(slot: u8) -> impl Iterator<Item = (u8, u8, &'static str)> {
-    super::CLIPS
-        .iter()
-        .enumerate()
-        .filter(|(_, clip)| matches!(clip.name, "ADVANCING_CUTS" | "DASH" | "CRY"))
-        .zip(slot + 2..)
-        .map(|((i, clip), variant)| (i as u8, variant, clip.name))
+    super::CLIPS.iter().filter_map(move |clip| {
+        let variant = match clip.name {
+            "ADVANCING_CUTS" => slot + 2,
+            "DASH" => slot + 3,
+            "CRY" => slot + 4,
+            "LIONS_CLAW" => 19,
+            _ => return None,
+        };
+        Some((clip.slot, variant, clip.name))
+    })
 }
 
 pub(super) fn constants(out: &mut String, slot: u8) -> Result<()> {

@@ -5,6 +5,7 @@ pub enum Key {
     A,
     Pair,
     Skill,
+    Ash,
     Roll(u16),
     Sheathe,
 }
@@ -29,6 +30,8 @@ pub struct Timeline {
     pub chain: u16,
     pub recover: u16,
     pub blend_out: u16,
+    /// Optional baked 60 Hz frame window `[start, end)` with heavy impact resistance.
+    pub heavy_armor: Option<(u16, u16)>,
     pub cues: &'static [(u16, Cue)],
 }
 
@@ -206,6 +209,7 @@ impl Move {
         &self,
         frame: f32,
         key: Option<Key>,
+        ash: Option<u8>,
         queued: &mut Option<Branch>,
     ) -> Option<Branch> {
         if frame >= f32::from(self.timeline.recover) {
@@ -217,6 +221,7 @@ impl Move {
             let branch = match key {
                 Key::Roll(yaw) => Some(Branch::Roll(yaw)),
                 Key::Sheathe => Some(Branch::Sheathe),
+                Key::Ash => ash.map(Branch::Attack),
                 _ => next(self.links, key).map(Branch::Attack),
             };
             if branch.is_some() {

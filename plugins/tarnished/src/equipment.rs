@@ -1,4 +1,4 @@
-use crate::{TYPE, media::Media, moveset::Graph, starscourge};
+use crate::{TYPE, ash::WeaponCategory, media::Media, moveset::Graph, starscourge};
 use core::{
     ffi::CStr,
     sync::atomic::{AtomicU32, Ordering},
@@ -8,15 +8,19 @@ use mhgu_sdk::{
         EquipmentManager, EquipmentSlot, EquipmentTarget, EquipmentTargetKind, EquipmentView,
         InstanceHandle, ParamField, ParamType, ParamView, TemplateId, traits::TraitTemplate,
     },
-    weapon::style::{
-        RegisterError,
-        action::{Actions, MotionBanks},
-        part_motion::Socket,
+    weapon::{
+        EquipmentId,
+        style::{
+            RegisterError,
+            action::{Actions, MotionBanks},
+            part_motion::Socket,
+        },
     },
 };
 
 pub struct Set {
     pub name: &'static CStr,
+    pub category: WeaponCategory,
     pub graph: Graph,
     pub motions: MotionBanks<1>,
     pub hands: [Socket; 2],
@@ -43,7 +47,10 @@ pub static ACTIONS: Actions = {
 
 static TEMPLATE: TraitTemplate = TraitTemplate::new(
     c"tarnished:moveset",
-    &[ParamField::required(c"set", ParamType::Str)],
+    &[
+        ParamField::required(c"set", ParamType::Str),
+        ParamField::optional(c"category", ParamType::Str),
+    ],
     instantiate,
 );
 static TEMPLATE_ID: AtomicU32 = AtomicU32::new(0);
@@ -55,12 +62,21 @@ unsafe extern "C" fn instantiate(
     if target.kind != EquipmentTargetKind::ExtendedWeapon {
         return 0;
     }
-    let Some(name) = (unsafe { &*params }).get_cstr(c"set") else {
+    let view = unsafe { &*params };
+    let Some(name) = view.get_cstr(c"set") else {
         return 0;
     };
-    SETS.iter()
-        .position(|s| s.name == name)
-        .map_or(0, |i| i + 1)
+    let Some(index) = SETS.iter().position(|s| s.name == name) else {
+        return 0;
+    };
+    let category = match view.get_cstr(c"category") {
+        Some(raw) => match WeaponCategory::from_cstr(raw) {
+            Some(cat) => cat,
+            None => return 0,
+        },
+        None => SETS[index].category,
+    };
+    ((category as usize) << 8) | (index + 1)
 }
 
 pub fn register() -> Result<(), RegisterError> {
@@ -77,6 +93,18 @@ pub fn register() -> Result<(), RegisterError> {
 pub struct Binding {
     pub weapon: u16,
     pub set: &'static Set,
+    pub category: WeaponCategory,
+}
+
+fn decode_handle(weapon: u16, handle: InstanceHandle) -> Option<Binding> {
+    let index = (handle & 0xff).checked_sub(1)?;
+    let set = *SETS.get(index)?;
+    let category = WeaponCategory::from_raw((handle >> 8) as u8)?;
+    Some(Binding {
+        weapon,
+        set,
+        category,
+    })
 }
 
 fn binding(manager: EquipmentManager, view: EquipmentView) -> Option<Binding> {
@@ -90,8 +118,20 @@ fn binding(manager: EquipmentManager, view: EquipmentView) -> Option<Binding> {
     let handle = manager
         .traits()
         .resolve_for_target(view.target()?, template)?;
-    let set = *SETS.get(handle - 1)?;
-    Some(Binding { weapon: id, set })
+    decode_handle(id, handle)
+}
+
+pub fn resolve_id(equipment_id: u16) -> Option<Binding> {
+    let manager = EquipmentManager::current()?;
+    let id = EquipmentId::new(equipment_id)?;
+    let def = manager.weapons().definition(id)?;
+    if def.weapon.get() != TYPE.get() {
+        return None;
+    }
+    let target = manager.weapons().target(id)?;
+    let template = TemplateId::new(TEMPLATE_ID.load(Ordering::Acquire))?;
+    let handle = manager.traits().resolve_for_target(target, template)?;
+    decode_handle(equipment_id, handle)
 }
 
 /// Only the equipped weapon can provide combat rules. Avoid scanning the armor slots on every tick.

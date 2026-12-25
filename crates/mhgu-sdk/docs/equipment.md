@@ -70,6 +70,14 @@ GU 原生固有技能由 `mSpecialSkill` 选择。属性、异常和固有技能
 
 角色 JSON 以实例号关联装备 ID、强化等级、装饰品、格位和组合。类型与风格注册见[磁斩锤入口](../../../plugins/magnet-spike/src/lib.rs)，装备条目清单见[扩展武器示例](../../../plugins/mhgu-sdk-runtime/examples/equipment/weapon/extended_weapon.json)。
 
+### 独立武器实例定制与面板扩展（`weapon::customization`）
+
+[customization](../src/weapon/customization.rs) 模块发布独立的可选服务 `mhgu::WeaponCustomizationV1`（`WCM1`），在不破坏既有 `WPN9`/`EQM1` ABI 的前提下，为独立自定义武器提供三项通用扩展能力：
+
+- **逐实例 8 字节自定义参数**：通过 `params_for_actor(actor)` 读取活体猎人当前装备的自定义参数，或通过 `params_for_instance(instance_id)` 读取角色装备箱中指定实例（`0` 表示当前穿戴）的参数。全零视为未设置（保持 V2 存档），非零值随角色存档 V3 持久化。
+- **武器详情面板行**：通过 `CustomizationProvider::panel` 填充 `PanelInfo`，复用 GU 原生近战详情页（第 1 页组 2 的 39/40 瓶/炮击类型槽、50/51/52 炮击等级槽，以及第 5 页说明后缀）展示该武器类型的专有信息，并在对比面板中对变更项高亮染色。
+- **工房「装备强化」定制行**：通过 `CustomizationProvider::list_options` 返回 `CustomizationOption` 列表（标签、费用、最多 4 种材料、目标参数和当前生效标记），在工房强化界面与升级/派生一同展示、实时预览并按实例提交。未绑定提供者的武器保持原有默认路径。
+
 ### 商店、生产与派生
 
 在同一次初始化回调中，给已注册的装备登记商店上架与纯材料配方。四类登记相互独立，每把武器可登记一条商店上架项（`trade::register_shop` 或带 GU 解锁标志的 `trade::register_shop_with_flags(id, open_flag, open_flag2)`）、一条制造配方、每个起始等级一条强化配方，以及最多 `trade::MAX_DERIVATIONS`（7）条正向派生配方。

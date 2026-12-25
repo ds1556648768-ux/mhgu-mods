@@ -10,7 +10,7 @@
       "model": "er\\tarnished\\model",
       "offhand_model": "er\\tarnished\\offhand",
       "traits": [
-        { "template": "tarnished:moveset", "params": { "set": "starscourge" } }
+        { "template": "tarnished:moveset", "params": { "set": "starscourge", "category": "colossal_sword" } }
       ],
       "price": 100,
       "shop": true,

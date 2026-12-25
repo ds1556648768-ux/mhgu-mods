@@ -4,6 +4,7 @@
 pub mod catalogue;
 #[cfg(all(target_arch = "arm", target_endian = "little"))]
 pub mod controller;
+pub mod customization;
 pub mod native;
 pub mod style;
 pub mod trade;

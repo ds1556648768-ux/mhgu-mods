@@ -150,7 +150,7 @@ python3 plugins/em090-dalamadur/package.py "$MHGU_ROMFS" --dat "$MH4U_DAT"
 
 只更新极吼时，可单用 `--include-howling-zinogre`，保留已安装的地图包。要让整合包同时包含古迹，再加 `--include-frontier-maps`。游戏内未登记古迹时，极吼的三个任务保持锁定。
 
-`--7z` 默认输出 `dist/mhgu边境-YYYYMMDDHHMM.7z`，也可指定文件或目录。环境需有 `7zz`、`7z` 或支持 7zip 的 `bsdtar`。验收脚本检查合包目录的依赖、引用和加载顺序。交付压缩包时另解压到空目录，用 `diff -qr dist/mods "$EXTRACTED_MODS"` 比对文件树。新增插件时同步修改合包清单和[验证器](../tools/tests/verify_packed_release.py)。
+`--7z` 默认输出 `dist/mhgu边境-YYYYMMDDHHMM.7z`，也可指定文件或目录，并将根目录的 `CHANGELOG.md` 一并写入归档顶层。环境需有 `7zz`、`7z` 或支持 7zip 的 `bsdtar`。验收脚本检查合包目录的依赖、引用和加载顺序。交付压缩包时另解压到空目录，用 `diff -qr -x CHANGELOG.md dist/mods "$EXTRACTED_MODS"` 和 `cmp CHANGELOG.md "$EXTRACTED_MODS/CHANGELOG.md"` 比对文件树与更新日志。新增插件时同步修改合包清单和[验证器](../tools/tests/verify_packed_release.py)。
 
 ## 安装和确认
 

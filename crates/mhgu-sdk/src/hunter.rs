@@ -44,6 +44,7 @@ const SHARPNESS_POINTS: Field<i32> = Field::at(10100);
 const SHARPNESS_MAX: Field<i32> = Field::at(10104);
 const ATTACK_BONUS: Field<i8> = Field::at(10242);
 const SUPER_ARMOR_TIMER: Field<f32> = Field::at(10288);
+const IMPACT_RESISTANCE_TIMER: Field<f32> = Field::at(10296);
 const RESTRAIN_TIMER_A: Field<i32> = Field::at(10404);
 const RESTRAIN_TIMER_B: Field<i32> = Field::at(10412);
 const EVADE_INVULNERABILITY: Field<f32> = Field::at(11072);
@@ -413,6 +414,19 @@ impl<'a> Hunter<'a> {
         self.0.object().set(SUPER_ARMOR_TIMER, current.max(frames));
     }
 
+    /// Extend GU's heavy impact-resistance timer (`actor + 10296`, read by
+    /// `0x2F147C` and decremented by `0x29CF68`) without shortening an existing
+    /// effect.
+    ///
+    /// # Safety
+    /// Must be called on the live local `uPlayerQuest` on the game thread.
+    pub unsafe fn grant_impact_resistance(self, frames: f32) {
+        let current = self.0.object().get(IMPACT_RESISTANCE_TIMER);
+        self.0
+            .object()
+            .set(IMPACT_RESISTANCE_TIMER, current.max(frames));
+    }
+
     /// Restore sharpness up to the equipped weapon's current maximum.
     ///
     /// # Safety
@@ -456,6 +470,17 @@ pub unsafe fn apply_attack_bonus(actor: u32, amount: i8, frames: f32) {
 pub unsafe fn grant_super_armor(actor: u32, frames: f32) {
     if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
         unsafe { hunter.grant_super_armor(frames) };
+    }
+}
+
+/// Extend GU's heavy impact-resistance timer (`actor + 10296`) without
+/// shortening an existing effect.
+///
+/// # Safety
+/// The actor must be the live local quest hunter on the game thread.
+pub unsafe fn grant_impact_resistance(actor: u32, frames: f32) {
+    if let Some(hunter) = unsafe { Hunter::from_raw(actor) } {
+        unsafe { hunter.grant_impact_resistance(frames) };
     }
 }
 

@@ -1,5 +1,6 @@
 //! 碎星大剑的双持轻攻击、重攻击和战技「唤星」。时序取自动作库，动作值和耐力按 GU 设置。
 use crate::{
+    ash::WeaponCategory,
     equipment::Set,
     media::Media,
     moveset::{
@@ -47,6 +48,7 @@ const fn gravity(
 
 pub static SET: Set = Set {
     name: c"starscourge",
+    category: WeaponCategory::ColossalSword,
     graph: Graph {
         idle: IDLE,
         walk: WALK,
@@ -69,6 +71,7 @@ pub static SET: Set = Set {
             (IDLE, LIGHT_1, u16::MAX, 3),
             (IDLE, CHARGED_HEAVY, u16::MAX, 0),
             (IDLE, CRY, u16::MAX, 3),
+            (IDLE, LIONS_CLAW, u16::MAX, 3),
             (LIGHT_1, LIGHT_2, LIGHT_1_TIME.chain + 14, 5),
             (LIGHT_2, LIGHT_3, LIGHT_2_TIME.chain + 10, 5),
             (CRY, CRY_FOLLOWUP, CRY_TIME.chain + 19, 3),
@@ -179,6 +182,20 @@ pub static SET: Set = Set {
                         }),
                     ),
                 ],
+                pull: None,
+            },
+            Move {
+                slot: LIONS_CLAW,
+                cost: 150,
+                timeline: LIONS_CLAW_TIME,
+                links: &[
+                    (X, LIGHT_3),
+                    (A, CHARGED_HEAVY),
+                    (Pair, ADVANCING_CUTS),
+                    (Skill, CRY),
+                ],
+                // AtkParam_PC 300300820 uses 240 physical correction vs 125 for R2 (60 MV): round(60 * 240 / 125) = 115.
+                hits: &[cut(HIT_3000, 0, 115, 8)],
                 pull: None,
             },
         ],

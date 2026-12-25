@@ -42,7 +42,7 @@
 
 [输入快照](../src/weapon/style/input.rs)的 `Buttons::native` 和 `Buttons::filtered` 读取 GU 2A79CC 保留的原始和过滤后四组低位按键。先检查 `commands_enabled`、`item_selector_active` 和 `action::forced`，动作阶段用 `action::phase`。在过滤器内使用传入的按键和 `item_selector_owns_buttons` 判定道具栏优先权。
 
-[`character::Character`](../src/character.rs) 的 `scene_frames` 为未乘移动倍率的场景帧，[移动](../src/weapon/style/movement.rs)的 `height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。[`hunter::grant_super_armor`](../src/hunter.rs) 只延长现有计时。以上接口仅操作回调中的活猎人。
+[`character::Character`](../src/character.rs) 的 `scene_frames` 为未乘移动倍率的场景帧，[移动](../src/weapon/style/movement.rs)的 `height_above_floor` 为猎人根节点相对缓存地面的高度。需要同步当前动作层时可显式调用 `action::set_running_layer_rate`，由调用者指定保持冻结的速率阈值。[`hunter::grant_super_armor`](../src/hunter.rs)（`+10288` 普通抗硬直）和 `hunter::grant_impact_resistance`（`+10296` 强霸体/抗冲击，由 GU `2F147C` 判定）均只延长现有计时，不缩短已有更长效果。以上接口仅操作回调中的活猎人。
 
 输入过滤器可调用 `input::item_selector_owns_buttons`，在 GU 道具栏打开期间将按键交还原生处理。它读取当前键位和道具栏的开启状态。
 

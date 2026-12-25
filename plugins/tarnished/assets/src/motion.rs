@@ -16,8 +16,10 @@ use std::{fmt::Write, fs, path::Path};
 mod draw;
 
 struct Selection {
+    slot: u8,
     name: &'static str,
     hkx: &'static str,
+    tae: &'static str,
     event: i64,
     judges: &'static [i32],
     cancel: i32,
@@ -25,83 +27,115 @@ struct Selection {
 
 // a832 assigns the paired light attacks to the shared a026 power-stance clips.
 // Both heavy attacks import a026 events and override their sounds.
+// a600 provides the Lion's Claw Ash of War (EquipParamGem 10000 / SwordArtsParam 100).
 const CLIPS: &[Selection] = &[
     Selection {
+        slot: 0,
         name: "IDLE",
         hkx: "a002_000000.hkx",
+        tae: "a832.tae",
         event: 0,
         judges: &[],
         cancel: 0,
     },
     Selection {
+        slot: 1,
         name: "WALK",
         hkx: "a002_020100.hkx",
+        tae: "a832.tae",
         event: 0,
         judges: &[],
         cancel: 0,
     },
     Selection {
+        slot: 2,
         name: "LIGHT_1",
         hkx: "a026_034000.hkx",
+        tae: "a832.tae",
         event: 32000,
         judges: &[3931, 3930],
         cancel: 115,
     },
     Selection {
+        slot: 3,
         name: "LIGHT_2",
         hkx: "a026_034010.hkx",
+        tae: "a832.tae",
         event: 32010,
         judges: &[3935, 3936],
         cancel: 115,
     },
     Selection {
+        slot: 4,
         name: "LIGHT_3",
         hkx: "a026_034020.hkx",
+        tae: "a832.tae",
         event: 32020,
         judges: &[3941, 3940],
         cancel: 103,
     },
     Selection {
+        slot: 5,
         name: "HEAVY",
         hkx: "a026_030505.hkx",
+        tae: "a832.tae",
         event: 32505,
         judges: &[100],
         cancel: 115,
     },
     Selection {
+        slot: 6,
         name: "ADVANCING_CUTS",
         hkx: "a026_034400.hkx",
+        tae: "a832.tae",
         event: 32400,
         judges: &[3955, 3956],
         cancel: 115,
     },
     Selection {
+        slot: 7,
         name: "DASH",
         hkx: "a026_034200.hkx",
+        tae: "a832.tae",
         event: 32200,
         judges: &[3945, 3946],
         cancel: 103,
     },
     Selection {
+        slot: 8,
         name: "CRY",
         hkx: "a832_040000.hkx",
+        tae: "a832.tae",
         event: 40000,
         judges: &[3900],
         cancel: 103,
     },
     Selection {
+        slot: 9,
         name: "CRY_FOLLOWUP",
         hkx: "a832_040010.hkx",
+        tae: "a832.tae",
         event: 40010,
         judges: &[3910, 3911, 3915],
         cancel: 103,
     },
     Selection {
+        slot: 10,
         name: "CHARGED_HEAVY",
         hkx: "a026_030500.hkx",
+        tae: "a832.tae",
         event: 32500,
         judges: &[105],
         cancel: 115,
+    },
+    Selection {
+        slot: 18,
+        name: "LIONS_CLAW",
+        hkx: "a600_040000.hkx",
+        tae: "a600.tae",
+        event: 40000,
+        judges: &[3000],
+        cancel: 103,
     },
 ];
 
@@ -219,6 +253,7 @@ fn events(
     let mut chain = None;
     let mut blend_in = None;
     let mut recovery = None;
+    let mut heavy_armor: Option<(u16, u16)> = None;
     let mut cues = vec![];
     let mut hits = vec![];
     let mut active_end = 0;
@@ -240,6 +275,14 @@ fn events(
                     "pub const HEAVY_CHARGE_END: u16 = {};",
                     attack_frame(frame(event.end_seconds))
                 )?;
+            }
+            Some(Fields::ActionFlag { flag_type: 24, .. }) => {
+                // JumpTable 24 (SetSuperArmor) in Elden Ring bank 37 grants heavy hyper armor.
+                let end = frame(event.end_seconds);
+                heavy_armor = Some(match heavy_armor {
+                    Some((first, last)) => (first.min(start), last.max(end)),
+                    None => (start, end),
+                });
             }
             Some(Fields::ActionFlag { flag_type, .. }) if flag_type == selection.cancel => {
                 chain.get_or_insert(start);
@@ -321,9 +364,13 @@ fn events(
     let recover = clock.frame(recover);
     let blend_in = attack_frame(blend_in);
     let blend_out = attack_frame(blend_out);
+    let heavy_armor = match heavy_armor {
+        Some((start, end)) => format!("Some(({}, {}))", clock.frame(start), clock.frame(end)),
+        None => "None".into(),
+    };
     writeln!(
         generated,
-        "pub const {}_TIME: Timeline = Timeline {{ blend_in: {blend_in}, chain: {chain}, recover: {recover}, blend_out: {blend_out}, cues: &[",
+        "pub const {}_TIME: Timeline = Timeline {{ blend_in: {blend_in}, chain: {chain}, recover: {recover}, blend_out: {blend_out}, heavy_armor: {heavy_armor}, cues: &[",
         selection.name
     )?;
     for (frame, cue) in cues {
@@ -376,6 +423,7 @@ pub fn bake(
         .context("missing c0000 skeleton")?;
     let shared = source.tae("a026.tae")?;
     let unique = source.tae("a832.tae")?;
+    let lions_claw = source.tae("a600.tae")?;
     let bodies = [hunter(root, "m")?, hunter(root, "f")?];
     let [male, female] = bodies
         .each_ref()
@@ -413,16 +461,22 @@ pub fn bake(
     let mut alternate = Bank::new(&female).with_hand_clearance(&blades.clearance);
     let motions =
         std::iter::once(Ok((idle, binding))).chain(CLIPS[1..].iter().map(|c| decode(c.hkx)));
-    for (slot, (selection, motion)) in CLIPS.iter().zip(motions).enumerate() {
+    for (selection, motion) in CLIPS.iter().zip(motions) {
+        let slot = selection.slot;
         let name = selection.hkx;
         let (sampler, binding) = motion?;
         let clip = Clip {
             loop_frame: (selection.event == 0).then_some(0),
             root_scale: if slot == 0 { 0. } else { 1. },
-            ..ground_clip(name, slot as u8)
+            ..ground_clip(name, slot)
         };
         writeln!(generated, "pub const {}: u8 = {slot};", selection.name)?;
-        let (timing, clock) = events(selection, &shared, &unique, generated)?;
+        let tae = if selection.tae == "a600.tae" {
+            &lions_claw
+        } else {
+            &unique
+        };
+        let (timing, clock) = events(selection, &shared, tae, generated)?;
         for (body, bank) in bodies.iter().zip([&mut standard, &mut alternate]) {
             if let Some(clock) = &clock {
                 let mut poses = bank.sample(&clip, &sampler, &binding, &timing)?;

@@ -1,16 +1,22 @@
 //! Project SDK-owned instances into GU's phase 7 equipment upgrade controller.
 use super::super::{
     Blocked, CANDIDATES, CONTRIBUTIONS, Derivation, MAX_CANDIDATES, MAX_CONTRIBUTIONS, Offer,
-    balance, decoration_overflow, derivation_offer, derivation_zenny, derivations, spend_checked,
-    upgrade_offer, wallet,
+    available, balance, decoration_overflow, derivation_offer, derivation_zenny, derivations,
+    item_record, spend_checked, upgrade_offer, valid_recipe, wallet,
 };
 use super::{ACCEPT, BACK, global, inventory, native, put, read};
 use crate::equipment::{grid, inventory::WeaponParameters};
 use crate::save::CHARACTER;
-use crate::weapon::{icon, menu::details as display, model, records::DisplayEquipment};
+use crate::weapon::{customization, icon, menu::details as display, model, records::DisplayEquipment};
 use alloc::{format, vec::Vec};
 use core::ffi::CStr;
-use mhgu_sdk::{sync::Shared, weapon::WeaponInstance};
+use mhgu_sdk::{
+    sync::Shared,
+    weapon::{
+        WeaponInstance,
+        trade::{MAX_ZENNY, Material, Recipe},
+    },
+};
 
 // Snapshot the actual rows supplied to GU, not the current rows at debit.
 struct Preview {
@@ -39,11 +45,97 @@ pub(super) fn selection(owner: u32) -> Option<WeaponInstance> {
 enum UpgradeRow {
     LevelUp(Offer),
     GunPart(GunPart),
+    Custom(CustomPart),
     Derive {
         derivation: Derivation,
         offer: Offer,
         unlocked: bool,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CustomPart {
+    label: u32,
+    zenny: u32,
+    materials: [Material; 4],
+    before: [u8; 8],
+    after: [u8; 8],
+    active: bool,
+}
+
+impl CustomPart {
+    fn offers(w: DisplayEquipment) -> Vec<Self> {
+        let before = w.custom_bytes();
+        customization::options(w)
+            .into_iter()
+            .filter_map(|opt| {
+                if opt.label.is_null()
+                    || opt.zenny > MAX_ZENNY
+                    || !valid_recipe(&Recipe {
+                        materials: opt.materials,
+                    })
+                {
+                    return None;
+                }
+                Some(Self {
+                    label: opt.label as u32,
+                    zenny: opt.zenny,
+                    materials: opt.materials,
+                    before,
+                    after: opt.next_params,
+                    active: opt.active,
+                })
+            })
+            .collect()
+    }
+
+    fn check(self) -> Result<(), Blocked> {
+        if self.active {
+            return Err(Blocked::Changed);
+        }
+        if self.zenny != 0 && (wallet() == 0 || balance() < self.zenny) {
+            return Err(Blocked::Money);
+        }
+        if self
+            .materials
+            .iter()
+            .filter(|m| m.item != 0)
+            .any(|m| item_record(m.item) == 0 || available(m.item) < u32::from(m.quantity))
+        {
+            return Err(Blocked::Material);
+        }
+        Ok(())
+    }
+
+    fn apply(self, item: WeaponInstance, debit: impl FnOnce()) -> Option<u32> {
+        self.check().ok()?;
+        let mats: Vec<_> = self
+            .materials
+            .into_iter()
+            .filter(|m| m.item != 0)
+            .collect();
+        let next = (self.after != [0; 8]).then_some(WeaponParameters::Custom(self.after));
+        let id = CHARACTER.with(|data| {
+            let weapon = data.equipment_box.weapon_mut(item.id)?;
+            if weapon.equipment != item.equipment.get()
+                || weapon.upgrade != item.upgrade
+                || weapon
+                    .parameters
+                    .and_then(WeaponParameters::custom)
+                    .unwrap_or([0; 8])
+                    != self.before
+            {
+                return None;
+            }
+            if (self.zenny != 0 || !mats.is_empty()) && !spend_checked(self.zenny, &mats, debit) {
+                return None;
+            }
+            weapon.parameters = next;
+            Some(item.id)
+        })?;
+        inventory::notify_equipped_upgrade(id, false);
+        Some(id)
+    }
 }
 
 // GU 6FFD40 and 701654: scope (0), LBG silencer/barrel (1/2),
@@ -135,8 +227,12 @@ fn upgrade_rows(item: WeaponInstance) -> Vec<UpgradeRow> {
             });
         }
     }
-    if let Some(parts) = DisplayEquipment::owned(item).and_then(GunPart::offers) {
-        rows.extend(parts.map(UpgradeRow::GunPart));
+    if let Some(w) = DisplayEquipment::owned(item) {
+        if let Some(parts) = GunPart::offers(w) {
+            rows.extend(parts.map(UpgradeRow::GunPart));
+        } else {
+            rows.extend(CustomPart::offers(w).into_iter().map(UpgradeRow::Custom));
+        }
     }
     for &d in &valid {
         if item.upgrade < d.min_upgrade
@@ -254,6 +350,9 @@ unsafe fn box_details(
         Some(13) => 0x40,
         _ => 0,
     };
+    if DisplayEquipment::owned(item).is_some_and(customization::has_options) {
+        flags |= 4;
+    }
     if let Some(offer) = upgrade_offer(item) {
         flags |= 1;
         if CHARACTER.with(|d| offer.check(&d.equipment_box).is_ok()) {
@@ -318,6 +417,10 @@ fn candidate(
     match upgrade_rows(item).get(index).copied() {
         Some(UpgradeRow::GunPart(part)) => Some(DisplayEquipment {
             parameters: part.after,
+            ..current
+        }),
+        Some(UpgradeRow::Custom(part)) => Some(DisplayEquipment {
+            parameters: (part.after != [0; 8]).then_some(WeaponParameters::Custom(part.after)),
             ..current
         }),
         Some(UpgradeRow::LevelUp(_)) => DisplayEquipment::owned(WeaponInstance {
@@ -459,6 +562,32 @@ unsafe fn recipes(owner: u32, page: u32, init: u32) -> u32 {
                         put(owner + 100, idx as u16);
                         gu!(0x701654, owner, part.option, u32::from(item.upgrade),
                             icon::equipment_color(w), u32::from(part.before), part.price);
+                    }
+                    UpgradeRow::Custom(part) => {
+                        let status = match part.check() {
+                            Ok(()) => 0u16,
+                            Err(Blocked::Money) => 4,
+                            Err(Blocked::Material) => 8,
+                            Err(_) => 0x200,
+                        };
+                        put(rec, status);
+                        put(rec + 2, item.equipment.get());
+                        // Non-zero action mask outside GU's level/derive (1|2) and bowgun (0x3FF0)
+                        // bits keeps GU's panel 10 materials and generic customization confirm prompt.
+                        put(rec + 12, 0x4000u16);
+                        put(rec + 16, part.zenny);
+                        for (i, mat) in part.materials.iter().enumerate() {
+                            put(rec + 20 + i as u32 * 4, mat.item);
+                            put(rec + 22 + i as u32 * 4, mat.quantity as u8);
+                        }
+                        if let Some(entry) = inventory::definition(item.equipment.get()) {
+                            put(rw, icon::equipment_color(entry));
+                            put(rw + 4, u16::from(entry.kind.icon));
+                        }
+                        put(rw + 6, if status == 0 { 1u8 } else { 2u8 });
+                        put(rw + 8, part.zenny);
+                        put(rw + 16, part.label);
+                        put(rw + 20, part.label);
                     }
                     UpgradeRow::LevelUp(offer) => {
                         let status = CHARACTER.with(|d| match offer.check(&d.equipment_box) {
@@ -621,6 +750,9 @@ unsafe fn finish(owner: u32) -> u32 {
             }
             Some(UpgradeRow::GunPart(part)) if read::<u32>(owner + 10468 + 48 * row_idx as u32) == part.price => {
                 part.apply(item).map(|id| (id, true))
+            }
+            Some(UpgradeRow::Custom(part)) if read::<u32>(owner + 10468 + 48 * row_idx as u32) == part.zenny => {
+                part.apply(item, debit).map(|id| (id, true))
             }
             _ => None,
         };

@@ -83,15 +83,31 @@ fn read_jewels<'de, D: Deserializer<'de>>(d: D) -> Result<[u16; 3], D::Error> {
         .copy_from_slice(&values);
     Ok(result)
 }
+fn write_custom<S: Serializer>(values: &[u8; 8], serializer: S) -> Result<S::Ok, S::Error> {
+    let len = values.iter().rposition(|&v| v != 0).map_or(0, |i| i + 1);
+    values[..len].serialize(serializer)
+}
+fn read_custom<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 8], D::Error> {
+    let values = Vec::<u8>::deserialize(d)?;
+    if values.is_empty() || values.len() > 8 {
+        return Err(serde::de::Error::custom("custom parameters require 1..=8 bytes"));
+    }
+    let mut result = [0; 8];
+    result[..values.len()].copy_from_slice(&values);
+    Ok(result)
+}
 
-/// The typed part of GU's 24-byte union. No box tags, padding, vtables or
-/// transient pointers are saved. Absent parameters mean the definition's defaults.
+/// The typed part of GU's 24-byte union, plus an optional compact payload for
+/// independent custom weapons. Absent parameters mean the definition's defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum WeaponParameters {
     HeavyBowgun(u8),
     LightBowgun(u8),
     Kinsect([u8; 22]),
+    Custom(
+        #[serde(serialize_with = "write_custom", deserialize_with = "read_custom")] [u8; 8],
+    ),
 }
 
 // GU 1.4 weapon13BaseData row 1 and insectData table length.
@@ -104,6 +120,14 @@ impl WeaponParameters {
             Self::HeavyBowgun(_) => 4,
             Self::LightBowgun(_) => 6,
             Self::Kinsect(_) => 13,
+            Self::Custom(_) => u8::MAX,
+        }
+    }
+
+    pub(crate) fn custom(self) -> Option<[u8; 8]> {
+        match self {
+            Self::Custom(bytes) => Some(bytes),
+            _ => None,
         }
     }
 
@@ -112,6 +136,7 @@ impl WeaponParameters {
         match self {
             Self::LightBowgun(flags) | Self::HeavyBowgun(flags) => raw[0] = flags,
             Self::Kinsect(insect) => raw[..22].copy_from_slice(&insect),
+            Self::Custom(bytes) => raw[..8].copy_from_slice(&bytes),
         }
         raw
     }
@@ -137,6 +162,7 @@ impl WeaponParameters {
                     && bytes[1] < 18
                     && bytes[2..5].iter().all(|&v| v < 20)
             }
+            Self::Custom(bytes) => bytes != [0; 8],
         }
     }
 }
