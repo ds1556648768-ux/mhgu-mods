@@ -1,0 +1,9 @@
+[package]
+name="dongshu-frontier-sdk"
+version="1.4.2"
+edition="2024"
+authors=["冻树"]
+license="MIT"
+publish=false
+[dependencies]
+mhgu-sdk={path="../mhgu-sdk"}
