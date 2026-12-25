@@ -1,0 +1,49 @@
+{
+  "body": {
+    "count": 4,
+    "items": [
+      {
+        "item": 29623,
+        "quantity": 1,
+        "weight": 45
+      },
+      {
+        "item": 29624,
+        "quantity": 1,
+        "weight": 51
+      },
+      {
+        "item": 29625,
+        "quantity": 1,
+        "weight": 3
+      },
+      {
+        "item": 29626,
+        "quantity": 1,
+        "weight": 1
+      }
+    ],
+    "g": [
+      {
+        "item": 29623,
+        "quantity": 1,
+        "weight": 45
+      },
+      {
+        "item": 29624,
+        "quantity": 1,
+        "weight": 51
+      },
+      {
+        "item": 29625,
+        "quantity": 1,
+        "weight": 3
+      },
+      {
+        "item": 29626,
+        "quantity": 1,
+        "weight": 1
+      }
+    ]
+  }
+}

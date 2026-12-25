@@ -1,0 +1,13 @@
+[package]
+name="garuba-native-control"
+version="0.1.0"
+edition="2024"
+[lib]
+crate-type=["rlib"]
+doctest=false
+[features]
+default=[]
+gu-bridge=["dep:mhgu-sdk"]
+[dependencies]
+mhgu-sdk={path="../../../crates/mhgu-sdk",optional=true}
+libm="0.2"

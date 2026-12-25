@@ -1,0 +1,8 @@
+native-plugin/src/command_bytes.rs
+native-plugin/src/travel_roots.rs
+native-plugin/src/world_fx_data.rs
+source-runtime-host/src/appearance_data.rs
+source-runtime-host/src/generated.rs
+source-runtime-host/src/native_attached_data.rs
+source-runtime-host/src/native_motion_markers.rs
+source-runtime-host/src/native_world_data.rs

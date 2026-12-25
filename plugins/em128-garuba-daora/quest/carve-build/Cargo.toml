@@ -1,0 +1,8 @@
+[package]
+name="garuba-carve-assembly"
+version="0.1.0"
+edition="2024"
+[dependencies]
+anyhow="1"
+monster-port={path="../../../../tools/monster-port"}
+mhgu-resource={path="../../../../crates/mhgu-resource"}

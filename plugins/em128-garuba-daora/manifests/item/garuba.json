@@ -1,0 +1,137 @@
+{
+  "items": [
+    {
+      "id": 29623,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 62,
+      "buy_price": 1,
+      "icon_type": 12,
+      "icon_color": 4,
+      "name": {
+        "chT": "加魯巴精致鱗片",
+        "chS": "加鲁巴精致鳞片",
+        "eng": "Garuba Fine Scale"
+      },
+      "description": {
+        "chT": "金塵龍之上質鱗片。較普通鱗片更為頑固且綻放更美光輝。",
+        "chS": "金塵龍之上質鱗片。較普通鱗片更為頑固且綻放更美光輝。",
+        "eng": "Garuba Fine Scale"
+      }
+    },
+    {
+      "id": 29624,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 62,
+      "buy_price": 1,
+      "icon_type": 12,
+      "icon_color": 4,
+      "name": {
+        "chT": "加魯巴精致盾甲",
+        "chS": "加鲁巴精致盾甲",
+        "eng": "Garuba Fine Shell"
+      },
+      "description": {
+        "chT": "金塵龍之上質甲殼。黄金色更增光輝且強度亦有所提升。",
+        "chS": "金塵龍之上質甲殼。黄金色更增光輝且強度亦有所提升。",
+        "eng": "Garuba Fine Shell"
+      }
+    },
+    {
+      "id": 29625,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 1400,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 0,
+      "name": {
+        "chT": "加魯巴玻璃之爪",
+        "chS": "加鲁巴玻璃之爪",
+        "eng": "Garuba Glass Claw"
+      },
+      "description": {
+        "chT": "透明度与硬度增加之金塵龍爪。伴随美麗加工難易度亦在增加。",
+        "chS": "透明度与硬度增加之金塵龍爪。伴随美麗加工難易度亦在增加。",
+        "eng": "Garuba Glass Claw"
+      }
+    },
+    {
+      "id": 29626,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 3700,
+      "buy_price": 1,
+      "icon_type": 28,
+      "icon_color": 4,
+      "name": {
+        "chT": "加魯巴太陽石",
+        "chS": "加鲁巴太阳石",
+        "eng": "Garuba Sunstone"
+      },
+      "description": {
+        "chT": "金塵龍黄玉経長年累月上質化的玉石。散發着如太陽般的光輝。",
+        "chS": "金塵龍黄玉経長年累月上質化的玉石。散發着如太陽般的光輝。",
+        "eng": "Garuba Sunstone"
+      }
+    },
+    {
+      "id": 29627,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 850,
+      "buy_price": 1,
+      "icon_type": 10,
+      "icon_color": 0,
+      "name": {
+        "chT": "加魯巴Chrome角飾",
+        "chS": "加鲁巴Chrome角饰",
+        "eng": "Garuba Chromehorn"
+      },
+      "description": {
+        "chT": "金塵龍角中透明度与光輝更上質者。擁有堪比宝石之美麗。",
+        "chS": "金塵龍角中透明度与光輝更上質者。擁有堪比宝石之美麗。",
+        "eng": "Garuba Chromehorn"
+      }
+    },
+    {
+      "id": 29628,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 700,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 4,
+      "name": {
+        "chT": "加魯巴水晶之尾",
+        "chS": "加鲁巴水晶之尾",
+        "eng": "Garuba Crystal Tail"
+      },
+      "description": {
+        "chT": "擁有水晶般骨骼特征的金塵龍尾。美得令人不忍将其作爲素材處理。",
+        "chS": "擁有水晶般骨骼特征的金塵龍尾。美得令人不忍将其作爲素材處理。",
+        "eng": "Garuba Crystal Tail"
+      }
+    },
+    {
+      "id": 29629,
+      "rarity": 5,
+      "max_carry": 99,
+      "sell_price": 1300,
+      "buy_price": 1,
+      "icon_type": 13,
+      "icon_color": 4,
+      "name": {
+        "chT": "加魯巴黄金之翼",
+        "chS": "加鲁巴黄金之翼",
+        "eng": "Garuba Golden Wing"
+      },
+      "description": {
+        "chT": "成功将黄金色閃耀之金塵龍翼直接切割下来。如宝物般美麗。",
+        "chS": "成功将黄金色閃耀之金塵龍翼直接切割下来。如宝物般美麗。",
+        "eng": "Garuba Golden Wing"
+      }
+    }
+  ]
+}

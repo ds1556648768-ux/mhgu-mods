@@ -1,0 +1,15 @@
+[package]
+name="em128-garuba-native-host"
+version="0.1.0"
+edition="2024"
+publish=false
+[lib]
+crate-type=["cdylib"]
+doctest=false
+[dependencies]
+mhgu-sdk={path="../../../crates/mhgu-sdk"}
+mhfz-sdk={path="../../../crates/mhfz-sdk"}
+mhgu-forge="1.5.0"
+garuba-native-control={path="../source-runtime-host",features=["gu-bridge"]}
+
+libm="0.2"
