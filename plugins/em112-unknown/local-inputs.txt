@@ -1,0 +1,11 @@
+local/dongshu-Frontier-SDK/
+plugin/src/eye_strip_curve.rs
+plugin/src/eye_trail_weights.rs
+plugin/src/sustained_lifetimes.rs
+release/em112_00.bindings.rs
+release/hit_callbacks.rs
+release/hunter_reaction_data.rs
+release/projectile_callbacks.rs
+release/routes.rs
+release/terrain_calls.rs
+release/terrain_periodic.rs

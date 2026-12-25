@@ -1,0 +1,8 @@
+source = "em100_d"
+target = 112
+target_variant = 0
+[combat]
+rank = 7
+approximate_23605 = true
+base_hp = 12000
+extracts = [2, 4, 4, 3, 3, 1, 1, 1]

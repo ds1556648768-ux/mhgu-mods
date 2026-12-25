@@ -1,0 +1,208 @@
+{
+  "items": [
+    {
+      "id": 35611,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Shiten Black Chain",
+        "chT": "至天之黑鎖",
+        "chS": "至天之黑锁"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35612,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Crushclaw",
+        "chT": "飛龍的碎爪",
+        "chS": "飞龙的碎爪"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35613,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Blackscale",
+        "chT": "飛龍的黑鱗",
+        "chS": "飞龙的黑鳞"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35614,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Glossweb",
+        "chT": "飛龍的艷膜",
+        "chS": "飞龙的艳膜"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35615,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Glossfang",
+        "chT": "飛龍的艷牙",
+        "chS": "飞龙的艳牙"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35616,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Blackjaw",
+        "chT": "飛龍的黑顎",
+        "chS": "飞龙的黑颚"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35617,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Glossclaw",
+        "chT": "飛龍的艷爪",
+        "chS": "飞龙的艳爪"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35618,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Blackwing",
+        "chT": "飛龍的黑翼",
+        "chS": "飞龙的黑翼"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35619,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Glossmarrow",
+        "chT": "飛龍的艷髓",
+        "chS": "飞龙的艳髓"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35620,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Blacktail",
+        "chT": "飛龍的黑尾",
+        "chS": "飞龙的黑尾"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35621,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Glossspike",
+        "chT": "飛龍的艷棘",
+        "chS": "飞龙的艳棘"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    },
+    {
+      "id": 35622,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Flying Wyvern Rare Gem",
+        "chT": "飛龍種的稀玉",
+        "chS": "飞龙种的稀玉"
+      },
+      "description": {
+        "eng": "Reward from the UNKNOWN encounter.",
+        "chT": "討伐黑雌火龍時取得的素材。",
+        "chS": "讨伐黑雌火龙时取得的素材。"
+      }
+    }
+  ]
+}

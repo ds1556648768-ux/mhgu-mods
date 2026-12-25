@@ -1,0 +1,17 @@
+[package]
+name = "unknown-23605"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[features]
+frontier-attack = []
+
+[dependencies]
+mhgu-sdk = { path = "../../../crates/mhgu-sdk" }
+mhfz-sdk = { path = "../../../crates/mhfz-sdk" }
+mhgu-forge = "1.5.0"
