@@ -1,0 +1,17 @@
+/R01/actor/back.rs
+/R01/actor/em149_00.bindings.rs
+/R21/bindings.rs
+/attacks/attack.hde
+/attacks/directional.rs
+/attacks/windows.rs
+/fx/bindings.rs
+/hd/visibility.bin
+/parts/crystals.bin
+/parts/em149_00_bodydata.bdd
+/parts/em149_00_dttune.dtt
+/parts/normal.bdd
+/parts/zones.bin
+/local/
+/quest/romfs/
+*.hts
+/attacks/*.json

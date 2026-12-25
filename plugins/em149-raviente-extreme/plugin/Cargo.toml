@@ -1,0 +1,17 @@
+[package]
+name = "raviente-extreme"
+version = "0.22.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+libm = "0.2"
+mhgu-sdk = { path = "../../../crates/mhgu-sdk" }
+mhfz-sdk = { path = "../../../crates/mhfz-sdk" }
+mhgu-forge = "1.5.0"
+raviente-surfaces = { path = "../runtime" }
+raviente-stage = { path = "../stage" }

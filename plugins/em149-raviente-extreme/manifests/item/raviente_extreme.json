@@ -1,0 +1,123 @@
+{
+  "items": [
+    {
+      "id": 32460,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Raviente Blackhide",
+        "chT": "大巖龍的深黑皮",
+        "chS": "大岩龙的深黑皮"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32461,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Raviente Blackscale",
+        "chT": "大巖龍的深黑鱗",
+        "chS": "大岩龙的深黑鳞"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32462,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Raviente Blackblood",
+        "chT": "大巖龍的深黑血",
+        "chS": "大岩龙的深黑血"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32463,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Raviente Crystal",
+        "chT": "大巖龍的輝結晶",
+        "chS": "大岩龙的辉结晶"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32304,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Heavy Strike Orb",
+        "chT": "重擊玉",
+        "chS": "重击玉"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32305,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "True Strike Orb",
+        "chT": "真擊玉",
+        "chS": "真击玉"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    },
+    {
+      "id": 32306,
+      "rarity": 8,
+      "max_carry": 99,
+      "icon_type": 12,
+      "icon_color": 2,
+      "name": {
+        "eng": "Heavenly Strike Orb",
+        "chT": "天擊玉",
+        "chS": "天击玉"
+      },
+      "description": {
+        "eng": "A reward for slaying Raviente.",
+        "chT": "討伐大巖龍的報酬。",
+        "chS": "讨伐大岩龙的报酬。"
+      }
+    }
+  ]
+}

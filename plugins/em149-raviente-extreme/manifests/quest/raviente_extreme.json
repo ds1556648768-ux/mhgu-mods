@@ -1,0 +1,22 @@
+[
+  {
+    "quest_id": 11055596,
+    "category": "hub",
+    "star": 14,
+    "prowler": false,
+    "group": [
+      0,
+      0,
+      1
+    ],
+    "unlock": {
+      "kind": "always"
+    },
+    "required_species": 149,
+    "required_map": 73,
+    "player_start_area": 1,
+    "icons": [
+      10149
+    ]
+  }
+]
