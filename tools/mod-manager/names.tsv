@@ -1,0 +1,53 @@
+mhgu-sdk	GU 共享运行库	为扩展武器、怪物、任务、地图和道具提供注册及战斗接口。
+dual_blades_extreme	双剑·极之型	追加边境双剑极之型的攻击动作与派生。
+great_sword_extreme	大剑·极之型	追加边境大剑极之型动作、蓄力与派生。
+gunlance_extreme	铳枪·极之型	追加边境铳枪极之型动作和炮击派生。
+long_sword_extreme	太刀·极之型	追加边境太刀极之型攻击和连段。
+magnet_spike	磁斩锤	注册边境磁斩锤武器及其战斗动作。
+switch_axe_extreme	斩击斧·极之型	追加边境斩击斧极之型动作与变形派生。
+sword_shield_extreme	片手剑·极之型	追加边境片手剑极之型动作与派生。
+tonfa	穿龙棍	注册边境穿龙棍武器及其战斗动作。
+em057_11_howling_zinogre	极吼雷狼龙	追加边境极吼雷狼龙与古迹狩猎任务。
+em110_supremacy_doragyurosu	霸种冥雷龙	追加霸种冥雷龙战斗与讨伐任务。
+em111_voljang	红莲狮子	追加边境红莲狮子与讨伐任务。
+frontier_maps	边境地图·古迹	注册古迹场地、碰撞和环境资源，供边境怪物任务使用。
+accel_axe	爆速斧	追加 XR 爆速斧、燃料喷射与强化攻击。
+mhgu-utilities	伤害数字	在任务中显示攻击造成的伤害数值。
+em057_01_stygian_zinogre	狱狼龙	追加 4G 狱狼龙及配套任务。
+em090_dalamadur	蛇王龙	追加蛇王龙战斗与千剑山任务。
+mh4u_maps	4G 地图·千剑山	注册蛇王龙战场及其区域、碰撞与环境资源。
+mh4u_de	4G 扩展包	追加 4G 怪物、任务、场地与装备素材表。
+estrellian	星龙	追加星龙狩猎任务、素材和装备。
+em072_02_morudomunto	黑冠龙	追加黑冠龙、忌讳之狂王任务和配套装备。
+em024_02_nef_garmat	冥晶龙	追加冥晶龙、吞噬大地的冥神任务及结晶攻击。
+hagyoku_hbg	霸玉重弩	追加 XR 重弩的霸玉动作与配套资源。
+hagyoku_lance	霸玉长枪	追加 XR 长枪的霸玉动作与配套资源。
+em092_gouka_rathalos	雄火龙豪火种	追加豪火种战斗、狩猎任务和双目标任务。
+em098_immortal_zinogre	雷狼龙不死种	追加 XR 不死种雷狼龙与狩猎任务。
+em109_blastpeak_duramboros	尾锤龙爆峰种	追加 XR 爆峰种尾锤龙与狩猎任务。
+em132_iceblast_brachydios	碎龙爆冰种	追加使用寒冰和烈焰的碎龙与狩猎任务。
+em150_fiercewater_nargacuga	迅龙烈水种	追加 XR 烈水种迅龙与狩猎任务。
+em164_landconquest_lagiacrus	海龙陆征种	追加陆征种海龙与单体、双目标任务。
+malzeno_species	爵银龙	追加爵银龙本体、战斗和狩猎任务。
+primordial_native_trial	原初爵银龙	追加原初爵银龙的独立战斗和试验任务。
+frontier_skills	边境技能	扩展技能效果及工房、装备和多语言说明资源。
+8-dongshu-ahtal-challenge	阁螳螂挑战	追加阁螳螂挑战任务及其任务文本，含工坊覆盖版本。
+zz-dongshu-workshop-edits	工坊编辑覆盖	覆盖已编辑任务的任务数据和中文文本。
+sunbreak_hh	曙光狩猎笛	追加替换技与狩猎笛动作，并提供共享翔虫视听反馈。
+sunbreak_ls	曙光太刀	追加太刀替换技、铁虫丝技和招式音效。
+gu_scroll_manager	迅速切换·双书菜单	管理朱书和苍书的替换技选择及切换。
+dongshu_practice_post	训练桩	追加训练桩和练习任务，供核对招式命中与伤害。
+dongshu_wiredash	共享翔虫	管理翔虫槽、消耗、恢复、疾翔和受身。
+gu_wire_hud	翔虫槽显示	在画面中显示翔虫数量和恢复进度。
+unknown_23605	黑雌火龙	追加黑雌火龙战斗和古塔讨伐任务。
+unknown_tower	黑雌火·古塔	注册黑雌火龙任务使用的古塔场地和区域资源。
+mi_ru	黑狐龙	追加黑狐龙及千变万化任务，当前交付使用禁足地。
+gu_duremudira	皇冰龙·普通	追加普通皇冰龙及冰房战斗场地和任务。
+gu_elzelion_normal_r31	灼零龙·普通	追加普通灼零龙战斗与独立讨伐任务。
+odibatorasu_overlord	霸种弩岩龙	追加霸种弩岩龙和沙漠讨伐任务。
+phase_boost	十倍攻防	离线任务中分别切换本机猎人的攻击和防御倍率。
+ls_replay_diagnostic	太刀回放诊断	记录重编端太刀动作与回放诊断数据。
+mhgu_quest_box_camp	营地道具箱	在任务营地提供道具箱功能。
+gu_mezeporta	梅杰波尔多	追加边境城镇、工坊和小屋场景。
+zz_quest_trace	任务加载诊断	记录任务加载过程，供定位进任务时的闪退。
+gu_quest_manager	扩展任务菜单	按真实作者声明和玩家分类组织普通村下/上位、集会所下/上/G 位扩展任务。
