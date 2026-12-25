@@ -1,0 +1,1 @@
+const VOLCANO_HIGH_FNV:u32=0xca0b5387;

@@ -1,0 +1,6 @@
+source = "em116"
+target = 116
+target_variant = 11
+
+[combat]
+rank = 7

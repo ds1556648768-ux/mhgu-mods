@@ -1,0 +1,1 @@
+const VOLCANO_ROUTES_FNV:u32=0xb4cb39b7;

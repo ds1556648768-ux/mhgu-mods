@@ -1,0 +1,24 @@
+[package]
+name="shantien-body-private-host-r47"
+version="0.1.0"
+edition="2024"
+publish=false
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+mhgu-forge="=1.5.0"
+mhgu-sdk = { path = "../../crates/mhgu-sdk" }
+mhfz-sdk = { path = "../../crates/mhfz-sdk" }
+libm = "0.2"
+
+[features]
+default = ['gong-native-slot']
+# Deliberately absent from the ordinary R5 build. Never installed.
+original-collapse-development = []
+native-arena-local = ["original-collapse-development"]
+
+# Numeric day deck host acquires STG2 and STU1 before enabling the quest.
+formal-original-deck = ["original-collapse-development"]
+m71-map-only = ["formal-original-deck"]
+
+gong-native-slot = ["formal-original-deck"]

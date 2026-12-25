@@ -1,0 +1,1 @@
+const VOLCANO_HDE_FNV:u32=0x413125ae;

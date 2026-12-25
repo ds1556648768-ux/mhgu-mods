@@ -1,0 +1,9 @@
+pub(crate) const DECK_HDE_FNV:u32=0xe7ca09ce;
+pub(crate) const DECK_HTS_FNV:u32=0x1159e72b;
+pub(crate) const DECK_HTS_BYTES:u32=5728;
+pub(crate) const DECK_HTS_GROUPS:u32=24;
+pub(super) const M82_LATE_GROUP:u8=23;
+pub(crate) const DECK_R26_HDE_FNV:u32=0xc73b5094;
+pub(crate) const DECK_R26_HTS_FNV:u32=0xff38a018;
+pub(crate) const DECK_R26_HTS_BYTES:u32=7096;
+pub(crate) const DECK_R26_HTS_GROUPS:u32=27;

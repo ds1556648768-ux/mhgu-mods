@@ -1,0 +1,2 @@
+const BODY_WORDS:u32=51;
+const BDD_FNV:u32=659550721;
